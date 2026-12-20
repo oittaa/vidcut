@@ -638,13 +638,13 @@ impl Live {
     }
 
     pub(super) fn set_viewer(&mut self, mode: ViewerMode) -> Option<u64> {
-        let (changed, selected_grid) = self.workspace.switch_viewer_mode(mode);
+        let (changed, opens_grid) = self.workspace.switch_viewer_mode(mode);
         if !changed {
             return None;
         }
         if mode.is_source() {
             let loaded = self.refresh_source();
-            if selected_grid {
+            if opens_grid && self.workspace.select_source_media() {
                 self.dirty = true;
             }
             return self.playback.show(SOURCE).or(loaded);
