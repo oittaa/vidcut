@@ -283,6 +283,10 @@ impl Live {
                 .as_ref()
                 .map(|r| r.cancel.clone())
                 .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+            let progress = self
+                .headless
+                .then(|| job.reply.as_ref().map(|r| r.tx.clone()))
+                .flatten();
             inflight.job = Some(job);
             inflight.encode_id = None;
             inflight.fetched_steps.insert(need.key());
@@ -290,6 +294,27 @@ impl Live {
             let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Interactive, move || {
                 let stopped = cancel.load(Ordering::Relaxed);
                 let _guard = vidcut_media::cancel::Guard::set(cancel);
+                let _report = progress.map(|ptx| {
+                    vidcut_media::progress::Guard::set(Box::new(
+                        move |out: &Path, p: vidcut_project::export::notes::Progress| {
+                            let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
+                                job: None,
+                                title: None,
+                                queued: None,
+                                output: Some(0),
+                                outputs: Some(1),
+                                path: Some(out.to_path_buf()),
+                                frames: Some(p.frames),
+                                total: Some(p.total),
+                                pass: Some(p.pass),
+                                passes: Some(p.passes),
+                                measuring: Some(p.measuring),
+                                stage: p.stage,
+                                elapsed: Some(p.elapsed.as_secs_f64()),
+                            }));
+                        },
+                    ))
+                });
                 let result = if stopped {
                     Err(cancelled())
                 } else {

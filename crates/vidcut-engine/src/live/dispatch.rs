@@ -78,13 +78,22 @@ impl Live {
     }
 
     pub(super) fn project_task(&mut self, envelope: Envelope, _job: &Job) -> Step {
+        if self.headless
+            && let Err(e) = self.project.load_headless(&envelope)
+        {
+            return Step::Now(Err(e));
+        }
         let sheet_id = &self.sheet();
         let (Some(p), Some(path)) = (self.project.project(), self.project.open_path()) else {
-            return Step::Now(Err(no_project()));
+            return Step::Now(Err(self.no_project()));
         };
         let project = p.clone();
-        let context = p.time_context(sheet_id, Some(self.playback.position(TIMELINE)));
-        let envelope = bind_playhead(envelope, &context);
+        let envelope = if self.headless {
+            envelope
+        } else {
+            let context = p.time_context(sheet_id, Some(self.playback.position(TIMELINE)));
+            bind_playhead(envelope, &context)
+        };
         let work = if envelope.request.is_background_work() {
             Work::Job
         } else {
@@ -116,7 +125,7 @@ impl Live {
                                 pass: Some(p.pass),
                                 passes: Some(p.passes),
                                 measuring: Some(p.measuring),
-                                stage: None,
+                                stage: p.stage,
                                 elapsed: Some(p.elapsed.as_secs_f64()),
                             }));
                         }
