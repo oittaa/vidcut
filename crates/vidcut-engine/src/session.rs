@@ -2,20 +2,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use vidcut_project::model::SheetId;
-use vidcut_system::threads::Work;
 
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
     Answer, ColorAnswer, Envelope, ExportAnswer, ExportMediaResult, ExportNote, ExportStartAnswer,
-    ExportTimelineResult, RenderStartAnswer, RenderedJob, Request, Response,
+    ExportTimelineResult, RenderStartAnswer, Request, Response,
 };
 use vidcut_edit::Editor;
 use vidcut_media::control::RenderControl;
 use vidcut_play::export::Ran;
 use vidcut_project::Project;
 use vidcut_project::export::notes::{Note, Progress};
-use vidcut_project::model::{ClipId, Format, RenderJobId};
+use vidcut_project::model::{ClipId, Format};
 use vidcut_settings::looks;
 use vidcut_storage::store::Store;
 
@@ -132,60 +131,6 @@ pub(crate) struct Hooks<'a> {
     pub progress: &'a mut dyn FnMut(usize, usize, &Path, Progress),
 }
 
-pub(crate) struct HeadlessCtx<'a, 'h> {
-    pub(crate) project: Option<&'a Path>,
-    pub(crate) envelope: &'a Envelope,
-    pub(crate) rev: std::cell::Cell<u64>,
-    pub(crate) hooks: &'a mut Hooks<'h>,
-}
-
-impl HeadlessCtx<'_, '_> {
-    pub(crate) fn open(&self) -> Result<Store> {
-        let path = self
-            .project
-            .ok_or_else(|| Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT"))?;
-        let store = Store::open(path)?;
-        self.rev.set(store.rev()?);
-        self.envelope.check_rev(self.rev.get())?;
-        Ok(store)
-    }
-
-    pub(crate) fn read(&self) -> Result<(Store, Editor)> {
-        let path = self
-            .project
-            .ok_or_else(|| Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT"))?;
-        let store = Store::open(path)?;
-        let editor = crate::project_file::load_project_editor(&store)?;
-        self.rev.set(editor.project().rev);
-        self.envelope.check_rev(self.rev.get())?;
-        Ok((store, editor))
-    }
-}
-
-pub(crate) fn run_calc_fallback(
-    ctx: &mut HeadlessCtx<'_, '_>,
-    envelope: Envelope,
-) -> Result<Response> {
-    let store = ctx.open()?;
-    let env = AvEnv::for_project(store.path());
-    let unpacked = if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
-        let copy = crate::project_file::load_project_editor(&store)?;
-        let mut check = envelope.clone();
-        check.request.check_and_normalize()?;
-        check.check_rev(copy.project().rev)?;
-        Some(crate::env::unpack_otioz_tracked(&env, &check.request)?)
-    } else {
-        None
-    };
-    let resp = run_calc(&store, envelope, &env, ctx.hooks)?;
-    if let Some(u) = unpacked
-        && !resp.dry_run
-    {
-        u.commit();
-    }
-    Ok(resp)
-}
-
 pub(crate) fn render_fallback(
     project: &Project,
     path: &Path,
@@ -208,139 +153,6 @@ pub(crate) fn render_fallback(
     )
 }
 
-pub(crate) fn run_with(
-    project: Option<&Path>,
-    envelope: Envelope,
-    hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    crate::cache_store::ready();
-    let mut envelope = envelope.normalized();
-    envelope.request.check_and_normalize()?;
-    if envelope.request.is_live() {
-        return Err(Error::no_instance(format!(
-            "{} controls a running vidcut GUI, and none is reachable; start one with \
-             `vidcut -p FILE` (the CLI forwards to it automatically)",
-            envelope.request.method()
-        )));
-    }
-    let dry_run = envelope.dry_run;
-    let check_envelope = envelope.clone();
-    let mut ctx = HeadlessCtx {
-        project,
-        envelope: &check_envelope,
-        rev: std::cell::Cell::new(0),
-        hooks,
-    };
-    let mut response = match &envelope.request {
-        Request::Project(_) => crate::live::areas::project::headless(&mut ctx, envelope)?,
-        Request::Media(_) => crate::live::areas::media::headless(&mut ctx, envelope)?,
-        Request::Timeline(_) => crate::live::areas::timeline::headless(&mut ctx, envelope)?,
-        Request::Edit(_) => crate::live::areas::edit::headless(&mut ctx, envelope)?,
-        Request::Picture(_) => crate::live::areas::picture::headless(&mut ctx, envelope)?,
-        Request::Color(_) => crate::live::areas::color::headless(&mut ctx, envelope)?,
-        Request::Sound(_) => crate::live::areas::sound::headless(&mut ctx, envelope)?,
-        Request::Subtitles(_) => crate::live::areas::subtitles::headless(&mut ctx, envelope)?,
-        Request::Window(_) => crate::live::areas::window::headless(&mut ctx, envelope)?,
-        Request::Export(_) => crate::live::areas::export::headless(&mut ctx, envelope)?,
-    };
-    response.rev = response.rev.max(ctx.rev.get());
-    response.via = "headless".into();
-    response.dry_run |= dry_run;
-    Ok(response)
-}
-
-pub(crate) fn render_queue(
-    (store, mut editor): (Store, Editor),
-    jobs: Option<&[RenderJobId]>,
-    again: Option<bool>,
-    replace: bool,
-    dry_run: bool,
-    hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    let env = AvEnv::for_project(store.path());
-    let mut plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
-    if dry_run {
-        return Ok(Response {
-            result: Answer::Export(plan.dry_run_answer()),
-            ..Response::default()
-        });
-    }
-    plan.refuse(again)?;
-    let exports = plan.render.iter().map(|j| (&j.project, &j.params));
-    let first = masks_first(
-        editor.project(),
-        &editor.project().open_sheet(),
-        &env.proxy_dir(),
-        exports,
-    );
-    let tracked = first.is_some();
-    let note = tracked_first(&store, first, hooks)?;
-    if tracked {
-        editor = crate::project_file::load_project_editor(&store)?;
-        plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
-    }
-    let path = store.path().to_path_buf();
-    let mut rendered = Vec::new();
-    let mut failed = None;
-    let mut rev = editor.project().rev;
-    drop(editor);
-    drop(store);
-    for picked in &plan.render {
-        if hooks.cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let clock = std::time::Instant::now();
-        let mut rendered_clips = Vec::new();
-        let result = export_media(
-            &picked.project,
-            &picked.project.open_sheet(),
-            &path,
-            &picked.params,
-            hooks,
-            &mut rendered_clips,
-            &mut |_| Ok(()),
-        );
-        let status = crate::queue::status(&result, clock.elapsed().as_secs_f64());
-        let ended = Envelope::new(crate::live::areas::export::render_ended_request(
-            picked.job,
-            status.clone(),
-            rendered_clips,
-        ));
-        match save_render_ended(&path, ended, &env) {
-            Ok(next) => rev = next,
-            Err(e) if failed.is_none() => {
-                failed = Some(Error::new(e.code, format!("{}: {}", picked.job, e.message)));
-            }
-            Err(_) => {}
-        }
-        rendered.push(RenderedJob {
-            job: picked.job,
-            status,
-        });
-        if let Err(e) = result
-            && failed.is_none()
-        {
-            failed = Some(Error::new(e.code, format!("{}: {}", picked.job, e.message)));
-        }
-    }
-    match failed {
-        Some(e) => Err(e),
-        None => {
-            let mut r = Response {
-                result: Answer::Export(ExportAnswer::RenderStart(RenderStartAnswer::Rendered {
-                    rendered,
-                    skipped: plan.skipped,
-                    notes: Vec::new(),
-                })),
-                ..Response::default()
-            };
-            r.rev = rev;
-            noted(&mut r, note);
-            Ok(r)
-        }
-    }
-}
-
 fn owner_of(path: &Path) -> Option<crate::ipc::Instance> {
     let want = vidcut_system::dirs::canonical(path).ok()?;
     crate::ipc::registry::list()
@@ -352,7 +164,7 @@ fn send_render_ended(inst: &crate::ipc::Instance, path: &Path, ended: &Envelope)
     crate::ipc::client::call(&inst.socket, ended, Some(path), &mut |_| {}, None).map(|r| r.rev)
 }
 
-fn save_render_ended(path: &Path, ended: Envelope, env: &AvEnv) -> Result<u64> {
+pub(crate) fn save_render_ended(path: &Path, ended: Envelope, env: &AvEnv) -> Result<u64> {
     let want = vidcut_system::dirs::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     if let Some(inst) = owner_of(&want) {
         return send_render_ended(&inst, &want, &ended);
@@ -396,19 +208,6 @@ pub(crate) fn masks_first<'a>(
     (frames > 0).then(|| crate::live::areas::color::mask_retrack_request(download))
 }
 
-pub(crate) fn tracked_first(
-    store: &Store,
-    first: Option<Request>,
-    hooks: &mut Hooks<'_>,
-) -> Result<Option<vidcut_commands::ExportNote>> {
-    let Some(first) = first else {
-        return Ok(None);
-    };
-    let env = AvEnv::for_project(store.path());
-    let r = run_calc(store, Envelope::new(first), &env, hooks)?;
-    Ok(masks_note(&r.result))
-}
-
 pub(crate) fn masks_note(result: &Answer) -> Option<vidcut_commands::ExportNote> {
     let Answer::Color(ColorAnswer::GradeMaskRetrack { frames }) = result else {
         return None;
@@ -443,167 +242,6 @@ pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>)
             RenderStartAnswer::Rendered { notes, .. } | RenderStartAnswer::Started { notes, .. },
         )) => notes.insert(0, note),
         _ => {}
-    }
-}
-
-fn fetch_on_thread(
-    need: vidcut_edit::editor::Need,
-    hooks: &mut Hooks<'_>,
-) -> Result<crate::env::NeedValue> {
-    let (tx, rx) = std::sync::mpsc::channel::<(std::path::PathBuf, Progress)>();
-    let cancel = hooks.cancel.clone();
-    std::thread::scope(|scope| {
-        let work = vidcut_system::threads::scoped(
-            scope,
-            "vidcut-transcribe",
-            Work::current(),
-            move || {
-                let _cancel = vidcut_media::cancel::Guard::set(cancel);
-                let _report = vidcut_media::progress::Guard::set(Box::new(move |out: &Path, p| {
-                    let _ = tx.send((out.to_path_buf(), p));
-                }));
-                crate::env::fetch_need(need)
-            },
-        )
-        .map_err(|e| Error::internal(format!("starting vidcut-transcribe: {e}")))?;
-        for (out, p) in rx {
-            (hooks.progress)(0, 1, &out, p);
-        }
-        work.join()
-            .unwrap_or_else(|_| Err(Error::internal("vidcut-transcribe panicked")))
-    })
-}
-
-fn run_calc(
-    store: &Store,
-    envelope: Envelope,
-    env: &AvEnv,
-    hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    if envelope.request.applies_directly() {
-        let settings = env.settings_for(&envelope.request);
-        return crate::project_file::transact(store, |editor| {
-            crate::env::apply_sync(editor, envelope, &settings, env, None)
-        });
-    }
-    let now_ms = vidcut_system::time::now_ms();
-    let settings = env.settings_for(&envelope.request);
-    let mut known = vidcut_edit::editor::KnownValues::default();
-    let mut fetched_steps = std::collections::HashSet::new();
-    let editor = crate::project_file::load_project_editor(store)?;
-    let base_rev = editor.project().rev;
-    loop {
-        match editor.calculate(envelope.clone(), now_ms, &settings, &known, None)? {
-            vidcut_edit::editor::EditOutcome::Need(need) if !need.is_async() => {
-                crate::env::fetch_sync_need(need, env, &mut known)?;
-            }
-            vidcut_edit::editor::EditOutcome::Need(need) => {
-                if !fetched_steps.insert(need.key()) {
-                    return Err(Error::conflict(need.conflict_message()));
-                }
-                let value = fetch_on_thread(need, hooks)?;
-                if matches!(value, crate::env::NeedValue::FileTranscripts { .. }) {
-                    env.clear_transcript_cache();
-                }
-                value.insert_into(&mut known);
-            }
-            vidcut_edit::editor::EditOutcome::Done(mut out) => {
-                crate::env::verify_transcripts(&out.effects.used_transcripts)?;
-                if !envelope.request.is_mutation() || !out.commits() {
-                    if !envelope.dry_run {
-                        crate::env::apply_file_effects(env, &out.effects)?;
-                    }
-                    return Ok(out.response);
-                }
-                return crate::project_file::transact(store, |fresh| {
-                    if fresh.project().rev == base_rev {
-                        let effects = std::mem::take(&mut out.effects);
-                        out.effects.pg = effects.pg;
-                        let file_effects = vidcut_edit::editor::EditEffects {
-                            used_transcripts: Vec::new(),
-                            pg: None,
-                            file_writes: effects.file_writes,
-                            render_stills: effects.render_stills,
-                            import_stills: effects.import_stills,
-                            copy_stills: effects.copy_stills,
-                            export_stills: effects.export_stills,
-                            write_sidecars: effects.write_sidecars,
-                            remove_transcripts: effects.remove_transcripts,
-                            mask_puts: effects.mask_puts,
-                            remove_proxies: effects.remove_proxies,
-                            save_voices: effects.save_voices,
-                        };
-                        let expected_pg = known.powergrades.as_ref().and_then(|r| r.as_ref().ok());
-                        fresh.commit_with(*out, |pg| {
-                            crate::env::commit_effects(
-                                env,
-                                pg,
-                                expected_pg,
-                                &file_effects,
-                                envelope.dry_run,
-                            )
-                        })
-                    } else {
-                        loop {
-                            match fresh.calculate(
-                                envelope.clone(),
-                                now_ms,
-                                &settings,
-                                &known,
-                                None,
-                            )? {
-                                vidcut_edit::editor::EditOutcome::Need(need)
-                                    if !need.is_async() =>
-                                {
-                                    crate::env::fetch_sync_need(need, env, &mut known)?;
-                                }
-                                vidcut_edit::editor::EditOutcome::Need(need) => {
-                                    return Err(Error::conflict(need.conflict_message()));
-                                }
-                                vidcut_edit::editor::EditOutcome::Done(mut again) => {
-                                    crate::env::verify_transcripts(
-                                        &again.effects.used_transcripts,
-                                    )?;
-                                    let effects = std::mem::take(&mut again.effects);
-                                    again.effects.pg = effects.pg;
-                                    let file_effects = vidcut_edit::editor::EditEffects {
-                                        used_transcripts: Vec::new(),
-                                        pg: None,
-                                        file_writes: effects.file_writes,
-                                        render_stills: effects.render_stills,
-                                        import_stills: effects.import_stills,
-                                        copy_stills: effects.copy_stills,
-                                        export_stills: effects.export_stills,
-                                        write_sidecars: effects.write_sidecars,
-                                        remove_transcripts: effects.remove_transcripts,
-                                        mask_puts: effects.mask_puts,
-                                        remove_proxies: effects.remove_proxies,
-                                        save_voices: effects.save_voices,
-                                    };
-                                    if !again.commits() {
-                                        if !envelope.dry_run {
-                                            crate::env::apply_file_effects(env, &file_effects)?;
-                                        }
-                                        break Ok(again.response);
-                                    }
-                                    let expected_pg =
-                                        known.powergrades.as_ref().and_then(|r| r.as_ref().ok());
-                                    break fresh.commit_with(*again, |pg| {
-                                        crate::env::commit_effects(
-                                            env,
-                                            pg,
-                                            expected_pg,
-                                            &file_effects,
-                                            envelope.dry_run,
-                                        )
-                                    });
-                                }
-                            }
-                        }
-                    }
-                });
-            }
-        }
     }
 }
 

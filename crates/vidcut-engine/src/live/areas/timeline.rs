@@ -9,7 +9,7 @@ use vidcut_project::time::TimeSpec;
 
 use crate::live::helpers::{no_project, selection_answer, track_places};
 use crate::live::{GuiChange, Job, Live, SOURCE, Step, TIMELINE};
-use crate::session::{HeadlessCtx, Hooks};
+use crate::session::Hooks;
 
 pub(crate) fn list_request() -> Request {
     Request::Timeline(TimelineCommand::TimelineList {})
@@ -277,10 +277,6 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
         _ => return Err(Error::internal("command is not projectless")),
     };
     Ok(response)
-}
-
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
-    crate::session::run_calc_fallback(ctx, envelope)
 }
 
 pub(crate) fn headless_render(

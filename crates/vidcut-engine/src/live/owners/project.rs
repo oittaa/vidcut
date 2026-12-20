@@ -211,6 +211,25 @@ impl ProjectOwner {
         Ok(rev)
     }
 
+    pub(in crate::live) fn reload_headless(&mut self) -> Result<()> {
+        let Some(h) = self.headless.as_mut() else {
+            return Ok(());
+        };
+        let path = h.path.as_deref().ok_or_else(|| {
+            vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
+        })?;
+        h.loaded = None;
+        let store = Store::open(path)?;
+        let editor = crate::project_file::load_project_editor(&store)?;
+        let rev = editor.project().rev;
+        let canonical = store.path().to_path_buf();
+        drop(store);
+        h.loaded = Some((canonical, editor));
+        h.last_rev = Some(rev);
+        self.open_epoch = self.open_epoch.wrapping_add(1);
+        Ok(())
+    }
+
     pub(in crate::live) fn prepare_open(
         path: &Path,
         create: Option<New>,

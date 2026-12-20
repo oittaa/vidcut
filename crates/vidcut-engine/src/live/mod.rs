@@ -122,19 +122,14 @@ impl Live {
         progress: &mut dyn FnMut(&ProgressReport),
     ) -> Result<Response> {
         let (tx, reply_rx) = std::sync::mpsc::channel();
-        let reply_cancel = Arc::new(AtomicBool::new(false));
-        let mut cancelled = false;
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            reply_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            cancelled = true;
-        }
+        let mut cancelled = cancel.load(std::sync::atomic::Ordering::Relaxed);
         self.request(
             envelope,
             Origin::Headless,
             None,
             Some(Reply {
                 tx,
-                cancel: reply_cancel.clone(),
+                cancel: cancel.clone(),
                 notice: false,
             }),
         );
@@ -156,7 +151,6 @@ impl Live {
             }
             if !cancelled && cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 cancelled = true;
-                reply_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                 self.jobs.cancel_all();
             }
             match self.rx.recv_timeout(CLIENT_POLL) {
@@ -1078,6 +1072,7 @@ impl Live {
             request: envelope.request.clone(),
             origin,
             reply,
+            progress: None,
             rev: before.map(|p| p.rev),
             dry_run: envelope.dry_run,
             said,

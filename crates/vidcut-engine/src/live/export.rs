@@ -116,7 +116,7 @@ impl Live {
                             pass: Some(p.pass),
                             passes: Some(p.passes),
                             measuring: Some(p.measuring),
-                            stage: None,
+                            stage: p.stage,
                             elapsed: Some(p.elapsed.as_secs_f64()),
                         }));
                     }
@@ -182,12 +182,8 @@ impl Live {
             self.follow_budget();
         }
         let id = self.jobs.next_id();
-        let cancel = job
-            .reply
-            .as_ref()
-            .map(|r| r.cancel.clone())
-            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-        let progress = job.reply.as_ref().map(|r| r.tx.clone());
+        let cancel = job.cancel_flag();
+        let progress = job.progress_tx();
         let info = JobInfo::task(
             id.clone(),
             kind,
@@ -278,15 +274,8 @@ impl Live {
     ) -> Option<String> {
         let is_speakers_match = inflight.envelope.request.is_speakers_match();
         if !need.is_job() && !is_speakers_match {
-            let cancel = job
-                .reply
-                .as_ref()
-                .map(|r| r.cancel.clone())
-                .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-            let progress = self
-                .headless
-                .then(|| job.reply.as_ref().map(|r| r.tx.clone()))
-                .flatten();
+            let cancel = job.cancel_flag();
+            let progress = self.headless.then(|| job.progress_tx()).flatten();
             inflight.job = Some(job);
             inflight.encode_id = None;
             inflight.fetched_steps.insert(need.key());
@@ -339,12 +328,8 @@ impl Live {
             self.follow_budget();
         }
         let id = self.jobs.next_id();
-        let cancel = job
-            .reply
-            .as_ref()
-            .map(|r| r.cancel.clone())
-            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-        let progress = job.reply.as_ref().map(|r| r.tx.clone());
+        let cancel = job.cancel_flag();
+        let progress = job.progress_tx();
         let info = JobInfo::task(
             id.clone(),
             kind,
@@ -466,7 +451,11 @@ impl Live {
     ) {
         self.job_ended(&id, &result, rendered_clips);
         if let Some(job) = self.jobs.take_reply(&id) {
-            self.answered(job, result);
+            if self.headless {
+                self.finish(job, result);
+            } else {
+                self.answered(job, result);
+            }
         }
     }
 
@@ -900,8 +889,16 @@ impl Live {
         let reply = job.reply.take();
         let progress = reply.as_ref().map(|r| (r.tx.clone(), r.cancel.clone()));
         let rev = self.open_rev();
+        let headless = self.headless;
         let _ = vidcut_system::threads::spawn("vidcut-task", work, move || {
-            let result = task(progress).map(|r| Response { rev, ..r });
+            let result = task(progress).map(|mut r| {
+                if headless {
+                    r.rev = r.rev.max(rev);
+                } else {
+                    r.rev = rev;
+                }
+                r
+            });
             job.reply = reply;
             let _ = tx.send(Msg::TaskDone {
                 job,

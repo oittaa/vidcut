@@ -10,7 +10,7 @@ use crate::env::AvEnv;
 use crate::live::helpers::{no_project, to_make};
 use crate::live::owners::project::{RegisterPasteArgs, RegisterSaveArgs};
 use crate::live::{Job, Live, Step, TIMELINE};
-use crate::session::{HeadlessCtx, Hooks};
+use crate::session::Hooks;
 
 pub(crate) fn apply_request(commands: Vec<Request>, label: Option<String>) -> Request {
     Request::Project(ProjectCommand::Apply { commands, label })
@@ -151,28 +151,58 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             }
             None => Step::Now(Err(no_project())),
         },
-        Request::Project(ProjectCommand::CacheRender {}) => match live.project.project() {
-            Some(p) => {
-                let status = match envelope.dry_run {
-                    true => live.playback.render_status(p, sheet_id, true),
-                    false => {
-                        let at = live.playback.position(TIMELINE);
-                        live.playback.render_now(p, sheet_id, at)
-                    }
+        Request::Project(ProjectCommand::CacheRender {}) => {
+            if live.headless {
+                if let Err(e) = live.project.load_headless(&envelope) {
+                    return Step::Now(Err(e));
+                }
+                let (Some(project), Some(path)) =
+                    (live.project.project().cloned(), live.project.open_path())
+                else {
+                    return Step::Now(Err(live.no_project()));
                 };
-                let Some(status) = status else {
-                    return Step::Now(Err(Error::internal("no render cache")));
-                };
-                Step::Now(Ok(Response {
-                    result: vidcut_commands::Answer::Project(
-                        vidcut_commands::ProjectAnswer::CacheRender(Box::new(status)),
-                    ),
-                    dry_run: envelope.dry_run,
-                    ..Response::default()
-                }))
+                let dry_run = envelope.dry_run;
+                return Step::Task(
+                    Work::Job,
+                    Box::new(move |progress| {
+                        let cancel = progress
+                            .as_ref()
+                            .map(|(_, c)| c.clone())
+                            .unwrap_or_default();
+                        let status = crate::live::render_cache((&project, &path), cancel, dry_run)?;
+                        Ok(Response {
+                            result: vidcut_commands::Answer::Project(
+                                vidcut_commands::ProjectAnswer::CacheRender(Box::new(status)),
+                            ),
+                            dry_run,
+                            ..Response::default()
+                        })
+                    }),
+                );
             }
-            None => Step::Now(Err(no_project())),
-        },
+            match live.project.project() {
+                Some(p) => {
+                    let status = match envelope.dry_run {
+                        true => live.playback.render_status(p, sheet_id, true),
+                        false => {
+                            let at = live.playback.position(TIMELINE);
+                            live.playback.render_now(p, sheet_id, at)
+                        }
+                    };
+                    let Some(status) = status else {
+                        return Step::Now(Err(Error::internal("no render cache")));
+                    };
+                    Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::CacheRender(Box::new(status)),
+                        ),
+                        dry_run: envelope.dry_run,
+                        ..Response::default()
+                    }))
+                }
+                None => Step::Now(Err(no_project())),
+            }
+        }
         Request::Project(ProjectCommand::CacheDelete { what, clips }) => {
             Step::Now(live.cache_delete(what, clips, envelope.dry_run))
         }
@@ -653,32 +683,6 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
             crate::env::apply_sync(&mut editor, envelope, &settings, &env, None)?
         }
         _ => return Err(Error::internal("command is not projectless")),
-    };
-    Ok(response)
-}
-
-pub(super) fn is_cache_render(cmd: &ProjectCommand) -> bool {
-    matches!(cmd, ProjectCommand::CacheRender {})
-}
-
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
-    let project_answer = crate::session::project_answer;
-    let response = match &envelope.request {
-        Request::Project(ProjectCommand::CacheRender {}) => {
-            let (store, editor) = ctx.read()?;
-            let project = editor.project().clone();
-            let path = store.path().to_path_buf();
-            drop(editor);
-            drop(store);
-            project_answer(vidcut_commands::ProjectAnswer::CacheRender(Box::new(
-                crate::live::render_cache(
-                    (&project, &path),
-                    ctx.hooks.cancel.clone(),
-                    envelope.dry_run,
-                )?,
-            )))
-        }
-        _ => crate::session::run_calc_fallback(ctx, envelope)?,
     };
     Ok(response)
 }

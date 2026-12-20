@@ -9,7 +9,7 @@ use vidcut_settings::looks;
 use crate::live::dispatch::CalcStep;
 use crate::live::helpers::no_project;
 use crate::live::{InFlight, Job, Live, Step, TIMELINE};
-use crate::session::{HeadlessCtx, Hooks};
+use crate::session::Hooks;
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match envelope.request {
@@ -295,10 +295,6 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
         _ => return Err(Error::internal("command is not projectless")),
     };
     Ok(response)
-}
-
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
-    crate::session::run_calc_fallback(ctx, envelope)
 }
 
 pub(crate) fn headless_render(

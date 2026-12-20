@@ -5,18 +5,20 @@ use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
     Answer, Envelope, ExportAnswer, ExportCommand, ExportNote, ExportPlanAnswer, ExportStartAnswer,
-    ExportTimelinePlan, RenderAddAnswer, RenderStartAnswer, RenderUpdateAnswer, Request, Response,
+    ExportTimelinePlan, RenderAddAnswer, RenderStartAnswer, RenderUpdateAnswer, RenderedJob,
+    Request, Response,
 };
 use vidcut_project::Project;
 use vidcut_project::model::{ClipId, RenderJobId, RenderStatus, SheetId};
+use vidcut_system::threads::Work;
 
 use super::PreCheck;
 use crate::env::AvEnv;
 use crate::live::handle::{MASKS_FIRST, Until, WAIT_LIMIT};
-use crate::live::helpers::{bind_playhead, no_project};
+use crate::live::helpers::bind_playhead;
 use crate::live::owners;
 use crate::live::{Job, JobInfo, Live, Step, TIMELINE};
-use crate::session::{HeadlessCtx, Hooks};
+use crate::session::Hooks;
 
 pub(crate) fn render_list_request(all_projects: bool) -> Request {
     Request::Export(ExportCommand::RenderList { all_projects })
@@ -35,6 +37,33 @@ pub(crate) fn render_ended_request(
 }
 
 pub(in crate::live) fn pre_check(live: &mut Live, envelope: Envelope, job: Job) -> PreCheck {
+    if live.headless {
+        if let Request::Export(ExportCommand::ExportStart(params)) = &envelope.request
+            && params.background
+        {
+            live.finish(
+                job,
+                Err(Error::no_instance(
+                    "background exports run in a vidcut GUI (they would stop with this \
+                     process); start one with `vidcut -p FILE`, or export without background",
+                )),
+            );
+            return PreCheck::Handled;
+        }
+        if matches!(
+            &envelope.request,
+            Request::Export(
+                ExportCommand::ExportStart(_)
+                    | ExportCommand::RenderStart { .. }
+                    | ExportCommand::RenderAdd(_)
+                    | ExportCommand::RenderUpdate { .. }
+            )
+        ) && let Err(e) = live.project.load_headless(&envelope)
+        {
+            live.finish(job, Err(e));
+            return PreCheck::Handled;
+        }
+    }
     if let Some(first) = masks_first(live, &envelope) {
         track_first(live, first, envelope, job);
         return PreCheck::Handled;
@@ -128,12 +157,17 @@ pub(in crate::live) fn masks_first(live: &Live, envelope: &Envelope) -> Option<R
     }
     let proxies = AvEnv::for_project(path).proxy_dir();
     match &envelope.request {
-        Request::Export(ExportCommand::ExportStart(_)) => {
-            let context = p.time_context(sheet_id, Some(live.playback.position(TIMELINE)));
-            let Request::Export(ExportCommand::ExportStart(params)) =
-                bind_playhead(envelope.clone(), &context).request
-            else {
-                return None;
+        Request::Export(ExportCommand::ExportStart(raw)) => {
+            let params = if live.headless {
+                raw.clone()
+            } else {
+                let context = p.time_context(sheet_id, Some(live.playback.position(TIMELINE)));
+                let Request::Export(ExportCommand::ExportStart(params)) =
+                    bind_playhead(envelope.clone(), &context).request
+                else {
+                    return None;
+                };
+                params
             };
             crate::session::masks_first(p, sheet_id, &proxies, std::iter::once((p, &params)))
         }
@@ -145,6 +179,7 @@ pub(in crate::live) fn masks_first(live: &Live, envelope: &Envelope) -> Option<R
             let jobs = jobs.as_ref().map(|j| j.to_vec());
             let plan = crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace);
             let plan = plan.ok()?;
+            plan.refuse(*again).ok()?;
             let exports = plan.render.iter().map(|j| (&j.project, &j.params));
             crate::session::masks_first(p, sheet_id, &proxies, exports)
         }
@@ -165,11 +200,16 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
     };
     let p = live.project.project();
     let said = vidcut_edit::describe::describe(sheet_id, &envelope.request, p);
+    let progress = live
+        .headless
+        .then(|| job.reply.as_ref().map(|r| (r.tx.clone(), r.cancel.clone())))
+        .flatten();
     let first = Job {
         started: Instant::now(),
         request: envelope.request.clone(),
         origin: job.origin,
         reply: None,
+        progress,
         rev: p.map(|p| p.rev),
         dry_run: false,
         said: Some(said),
@@ -181,6 +221,11 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
 }
 
 pub(in crate::live) fn start_after(live: &mut Live, then: Envelope, job: Job) {
+    if live.headless
+        && let Err(e) = live.project.reload_headless()
+    {
+        return live.finish(job, Err(e));
+    }
     match &then.request {
         Request::Export(ExportCommand::RenderStart { .. }) => start_queue(live, then, job),
         _ => start_export(live, then, job),
@@ -190,14 +235,17 @@ pub(in crate::live) fn start_after(live: &mut Live, then: Envelope, job: Job) {
 fn start_export(live: &mut Live, envelope: Envelope, job: Job) {
     let sheet_id = &live.sheet();
     let (Some(p), Some(path)) = (live.project.project(), live.project.open_path_ref()) else {
-        return live.finish(job, Err(no_project()));
+        return live.finish(job, Err(live.no_project()));
     };
     let project = p.clone();
     let project_path = path.to_path_buf();
-    let context = p.time_context(sheet_id, Some(live.playback.position(TIMELINE)));
-    let Request::Export(ExportCommand::ExportStart(mut params)) =
-        bind_playhead(envelope, &context).request
-    else {
+    let envelope = if live.headless {
+        envelope
+    } else {
+        let context = p.time_context(sheet_id, Some(live.playback.position(TIMELINE)));
+        bind_playhead(envelope, &context)
+    };
+    let Request::Export(ExportCommand::ExportStart(mut params)) = envelope.request else {
         unreachable!("checked by the caller");
     };
     let background = params.background || job.reply.is_none();
@@ -226,7 +274,9 @@ fn start_export(live: &mut Live, envelope: Envelope, job: Job) {
         owners::jobs::ExportControl::new(cancel.clone(), project_path.clone(), timeline);
     live.jobs
         .add_export(info, cancel.clone(), export_ctrl.clone());
-    live.dirty = true;
+    if !live.headless {
+        live.dirty = true;
+    }
     let gate = live.take_turn(&id, true, &title, progress_tx.as_ref());
     if job.reply.is_some() {
         live.jobs.insert_reply(id.clone(), job, background);
@@ -272,7 +322,7 @@ fn rendering(live: &Live, request: &Request) -> Option<RenderJobId> {
 
 fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
     let (Some(p), Some(path)) = (live.project.project(), live.project.open_path_ref()) else {
-        return live.finish(job, Err(no_project()));
+        return live.finish(job, Err(live.no_project()));
     };
     let Request::Export(ExportCommand::RenderStart {
         jobs,
@@ -302,6 +352,108 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
         return live.finish(job, Err(e));
     }
     let project_path = path.to_path_buf();
+    if live.headless {
+        let mut rev = p.rev;
+        live.spawn_task(
+            Job { rev: None, ..job },
+            Work::Job,
+            Box::new(move |progress| {
+                let env = AvEnv::for_project(&project_path);
+                let cancel_flag = progress
+                    .as_ref()
+                    .map(|(_, c)| c.clone())
+                    .unwrap_or_default();
+                let mut last = Instant::now() - Duration::from_secs(1);
+                let mut report =
+                    |i: usize, n: usize, out: &Path, p: vidcut_project::export::notes::Progress| {
+                        if let Some((tx, _)) = &progress
+                            && (p.frames == p.total || last.elapsed() >= Duration::from_millis(200))
+                        {
+                            last = Instant::now();
+                            let _ = tx.send(vidcut_bridge::ReplyEvent::Progress(
+                                vidcut_bridge::ProgressReport {
+                                    job: None,
+                                    title: None,
+                                    queued: None,
+                                    output: Some(i),
+                                    outputs: Some(n),
+                                    path: Some(out.to_path_buf()),
+                                    frames: Some(p.frames),
+                                    total: Some(p.total),
+                                    pass: Some(p.pass),
+                                    passes: Some(p.passes),
+                                    measuring: Some(p.measuring),
+                                    stage: p.stage,
+                                    elapsed: Some(p.elapsed.as_secs_f64()),
+                                },
+                            ));
+                        }
+                    };
+                let mut hooks = Hooks {
+                    cancel: &cancel_flag,
+                    control: None,
+                    latest_project: None,
+                    progress: &mut report,
+                };
+                let mut rendered = Vec::new();
+                let mut failed = None;
+                for picked in &plan.render {
+                    if hooks.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    let clock = Instant::now();
+                    let mut rendered_clips = Vec::new();
+                    let result = crate::session::export_media(
+                        &picked.project,
+                        &picked.project.open_sheet(),
+                        &project_path,
+                        &picked.params,
+                        &mut hooks,
+                        &mut rendered_clips,
+                        &mut |_| Ok(()),
+                    );
+                    let status = crate::queue::status(&result, clock.elapsed().as_secs_f64());
+                    let ended = Envelope::new(render_ended_request(
+                        picked.job,
+                        status.clone(),
+                        rendered_clips,
+                    ));
+                    match crate::session::save_render_ended(&project_path, ended, &env) {
+                        Ok(next) => rev = next,
+                        Err(e) if failed.is_none() => {
+                            failed =
+                                Some(Error::new(e.code, format!("{}: {}", picked.job, e.message)));
+                        }
+                        Err(_) => {}
+                    }
+                    rendered.push(RenderedJob {
+                        job: picked.job,
+                        status,
+                    });
+                    if let Err(e) = result
+                        && failed.is_none()
+                    {
+                        failed = Some(Error::new(e.code, format!("{}: {}", picked.job, e.message)));
+                    }
+                }
+                match failed {
+                    Some(e) => Err(e),
+                    None => Ok(Response {
+                        rev,
+                        result: Answer::Export(ExportAnswer::RenderStart(
+                            RenderStartAnswer::Rendered {
+                                rendered,
+                                skipped: plan.skipped,
+                                notes: Vec::new(),
+                            },
+                        )),
+                        ..Response::default()
+                    }),
+                }
+            }),
+        );
+        return;
+    }
     let mut started = Vec::new();
     for picked in plan.render {
         if busy.contains(&picked.job) {
@@ -413,105 +565,6 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             job,
         ),
     }
-}
-
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
-    let dry_run = envelope.dry_run;
-    let response = match &envelope.request {
-        Request::Export(ExportCommand::RenderStart {
-            jobs,
-            again,
-            replace,
-        }) => {
-            let opened = ctx.read()?;
-            let jobs = jobs.as_ref().map(|j| j.to_vec());
-            crate::session::render_queue(
-                opened,
-                jobs.as_deref(),
-                *again,
-                *replace,
-                dry_run,
-                ctx.hooks,
-            )?
-        }
-        Request::Export(ExportCommand::ExportStart(params)) if params.background => {
-            return Err(Error::no_instance(
-                "background exports run in a vidcut GUI (they would stop with this \
-                 process); start one with `vidcut -p FILE`, or export without background",
-            ));
-        }
-        Request::Export(ExportCommand::ExportStart(params)) => {
-            let (store, editor) = ctx.read()?;
-            let proxies = AvEnv::for_project(store.path()).proxy_dir();
-            let exports = std::iter::once((editor.project(), params));
-            let first = match dry_run {
-                true => None,
-                false => crate::session::masks_first(
-                    editor.project(),
-                    &editor.project().open_sheet(),
-                    &proxies,
-                    exports,
-                ),
-            };
-            let tracked = first.is_some();
-            let note = crate::session::tracked_first(&store, first, ctx.hooks)?;
-            let editor = match tracked {
-                true => crate::project_file::load_project_editor(&store)?,
-                false => editor,
-            };
-            let project = editor.project().clone();
-            let sheet_id = project.open_sheet();
-            let path = store.path().to_path_buf();
-            drop(editor);
-            drop(store);
-            let mut r = crate::session::render(&project, &sheet_id, &path, &envelope, ctx.hooks)?;
-            crate::session::noted(&mut r, note);
-            r
-        }
-        Request::Export(
-            ExportCommand::ExportPlan(_) | ExportCommand::RenderList { all_projects: true },
-        ) => {
-            let (store, editor) = ctx.read()?;
-            let project = editor.project().clone();
-            let sheet_id = project.open_sheet();
-            let path = store.path().to_path_buf();
-            drop(editor);
-            drop(store);
-            crate::session::render(&project, &sheet_id, &path, &envelope, ctx.hooks)?
-        }
-        Request::Export(
-            ExportCommand::RenderAdd(params) | ExportCommand::RenderUpdate { export: params, .. },
-        ) => {
-            let (store, editor) = ctx.read()?;
-            let env = AvEnv::for_project(store.path());
-            let job = crate::queue::updated(&envelope.request);
-            let files = crate::queue::existing(editor.project(), job, params, &env.proxy_dir())?;
-            if envelope.dry_run {
-                let result = match &envelope.request {
-                    Request::Export(ExportCommand::RenderUpdate { .. }) => {
-                        Answer::Export(ExportAnswer::RenderUpdate(RenderUpdateAnswer::Existing {
-                            existing: files,
-                        }))
-                    }
-                    _ => Answer::Export(ExportAnswer::RenderAdd(RenderAddAnswer::Existing {
-                        existing: files,
-                    })),
-                };
-                Response {
-                    result,
-                    ..Response::default()
-                }
-            } else {
-                crate::queue::refuse_existing(&files)?;
-                let settings = env.settings_for(&envelope.request);
-                crate::project_file::transact(&store, |editor| {
-                    crate::env::apply_sync(editor, envelope, &settings, &env, None)
-                })?
-            }
-        }
-        _ => crate::session::run_calc_fallback(ctx, envelope)?,
-    };
-    Ok(response)
 }
 
 pub(crate) fn headless_render(
