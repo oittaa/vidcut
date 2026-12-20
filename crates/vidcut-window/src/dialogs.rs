@@ -27,7 +27,7 @@ impl DialogsUi {
 }
 
 pub(crate) fn recent_projects() -> Vec<std::path::PathBuf> {
-    vidcut_bridge::ask().recent_projects()
+    crate::bridge::ask().recent_projects()
 }
 
 impl DialogsUi {

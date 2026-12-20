@@ -96,7 +96,7 @@ pub fn is_sidecar_of(path: &Path, db_path: &Path) -> bool {
     path.parent() == db_path.parent()
         && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
             n.strip_prefix(name)
-                .is_some_and(|rest| rest == "-wal" || rest == "-shm")
+                .is_some_and(|rest| matches!(rest, "-wal" | "-shm" | "-journal"))
         })
 }
 
@@ -133,12 +133,21 @@ fn verify_header(conn: &Connection, path: &Path) -> Result<i32> {
     let version: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(|e| db_err(path, e))?;
-    if version == 0 {
-        return Ok(0);
-    }
     let app_id: i32 = conn
         .query_row("PRAGMA application_id", [], |r| r.get(0))
         .map_err(|e| db_err(path, e))?;
+    if version == 0 {
+        let objects: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
+            .map_err(|e| db_err(path, e))?;
+        if app_id == 0 && objects == 0 {
+            return Ok(0);
+        }
+        return Err(Error::invalid(format!(
+            "{} is not a supported vidcut app database (app_id={app_id}, version={version})",
+            path.display()
+        )));
+    }
     if app_id != APP_ID || version != SCHEMA_VERSION {
         return Err(Error::invalid(format!(
             "{} is not a supported vidcut app database (app_id={app_id}, version={version})",
@@ -181,6 +190,21 @@ impl AppDb {
         configure_conn(&conn, &path).map_err(|e| db_err(&path, e))?;
         ensure_schema(&mut conn, &path)?;
         Ok(Self { conn, path })
+    }
+
+    fn open_readonly(dir: &Path) -> Result<Option<Self>> {
+        let path = path_in(dir);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
+        conn.busy_timeout(crate::store::BUSY_TIMEOUT)
+            .map_err(|e| db_err(&path, e))?;
+        if verify_header(&conn, &path)? == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Self { conn, path }))
     }
 
     fn open_existing(dir: &Path) -> Result<Option<Self>> {
@@ -262,13 +286,14 @@ impl AppDb {
     }
 
     pub fn registers_in(dir: &Path) -> Result<Slots> {
-        match Self::open_existing(dir)? {
+        match Self::open_readonly(dir)? {
             Some(db) => db.registers(),
             None => Ok(empty_slots()),
         }
     }
 
     pub fn set_register_in(dir: &Path, slot: u8, reg: Option<&Register>) -> Result<Slots> {
+        check_slot(slot)?;
         Self::open_in(dir)?.set_register(slot, reg)
     }
 
@@ -348,7 +373,7 @@ impl AppDb {
     }
 
     pub fn load_voices() -> Result<VoiceLibrary> {
-        match Self::open_existing(&vidcut_system::dirs::config())? {
+        match Self::open_readonly(&vidcut_system::dirs::config())? {
             Some(db) => db.voices(),
             None => Ok(VoiceLibrary::default()),
         }
@@ -592,7 +617,7 @@ impl AppDb {
     }
 
     pub fn load_powergrades_with_rev_in(dir: &Path) -> Result<(PowerGrades, u64)> {
-        match Self::open_existing(dir)? {
+        match Self::open_readonly(dir)? {
             Some(db) => db.powergrades_with_rev(),
             None => Ok((PowerGrades::default(), 0)),
         }
@@ -607,7 +632,7 @@ impl AppDb {
     }
 
     pub fn powergrades_rev_in(dir: &Path) -> Result<u64> {
-        let Some(db) = Self::open_existing(dir)? else {
+        let Some(db) = Self::open_readonly(dir)? else {
             return Ok(0);
         };
         let rev: i64 = db
@@ -646,7 +671,7 @@ impl AppDb {
         Ok(out)
     }
 
-    pub fn remember_recent_project(&mut self, project: &Path) -> Result<()> {
+    pub fn add_recent_project(&mut self, project: &Path) -> Result<()> {
         let text = project.to_string_lossy().into_owned();
         let tx = self
             .conn
@@ -672,7 +697,7 @@ impl AppDb {
     }
 
     pub fn load_recent_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
-        match Self::open_existing(dir)? {
+        match Self::open_readonly(dir)? {
             Some(db) => db.recent_projects(),
             None => Ok(Vec::new()),
         }
@@ -682,8 +707,12 @@ impl AppDb {
         Self::load_recent_projects_in(&vidcut_system::dirs::config())
     }
 
+    pub fn remember_recent_project(project: &Path) -> Result<()> {
+        Self::remember_recent_project_in(&vidcut_system::dirs::config(), project)
+    }
+
     pub fn remember_recent_project_in(dir: &Path, project: &Path) -> Result<()> {
-        Self::open_in(dir)?.remember_recent_project(project)
+        Self::open_in(dir)?.add_recent_project(project)
     }
 
     pub fn known_projects(&self) -> Result<Vec<PathBuf>> {
@@ -696,7 +725,7 @@ impl AppDb {
         Ok(out)
     }
 
-    pub fn remember_known_project(&mut self, project: &Path) -> Result<()> {
+    pub fn add_known_project(&mut self, project: &Path) -> Result<()> {
         let text = project.to_string_lossy().into_owned();
         let tx = self
             .conn
@@ -711,7 +740,7 @@ impl AppDb {
     }
 
     pub fn load_known_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
-        match Self::open_existing(dir)? {
+        match Self::open_readonly(dir)? {
             Some(db) => db.known_projects(),
             None => Ok(Vec::new()),
         }
@@ -721,12 +750,16 @@ impl AppDb {
         Self::load_known_projects_in(&vidcut_system::dirs::config())
     }
 
+    pub fn remember_known_project(project: &Path) -> Result<()> {
+        Self::remember_known_project_in(&vidcut_system::dirs::config(), project)
+    }
+
     pub fn remember_known_project_in(dir: &Path, project: &Path) -> Result<()> {
-        Self::open_in(dir)?.remember_known_project(project)
+        Self::open_in(dir)?.add_known_project(project)
     }
 
     pub fn reset_report(dir: &Path) -> Result<Vec<String>> {
-        let Some(db) = Self::open_existing(dir)? else {
+        let Some(db) = Self::open_readonly(dir)? else {
             return Ok(Vec::new());
         };
         let tx = db
