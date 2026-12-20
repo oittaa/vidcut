@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::model::{ClipId, MarkPart, MediaId, TimelineId};
 use vidcut_project::sound_sets::DuckSet;
 use vidcut_project::speech::{SpeechParams, SpokenWord};
-use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
+use vidcut_project::time::{RangeEnd, RangeSpec, Rational, TimeContext, TimeSpec};
 
 use crate::OneOrMany;
-use crate::area::{Area, push_clip_ref, push_clip_refs};
+use crate::area::{Area, AutoProxyScope, push_clip_ref, push_clip_refs};
 use crate::types::{
     AnalyzeBlack, AnalyzeScenes, AnalyzeSilence, AnalyzeWords, ClipRef, MediaAdd, MediaMarksSet,
     MediaSet, MediaSubclip, MediaWordsSet, PoolSet, SidecarAction, StoryboardRender, TimelineRef,
@@ -575,6 +575,90 @@ impl Area for MediaCommand {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn need_job_meta(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::AnalyzeWords { .. } => ("Words in the speech", "words"),
+            Self::MediaTranscribe { .. } => ("Transcribe Audio", "transcript"),
+            Self::VoicesSave { .. } => ("Save Voice", "voices"),
+            Self::ProxyGenerate { .. } => ("", "proxy"),
+            Self::AnalyzeSilence { .. }
+            | Self::AnalyzeScenes { .. }
+            | Self::AnalyzeBlack { .. }
+            | Self::AnalyzeLoudness { .. }
+            | Self::AnalyzeDucking { .. } => ("Analyze", "analyze"),
+            _ => ("Analyze", "measure"),
+        }
+    }
+
+    fn proxy_generate_media(&self) -> Option<Option<&OneOrMany<MediaId>>> {
+        match self {
+            Self::ProxyGenerate { media, .. } => Some(media.as_ref()),
+            _ => None,
+        }
+    }
+
+    fn watches_cancel(&self) -> bool {
+        matches!(
+            self,
+            Self::StoryboardRender(_)
+                | Self::AnalyzeSilence(_)
+                | Self::AnalyzeScenes(_)
+                | Self::AnalyzeBlack(_)
+                | Self::AnalyzeLoudness { .. }
+                | Self::AnalyzeDucking { .. }
+        )
+    }
+
+    fn is_background_work(&self) -> bool {
+        matches!(
+            self,
+            Self::AnalyzeSilence { .. }
+                | Self::AnalyzeScenes { .. }
+                | Self::AnalyzeBlack { .. }
+                | Self::AnalyzeLoudness { .. }
+                | Self::AnalyzeDucking { .. }
+                | Self::StoryboardRender { .. }
+        )
+    }
+
+    fn is_quiet_log(&self, is_gui_origin: bool, _dry_run: bool) -> bool {
+        is_gui_origin
+            && matches!(
+                self,
+                Self::PoolSet(PoolSet {
+                    search: Some(_),
+                    ..
+                })
+            )
+    }
+
+    fn auto_proxy_scope(&self) -> AutoProxyScope {
+        match self {
+            Self::MediaAdd { .. } | Self::MediaAddFolder { .. } => AutoProxyScope::AddedMedia,
+            _ => AutoProxyScope::None,
+        }
+    }
+
+    fn bind_playhead(&mut self, context: &TimeContext) {
+        let range = match self {
+            Self::AnalyzeWords(AnalyzeWords {
+                range: Some(range), ..
+            })
+            | Self::AnalyzeDucking {
+                range: Some(range), ..
+            } => Some(range),
+            _ => None,
+        };
+        if let Some(range) = range
+            && let Ok((a, b)) = context.range(range)
+        {
+            *range = RangeSpec {
+                start: TimeSpec::Frames(a),
+                end: RangeEnd::At(TimeSpec::Frames(b)),
+            };
         }
     }
 }

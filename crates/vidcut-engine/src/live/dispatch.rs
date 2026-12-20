@@ -90,11 +90,7 @@ impl Live {
     pub(super) fn dispatch(&mut self, envelope: Envelope, job: &Job) -> Step {
         let sheet_id = &self.sheet();
         let request = envelope.request.clone();
-        let loads = matches!(
-            request,
-            Request::Window(WindowCommand::PlayerSeek { .. } | WindowCommand::PlayerStep { .. })
-                | Request::Project(ProjectCommand::ProjectOpen(_))
-        );
+        let loads = request.defers_timeline_refresh();
         if request.is_live() && !loads && self.playback.timeline_due() {
             self.refresh_timeline(None);
         }
@@ -2403,17 +2399,10 @@ impl Live {
         let project = p.clone();
         let context = p.time_context(sheet_id, Some(self.playback.position(TIMELINE)));
         let envelope = bind_playhead(envelope, &context);
-        let work = match envelope.request {
-            Request::Media(
-                MediaCommand::AnalyzeSilence { .. }
-                | MediaCommand::AnalyzeScenes { .. }
-                | MediaCommand::AnalyzeBlack { .. }
-                | MediaCommand::AnalyzeLoudness { .. }
-                | MediaCommand::AnalyzeDucking { .. }
-                | MediaCommand::StoryboardRender { .. },
-            )
-            | Request::Timeline(TimelineCommand::MarkersExport { .. }) => Work::Job,
-            _ => Work::Interactive,
+        let work = if envelope.request.is_background_work() {
+            Work::Job
+        } else {
+            Work::Interactive
         };
         Step::Task(
             work,
@@ -2532,18 +2521,7 @@ impl Live {
     }
 
     pub(super) fn start_calc(&mut self, envelope: Envelope, origin: Origin) -> Step {
-        if matches!(
-            &envelope.request,
-            Request::Project(
-                ProjectCommand::HistoryUndo(_)
-                    | ProjectCommand::HistoryRedo(_)
-                    | ProjectCommand::HistoryGo { .. }
-                    | ProjectCommand::HistoryMark { .. }
-                    | ProjectCommand::HistoryUnmark { .. }
-                    | ProjectCommand::HistoryRestore { .. }
-                    | ProjectCommand::HistoryGet { .. }
-            ) | Request::Export(ExportCommand::RenderEnded { .. })
-        ) {
+        if envelope.request.applies_directly() {
             return Step::Now(self.edit(envelope, origin));
         }
         let playhead = self.playback.position(TIMELINE);

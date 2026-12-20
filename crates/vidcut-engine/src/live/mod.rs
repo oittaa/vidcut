@@ -42,7 +42,6 @@ use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_project::Project;
 
-const HEARS: [&str; 5] = ["subtitles", "words", "transcript", "word_times", "retime"];
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 const HEARING_VIDEO: usize = 1 << 30;
 

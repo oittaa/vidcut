@@ -6,16 +6,13 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use vidcut_base::lru::Uncapped;
 use vidcut_base::{Error, Result};
-use vidcut_commands::{
-    ColorCommand, CueRef, Envelope, MediaCommand, PictureCommand, ProjectCommand, Request,
-    Response, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
-};
+use vidcut_commands::{Envelope, Request, Response};
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::model::{Format, Title};
-use vidcut_project::time::{Keyword, TimeContext, TimeSpec};
+use vidcut_project::time::TimeContext;
 use vidcut_system::threads::Work;
 
 use super::owners::project;
@@ -40,87 +37,17 @@ pub(super) fn need_job(
     sheet_id: &SheetId,
     playhead: Option<i64>,
 ) -> (String, &'static str) {
-    match request {
-        Request::Media(MediaCommand::AnalyzeWords { .. }) => {
-            ("Words in the speech".into(), "words")
-        }
-        Request::Media(MediaCommand::MediaTranscribe { .. }) => {
-            ("Transcribe Audio".into(), "transcript")
-        }
-        Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
-            vidcut_commands::SubtitlesTimeWords { cues: Some(_), .. },
-        )) => ("Update Word Timings".into(), "word_times"),
-        Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(_)) => {
-            ("Synchronize Word Timings".into(), "word_times")
-        }
-        Request::Subtitles(SubtitlesCommand::SubtitlesRetime(_)) => {
-            ("Re-time Subtitles to Speech".into(), "retime")
-        }
-        Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(_)) => {
-            ("Create Subtitles from Audio".into(), "subtitles")
-        }
-        Request::Picture(PictureCommand::MotionFind { .. }) => {
+    let (target, title, kind) = request.need_job_meta();
+    let title = match kind {
+        "find" => {
             let found = project
-                .and_then(|p| vidcut_edit::editor::find_subject(p, sheet_id, request, playhead));
-            (format!("Find {}", found.unwrap_or_default().many()), "find")
+                .and_then(|p| vidcut_edit::editor::find_subject(p, sheet_id, target, playhead));
+            format!("Find {}", found.unwrap_or_default().many())
         }
-        Request::Picture(PictureCommand::MotionTrack { .. }) => ("Track".into(), "track"),
-        Request::Color(ColorCommand::GradeMaskTrack { .. }) => ("Track Mask".into(), "mask_track"),
-        Request::Color(ColorCommand::GradeMaskRetrack { .. }) => {
-            (MASKS_FIRST.into(), "mask_retrack")
-        }
-        Request::Color(ColorCommand::GradeWindowTrackRun { .. }) => {
-            ("Track Window".into(), "window_track")
-        }
-        Request::Picture(PictureCommand::PictureStabilize { .. }) => {
-            ("Stabilize".into(), "stabilize")
-        }
-        Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) => {
-            ("Lens Correction".into(), "lens")
-        }
-        Request::Picture(PictureCommand::PictureReframe { .. }) => {
-            ("Smart Reframe".into(), "reframe")
-        }
-        Request::Sound(SoundCommand::SpeakersMatch(_)) => ("Match Speakers".into(), "voices"),
-        Request::Media(MediaCommand::VoicesSave { .. }) => ("Save Voice".into(), "voices"),
-        Request::Media(MediaCommand::ProxyGenerate { .. }) => (
-            proxies_title(
-                project.unwrap_or(&Project::new(Default::default())),
-                request,
-            ),
-            "proxy",
-        ),
-        Request::Timeline(TimelineCommand::MulticamSmartSwitch(_)) => {
-            ("Multicam SmartSwitch".into(), "smart_switch")
-        }
-        Request::Timeline(
-            TimelineCommand::MulticamCreate { .. } | TimelineCommand::MulticamClip { .. },
-        ) => ("Sync by Sound".into(), "sync"),
-        Request::Timeline(TimelineCommand::MulticamLayout { .. }) => {
-            ("Sync by Sound".into(), "measure")
-        }
-        Request::Media(
-            MediaCommand::AnalyzeSilence { .. }
-            | MediaCommand::AnalyzeScenes { .. }
-            | MediaCommand::AnalyzeBlack { .. }
-            | MediaCommand::AnalyzeLoudness { .. }
-            | MediaCommand::AnalyzeDucking { .. },
-        ) => ("Analyze".into(), "analyze"),
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            let mut first_other = None;
-            for cmd in commands {
-                let got = need_job(cmd, project, sheet_id, playhead);
-                if HEARS.contains(&got.1) {
-                    return got;
-                }
-                if first_other.is_none() && got.1 != "measure" {
-                    first_other = Some(got);
-                }
-            }
-            first_other.unwrap_or_else(|| ("Analyze".into(), "measure"))
-        }
-        _ => ("Analyze".into(), "measure"),
-    }
+        "proxy" => proxies_title(project.unwrap_or(&Project::new(Default::default())), target),
+        _ => title.into(),
+    };
+    (title, kind)
 }
 
 pub(super) type Measure = Box<dyn FnOnce() -> Result<Handed> + Send>;
@@ -138,15 +65,10 @@ pub(super) fn reply(reply: Option<Reply>, result: Result<Response>) {
 }
 
 pub(super) fn proxies_title(project: &Project, request: &Request) -> String {
-    let Request::Media(MediaCommand::ProxyGenerate { media, .. }) = request else {
+    let Some(media) = request.proxy_generate_media() else {
         return String::new();
     };
-    match media
-        .as_ref()
-        .map(|m| m.to_vec())
-        .unwrap_or_default()
-        .as_slice()
-    {
+    match media.map(|m| m.to_vec()).unwrap_or_default().as_slice() {
         [] => "proxies for all media".into(),
         [id] => project
             .media(*id)
@@ -297,13 +219,7 @@ pub(super) fn timeline_source_length(p: &Project, id: TimelineId) -> Option<i64>
 }
 
 pub(super) fn request_opens_timeline(r: &Request) -> bool {
-    match r {
-        Request::Timeline(TimelineCommand::TimelineOpen { .. }) => true,
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            commands.iter().any(request_opens_timeline)
-        }
-        _ => false,
-    }
+    r.opens_timeline()
 }
 
 pub(super) fn source_needs_refresh(
@@ -353,101 +269,8 @@ pub(super) fn cancelled() -> Error {
 }
 
 pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {
-    if let Request::Window(
-        WindowCommand::FrameRender(vidcut_commands::FrameRender {
-            at,
-            media: None,
-            generator: None,
-            ..
-        })
-        | WindowCommand::FrameScope(vidcut_commands::FrameScope { at, .. }),
-    ) = &mut envelope.request
-        && let Some(playhead) = context.playhead
-        && matches!(
-            at,
-            TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
-        )
-        && let Ok(f) = context.resolve_from(at, playhead)
-    {
-        *at = TimeSpec::Frames(f);
-    }
-    if let Request::Subtitles(
-        SubtitlesCommand::SubtitlesTranscribe(vidcut_commands::SubtitlesTranscribe {
-            range: Some(range),
-            ..
-        })
-        | SubtitlesCommand::SubtitlesTimeWords(vidcut_commands::SubtitlesTimeWords {
-            range: Some(range),
-            ..
-        }),
-    )
-    | Request::Media(
-        MediaCommand::AnalyzeWords(vidcut_commands::AnalyzeWords {
-            range: Some(range), ..
-        })
-        | MediaCommand::AnalyzeDucking {
-            range: Some(range), ..
-        },
-    ) = &mut envelope.request
-        && let Ok((a, b)) = context.range(range)
-    {
-        *range = vidcut_project::time::RangeSpec {
-            start: TimeSpec::Frames(a),
-            end: vidcut_project::time::RangeEnd::At(TimeSpec::Frames(b)),
-        };
-    }
-    if let Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
-        vidcut_commands::SubtitlesTimeWords {
-            cues: Some(cues), ..
-        },
-    )) = &mut envelope.request
-    {
-        match cues {
-            vidcut_commands::OneOrMany::One(c) => bind_cue(c, context),
-            vidcut_commands::OneOrMany::Many(cs) => {
-                for c in cs {
-                    bind_cue(c, context);
-                }
-            }
-        }
-    }
-    if let Request::Timeline(TimelineCommand::MulticamSmartSwitch(
-        vidcut_commands::MulticamSmartSwitch { clips, at, .. },
-    )) = &mut envelope.request
-        && clips.is_empty()
-        && let Some(playhead) = context.playhead
-    {
-        match at {
-            None => *at = Some(TimeSpec::Frames(playhead)),
-            Some(spec)
-                if matches!(
-                    spec,
-                    TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
-                ) =>
-            {
-                if let Ok(f) = context.resolve_from(spec, playhead) {
-                    *spec = TimeSpec::Frames(f);
-                }
-            }
-            Some(_) => {}
-        }
-    }
+    envelope.request.bind_playhead(context);
     envelope
-}
-
-pub(super) fn bind_cue(cue: &mut CueRef, context: &TimeContext) {
-    let CueRef::At(on) = cue else {
-        return;
-    };
-    if let Some(playhead) = context.playhead
-        && matches!(
-            on.at,
-            TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
-        )
-        && let Ok(f) = context.resolve_from(&on.at, playhead)
-    {
-        on.at = TimeSpec::Frames(f);
-    }
 }
 
 pub(super) fn folder_notice(result: &vidcut_commands::MediaAddFolderAnswer) -> String {

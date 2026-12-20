@@ -8,8 +8,7 @@ use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
     ClipRef, ColorCommand, EditCommand, Envelope, ExportCommand, MediaCommand, OneOrMany,
-    PictureCommand, ProjectCommand, Request, Response, SoundCommand, TimelineCommand,
-    WindowCommand,
+    PictureCommand, ProjectCommand, Request, Response, TimelineCommand,
 };
 use vidcut_edit::editor::resolve_clip;
 use vidcut_project::Project;
@@ -757,7 +756,7 @@ impl Live {
         title: String,
         kind: &'static str,
     ) -> String {
-        if HEARS.contains(&kind) {
+        if vidcut_commands::HEARS_KINDS.contains(&kind) {
             self.jobs.begin_hearing();
             self.follow_budget();
         }
@@ -854,14 +853,7 @@ impl Live {
         need: vidcut_edit::editor::Need,
         mut inflight: InFlight,
     ) -> Option<String> {
-        let is_speakers_match = matches!(
-            &inflight.envelope.request,
-            Request::Sound(SoundCommand::SpeakersMatch(_))
-        ) || matches!(
-            &inflight.envelope.request,
-            Request::Project(ProjectCommand::Apply { commands, .. })
-                if commands.iter().any(|c| matches!(c, Request::Sound(SoundCommand::SpeakersMatch(_))))
-        );
+        let is_speakers_match = inflight.envelope.request.is_speakers_match();
         if !need.is_job() && !is_speakers_match {
             let cancel = job
                 .reply
@@ -894,7 +886,7 @@ impl Live {
             &sheet_id,
             inflight.playhead,
         );
-        if HEARS.contains(&kind) {
+        if vidcut_commands::HEARS_KINDS.contains(&kind) {
             self.jobs.begin_hearing();
             self.follow_budget();
         }
@@ -1072,7 +1064,7 @@ impl Live {
         result: &Result<Response>,
         rendered_clips: Vec<ClipId>,
     ) {
-        let ended = self.jobs.end_job(id, result, &HEARS);
+        let ended = self.jobs.end_job(id, result, &vidcut_commands::HEARS_KINDS);
         if let Some(next) = ended.next_turn {
             self.start_turn(&next);
         }
@@ -1223,44 +1215,9 @@ impl Live {
             }
             r
         });
-        let quiet = matches!(
-            &job.request,
-            Request::Window(
-                WindowCommand::PlayerState {}
-                    | WindowCommand::GuiLog { .. }
-                    | WindowCommand::GuiState {}
-            ) | Request::Sound(SoundCommand::LoudnessGet {})
-                | Request::Timeline(TimelineCommand::SelectionGet {})
-        ) || (matches!(job.origin, Origin::Gui { .. })
-            && (job.dry_run
-                || matches!(
-                    &job.request,
-                    Request::Export(
-                        ExportCommand::ExportPlan(_)
-                            | ExportCommand::RenderList { .. }
-                            | ExportCommand::JobsList {}
-                    ) | Request::Project(
-                        ProjectCommand::PresetsList {}
-                            | ProjectCommand::PresetsGet { .. }
-                            | ProjectCommand::LutsList {}
-                            | ProjectCommand::EncodersList { .. }
-                            | ProjectCommand::PreferencesGet {}
-                    ) | Request::Picture(PictureCommand::LooksList { .. })
-                        | Request::Window(WindowCommand::PlayerBounds { .. })
-                        | Request::Sound(SoundCommand::MixerPreview { .. })
-                        | Request::Media(MediaCommand::PoolSet(vidcut_commands::PoolSet {
-                            search: Some(_),
-                            ..
-                        }))
-                )))
-            || matches!(
-                &job.request,
-                Request::Window(
-                    WindowCommand::PlayerPlay { smooth: true, .. }
-                        | WindowCommand::PlayerSeek { fast: true, .. }
-                        | WindowCommand::GuiPageTime { fast: true, .. }
-                )
-            );
+        let quiet = job
+            .request
+            .is_quiet_log(matches!(job.origin, Origin::Gui { .. }), job.dry_run);
         if !quiet || vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
             let command = vidcut_log::Command {
                 name: job.request.method(),
@@ -1271,10 +1228,7 @@ impl Live {
                 changed: !job.dry_run
                     && (result.as_ref().is_ok_and(|r| !r.changes.is_empty())
                         || (result.is_ok()
-                            && !matches!(
-                                job.request,
-                                Request::Project(ProjectCommand::ProjectOpen(_))
-                            )
+                            && !job.request.opens_project()
                             && job.rev.is_some_and(|before| before != rev))),
                 took: job.started.elapsed(),
             };
@@ -1546,11 +1500,13 @@ impl Live {
         let Ok(response) = result else {
             return;
         };
-        let added: Option<Vec<MediaId>> = match &job.request {
-            _ if job.dry_run => return,
-            Request::Media(MediaCommand::MediaAdd { .. } | MediaCommand::MediaAddFolder { .. })
-            | Request::Timeline(TimelineCommand::TimelineImport { .. })
-            | Request::Project(ProjectCommand::Apply { .. }) => Some(
+        if job.dry_run {
+            return;
+        }
+        let added: Option<Vec<MediaId>> = match job.request.auto_proxy_scope() {
+            vidcut_commands::AutoProxyScope::None => return,
+            vidcut_commands::AutoProxyScope::AllMedia => None,
+            vidcut_commands::AutoProxyScope::AddedMedia => Some(
                 (response.changes.created.iter())
                     .filter_map(|id| match id {
                         ChangedId::Media(id) => Some(*id),
@@ -1558,8 +1514,6 @@ impl Live {
                     })
                     .collect(),
             ),
-            Request::Project(ProjectCommand::ProjectSet(s)) if s.use_proxies == Some(true) => None,
-            _ => return,
         };
         self.make_proxies(added.as_deref());
     }

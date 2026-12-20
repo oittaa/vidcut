@@ -4,10 +4,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::SubtitleStyle;
-use vidcut_project::time::{RangeSpec, TimeSpec};
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeContext, TimeSpec};
 
 use crate::OneOrMany;
-use crate::area::Area;
+use crate::area::{Area, bind_cue};
 use crate::types::{
     CueRef, SubtitleTrackRef, SubtitlesAdd, SubtitlesExport, SubtitlesImport, SubtitlesRetime,
     SubtitlesSet, SubtitlesTimeWords, SubtitlesTranscribe,
@@ -172,6 +172,51 @@ impl Area for SubtitlesCommand {
                 .chain(p.speech.vad_file.iter_mut())
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    fn need_job_meta(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::SubtitlesTimeWords(SubtitlesTimeWords { cues: Some(_), .. }) => {
+                ("Update Word Timings", "word_times")
+            }
+            Self::SubtitlesTimeWords(_) => ("Synchronize Word Timings", "word_times"),
+            Self::SubtitlesRetime(_) => ("Re-time Subtitles to Speech", "retime"),
+            Self::SubtitlesTranscribe(_) => ("Create Subtitles from Audio", "subtitles"),
+            _ => ("Analyze", "measure"),
+        }
+    }
+
+    fn bind_playhead(&mut self, context: &TimeContext) {
+        let range = match self {
+            Self::SubtitlesTranscribe(SubtitlesTranscribe {
+                range: Some(range), ..
+            })
+            | Self::SubtitlesTimeWords(SubtitlesTimeWords {
+                range: Some(range), ..
+            }) => Some(range),
+            _ => None,
+        };
+        if let Some(range) = range
+            && let Ok((a, b)) = context.range(range)
+        {
+            *range = RangeSpec {
+                start: TimeSpec::Frames(a),
+                end: RangeEnd::At(TimeSpec::Frames(b)),
+            };
+        }
+        if let Self::SubtitlesTimeWords(SubtitlesTimeWords {
+            cues: Some(cues), ..
+        }) = self
+        {
+            match cues {
+                OneOrMany::One(c) => bind_cue(c, context),
+                OneOrMany::Many(cs) => {
+                    for c in cs {
+                        bind_cue(c, context);
+                    }
+                }
+            }
         }
     }
 }

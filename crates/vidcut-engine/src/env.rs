@@ -167,7 +167,14 @@ impl AvEnv {
         &self,
         request: &vidcut_commands::Request,
     ) -> vidcut_edit::EditSettings {
-        self.settings_with(uses_audio_plugins(request), uses_dynamics_presets(request))
+        self.settings_with(
+            request.uses_audio_plugins(),
+            request.uses_dynamics_presets(),
+        )
+    }
+
+    pub(crate) fn default_settings(&self) -> vidcut_edit::EditSettings {
+        self.settings_with(false, false)
     }
 
     pub(crate) fn settings_for_all(
@@ -175,8 +182,12 @@ impl AvEnv {
         requests: &[vidcut_commands::Request],
     ) -> vidcut_edit::EditSettings {
         self.settings_with(
-            requests.iter().any(uses_audio_plugins),
-            requests.iter().any(uses_dynamics_presets),
+            requests
+                .iter()
+                .any(vidcut_commands::Request::uses_audio_plugins),
+            requests
+                .iter()
+                .any(vidcut_commands::Request::uses_dynamics_presets),
         )
     }
 
@@ -1800,43 +1811,6 @@ impl AvEnv {
     }
 }
 
-fn uses_dynamics_presets(request: &vidcut_commands::Request) -> bool {
-    use vidcut_commands::{ProjectCommand, Request, SoundCommand, TimelineCommand};
-    match request {
-        Request::Sound(SoundCommand::BusSet(p)) => p
-            .dynamics
-            .as_ref()
-            .and_then(|d| d.as_deref())
-            .is_some_and(|d| d.user_preset.is_some()),
-        Request::Timeline(TimelineCommand::TrackSet(p)) => p
-            .dynamics
-            .as_ref()
-            .and_then(|d| d.as_deref())
-            .is_some_and(|d| d.user_preset.is_some()),
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            commands.iter().any(uses_dynamics_presets)
-        }
-        _ => false,
-    }
-}
-
-fn uses_audio_plugins(request: &vidcut_commands::Request) -> bool {
-    use vidcut_commands::{EditCommand, PictureCommand, ProjectCommand, Request};
-    match request {
-        Request::Edit(EditCommand::InsertAdd(a)) => {
-            a.effect == vidcut_project::model::InsertEffect::Plugin
-        }
-        Request::Edit(EditCommand::InsertSet(s)) => {
-            s.effect == Some(vidcut_project::model::InsertEffect::Plugin)
-        }
-        Request::Picture(PictureCommand::PluginsAdd(_)) => true,
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            commands.iter().any(uses_audio_plugins)
-        }
-        _ => false,
-    }
-}
-
 pub(crate) enum NeedValue {
     Transcript {
         step: usize,
@@ -3144,17 +3118,7 @@ pub(crate) fn fetch_sync_need(
 }
 
 pub(crate) fn has_otioz_import(request: &vidcut_commands::Request) -> bool {
-    use vidcut_commands::{ProjectCommand, Request, TimelineCommand};
-    match request {
-        Request::Timeline(TimelineCommand::TimelineImport(vidcut_commands::TimelineImport {
-            path: Some(path),
-            ..
-        })) => vidcut_project::lookup::timelines::is_otioz(path),
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            commands.iter().any(has_otioz_import)
-        }
-        _ => false,
-    }
+    request.has_otioz_import()
 }
 
 pub(crate) fn unpacked_handed(u: Unpacked) -> Handed {
@@ -3175,40 +3139,18 @@ pub(crate) fn unpack_otioz_tracked(
     request: &vidcut_commands::Request,
 ) -> Result<Unpacked> {
     let mut inner = UnpackedInner::default();
-    let res = unpack_otioz_into(request, &mut inner.files, &mut inner.dirs);
+    let res = request.otioz_imports().into_iter().try_for_each(|(path, unpack)| {
+        vidcut_interop::bundle::open_tracked(
+            path,
+            unpack,
+            true,
+            &mut inner.files,
+            &mut inner.dirs,
+        )
+        .map(drop)
+    });
     let unpacked = Unpacked(Arc::new(Mutex::new(inner)));
     res.map(|()| unpacked)
-}
-
-fn unpack_otioz_into(
-    request: &vidcut_commands::Request,
-    created_files: &mut Vec<PathBuf>,
-    created_dirs: &mut Vec<PathBuf>,
-) -> Result<()> {
-    use vidcut_commands::{ProjectCommand, Request, TimelineCommand};
-    match request {
-        Request::Timeline(TimelineCommand::TimelineImport(vidcut_commands::TimelineImport {
-            path: Some(path),
-            unpack,
-            ..
-        })) if vidcut_project::lookup::timelines::is_otioz(path) => {
-            vidcut_interop::bundle::open_tracked(
-                path,
-                unpack.as_deref(),
-                true,
-                created_files,
-                created_dirs,
-            )
-            .map(drop)
-        }
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            for cmd in commands {
-                unpack_otioz_into(cmd, created_files, created_dirs)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
 }
 
 pub(crate) fn apply_powergrades(
@@ -3303,19 +3245,7 @@ pub(crate) fn apply_sync(
     env: &AvEnv,
     playhead: Option<i64>,
 ) -> Result<vidcut_commands::Response> {
-    use vidcut_commands::{ExportCommand, ProjectCommand, Request};
-    if matches!(
-        &envelope.request,
-        Request::Project(
-            ProjectCommand::HistoryUndo(_)
-                | ProjectCommand::HistoryRedo(_)
-                | ProjectCommand::HistoryGo { .. }
-                | ProjectCommand::HistoryMark { .. }
-                | ProjectCommand::HistoryUnmark { .. }
-                | ProjectCommand::HistoryRestore { .. }
-                | ProjectCommand::HistoryGet { .. }
-        ) | Request::Export(ExportCommand::RenderEnded { .. })
-    ) {
+    if envelope.request.applies_directly() {
         return editor.apply(
             envelope,
             settings,

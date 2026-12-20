@@ -1183,18 +1183,7 @@ fn run_calc(
     env: &AvEnv,
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
-    if matches!(
-        &envelope.request,
-        Request::Project(
-            ProjectCommand::HistoryUndo(_)
-                | ProjectCommand::HistoryRedo(_)
-                | ProjectCommand::HistoryGo { .. }
-                | ProjectCommand::HistoryMark { .. }
-                | ProjectCommand::HistoryUnmark { .. }
-                | ProjectCommand::HistoryRestore { .. }
-                | ProjectCommand::HistoryGet { .. }
-        ) | Request::Export(ExportCommand::RenderEnded { .. })
-    ) {
+    if envelope.request.applies_directly() {
         let settings = env.settings_for(&envelope.request);
         return crate::project_file::transact(store, |editor| {
             crate::env::apply_sync(editor, envelope, &settings, env, None)
@@ -1829,18 +1818,7 @@ fn masks_made(project: &Project, sheet_id: &SheetId, path: &Path) -> Result<Proj
 }
 
 fn watches_cancel(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
-            | Request::Media(
-                MediaCommand::StoryboardRender(_)
-                    | MediaCommand::AnalyzeSilence(_)
-                    | MediaCommand::AnalyzeScenes(_)
-                    | MediaCommand::AnalyzeBlack(_)
-                    | MediaCommand::AnalyzeLoudness { .. }
-                    | MediaCommand::AnalyzeDucking { .. }
-            )
-    )
+    request.watches_cancel()
 }
 
 pub(crate) fn create_from_otio(
@@ -1858,7 +1836,7 @@ pub(crate) fn create_from_otio(
         format,
         !dry_run,
         &env,
-        &env.settings_for(&Request::Project(ProjectCommand::Doctor {})),
+        &env.default_settings(),
     )?;
     let path = if dry_run {
         path.to_path_buf()

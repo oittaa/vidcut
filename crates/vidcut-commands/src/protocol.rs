@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::OnceLock;
 
@@ -8,9 +8,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::area::{ExportCommand, ProjectCommand, Request};
+use crate::area::{AutoProxyScope, ExportCommand, HEARS_KINDS, ProjectCommand, Request};
+use crate::types::RegisterScope;
 use vidcut_base::{Error, ErrorCode};
-use vidcut_project::model::{ChangedId, ClipId};
+use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId};
+use vidcut_project::time::TimeContext;
 
 /// One value or a list (`"c1"` or `["c1", "c2"]`).
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -432,6 +434,110 @@ impl Request {
 
     pub fn is_mutation(&self) -> bool {
         !self.area().is_live() && !self.area().reads()
+    }
+
+    pub fn is_mask_track(&self) -> bool {
+        self.area().is_mask_track()
+    }
+
+    pub fn uses_dynamics_presets(&self) -> bool {
+        self.area().uses_dynamics_presets()
+    }
+
+    pub fn uses_audio_plugins(&self) -> bool {
+        self.area().uses_audio_plugins()
+    }
+
+    pub fn has_otioz_import(&self) -> bool {
+        self.area().has_otioz_import()
+    }
+
+    pub fn otioz_imports(&self) -> Vec<(&Path, Option<&Path>)> {
+        let mut out = Vec::new();
+        self.area().otioz_imports(&mut out);
+        out
+    }
+
+    pub fn applies_directly(&self) -> bool {
+        self.area().applies_directly()
+    }
+
+    pub fn reads_history(&self) -> bool {
+        self.area().reads_history()
+    }
+
+    pub fn opens_timeline(&self) -> bool {
+        self.area().opens_timeline()
+    }
+
+    pub fn opens_project(&self) -> bool {
+        self.area().opens_project()
+    }
+
+    pub fn defers_timeline_refresh(&self) -> bool {
+        self.area().defers_timeline_refresh()
+    }
+
+    pub fn need_job_meta(&self) -> (&Request, &'static str, &'static str) {
+        if let Self::Project(ProjectCommand::Apply { commands, .. }) = self {
+            let mut first_other = None;
+            for cmd in commands {
+                let got = cmd.need_job_meta();
+                if HEARS_KINDS.contains(&got.2) {
+                    return got;
+                }
+                if first_other.is_none() && got.2 != "measure" {
+                    first_other = Some(got);
+                }
+            }
+            return first_other.unwrap_or((self, "Analyze", "measure"));
+        }
+        let (title, kind) = self.area().need_job_meta();
+        (self, title, kind)
+    }
+
+    pub fn proxy_generate_media(&self) -> Option<Option<&OneOrMany<MediaId>>> {
+        self.area().proxy_generate_media()
+    }
+
+    pub fn export_output(&self) -> Option<&Path> {
+        self.area().export_output()
+    }
+
+    pub fn cache_clear_projects(&self) -> Option<&OneOrMany<PathBuf>> {
+        self.area().cache_clear_projects()
+    }
+
+    pub fn registers_route_scope(&self) -> Option<Option<RegisterScope>> {
+        self.area().registers_route_scope()
+    }
+
+    pub fn render_update_job(&self) -> Option<RenderJobId> {
+        self.area().render_update_job()
+    }
+
+    pub fn watches_cancel(&self) -> bool {
+        self.area().watches_cancel()
+    }
+
+    pub fn is_background_work(&self) -> bool {
+        self.area().is_background_work()
+    }
+
+    pub fn is_quiet_log(&self, is_gui_origin: bool, dry_run: bool) -> bool {
+        (is_gui_origin && dry_run) || self.area().is_quiet_log(is_gui_origin, dry_run)
+    }
+
+    pub fn auto_proxy_scope(&self) -> AutoProxyScope {
+        self.area().auto_proxy_scope()
+    }
+
+    pub fn is_speakers_match(&self) -> bool {
+        self.area().is_speakers_match()
+    }
+
+    pub fn bind_playhead(&mut self, context: &TimeContext) {
+        self.area_mut().bind_playhead(context);
     }
 
     pub fn paths_mut(&mut self) -> Vec<&mut PathBuf> {

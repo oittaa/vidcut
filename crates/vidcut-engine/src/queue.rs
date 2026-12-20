@@ -93,10 +93,7 @@ impl Plan {
 }
 
 pub(crate) fn updated(request: &Request) -> Option<RenderJobId> {
-    match request {
-        Request::Export(ExportCommand::RenderUpdate { job, .. }) => Some(*job),
-        _ => None,
-    }
+    request.render_update_job()
 }
 
 pub(crate) fn existing(

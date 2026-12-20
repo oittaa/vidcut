@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -216,5 +216,31 @@ impl Area for ExportCommand {
             | Self::RenderUpdate { export: p, .. } => out.extend_from_slice(&p.clips),
             _ => {}
         }
+    }
+
+    fn applies_directly(&self) -> bool {
+        matches!(self, Self::RenderEnded { .. })
+    }
+
+    fn export_output(&self) -> Option<&Path> {
+        match self {
+            Self::ExportStart(p) => Some(p.output.as_path()),
+            _ => None,
+        }
+    }
+
+    fn render_update_job(&self) -> Option<RenderJobId> {
+        match self {
+            Self::RenderUpdate { job, .. } => Some(*job),
+            _ => None,
+        }
+    }
+
+    fn is_quiet_log(&self, is_gui_origin: bool, _dry_run: bool) -> bool {
+        is_gui_origin
+            && matches!(
+                self,
+                Self::ExportPlan(_) | Self::RenderList { .. } | Self::JobsList {}
+            )
     }
 }

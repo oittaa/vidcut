@@ -8,8 +8,7 @@ use vidcut_commands::history::WriteSlice;
 use vidcut_commands::project_diff::ProjectDiff;
 use vidcut_commands::steps::Steps;
 use vidcut_commands::{
-    Client, ClipAttribute, ClipRef, Envelope, OneOrMany, PasteKeyTiming, ProjectCommand,
-    RegisterScope, Request, Response,
+    Client, ClipAttribute, ClipRef, Envelope, OneOrMany, PasteKeyTiming, RegisterScope, Response,
 };
 use vidcut_edit::Editor;
 use vidcut_project::Project;
@@ -624,10 +623,7 @@ impl OpenProject {
         playhead: Option<i64>,
     ) -> (Result<Response>, Option<Box<ProjectDiff>>) {
         let mutation = envelope.request.is_mutation();
-        let history = matches!(
-            envelope.request,
-            Request::Project(ProjectCommand::HistoryGet { .. })
-        );
+        let history = envelope.request.reads_history();
         let apply =
             |editor: &mut Editor| crate::env::apply_sync(editor, envelope, settings, env, playhead);
         if !mutation {
