@@ -1073,6 +1073,7 @@ impl Live {
             request: envelope.request.clone(),
             origin,
             reply,
+            progress: None,
             rev: before.map(|p| p.rev),
             dry_run: envelope.dry_run,
             said,
