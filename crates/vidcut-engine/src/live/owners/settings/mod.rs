@@ -1,3 +1,5 @@
+pub mod preferences;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +18,7 @@ use vidcut_storage::cache::Policy;
 use vidcut_storage::settings::watch::Watcher;
 
 use crate::live::Msg;
-use crate::preferences::GpuDecoding;
+use preferences::GpuDecoding;
 
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 
