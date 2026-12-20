@@ -393,6 +393,16 @@ impl Live {
                     }
                 }
             }
+            JobOutcome::Failed { error, .. } => {
+                let err = error.clone();
+                self.job_ended(id, &Err(err.clone()), Vec::new());
+                if let Some(job) = self.jobs.take_waiting_job(id) {
+                    self.finish(job, Err(err.clone()));
+                }
+                if let Some((_, _, job)) = self.jobs.take_after_tracks(Some(id)) {
+                    self.finish(job, Err(err));
+                }
+            }
         }
     }
 

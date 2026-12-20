@@ -243,6 +243,15 @@ impl Live {
                             reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                         }
                     }
+                    owners::jobs::JobOutcome::Failed { error, .. } => {
+                        self.job_ended(id, &Err(error), Vec::new());
+                        if let Some(job) = self.jobs.take_waiting_job(id) {
+                            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                        }
+                        if let Some((_, _, job)) = self.jobs.take_after_tracks(Some(id)) {
+                            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                        }
+                    }
                 },
                 Ok(Msg::Measured {
                     job,

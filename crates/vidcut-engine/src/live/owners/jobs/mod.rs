@@ -39,6 +39,11 @@ pub(crate) enum JobOutcome {
     },
     MaskRetrack(Result<()>),
     Need(Result<crate::env::NeedValue>),
+    Failed {
+        #[allow(dead_code)]
+        kind: JobKind,
+        error: Error,
+    },
 }
 
 pub(in crate::live) enum WaitingJob {
@@ -291,6 +296,7 @@ impl JobsOwner {
         }
         spawn::start_work(
             id,
+            spec.kind,
             spec.work,
             spec.cancel,
             export_ctrl,
@@ -472,7 +478,14 @@ impl JobsOwner {
         false
     }
 
+    pub(in crate::live) fn is_listed(&self, id: JobId) -> bool {
+        self.jobs.iter().any(|j| j.id == id)
+    }
+
     pub(in crate::live) fn cancel(&mut self, id: JobId) -> Result<JobReport> {
+        if !self.is_listed(id) {
+            return Err(Error::not_found(format!("no job {id}")));
+        }
         if let Some(c) = self.job_controls.get(&id) {
             c.cancel();
         }
