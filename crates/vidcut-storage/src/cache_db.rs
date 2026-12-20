@@ -114,7 +114,7 @@ fn is_corrupt(e: &rusqlite::Error) -> bool {
 }
 
 fn remove_db_files(path: &Path) {
-    for suffix in ["", "-wal", "-shm"] {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
         let target = if suffix.is_empty() {
             path.to_path_buf()
         } else {
@@ -151,15 +151,25 @@ enum Header {
 
 fn check_header(conn: &Connection) -> rusqlite::Result<Header> {
     let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version == 0 {
-        return Ok(Header::Empty);
-    }
     let app_id: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    if version == 0 {
+        let objects: i64 =
+            conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;
+        return Ok(if app_id == 0 && objects == 0 {
+            Header::Empty
+        } else {
+            Header::Bad
+        });
+    }
     if app_id == APP_ID && version == SCHEMA_VERSION {
         Ok(Header::Ready)
     } else {
         Ok(Header::Bad)
     }
+}
+
+fn is_missing(e: &rusqlite::Error) -> bool {
+    e.sqlite_error_code() == Some(ErrorCode::CannotOpen)
 }
 
 fn init_fresh(dir: &Path) -> Result<CacheDb> {
@@ -173,14 +183,64 @@ fn init_fresh(dir: &Path) -> Result<CacheDb> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| db_err(&path, e))?;
-    if matches!(
-        check_header(&tx).map_err(|e| db_err(&path, e))?,
-        Header::Empty
-    ) {
-        tx.execute_batch(SCHEMA).map_err(|e| db_err(&path, e))?;
+    match check_header(&tx).map_err(|e| db_err(&path, e))? {
+        Header::Empty => {
+            tx.execute_batch(SCHEMA).map_err(|e| db_err(&path, e))?;
+        }
+        Header::Ready => {}
+        Header::Bad => {
+            return Err(Error::invalid(format!(
+                "{} is not a supported vidcut cache database",
+                path.display()
+            )));
+        }
     }
     tx.commit().map_err(|e| db_err(&path, e))?;
     Ok(CacheDb { conn, path })
+}
+
+fn heal_and_init(dir: &Path) -> Result<CacheDb> {
+    std::fs::create_dir_all(dir).map_err(|e| db_err(dir, e))?;
+    let path = path_in(dir);
+    let _lock = vidcut_system::temp::lock(&path).map_err(|e| db_err(&path, e))?;
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_CREATE
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let need_unlink = match Connection::open_with_flags(&path, flags) {
+        Ok(mut conn) => match configure_conn(&conn, &path).and_then(|()| check_header(&conn)) {
+            Ok(Header::Ready) => return Ok(CacheDb { conn, path }),
+            Ok(Header::Empty) => {
+                let res = conn
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .and_then(|tx| {
+                        let hdr = check_header(&tx)?;
+                        match hdr {
+                            Header::Empty => {
+                                tx.execute_batch(SCHEMA)?;
+                                tx.commit()?;
+                                Ok(Header::Ready)
+                            }
+                            other => Ok(other),
+                        }
+                    });
+                match res {
+                    Ok(Header::Ready) => return Ok(CacheDb { conn, path }),
+                    Ok(Header::Empty | Header::Bad) => true,
+                    Err(e) if is_corrupt(&e) => true,
+                    Err(e) => return Err(db_err(&path, e)),
+                }
+            }
+            Ok(Header::Bad) => true,
+            Err(e) if is_corrupt(&e) => true,
+            Err(e) => return Err(db_err(&path, e)),
+        },
+        Err(e) if is_corrupt(&e) => true,
+        Err(e) => return Err(db_err(&path, e)),
+    };
+    if need_unlink {
+        remove_db_files(&path);
+    }
+    init_fresh(dir)
 }
 
 pub struct CacheDb {
@@ -201,53 +261,65 @@ impl CacheDb {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let mut conn = match Connection::open_with_flags(&path, flags) {
             Ok(conn) => conn,
-            Err(e) if is_corrupt(&e) => {
-                remove_db_files(&path);
-                return init_fresh(dir);
-            }
+            Err(e) if is_corrupt(&e) => return heal_and_init(dir),
             Err(e) => return Err(db_err(&path, e)),
         };
         match configure_conn(&conn, &path).and_then(|()| check_header(&conn)) {
             Ok(Header::Ready) => Ok(Self { conn, path }),
             Ok(Header::Empty) => {
-                let tx = conn
+                let res = conn
                     .transaction_with_behavior(TransactionBehavior::Immediate)
-                    .map_err(|e| db_err(&path, e))?;
-                match check_header(&tx) {
-                    Ok(Header::Empty) => {
-                        tx.execute_batch(SCHEMA).map_err(|e| db_err(&path, e))?;
-                        tx.commit().map_err(|e| db_err(&path, e))?;
-                        Ok(Self { conn, path })
-                    }
-                    Ok(Header::Ready) => {
-                        tx.commit().map_err(|e| db_err(&path, e))?;
-                        Ok(Self { conn, path })
-                    }
-                    Ok(Header::Bad) => {
-                        drop(tx);
+                    .and_then(|tx| match check_header(&tx)? {
+                        Header::Empty => {
+                            tx.execute_batch(SCHEMA)?;
+                            tx.commit()?;
+                            Ok(Header::Ready)
+                        }
+                        other => Ok(other),
+                    });
+                match res {
+                    Ok(Header::Ready) => Ok(Self { conn, path }),
+                    Ok(Header::Empty | Header::Bad) => {
                         drop(conn);
-                        remove_db_files(&path);
-                        init_fresh(dir)
+                        heal_and_init(dir)
                     }
                     Err(e) if is_corrupt(&e) => {
-                        drop(tx);
                         drop(conn);
-                        remove_db_files(&path);
-                        init_fresh(dir)
+                        heal_and_init(dir)
                     }
                     Err(e) => Err(db_err(&path, e)),
                 }
             }
             Ok(Header::Bad) => {
                 drop(conn);
-                remove_db_files(&path);
-                init_fresh(dir)
+                heal_and_init(dir)
             }
             Err(e) if is_corrupt(&e) => {
                 drop(conn);
-                remove_db_files(&path);
-                init_fresh(dir)
+                heal_and_init(dir)
             }
+            Err(e) => Err(db_err(&path, e)),
+        }
+    }
+
+    fn open_readonly(dir: &Path) -> Result<Option<Self>> {
+        let path = path_in(dir);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = match Connection::open_with_flags(&path, flags) {
+            Ok(conn) => conn,
+            Err(e) if is_corrupt(&e) || is_missing(&e) || !path.exists() => return Ok(None),
+            Err(e) => return Err(db_err(&path, e)),
+        };
+        match conn
+            .busy_timeout(crate::store::BUSY_TIMEOUT)
+            .and_then(|()| check_header(&conn))
+        {
+            Ok(Header::Ready) => Ok(Some(Self { conn, path })),
+            Ok(Header::Empty | Header::Bad) => Ok(None),
+            Err(e) if is_corrupt(&e) || is_missing(&e) => Ok(None),
             Err(e) => Err(db_err(&path, e)),
         }
     }
@@ -260,13 +332,13 @@ impl CacheDb {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = match Connection::open_with_flags(&path, flags) {
             Ok(conn) => conn,
-            Err(e) if is_corrupt(&e) => return Ok(None),
+            Err(e) if is_corrupt(&e) || is_missing(&e) || !path.exists() => return Ok(None),
             Err(e) => return Err(db_err(&path, e)),
         };
         match configure_conn(&conn, &path).and_then(|()| check_header(&conn)) {
             Ok(Header::Ready) => Ok(Some(Self { conn, path })),
             Ok(Header::Empty | Header::Bad) => Ok(None),
-            Err(e) if is_corrupt(&e) => Ok(None),
+            Err(e) if is_corrupt(&e) || is_missing(&e) => Ok(None),
             Err(e) => Err(db_err(&path, e)),
         }
     }
@@ -327,6 +399,7 @@ impl CacheDb {
     }
 
     pub fn set_encoder_probing(&mut self, pid: Option<u32>) -> Result<()> {
+        let _ = self.conn.execute_batch("PRAGMA synchronous = FULL;");
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -344,25 +417,45 @@ impl CacheDb {
                     .map_err(|e| db_err(&self.path, e))?;
             }
         }
-        tx.commit().map_err(|e| db_err(&self.path, e))
+        let done = tx.commit().map_err(|e| db_err(&self.path, e));
+        let _ = self.conn.execute_batch("PRAGMA synchronous = NORMAL;");
+        done
     }
 
     pub fn load_encoder_tests() -> Option<(String, Availability)> {
-        Self::open_existing(&vidcut_system::dirs::cache())
-            .ok()
-            .flatten()?
-            .encoder_tests()
-            .ok()
-            .flatten()
+        let db = match Self::open_readonly(&vidcut_system::dirs::cache()) {
+            Ok(Some(db)) => db,
+            Ok(None) => return None,
+            Err(e) => {
+                vidcut_log::warn!("opening cache DB for encoder tests: {e}");
+                return None;
+            }
+        };
+        match db.encoder_tests() {
+            Ok(v) => v,
+            Err(e) => {
+                vidcut_log::warn!("reading encoder tests: {e}");
+                None
+            }
+        }
     }
 
     pub fn load_encoder_probing() -> Option<u32> {
-        Self::open_existing(&vidcut_system::dirs::cache())
-            .ok()
-            .flatten()?
-            .encoder_probing()
-            .ok()
-            .flatten()
+        let db = match Self::open_readonly(&vidcut_system::dirs::cache()) {
+            Ok(Some(db)) => db,
+            Ok(None) => return None,
+            Err(e) => {
+                vidcut_log::warn!("opening cache DB for encoder probe: {e}");
+                return None;
+            }
+        };
+        match db.encoder_probing() {
+            Ok(v) => v,
+            Err(e) => {
+                vidcut_log::warn!("reading encoder probe: {e}");
+                None
+            }
+        }
     }
 
     pub fn write_encoder_probing(pid: Option<u32>) -> Result<()> {
@@ -415,12 +508,21 @@ impl CacheDb {
     }
 
     pub fn load_decoder_test(key: &str) -> Option<DecoderEntry> {
-        Self::open_existing(&vidcut_system::dirs::cache())
-            .ok()
-            .flatten()?
-            .decoder_test(key)
-            .ok()
-            .flatten()
+        let db = match Self::open_readonly(&vidcut_system::dirs::cache()) {
+            Ok(Some(db)) => db,
+            Ok(None) => return None,
+            Err(e) => {
+                vidcut_log::warn!("opening cache DB for decoder tests: {e}");
+                return None;
+            }
+        };
+        match db.decoder_test(key) {
+            Ok(v) => v,
+            Err(e) => {
+                vidcut_log::warn!("reading decoder tests: {e}");
+                None
+            }
+        }
     }
 
     pub fn write_decoder_test(tested_prefix: &str, key: &str, entry: &DecoderEntry) -> Result<()> {
@@ -548,7 +650,7 @@ impl CacheDb {
         {
             let mut stmt = tx
                 .prepare_cached(
-                    "INSERT INTO plugin_scanned (format, path, ord, mtime_secs, size, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT OR REPLACE INTO plugin_scanned (format, path, ord, mtime_secs, size, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 )
                 .map_err(|e| db_err(&self.path, e))?;
             for (ord, s) in cat.scanned.iter().enumerate() {
@@ -570,7 +672,7 @@ impl CacheDb {
         {
             let mut stmt = tx
                 .prepare_cached(
-                    "INSERT INTO plugin_extra (format, id, ord, body) VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT OR REPLACE INTO plugin_extra (format, id, ord, body) VALUES (?1, ?2, ?3, ?4)",
                 )
                 .map_err(|e| db_err(&self.path, e))?;
             let mut ord = 0i64;
@@ -588,7 +690,7 @@ impl CacheDb {
         {
             let mut stmt = tx
                 .prepare_cached(
-                    "INSERT INTO plugin_failed (format, path, ord, name, error, mtime_secs, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT OR REPLACE INTO plugin_failed (format, path, ord, name, error, mtime_secs, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 )
                 .map_err(|e| db_err(&self.path, e))?;
             for (ord, f) in cat.failed.iter().enumerate() {
@@ -608,7 +710,7 @@ impl CacheDb {
     }
 
     pub fn load_plugins() -> Result<PluginCatalog> {
-        match Self::open_existing(&vidcut_system::dirs::cache())? {
+        match Self::open_readonly(&vidcut_system::dirs::cache())? {
             Some(db) => db.plugins(),
             None => Ok(PluginCatalog::default()),
         }
@@ -646,12 +748,21 @@ impl CacheDb {
     }
 
     pub fn load_speech_reply(key: &str) -> Option<Vec<u8>> {
-        Self::open_existing(&vidcut_system::dirs::cache())
-            .ok()
-            .flatten()?
-            .speech_reply(key)
-            .ok()
-            .flatten()
+        let db = match Self::open_readonly(&vidcut_system::dirs::cache()) {
+            Ok(Some(db)) => db,
+            Ok(None) => return None,
+            Err(e) => {
+                vidcut_log::warn!("opening cache DB for speech reply: {e}");
+                return None;
+            }
+        };
+        match db.speech_reply(key) {
+            Ok(v) => v,
+            Err(e) => {
+                vidcut_log::warn!("reading speech reply: {e}");
+                None
+            }
+        }
     }
 
     pub fn write_speech_reply(key: &str, bytes: &[u8]) -> Result<()> {
@@ -659,21 +770,29 @@ impl CacheDb {
     }
 
     pub fn speech_replies_usage() -> (u64, u64) {
-        let Ok(Some(db)) = Self::open_existing(&vidcut_system::dirs::cache()) else {
-            return (0, 0);
+        let db = match Self::open_readonly(&vidcut_system::dirs::cache()) {
+            Ok(Some(db)) => db,
+            Ok(None) => return (0, 0),
+            Err(e) => {
+                vidcut_log::warn!("opening cache DB for speech reply usage: {e}");
+                return (0, 0);
+            }
         };
-        db.conn
-            .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(LENGTH(bytes)), 0) FROM speech_replies",
-                [],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-            )
-            .map(|(c, b)| (c.max(0) as u64, b.max(0) as u64))
-            .unwrap_or((0, 0))
+        match db.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(LENGTH(bytes)), 0) FROM speech_replies",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        ) {
+            Ok((c, b)) => (c.max(0) as u64, b.max(0) as u64),
+            Err(e) => {
+                vidcut_log::warn!("reading speech reply usage: {e}");
+                (0, 0)
+            }
+        }
     }
 
     pub fn reset_report(dir: &Path) -> Result<Vec<String>> {
-        let Some(db) = Self::open_existing(dir)? else {
+        let Some(db) = Self::open_readonly(dir)? else {
             return Ok(Vec::new());
         };
         let tx = db

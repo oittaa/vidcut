@@ -151,6 +151,7 @@ pub(crate) fn run_with(
     envelope: Envelope,
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
+    crate::cache_store::ready();
     let mut envelope = envelope.normalized();
     envelope.request.check_and_normalize()?;
     let rev = std::cell::Cell::new(0);
