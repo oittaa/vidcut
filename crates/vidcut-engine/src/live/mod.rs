@@ -375,19 +375,20 @@ impl Live {
                     Ok(handed) => {
                         let rev = self.project.rev();
                         let job = Job { rev, ..job };
-                        let at = playhead.unwrap_or_else(|| self.playback.position(TIMELINE));
+                        let at = (!self.headless)
+                            .then(|| playhead.unwrap_or_else(|| self.playback.position(TIMELINE)));
                         let inflight = InFlight {
                             origin: job.origin,
                             job: Some(job),
                             envelope,
                             now_ms: vidcut_system::time::now_ms(),
                             project: self.open_tag(),
-                            playhead: Some(at),
+                            playhead: at,
                             known: vidcut_edit::editor::KnownValues::default(),
                             fetched_steps: std::collections::HashSet::new(),
                             encode_id: encode.clone(),
                             handed: Some(handed),
-                            heard_only: true,
+                            heard_only: !self.headless,
                         };
                         match self.calc_outcome(inflight) {
                             CalcStep::Done(job, res) => {

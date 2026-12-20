@@ -42,8 +42,13 @@ impl Live {
 
     pub(in crate::live) fn default_step(&mut self, envelope: Envelope, job: &Job) -> Step {
         if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run {
+            if self.headless
+                && let Err(e) = self.project.load_headless(&envelope)
+            {
+                return Step::Now(Err(e));
+            }
             let (Some(rev), Some(path)) = (self.project.rev(), self.project.open_path()) else {
-                return Step::Now(Err(no_project()));
+                return Step::Now(Err(self.no_project()));
             };
             let mut check = envelope.clone();
             if let Err(e) = check
@@ -331,14 +336,34 @@ impl Live {
                         self.after_edit(&request, origin, &result, None);
                         return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                     }
-                    let expected_pg = inflight
-                        .known
-                        .powergrades
-                        .as_ref()
-                        .and_then(|r| r.as_ref().ok());
-                    let (result, diff) = self.project.commit_with(*out, mutation, |pg| {
-                        crate::env::commit_effects(&env, pg, expected_pg, &file_effects, dry_run)
-                    });
+                    let (result, diff) = if self.headless {
+                        let res = self.project.commit_headless(project::HeadlessCommit {
+                            output: out,
+                            envelope: &inflight.envelope,
+                            now_ms: inflight.now_ms,
+                            settings: &settings,
+                            known: &mut inflight.known,
+                            env: &env,
+                            file_effects: &file_effects,
+                            dry_run,
+                        });
+                        (res, None)
+                    } else {
+                        let expected_pg = inflight
+                            .known
+                            .powergrades
+                            .as_ref()
+                            .and_then(|r| r.as_ref().ok());
+                        self.project.commit_with(*out, mutation, |pg| {
+                            crate::env::commit_effects(
+                                &env,
+                                pg,
+                                expected_pg,
+                                &file_effects,
+                                dry_run,
+                            )
+                        })
+                    };
                     if result.is_ok() && !dry_run {
                         env.commit_unpacked();
                     }

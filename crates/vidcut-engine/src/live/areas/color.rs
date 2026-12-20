@@ -60,7 +60,7 @@ pub(in crate::live) fn measuring_mask_retrack(live: &Live, envelope: &Envelope) 
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match &envelope.request {
-        Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
+        Request::Color(ColorCommand::GalleryGrab { .. }) if !live.headless && !envelope.dry_run => {
             match measuring_gallery_grab(live, &envelope) {
                 Some(measure) => {
                     let playhead = Some(live.playback.position(TIMELINE));
@@ -69,7 +69,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 None => Step::Now(live.edit(envelope, job.origin)),
             }
         }
-        Request::Color(ColorCommand::GradeWindowTrackRun { .. }) if !envelope.dry_run => {
+        Request::Color(ColorCommand::GradeWindowTrackRun { .. })
+            if !live.headless && !envelope.dry_run =>
+        {
             let envelope = tracker_bound(live, envelope);
             let Some(tag) = live.open_tag() else {
                 return Step::Now(Err(no_project()));
