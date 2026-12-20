@@ -395,7 +395,7 @@ impl Editor {
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
-        let mut remove_files = Vec::new();
+        let mut remove_proxies = Vec::new();
         let mut save_voices = Vec::new();
         let mut calc = CalcCtx {
             settings,
@@ -409,7 +409,7 @@ impl Editor {
             write_sidecars: &mut write_sidecars,
             remove_transcripts: &mut remove_transcripts,
             mask_puts: &mut mask_puts,
-            remove_files: &mut remove_files,
+            remove_proxies: &mut remove_proxies,
             save_voices: &mut save_voices,
             now_ms,
             step: 0,
@@ -467,7 +467,7 @@ impl Editor {
                     write_sidecars,
                     remove_transcripts,
                     mask_puts,
-                    remove_files,
+                    remove_proxies,
                     save_voices,
                 },
                 diff: Default::default(),
@@ -604,7 +604,7 @@ impl Editor {
                     write_sidecars: Vec::new(),
                     remove_transcripts: Vec::new(),
                     mask_puts: Vec::new(),
-                    remove_files: Vec::new(),
+                    remove_proxies: Vec::new(),
                     save_voices: Vec::new(),
                 },
                 diff: p_diff,
@@ -639,7 +639,7 @@ impl Editor {
                     write_sidecars,
                     remove_transcripts,
                     mask_puts,
-                    remove_files,
+                    remove_proxies,
                     save_voices,
                 },
                 diff: p_diff,
@@ -688,7 +688,7 @@ impl Editor {
                 write_sidecars,
                 remove_transcripts,
                 mask_puts,
-                remove_files,
+                remove_proxies,
                 save_voices,
             },
             diff: p_diff,
@@ -757,7 +757,7 @@ impl Editor {
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
-        let mut remove_files = Vec::new();
+        let mut remove_proxies = Vec::new();
         let mut save_voices = Vec::new();
         let mut calc = CalcCtx {
             settings,
@@ -771,7 +771,7 @@ impl Editor {
             write_sidecars: &mut write_sidecars,
             remove_transcripts: &mut remove_transcripts,
             mask_puts: &mut mask_puts,
-            remove_files: &mut remove_files,
+            remove_proxies: &mut remove_proxies,
             save_voices: &mut save_voices,
             now_ms,
             step: 0,

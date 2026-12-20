@@ -13,11 +13,19 @@ use vidcut_media::decode::Input;
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg;
 
+pub trait RenderTarget {
+    fn dest(&self) -> &Path;
+    fn part(&self) -> &Path;
+    fn commit(self: Box<Self>, keys: &[Key], made: &MadeRecord) -> std::result::Result<(), String>;
+}
+
 pub trait VideoMetaStore: Send + Sync {
-    fn put_video(&self, name: &str, keys: &[Key], made: &MadeRecord) -> std::io::Result<()>;
-    fn remove_video(&self, name: &str);
+    fn prepare_video(
+        &self,
+        dir: &Path,
+        file_name: &str,
+    ) -> std::result::Result<Box<dyn RenderTarget>, String>;
     fn get_made(&self, name: &str) -> Option<MadeRecord>;
-    fn added(&self, dest: &Path) -> bool;
 }
 
 static META_STORE: OnceLock<&'static dyn VideoMetaStore> = OnceLock::new();
@@ -83,48 +91,30 @@ pub fn write(
             plan.frames
         )));
     }
-    std::fs::create_dir_all(dir)
-        .map_err(|e| Error::Invalid(format!("creating {}: {e}", dir.display())))?;
+    let Some(store) = META_STORE.get() else {
+        return Err(Error::Invalid(
+            "render cache metadata store is not configured".into(),
+        ));
+    };
     let file_name = format!("{}.{FILE}", name_of(keys));
-    let dest = dir.join(&file_name);
-    let (part, file) = vidcut_system::temp::file(&dest)
-        .map_err(|e| Error::Invalid(format!("creating {}: {e}", dest.display())))?;
-    drop(file);
+    let target = store
+        .prepare_video(dir, &file_name)
+        .map_err(Error::Invalid)?;
     let mut errors = Vec::new();
     for (enc, grade) in encoders {
         match encode_plan(
             (plan, start, layer, alpha),
             (enc, *grade),
-            part.path(),
+            target.part(),
             (decoder, kept),
             cancel,
         ) {
             Ok((frames, made)) => {
-                let Some(store) = META_STORE.get() else {
-                    let _ = std::fs::remove_file(&dest);
-                    return Err(Error::Invalid(
-                        "render cache metadata store is not configured".into(),
-                    ));
-                };
+                let path = target.dest().to_path_buf();
                 let record = made_record(made);
-                if let Err(e) = store.put_video(&file_name, keys, &record) {
-                    return Err(Error::Invalid(format!(
-                        "writing the metadata of {}: {e}",
-                        dest.display()
-                    )));
-                }
-                if let Err(e) = part.keep(&dest) {
-                    store.remove_video(&file_name);
-                    return Err(Error::Invalid(format!("replacing {}: {e}", dest.display())));
-                }
-                if !store.added(&dest) {
-                    store.remove_video(&file_name);
-                    return Err(Error::Invalid(
-                        "the disk cache has no room for the render cache".into(),
-                    ));
-                }
+                target.commit(keys, &record).map_err(Error::Invalid)?;
                 return Ok(Written {
-                    path: dest,
+                    path,
                     frames,
                     encoder: enc.cache_label(*grade),
                 });

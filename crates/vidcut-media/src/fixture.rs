@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, encoder, format, frame};
@@ -362,7 +362,7 @@ impl FixtureSpec {
         self
     }
 
-    pub(crate) fn file_name(&self) -> String {
+    pub fn file_name(&self) -> String {
         let audio = match self.audio {
             Some(a) => format!(
                 "{}{}k{}{}",
@@ -461,26 +461,6 @@ impl FixtureSpec {
     pub(crate) fn duration(&self) -> f64 {
         self.frame_time(self.frames)
     }
-}
-
-pub fn ensure(spec: &FixtureSpec) -> Result<PathBuf> {
-    ensure_in(&crate::testdata::fixtures_dir()?, spec)
-}
-
-pub(crate) fn ensure_in(dir: &Path, spec: &FixtureSpec) -> Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join(spec.file_name());
-    if !path.exists() {
-        let (tmp, file) = vidcut_system::temp::file(&path)?;
-        drop(file);
-        generate(spec, tmp.path())?;
-        match tmp.keep(&path) {
-            Ok(()) => {}
-            Err(_) if path.exists() => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(path)
 }
 
 pub fn generate(spec: &FixtureSpec, path: &Path) -> Result<()> {

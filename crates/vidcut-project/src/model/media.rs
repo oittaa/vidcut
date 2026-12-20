@@ -1158,12 +1158,6 @@ pub struct Proxy {
     pub color_space: ColorSpace,
 }
 
-impl Proxy {
-    pub fn path_in(&self, dir: &Path) -> PathBuf {
-        dir.join(&self.file)
-    }
-}
-
 impl Media {
     pub fn new(id: MediaId, path: PathBuf) -> Self {
         Self {

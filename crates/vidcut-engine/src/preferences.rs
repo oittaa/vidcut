@@ -132,8 +132,8 @@ fn policy_of(p: &Preferences) -> Policy {
     };
     Policy {
         limit,
-        proxies: p.playback_files.proxies_in(&dirs::cache()),
-        render: p.playback_files.render_cache_in(&dirs::cache()),
+        proxies: cache::proxies_dir(&p.playback_files, None),
+        render: cache::render_cache_dir(&p.playback_files, None),
     }
 }
 
@@ -810,9 +810,10 @@ fn mb(bytes: u64) -> f64 {
 }
 
 fn cache_usage(p: &Preferences) -> vidcut_commands::CacheUsageInfo {
-    let usage = cache::usage(&policy_of(p), cache::Disk::of(&dirs::cache()));
+    let root = cache::root();
+    let usage = cache::usage(&policy_of(p), cache::Disk::of(&root));
     vidcut_commands::CacheUsageInfo {
-        path: dirs::cache(),
+        path: root,
         files: usage.files as u64,
         mb: mb(usage.bytes),
         keep_free_percent: cache::KEEP_FREE_PERCENT,

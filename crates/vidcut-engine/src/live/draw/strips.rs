@@ -305,7 +305,9 @@ impl Strips {
         disk: Option<BlockFile>,
     ) -> Job {
         let mut pieces = Vec::new();
-        let proxy = m.fresh_proxy().map(|x| x.path_in(&self.proxies));
+        let proxy = m
+            .fresh_proxy()
+            .map(|x| vidcut_storage::cache::proxy_file_path(&self.proxies, x));
         if let (Some(proxy), VideoPiece::Source { path, image, .. }) = (proxy, &piece)
             && (**path != *proxy || image.is_some())
         {

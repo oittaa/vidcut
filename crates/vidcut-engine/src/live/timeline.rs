@@ -43,14 +43,7 @@ pub(super) fn proxied(mut plan: RenderPlan, p: &Project, proxies: &Path) -> Rend
     vidcut_plan::preview::apply_proxies(
         &mut plan,
         p,
-        proxies,
-        |f| {
-            let there = f.is_file();
-            if there {
-                vidcut_storage::disk_cache::used(f);
-            }
-            there
-        },
+        |proxy| vidcut_storage::cache::use_proxy(proxies, proxy),
         |m, s| s.ai() && vidcut_ai::upscale::unfit(m, s.upscaler, timeline).is_some(),
     );
     plan

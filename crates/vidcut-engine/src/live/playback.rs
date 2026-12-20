@@ -12,8 +12,6 @@ use vidcut_project::model::{SheetId, SheetKey};
 use vidcut_project::time::rescale;
 use vidcut_project::{Project, fingerprint};
 use vidcut_storage::cache;
-use vidcut_storage::disk_cache;
-use vidcut_system::dirs;
 use vidcut_system::threads::Work;
 
 use super::helpers::*;
@@ -46,7 +44,7 @@ impl Live {
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
         for m in &open.project().media {
             if let Some(proxy) = &m.proxy {
-                disk_cache::used(&proxy.path_in(&proxies));
+                cache::touch_proxy(&proxies, proxy);
             }
         }
         self.project = Some(open);
@@ -110,9 +108,9 @@ impl Live {
             return;
         };
         let env = AvEnv::for_project(open.store.path());
-        let home = (open.store.path().parent()).map_or_else(dirs::cache, Path::to_path_buf);
-        let folder = self.render.files().proxies_in(&home);
-        self.still_dir = Arc::from(self.render.files().stills_in(&home));
+        let home = open.store.path().parent();
+        let folder = cache::proxies_dir(self.render.files(), home);
+        self.still_dir = Arc::from(cache::stills_dir(self.render.files(), home));
         self.powergrades_dir = Arc::from(env.powergrades_dir());
         let stamp = vidcut_storage::app_db::AppDb::powergrades_rev();
         let mut pg_err = None;
@@ -141,7 +139,8 @@ impl Live {
         let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
         let proxy_dir_changed = *self.proxy_dir != *folder;
         if !same_media || proxy_dir_changed {
-            let proxy = |m: &Media| Some((m.id, m.proxy.as_ref()?.path_in(&folder)));
+            let proxy =
+                |m: &Media| Some((m.id, cache::proxy_file_path(&folder, m.proxy.as_ref()?)));
             self.missing_watch.watch(
                 p.pool_media().map(|m| (m.id, m.path.clone())).collect(),
                 p.pool_media().filter_map(proxy).collect(),

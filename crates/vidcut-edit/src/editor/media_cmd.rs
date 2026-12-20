@@ -299,8 +299,8 @@ pub(super) fn media_item(
     });
     let proxy = match &m.proxy {
         Some(px) => {
-            let path = px.path_in(proxies);
-            let missing = !calc.is_file(&path)?;
+            let (path, exists) = calc.proxy_file(proxies, &px.file)?;
+            let missing = !exists;
             Some(MediaProxySummary {
                 file: px.file.clone(),
                 path,

@@ -120,8 +120,7 @@ fn use_proxies_replaces_video_even_when_project_use_proxies_is_off() {
     let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         f.editor.project(),
-        Path::new("/proxies"),
-        |_| true,
+        |proxy| Some(PathBuf::from("/proxies").join(&proxy.file)),
         |_, _| false,
     );
     assert_eq!(
@@ -151,13 +150,8 @@ fn use_proxies_keeps_original_when_proxy_file_is_missing() {
     f.ok(req("proxy.generate", json!({"media": "m1"})));
     f.append("m1", 0, 25);
     let mut plan = flatten(f.editor.project(), &f.sheet(), 0, 25).unwrap();
-    let used = vidcut_plan::preview::use_proxies(
-        &mut plan,
-        f.editor.project(),
-        Path::new("/proxies"),
-        |_| false,
-        |_, _| false,
-    );
+    let used =
+        vidcut_plan::preview::use_proxies(&mut plan, f.editor.project(), |_| None, |_, _| false);
     assert!(used.is_empty());
     match &plan.video[0] {
         VideoPiece::Source { path, .. } => assert_eq!(**path, *PathBuf::from("/media/1.mp4")),
@@ -177,8 +171,7 @@ fn use_proxies_skips_stale_proxy() {
     let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         &p,
-        Path::new("/proxies"),
-        |_| true,
+        |proxy| Some(PathBuf::from("/proxies").join(&proxy.file)),
         |_, _| false,
     );
     assert!(used.is_empty());
@@ -198,8 +191,7 @@ fn use_proxies_replaces_sources_inside_compound_clip() {
     let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         f.editor.project(),
-        Path::new("/proxies"),
-        |_| true,
+        |proxy| Some(PathBuf::from("/proxies").join(&proxy.file)),
         |_, _| false,
     );
     assert_eq!(

@@ -29,7 +29,6 @@ use vidcut_project::model::{
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_storage::cache;
-use vidcut_storage::disk_cache;
 use vidcut_system::dirs;
 
 use vidcut_project::lookup;
@@ -146,19 +145,17 @@ impl AvEnv {
     }
 
     pub(crate) fn proxy_dir(&self) -> PathBuf {
-        let dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
-        crate::preferences::load()
+        let files = crate::preferences::load()
             .map(|p| p.playback_files)
-            .unwrap_or_default()
-            .proxies_in(&dir)
+            .unwrap_or_default();
+        cache::proxies_dir(&files, self.project_dir.as_deref())
     }
 
     pub(crate) fn stills_dir(&self) -> PathBuf {
-        let dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
-        crate::preferences::load()
+        let files = crate::preferences::load()
             .map(|p| p.playback_files)
-            .unwrap_or_default()
-            .stills_in(&dir)
+            .unwrap_or_default();
+        cache::stills_dir(&files, self.project_dir.as_deref())
     }
 
     pub(crate) fn powergrades_dir(&self) -> PathBuf {
@@ -195,7 +192,6 @@ impl AvEnv {
         load_dynamics_presets: bool,
     ) -> vidcut_edit::EditSettings {
         let prefs = crate::preferences::load().unwrap_or_default();
-        let base_dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
         let looks_dir = vidcut_storage::settings::looks::dir();
         let dynamics_presets = if load_dynamics_presets {
             vidcut_storage::settings::dynamics::list_user_presets(
@@ -230,8 +226,8 @@ impl AvEnv {
             project_title: self.project_name.clone(),
             local_stamp,
             audio_plugins,
-            proxy_dir: prefs.playback_files.proxies_in(&base_dir),
-            stills_dir: prefs.playback_files.stills_in(&base_dir),
+            proxy_dir: cache::proxies_dir(&prefs.playback_files, self.project_dir.as_deref()),
+            stills_dir: cache::stills_dir(&prefs.playback_files, self.project_dir.as_deref()),
             powergrades_dir: vidcut_storage::app_db::powergrades_dir(),
             dynamics_presets,
         }
@@ -1720,14 +1716,6 @@ impl AvEnv {
         vidcut_storage::app_db::AppDb::load_powergrades_with_rev()
     }
 
-    pub(crate) fn remove_proxy_file(&self, path: &Path) -> Result<()> {
-        match std::fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(Error::media(format!("{}: {e}", path.display()))),
-        }
-    }
-
     pub(crate) fn generate_proxy(
         &self,
         media: &Media,
@@ -1742,7 +1730,8 @@ impl AvEnv {
         let (w, h) = v.display_size();
         let (w, h) = proxy_size(w, h, longest);
         let origin = vidcut_media::files::proxy_origin(media);
-        let name = |codec: &str| dir.join(format!("{}-{w}x{h}-{codec}.mkv", origin.name));
+        let file_name = |codec: &str| format!("{}-{w}x{h}-{codec}.mkv", origin.name);
+        let name = |codec: &str| cache::proxy_path(dir, &file_name(codec));
         let prefs = crate::preferences::load().unwrap_or_default();
         let (gpu, decoding) = (
             prefs.gpu.acceleration,
@@ -1769,13 +1758,14 @@ impl AvEnv {
             && vidcut_play::proxy::origin(&path).as_deref() == Some(&*origin.text)
         {
             (made_with, copies) = made().remove(&path).map(|(_, made)| made).unzip();
-            disk_cache::used(&path);
+            cache::reuse_proxy(&path);
         } else if !dry_run {
-            if disk_cache::room(&path) == Some(0) {
+            let Some(prepared) = cache::prepare_proxy(dir, &file_name(planned))
+                .map_err(|e| Error::media(e.to_string()))?
+            else {
                 return Err(no_room(dir));
-            }
-            std::fs::create_dir_all(dir)
-                .map_err(|e| Error::media(format!("{}: {e}", dir.display())))?;
+            };
+            path = prepared;
             let total = Some((v.duration * v.fps.as_f64()).round().max(0.0) as u64);
             let decoder = crate::preferences::gpu_decoding().own_decoder();
             let written = vidcut_play::proxy::write(
@@ -1802,15 +1792,12 @@ impl AvEnv {
                 written.encoder.label()
             );
             codec = written.encoder.codec;
-            if codec != planned {
-                let actual = name(codec);
-                std::fs::rename(&path, &actual)
-                    .map_err(|e| Error::media(format!("{}: {e}", actual.display())))?;
-                path = actual;
-            }
-            if !disk_cache::added(&path) {
+            let Some(finished) = cache::finish_proxy(dir, &path, &file_name(codec))
+                .map_err(|e| Error::media(e.to_string()))?
+            else {
                 return Err(no_room(dir));
-            }
+            };
+            path = finished;
             made().insert(path.clone(), (how.clone(), written.copies));
             made_with = Some(how);
             copies = Some(written.copies);
@@ -2974,9 +2961,10 @@ pub(crate) fn fetch_sync_need(
             let ok = env.exists(&path);
             known.exists.insert(path, ok);
         }
-        Need::IsFile { path } => {
+        Need::ProxyFile { dir, file } => {
+            let path = cache::proxy_path(&dir, &file);
             let ok = path.is_file();
-            known.is_file.insert(path, ok);
+            known.proxy_files.insert((dir, file), (path, ok));
         }
         Need::IsDir { path } => {
             let ok = path.is_dir();
@@ -3297,8 +3285,8 @@ pub(crate) fn apply_file_effects(
     for (name, map) in &effects.mask_puts {
         vidcut_project::masks::put(name, map.clone());
     }
-    for path in &effects.remove_files {
-        env.remove_proxy_file(path)?;
+    for (dir, file) in &effects.remove_proxies {
+        cache::remove_proxy(dir, file).map_err(|e| Error::media(e.to_string()))?;
     }
     for v in &effects.save_voices {
         env.save_known_voice(
@@ -3366,7 +3354,7 @@ pub(crate) fn apply_sync(
                     write_sidecars: effects.write_sidecars,
                     remove_transcripts: effects.remove_transcripts,
                     mask_puts: effects.mask_puts,
-                    remove_files: effects.remove_files,
+                    remove_proxies: effects.remove_proxies,
                     save_voices: effects.save_voices,
                 };
                 if !out.commits() {

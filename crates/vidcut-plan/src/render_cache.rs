@@ -1190,6 +1190,16 @@ pub trait MetaStore: Send + Sync {
     fn add_drop(&self, dir: &Path, mark: Key);
     fn clear_dir(&self, dir: &Path, names: &[String]);
     fn touch_video(&self, _file: &Path) {}
+    fn scan_videos(&self, _dir: &Path) -> Vec<(PathBuf, String)> {
+        Vec::new()
+    }
+    fn remove_video_file(&self, _file: &Path) {}
+    fn clear_dir_files(&self, _dir: &Path) -> Vec<String> {
+        Vec::new()
+    }
+    fn file_bytes(&self, _file: &Path) -> Option<u64> {
+        None
+    }
 }
 
 static META_STORE: OnceLock<&'static dyn MetaStore> = OnceLock::new();
@@ -1222,19 +1232,6 @@ impl Index {
     }
 
     fn listed(dir: &Path) -> Self {
-        let mut disk: Vec<(PathBuf, String)> = Vec::new();
-        if let Ok(listing) = std::fs::read_dir(dir) {
-            for e in listing.flatten() {
-                let path = e.path();
-                if path.is_file()
-                    && is_cache_video(&path)
-                    && let Some(name) = file_name(&path)
-                {
-                    let name = name.to_string();
-                    disk.push((path, name));
-                }
-            }
-        }
         let Some(store) = META_STORE.get().copied() else {
             return Self {
                 dir: Some(dir.to_path_buf()),
@@ -1242,6 +1239,7 @@ impl Index {
                 ..Self::default()
             };
         };
+        let disk = store.scan_videos(dir);
         let names: Vec<String> = disk.iter().map(|(_, n)| n.clone()).collect();
         let (videos, drops) = match store.list(dir, &names) {
             Ok(data) => data,
@@ -1318,9 +1316,11 @@ impl Index {
                 self.frames.remove(k);
             }
         }
-        let _ = std::fs::remove_file(file);
-        if let (Some(s), Some(name)) = (META_STORE.get(), file_name(file)) {
-            s.remove_video(name);
+        if let Some(s) = META_STORE.get() {
+            s.remove_video_file(file);
+            if let Some(name) = file_name(file) {
+                s.remove_video(name);
+            }
         }
     }
 
@@ -1331,24 +1331,15 @@ impl Index {
         }
         let mut cleared_names = Vec::new();
         for f in self.orphans.drain(..) {
-            let _ = std::fs::remove_file(&f);
+            if let Some(s) = META_STORE.get() {
+                s.remove_video_file(&f);
+            }
             if let Some(name) = file_name(&f) {
                 cleared_names.push(name.to_string());
             }
         }
-        if let Some(dir) = self.dir.as_deref()
-            && let Ok(listing) = std::fs::read_dir(dir)
-        {
-            for e in listing.flatten() {
-                let path = e.path();
-                if path.is_file()
-                    && is_cache_video(&path)
-                    && let Some(name) = file_name(&path)
-                {
-                    let _ = std::fs::remove_file(&path);
-                    cleared_names.push(name.to_string());
-                }
-            }
+        if let (Some(s), Some(dir)) = (META_STORE.get(), self.dir.as_deref()) {
+            cleared_names.extend(s.clear_dir_files(dir));
         }
         self.marks.clear();
         if let (Some(s), Some(dir)) = (META_STORE.get(), self.dir.as_deref()) {
@@ -1411,7 +1402,9 @@ impl Index {
         }
         let orphans = self.orphans.len();
         for f in self.orphans.drain(..) {
-            let _ = std::fs::remove_file(&f);
+            if let Some(s) = META_STORE.get() {
+                s.remove_video_file(&f);
+            }
         }
         unused.len() + orphans
     }
@@ -1430,11 +1423,10 @@ impl Index {
     }
 
     pub fn bytes(&self) -> u64 {
-        self.files
-            .keys()
-            .filter_map(|f| std::fs::metadata(f).ok())
-            .map(|m| m.len())
-            .sum()
+        let Some(s) = META_STORE.get() else {
+            return 0;
+        };
+        self.files.keys().filter_map(|f| s.file_bytes(f)).sum()
     }
 }
 

@@ -559,7 +559,16 @@ pub struct DecoderStatus {
     pub error: Option<String>,
 }
 
-pub fn decoders(dir: &std::path::Path, added: &dyn Fn(&std::path::Path)) -> Vec<DecoderStatus> {
+pub trait DecoderTestStore: Send + Sync {
+    fn ensure(
+        &self,
+        file_name: &str,
+        make: &mut dyn FnMut(&std::path::Path) -> Result<()>,
+    ) -> Result<std::path::PathBuf>;
+    fn added(&self, path: &std::path::Path);
+}
+
+pub fn decoders(store: &dyn DecoderTestStore) -> Vec<DecoderStatus> {
     use crate::fixture::{Container, FixtureSpec, VideoCodec};
     use ffmpeg::codec::Id;
     crate::init();
@@ -577,7 +586,12 @@ pub fn decoders(dir: &std::path::Path, added: &dyn Fn(&std::path::Path)) -> Vec<
     ]
     .map(|(codec, video, container, id)| {
         let spec = FixtureSpec::new(video, container, 640, 360, (30, 1), 8).no_audio();
-        (codec, id, crate::fixture::ensure_in(dir, &spec))
+        let name = spec.file_name();
+        (
+            codec,
+            id,
+            store.ensure(&name, &mut |tmp| crate::fixture::generate(&spec, tmp)),
+        )
     });
     let mut out = Vec::new();
     for gpu in GpuDecoder::all() {
@@ -603,7 +617,7 @@ pub fn decoders(dir: &std::path::Path, added: &dyn Fn(&std::path::Path)) -> Vec<
     }
     for (_, _, clip) in &clips {
         if let Ok(path) = clip {
-            added(path);
+            store.added(path);
         }
     }
     out
@@ -634,22 +648,22 @@ pub fn plays_tests() -> Vec<&'static str> {
     PROXY_CLIPS.iter().map(|&(codec, ..)| codec).collect()
 }
 
-pub fn plays(
-    gpu: &GpuDecoder,
-    dir: &std::path::Path,
-    added: &dyn Fn(&std::path::Path),
-) -> Vec<(&'static str, Kind)> {
+pub fn plays(gpu: &GpuDecoder, store: &dyn DecoderTestStore) -> Vec<(&'static str, Kind)> {
     use crate::fixture::FixtureSpec;
     crate::init();
     PROXY_CLIPS
         .into_iter()
         .filter(|&(_, video, container, id)| {
             let spec = FixtureSpec::new(video, container, 640, 360, (30, 1), 8).no_audio();
-            crate::fixture::ensure_in(dir, &spec).is_ok_and(|clip| {
-                let plays = gpu.why_not(id, || false).is_none() && decodes_all(gpu, &clip).is_ok();
-                added(&clip);
-                plays
-            })
+            let name = spec.file_name();
+            store
+                .ensure(&name, &mut |tmp| crate::fixture::generate(&spec, tmp))
+                .is_ok_and(|clip| {
+                    let plays =
+                        gpu.why_not(id, || false).is_none() && decodes_all(gpu, &clip).is_ok();
+                    store.added(&clip);
+                    plays
+                })
         })
         .map(|(codec, .., id)| (codec, gpu.kind_for(id).unwrap_or(gpu.kind())))
         .collect()

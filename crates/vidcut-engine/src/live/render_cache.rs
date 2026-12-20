@@ -215,11 +215,7 @@ impl Background {
     }
 
     fn dir(&self) -> PathBuf {
-        let base = self
-            .project_dir
-            .clone()
-            .unwrap_or_else(vidcut_system::dirs::cache);
-        self.files.render_cache_in(&base)
+        vidcut_storage::cache::render_cache_dir(&self.files, self.project_dir.as_deref())
     }
 
     pub(super) fn open(&mut self, project_file: &Path) {
@@ -871,7 +867,7 @@ impl Render {
 
 fn full(dir: &Path) -> Result<(), String> {
     let keep = vidcut_storage::cache::KEEP_FREE_PERCENT;
-    if dir.starts_with(vidcut_system::dirs::cache()) {
+    if vidcut_storage::cache::is_in_cache(dir) {
         return Ok(());
     }
     match vidcut_storage::cache::Disk::of(dir) {
