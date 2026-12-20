@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
 use vidcut_base::Result;
-use vidcut_bridge::{JobId, JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
+use vidcut_bridge::{JobId, JobKind, JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
 use vidcut_commands::{Envelope, Request, Response};
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
@@ -161,6 +161,22 @@ pub(crate) enum WipeRequest {
         colors: TimelineSpace,
         filter: vidcut_project::model::ResizeFilter,
     },
+}
+
+impl WipeRequest {
+    pub(crate) fn key(&self) -> WipeKey {
+        match self {
+            Self::Still { key, .. } | Self::Frame { key, .. } => key.clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum FailedJob {
+    Wipe(WipeKey),
+    Thumbs { media: MediaId, wanted: String },
+    Waveform { media: MediaId, wanted: String },
+    Other(JobKind),
 }
 
 pub(in crate::live) struct HistoryPreviewWork {

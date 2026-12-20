@@ -12,7 +12,7 @@ use vidcut_system::threads::Work;
 use super::{CreatedProject, ExportControl, JobOutcome, JobWork};
 use crate::env::{AvEnv, Handed};
 use crate::live::helpers::{cancelled, job_notes, need_part};
-use crate::live::{JobUpdate, LocalPieces, Msg, WipeRequest};
+use crate::live::{FailedJob, JobUpdate, LocalPieces, Msg, WipeRequest};
 
 pub(crate) fn plugin_scan(f: impl FnOnce() + Send + 'static) {
     let _ = vidcut_system::threads::spawn("vidcut-plugin-scan", Work::Interactive, f);
@@ -64,6 +64,19 @@ pub(super) fn start_work(
         JobWork::RenderCache(_) => ("vidcut-render-cache".to_string(), Work::Job),
         JobWork::Wipe(_) => ("vidcut-wipe".to_string(), Work::Job),
     };
+    let failed_target = match &work {
+        JobWork::Wipe(req) => FailedJob::Wipe(req.key()),
+        JobWork::Thumbnails { media, wanted, .. } => FailedJob::Thumbs {
+            media: media.id,
+            wanted: wanted.clone(),
+        },
+        JobWork::Waveforms { media, wanted, .. } => FailedJob::Waveform {
+            media: *media,
+            wanted: wanted.clone(),
+        },
+        _ => FailedJob::Other(kind),
+    };
+    let failed_panic = failed_target.clone();
     let tx_err = tx.clone();
     if let Err(e) = vidcut_system::threads::spawn(name, priority, move || {
         let tx_panic = tx.clone();
@@ -84,7 +97,7 @@ pub(super) fn start_work(
         let (outcome, pieces) = ran.unwrap_or_else(|_| {
             (
                 JobOutcome::Failed {
-                    kind,
+                    target: failed_panic,
                     error: Error::internal("the job crashed (a vidcut bug)"),
                 },
                 Vec::new(),
@@ -99,7 +112,7 @@ pub(super) fn start_work(
         let _ = tx_err.send(Msg::JobFinished {
             id,
             outcome: Box::new(JobOutcome::Failed {
-                kind,
+                target: failed_target,
                 error: Error::internal(format!("starting a job thread: {e}")),
             }),
             pieces: Vec::new(),
@@ -585,11 +598,12 @@ fn run_work(
             }
         }
         JobWork::RenderPlan(work) => {
-            let (edits, whole) =
+            let (edits, whole, cache) =
                 pieces.record("plan", || crate::live::render_work::run_plan(*work));
             JobOutcome::RenderPlan {
                 edits,
                 whole: whole.map(Box::new),
+                cache: Box::new(cache),
             }
         }
         JobWork::RenderIndex { dir } => {

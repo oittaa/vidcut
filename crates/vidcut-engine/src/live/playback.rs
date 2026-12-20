@@ -467,8 +467,18 @@ impl Live {
         let p = self.project.project().ok_or_else(no_project)?;
         let playhead = Some(self.playback.position(TIMELINE));
         let deleted = match (what, clips) {
-            (CacheDelete::All, None) => self.playback.render_delete_all(dry_run),
-            (CacheDelete::Unused, None) => self.playback.render_delete_unused(p, sheet_id, dry_run),
+            (CacheDelete::All, None) => {
+                if !dry_run && let Some(id) = self.playback.render_stop() {
+                    self.jobs.cancel_unlisted(id);
+                }
+                self.playback.render_delete_all(dry_run)
+            }
+            (CacheDelete::Unused, None) => {
+                if !dry_run && let Some(id) = self.playback.render_stop() {
+                    self.jobs.cancel_unlisted(id);
+                }
+                self.playback.render_delete_unused(p, sheet_id, dry_run)
+            }
             (CacheDelete::Clips, Some(refs)) => {
                 let mut ranges = Vec::new();
                 for r in refs.to_vec() {
@@ -476,6 +486,9 @@ impl Live {
                     if let Some(c) = p.clip(sheet_id, id) {
                         ranges.push((c.start, c.end(), Some(p.files_played([c.clip]))));
                     }
+                }
+                if !dry_run && let Some(id) = self.playback.render_stop() {
+                    self.jobs.cancel_unlisted(id);
                 }
                 self.playback
                     .render_delete_frames(p, sheet_id, &ranges, dry_run)
@@ -504,6 +517,9 @@ impl Live {
 
     pub(super) fn cache_clear(&mut self, projects: &[PathBuf], dry_run: bool) -> Result<Response> {
         let has_project = self.project.is_open();
+        if !dry_run && let Some(id) = self.playback.render_stop() {
+            self.jobs.cancel_unlisted(id);
+        }
         let cleared = self.playback.render_clear(projects, has_project, dry_run)?;
         self.flush_render_actions();
         if has_project && !dry_run {

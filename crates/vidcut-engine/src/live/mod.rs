@@ -258,8 +258,9 @@ impl Live {
     }
 
     pub(super) fn shutdown(&mut self) {
-        self.playback.render_stop();
-        self.flush_render_actions();
+        if let Some(id) = self.playback.render_stop() {
+            self.jobs.cancel_unlisted(id);
+        }
         self.jobs.cancel_all();
         let deadline = Instant::now() + Duration::from_secs(3);
         while self.jobs.has_active() {

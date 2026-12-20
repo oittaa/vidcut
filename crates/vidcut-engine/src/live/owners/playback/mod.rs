@@ -566,10 +566,10 @@ impl PlaybackOwner {
         }
     }
 
-    pub(in crate::live) fn render_stop(&mut self) {
-        if let Some(render) = &mut self.render {
-            render.stop();
-        }
+    pub(in crate::live) fn render_stop(&mut self) -> Option<JobId> {
+        self.render
+            .as_mut()
+            .and_then(render_cache::Background::stop_now)
     }
 
     pub(in crate::live) fn render_touch(&mut self) {
@@ -601,10 +601,11 @@ impl PlaybackOwner {
         &mut self,
         edits: u64,
         whole: Option<RenderWhole>,
+        cache: vidcut_plan::render_cache::Cache,
     ) -> bool {
         self.render
             .as_mut()
-            .is_some_and(|r| r.on_planned(edits, whole))
+            .is_some_and(|r| r.on_planned(edits, whole, cache))
     }
 
     pub(in crate::live) fn render_progress(

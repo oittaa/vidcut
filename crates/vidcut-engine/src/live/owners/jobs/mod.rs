@@ -216,6 +216,7 @@ pub(crate) enum JobOutcome {
     RenderPlan {
         edits: u64,
         whole: Option<Box<RenderWhole>>,
+        cache: Box<vidcut_plan::render_cache::Cache>,
     },
     RenderIndex(Box<vidcut_plan::render_cache::Index>),
     RenderCache {
@@ -227,7 +228,7 @@ pub(crate) enum JobOutcome {
         result: Result<(u32, u32, Vec<f32>)>,
     },
     Failed {
-        kind: JobKind,
+        target: crate::live::FailedJob,
         error: Error,
     },
 }
@@ -460,6 +461,7 @@ pub(in crate::live) struct JobsOwner {
     layout_gates: HashMap<JobId, Sender<()>>,
     waiting: HashMap<JobId, WaitingJob>,
     next_job: u64,
+    next_hidden: u64,
     hearing: usize,
     after_tracks: Vec<(JobId, Envelope, Job)>,
 }
@@ -477,6 +479,7 @@ impl JobsOwner {
             layout_gates: HashMap::new(),
             waiting: HashMap::new(),
             next_job: 1,
+            next_hidden: 1u64 << 62,
             hearing: 0,
             after_tracks: Vec::new(),
         }
@@ -485,6 +488,12 @@ impl JobsOwner {
     fn next_id(&mut self) -> JobId {
         let id = JobId::new(self.next_job);
         self.next_job += 1;
+        id
+    }
+
+    fn next_hidden_id(&mut self) -> JobId {
+        let id = JobId::new(self.next_hidden);
+        self.next_hidden += 1;
         id
     }
 
@@ -503,7 +512,11 @@ impl JobsOwner {
         if hearing_started {
             self.begin_hearing();
         }
-        let id = self.next_id();
+        let id = if rules.listed {
+            self.next_id()
+        } else {
+            self.next_hidden_id()
+        };
         let export_ctrl = matches!(spec.kind, JobKind::Export).then(|| {
             ExportControl::new(
                 spec.cancel.clone(),
@@ -665,12 +678,6 @@ impl JobsOwner {
         if let Some(c) = self.job_controls.get(&id) {
             c.cancel();
         }
-        self.queued_work.remove(&id);
-        self.media_turns.ended(id);
-        self.gates.remove(&id);
-        self.layout_gates.remove(&id);
-        self.turns.ended(id);
-        self.layout_turns.ended(id);
     }
 
     pub(in crate::live) fn finish_unlisted(&mut self, id: JobId, tx: &Sender<Msg>) {

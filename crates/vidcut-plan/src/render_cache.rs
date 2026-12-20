@@ -622,7 +622,7 @@ fn hex(key: &Key) -> String {
 
 const KEYS_BYTES: usize = 64 << 20;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct PieceKeys {
     pieces: ByBytes<Key, Arc<[Key]>>,
 }
@@ -649,17 +649,25 @@ pub struct Cache {
 impl Cache {
     pub fn snapshot(&self) -> Self {
         Self {
-            keys: PieceKeys::default(),
+            keys: self.keys.clone(),
             index: self.index.clone(),
             blocked: self.blocked.clone(),
         }
     }
 
-    pub fn from_index(index: Index) -> Self {
+    pub fn snapshot_for_plan(&self) -> Self {
         Self {
-            keys: PieceKeys::default(),
-            index,
+            keys: self.keys.clone(),
+            index: self.index.clone(),
             blocked: HashSet::new(),
+        }
+    }
+
+    pub fn merge_keys(&mut self, other: Cache) {
+        for (memo, keys) in other.keys.pieces.iter() {
+            if !self.keys.pieces.contains(memo) {
+                self.keys.insert(*memo, keys.clone());
+            }
         }
     }
 

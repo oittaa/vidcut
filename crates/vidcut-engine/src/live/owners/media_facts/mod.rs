@@ -226,6 +226,14 @@ impl MediaFactsOwner {
         self.thumbs_wanted.get(&media).map(String::as_str) == Some(wanted)
     }
 
+    pub(in crate::live) fn clear_thumb_wanted(&mut self, media: MediaId, wanted: &str) -> bool {
+        if self.thumb_wanted(media, wanted) {
+            self.thumbs_wanted.remove(&media);
+            return true;
+        }
+        false
+    }
+
     pub(in crate::live) fn record_thumb(&mut self, media: MediaId) {
         Arc::make_mut(&mut self.thumbs).insert(media);
     }
@@ -245,6 +253,14 @@ impl MediaFactsOwner {
 
     pub(in crate::live) fn waveform_wanted(&self, media: MediaId, wanted: &str) -> bool {
         self.waveforms_wanted.get(&media).map(String::as_str) == Some(wanted)
+    }
+
+    pub(in crate::live) fn clear_waveform_wanted(&mut self, media: MediaId, wanted: &str) -> bool {
+        if self.waveform_wanted(media, wanted) {
+            self.waveforms_wanted.remove(&media);
+            return true;
+        }
+        false
     }
 
     pub(in crate::live) fn record_waveform(&mut self, media: MediaId, waveform: Waveform) {

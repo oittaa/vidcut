@@ -230,6 +230,11 @@ impl Background {
         None
     }
 
+    pub(super) fn stop_now(&mut self) -> Option<JobId> {
+        self.starting = None;
+        self.running.take()
+    }
+
     pub(super) fn take_actions(&mut self) -> (Vec<RenderAction>, Option<Box<RenderCacheWork>>) {
         (std::mem::take(&mut self.actions), self.starting.take())
     }
@@ -299,7 +304,7 @@ impl Background {
             edited,
             upscale: self.upscale,
             held: self.base.clone(),
-            index: self.kept.lock().index().clone(),
+            cache: self.kept.lock().snapshot_for_plan(),
             prefs: self.kept.prefs,
             proxies: self.kept.proxies.clone(),
             decodes: self.kept.decodes.clone(),
@@ -355,7 +360,13 @@ impl Background {
         true
     }
 
-    pub(super) fn on_planned(&mut self, edits: u64, whole: Option<RenderWhole>) -> bool {
+    pub(super) fn on_planned(
+        &mut self,
+        edits: u64,
+        whole: Option<RenderWhole>,
+        cache: Cache,
+    ) -> bool {
+        self.kept.lock().merge_keys(cache);
         self.planning = false;
         if edits == self.edits {
             self.take(whole);
@@ -376,6 +387,9 @@ impl Background {
     }
 
     pub(super) fn on_progress(&mut self, id: JobId, dir: &Path, step: RenderProgress) -> bool {
+        if self.running != Some(id) {
+            return false;
+        }
         match step {
             RenderProgress::Deleted(gone) => {
                 if self.dir() == dir {
@@ -387,9 +401,6 @@ impl Background {
                 false
             }
             RenderProgress::Slow(decodes) => {
-                if self.running != Some(id) {
-                    return false;
-                }
                 let changed = *self.kept.decodes != decodes;
                 self.kept.decodes = Arc::new(decodes);
                 changed
@@ -402,9 +413,6 @@ impl Background {
                 true
             }
             RenderProgress::Problem { keys, error } => {
-                if self.running != Some(id) {
-                    return false;
-                }
                 self.kept.lock().block(&keys);
                 self.error = Some(error);
                 true

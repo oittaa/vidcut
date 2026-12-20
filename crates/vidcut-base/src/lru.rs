@@ -2,7 +2,7 @@ use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Node<K, V> {
     key: K,
     value: V,
@@ -10,7 +10,7 @@ struct Node<K, V> {
     newer: Option<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Lru<K, V, const N: usize> {
     at: HashMap<K, usize, BuildHasherDefault<DefaultHasher>>,
     nodes: Vec<Node<K, V>>,
@@ -177,7 +177,7 @@ impl<K: Hash + Eq + Clone, V, const N: usize> Lru<K, V, N> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ByBytes<K, V> {
     entries: Uncapped<K, (V, usize)>,
     bytes: usize,
@@ -199,6 +199,10 @@ impl<K, V> ByBytes<K, V> {
 
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(k, (v, _))| (k, v))
     }
 }
 

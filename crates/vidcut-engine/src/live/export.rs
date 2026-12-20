@@ -670,9 +670,15 @@ impl Live {
                     }
                 };
             }
-            JobOutcome::RenderPlan { edits, whole } => {
+            JobOutcome::RenderPlan {
+                edits,
+                whole,
+                cache,
+            } => {
                 self.jobs.finish_unlisted(id, &self.tx);
-                let recount = self.playback.render_planned(edits, whole.map(|w| *w));
+                let recount = self
+                    .playback
+                    .render_planned(edits, whole.map(|w| *w), *cache);
                 self.flush_render_actions();
                 if recount {
                     self.recount_render_cache();
@@ -700,7 +706,7 @@ impl Live {
                 self.playback.wipe_loaded(key, result.ok());
                 return false;
             }
-            JobOutcome::Failed { kind, error } => {
+            JobOutcome::Failed { target, error } => {
                 if self.jobs.is_listed(id) {
                     let err = error.clone();
                     self.job_ended(id, &Err(err.clone()), Vec::new());
@@ -717,27 +723,42 @@ impl Live {
                     self.finish(job, Err(error));
                     return true;
                 }
-                match kind {
-                    JobKind::Masks => self.media_facts.finish_masks(Vec::new()),
-                    JobKind::Ducking => self.media_facts.clear_duck_measuring(),
-                    JobKind::Colors => {
-                        self.project.color_failed();
-                        self.start_color_work();
-                    }
-                    JobKind::HistoryPreview => self.project.preview_failed(),
-                    JobKind::RenderPlan => {
-                        self.playback.render_plan_failed();
-                        self.flush_render_actions();
-                    }
-                    JobKind::RenderIndex => self.playback.render_index_failed(),
-                    JobKind::RenderCache => {
-                        if self.playback.render_ended(id, false, Some(error.message)) {
-                            self.recount_render_cache();
+                match target {
+                    FailedJob::Wipe(key) => self.playback.wipe_loaded(key, None),
+                    FailedJob::Thumbs { media, wanted } => {
+                        if self.media_facts.clear_thumb_wanted(media, &wanted) {
+                            self.notice(format!("thumbnails for {media}: {}", error.message), true);
+                            return true;
                         }
-                        self.flush_render_actions();
-                        return true;
                     }
-                    _ => {}
+                    FailedJob::Waveform { media, wanted } => {
+                        if self.media_facts.clear_waveform_wanted(media, &wanted) {
+                            self.notice(format!("waveform of {media}: {}", error.message), true);
+                            return true;
+                        }
+                    }
+                    FailedJob::Other(kind) => match kind {
+                        JobKind::Masks => self.media_facts.finish_masks(Vec::new()),
+                        JobKind::Ducking => self.media_facts.clear_duck_measuring(),
+                        JobKind::Colors => {
+                            self.project.color_failed();
+                            self.start_color_work();
+                        }
+                        JobKind::HistoryPreview => self.project.preview_failed(),
+                        JobKind::RenderPlan => {
+                            self.playback.render_plan_failed();
+                            self.flush_render_actions();
+                        }
+                        JobKind::RenderIndex => self.playback.render_index_failed(),
+                        JobKind::RenderCache => {
+                            if self.playback.render_ended(id, false, Some(error.message)) {
+                                self.recount_render_cache();
+                            }
+                            self.flush_render_actions();
+                            return true;
+                        }
+                        _ => {}
+                    },
                 }
                 return false;
             }

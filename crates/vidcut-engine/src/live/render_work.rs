@@ -33,7 +33,7 @@ pub(in crate::live) struct RenderPlanWork {
     pub(in crate::live) edited: bool,
     pub(in crate::live) upscale: bool,
     pub(in crate::live) held: Option<Planned>,
-    pub(in crate::live) index: Index,
+    pub(in crate::live) cache: Cache,
     pub(in crate::live) prefs: RenderCachePrefs,
     pub(in crate::live) proxies: Proxies,
     pub(in crate::live) decodes: Arc<HashMap<PathBuf, bool>>,
@@ -139,14 +139,14 @@ pub(in crate::live) fn scan_index(dir: &Path) -> Index {
     Index::scan(dir)
 }
 
-pub(in crate::live) fn run_plan(work: RenderPlanWork) -> (u64, Option<RenderWhole>) {
+pub(in crate::live) fn run_plan(work: RenderPlanWork) -> (u64, Option<RenderWhole>, Cache) {
     let RenderPlanWork {
         edits,
         project,
         edited,
         upscale,
         held,
-        index,
+        mut cache,
         prefs,
         proxies,
         decodes,
@@ -155,12 +155,11 @@ pub(in crate::live) fn run_plan(work: RenderPlanWork) -> (u64, Option<RenderWhol
     let base = same
         .map_or_else(|| planned(&project, &project.open_sheet(), upscale), Ok)
         .ok();
-    let mut cache = Cache::from_index(index);
     let whole = base.map(|base| RenderWhole {
         parts: parts_of(&mut cache, &project, &base.0, &prefs, &proxies, &decodes),
         changed: (held.as_ref() != Some(&base)).then_some(base),
     });
-    (edits, whole)
+    (edits, whole, cache)
 }
 
 fn drop_deleted(cache: &mut Cache) -> Vec<Arc<Path>> {

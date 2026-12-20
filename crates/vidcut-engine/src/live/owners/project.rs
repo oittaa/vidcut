@@ -625,7 +625,9 @@ impl ProjectOwner {
 
     pub(in crate::live) fn preview_failed(&mut self) {
         self.preview_running = false;
-        self.preview_wanted = None;
+        if self.preview_pending.is_none() {
+            self.preview_wanted = None;
+        }
     }
 
     pub(in crate::live) fn preview_step(&mut self, at: Option<PreviewAt>, now: Instant) -> bool {
