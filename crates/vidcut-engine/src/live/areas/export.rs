@@ -196,7 +196,9 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
         dry_run: false,
         client: then.client.clone(),
     };
-    let Some(measure) = super::color::measuring_mask_retrack(live, &envelope) else {
+    let first_pieces = Pieces::default();
+    let Some(measure) = super::color::measuring_mask_retrack(live, &envelope, first_pieces.clone())
+    else {
         return start_after(live, then, job);
     };
     let p = live.project.project();
@@ -215,7 +217,7 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
         dry_run: false,
         said: Some(said),
         notes: Vec::new(),
-        pieces: Pieces::default(),
+        pieces: first_pieces,
     };
     let title = MASKS_FIRST.into();
     let id = live.start_encode(first, measure, envelope, title, "mask_retrack");

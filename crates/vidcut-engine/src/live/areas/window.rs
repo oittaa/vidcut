@@ -84,7 +84,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
     let sheet_id = &live.sheet();
     match envelope.request {
         Request::Window(WindowCommand::ViewerGuides(patch)) => {
-            match crate::preferences::set_guides(&patch, envelope.dry_run) {
+            match job.pieces.record("settings", || {
+                crate::preferences::set_guides(&patch, envelope.dry_run)
+            }) {
                 Ok(a) => {
                     if !envelope.dry_run {
                         live.settings.set_guides(a.guides);
@@ -98,7 +100,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             }
         }
         Request::Window(WindowCommand::ViewerScopes(patch)) => {
-            match crate::preferences::set_scopes(&patch, envelope.dry_run) {
+            match job.pieces.record("settings", || {
+                crate::preferences::set_scopes(&patch, envelope.dry_run)
+            }) {
                 Ok(a) => {
                     if !envelope.dry_run {
                         live.settings.set_scopes(a.scopes);
@@ -186,7 +190,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             let compound = live.open_compound().map(vidcut_commands::TimelineRef::Id);
             let clear = super::media::marks_clear_request(None, compound, None);
             Step::Now(
-                live.edit(Envelope::new(clear), Origin::Session)
+                live.edit_recorded(Envelope::new(clear), Origin::Session, &job.pieces)
                     .map(|mut r| {
                         r.result = Answer::Window(WindowAnswer::ViewerMarksClear(None));
                         r
@@ -201,7 +205,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 .map(vidcut_commands::TimelineRef::Id);
             let clear = super::media::marks_clear_request(None, None, timeline);
             Step::Now(
-                live.edit(Envelope::new(clear), Origin::Session)
+                live.edit_recorded(Envelope::new(clear), Origin::Session, &job.pieces)
                     .map(|mut r| {
                         r.result = Answer::Window(WindowAnswer::ViewerMarksClear(None));
                         r
@@ -1029,12 +1033,13 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             }
             let renderer = Arc::clone(&live.renderer);
             let tx = live.tx.clone();
+            let pieces = job.pieces.clone();
             live.run_layout_task(move || {
                 let s = crate::live::viewer::gui_roundtrip(
                     &*renderer,
                     vec![GuiChange::LayoutLock(locked)],
                 )?;
-                set_layout_prefs(Some(s.layout_locked), None)?;
+                pieces.record("settings", || set_layout_prefs(Some(s.layout_locked), None))?;
                 let _ = tx.send(Msg::LayoutUpdated {
                     locked: Some(s.layout_locked),
                     active: None,
@@ -1052,7 +1057,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             })
         }
         Request::Window(WindowCommand::GuiLayoutList {}) => {
-            let layouts = vidcut_storage::settings::layouts::list();
+            let layouts = job
+                .pieces
+                .record("settings", vidcut_storage::settings::layouts::list);
             let (locked, active, modified) = match live.renderer.gui_state() {
                 Some(s) => (s.layout_locked, s.active_layout, s.layout_modified),
                 None => (
@@ -1079,17 +1086,27 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 Err(e) => return Step::Now(Err(e)),
             };
             if envelope.dry_run {
-                if !overwrite && vidcut_storage::settings::layouts::find_existing(&name).is_some() {
+                if !overwrite
+                    && job
+                        .pieces
+                        .record("settings", || {
+                            vidcut_storage::settings::layouts::find_existing(&name)
+                        })
+                        .is_some()
+                {
                     return Step::Now(Err(Error::conflict(format!(
                         "layout {name:?} already exists"
                     ))));
                 }
+                let layouts = job
+                    .pieces
+                    .record("settings", vidcut_storage::settings::layouts::list);
                 return Step::Now(Ok(Response {
                     result: Answer::Window(WindowAnswer::GuiLayoutSave(
                         vidcut_commands::GuiLayoutSaveAnswer {
                             active: name.clone(),
                             name,
-                            layouts: vidcut_storage::settings::layouts::list(),
+                            layouts,
                         },
                     )),
                     dry_run: true,
@@ -1098,12 +1115,21 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             }
             let renderer = Arc::clone(&live.renderer);
             let tx = live.tx.clone();
+            let pieces = job.pieces.clone();
             live.run_layout_task(move || {
-                if !overwrite && vidcut_storage::settings::layouts::find_existing(&name).is_some() {
+                if !overwrite
+                    && pieces
+                        .record("settings", || {
+                            vidcut_storage::settings::layouts::find_existing(&name)
+                        })
+                        .is_some()
+                {
                     return Err(Error::conflict(format!("layout {name:?} already exists")));
                 }
                 let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
-                vidcut_storage::settings::layouts::save(&name, &snap.layout_snapshot, overwrite)?;
+                pieces.record("settings", || {
+                    vidcut_storage::settings::layouts::save(&name, &snap.layout_snapshot, overwrite)
+                })?;
                 let s = crate::live::viewer::gui_roundtrip(
                     &*renderer,
                     vec![GuiChange::LayoutSaved {
@@ -1111,17 +1137,18 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                         preset: Box::new(snap.layout_snapshot),
                     }],
                 )?;
-                set_layout_prefs(None, Some(name.clone()))?;
+                pieces.record("settings", || set_layout_prefs(None, Some(name.clone())))?;
                 let _ = tx.send(Msg::LayoutUpdated {
                     locked: None,
                     active: Some(s.active_layout.clone()),
                 });
+                let layouts = pieces.record("settings", vidcut_storage::settings::layouts::list);
                 Ok(Response {
                     result: Answer::Window(WindowAnswer::GuiLayoutSave(
                         vidcut_commands::GuiLayoutSaveAnswer {
                             name,
                             active: s.active_layout,
-                            layouts: vidcut_storage::settings::layouts::list(),
+                            layouts,
                         },
                     )),
                     ..Response::default()
@@ -1138,7 +1165,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 .gui_state()
                 .map_or(live.settings.layout_locked(), |s| s.layout_locked);
             if envelope.dry_run {
-                let preset = match vidcut_storage::settings::layouts::load(&name) {
+                let preset = match job.pieces.record("settings", || {
+                    vidcut_storage::settings::layouts::load(&name)
+                }) {
                     Ok(p) => p,
                     Err(e) => return Step::Now(Err(e)),
                 };
@@ -1157,8 +1186,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             }
             let renderer = Arc::clone(&live.renderer);
             let tx = live.tx.clone();
+            let pieces = job.pieces.clone();
             live.run_layout_task(move || {
-                let preset = vidcut_storage::settings::layouts::load(&name)?;
+                let preset = pieces.record("settings", || {
+                    vidcut_storage::settings::layouts::load(&name)
+                })?;
                 let s = crate::live::viewer::gui_roundtrip(
                     &*renderer,
                     vec![GuiChange::LayoutLoad {
@@ -1166,7 +1198,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                         preset: Box::new(preset),
                     }],
                 )?;
-                set_layout_prefs(None, Some(name.clone()))?;
+                pieces.record("settings", || set_layout_prefs(None, Some(name.clone())))?;
                 let _ = tx.send(Msg::LayoutUpdated {
                     locked: None,
                     active: Some(s.active_layout.clone()),
@@ -1190,7 +1222,13 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 Err(e) => return Step::Now(Err(e)),
             };
             if envelope.dry_run {
-                if vidcut_storage::settings::layouts::find_existing(&name).is_none() {
+                if job
+                    .pieces
+                    .record("settings", || {
+                        vidcut_storage::settings::layouts::find_existing(&name)
+                    })
+                    .is_none()
+                {
                     return Step::Now(Err(Error::not_found(format!("no saved layout {name:?}"))));
                 }
                 let cur_active = live.renderer.gui_state().map_or_else(
@@ -1198,6 +1236,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     |s| s.active_layout,
                 );
                 let was_active = cur_active.to_lowercase() == name.to_lowercase();
+                let layouts = job
+                    .pieces
+                    .record("settings", vidcut_storage::settings::layouts::list);
                 return Step::Now(Ok(Response {
                     result: Answer::Window(WindowAnswer::GuiLayoutDelete(
                         vidcut_commands::GuiLayoutDeleteAnswer {
@@ -1207,7 +1248,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                             } else {
                                 cur_active
                             },
-                            layouts: vidcut_storage::settings::layouts::list(),
+                            layouts,
                         },
                     )),
                     dry_run: true,
@@ -1216,30 +1257,39 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             }
             let renderer = Arc::clone(&live.renderer);
             let tx = live.tx.clone();
+            let pieces = job.pieces.clone();
             live.run_layout_task(move || {
-                if vidcut_storage::settings::layouts::find_existing(&name).is_none() {
+                if pieces
+                    .record("settings", || {
+                        vidcut_storage::settings::layouts::find_existing(&name)
+                    })
+                    .is_none()
+                {
                     return Err(Error::not_found(format!("no saved layout {name:?}")));
                 }
                 let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
                 let was_active = snap.active_layout.to_lowercase() == name.to_lowercase();
-                vidcut_storage::settings::layouts::delete(&name)?;
+                pieces.record("settings", || {
+                    vidcut_storage::settings::layouts::delete(&name)
+                })?;
                 let s = crate::live::viewer::gui_roundtrip(
                     &*renderer,
                     vec![GuiChange::LayoutDeleted(name.clone())],
                 )?;
                 if was_active {
-                    set_layout_prefs(None, Some(String::new()))?;
+                    pieces.record("settings", || set_layout_prefs(None, Some(String::new())))?;
                 }
                 let _ = tx.send(Msg::LayoutUpdated {
                     locked: None,
                     active: Some(s.active_layout.clone()),
                 });
+                let layouts = pieces.record("settings", vidcut_storage::settings::layouts::list);
                 Ok(Response {
                     result: Answer::Window(WindowAnswer::GuiLayoutDelete(
                         vidcut_commands::GuiLayoutDeleteAnswer {
                             deleted: name,
                             active: s.active_layout,
-                            layouts: vidcut_storage::settings::layouts::list(),
+                            layouts,
                         },
                     )),
                     ..Response::default()
@@ -1266,10 +1316,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             }
             let renderer = Arc::clone(&live.renderer);
             let tx = live.tx.clone();
+            let pieces = job.pieces.clone();
             live.run_layout_task(move || {
                 let s =
                     crate::live::viewer::gui_roundtrip(&*renderer, vec![GuiChange::LayoutReset])?;
-                set_layout_prefs(None, Some(String::new()))?;
+                pieces.record("settings", || set_layout_prefs(None, Some(String::new())))?;
                 let _ = tx.send(Msg::LayoutUpdated {
                     locked: None,
                     active: Some(s.active_layout.clone()),

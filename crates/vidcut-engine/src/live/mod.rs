@@ -337,7 +337,8 @@ impl Live {
             Msg::TaskDone { job, result } => self.answered(job, *result),
             Msg::Made { job, result } => {
                 let result = result.and_then(|(path, warnings)| {
-                    self.open_project(&path, None)?;
+                    job.pieces
+                        .record("storage", || self.open_project(&path, None))?;
                     let (mut state, track_names) = self.state_answer();
                     state.warnings = Some(warnings);
                     Ok(Response {

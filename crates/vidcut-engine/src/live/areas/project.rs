@@ -86,11 +86,13 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     Err(e) => return Step::Now(Err(e)),
                 };
                 if envelope.dry_run {
+                    let pieces = job.pieces.clone();
                     return Step::Task(
                         Work::Interactive,
                         Box::new(move |_| {
-                            let (project, path, warnings) =
-                                crate::session::create_from_otio(&target, &path, &format, true)?;
+                            let (project, path, warnings) = pieces.record("interop", || {
+                                crate::session::create_from_otio(&target, &path, &format, true)
+                            })?;
                             Ok(Response {
                                 result: vidcut_commands::Answer::Project(
                                     vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
@@ -108,9 +110,12 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                         }),
                     );
                 }
+                let pieces = job.pieces.clone();
                 return Step::Make(Box::new(move || {
-                    crate::session::create_from_otio(&target, &path, &format, false)
-                        .map(|(_, path, warnings)| (path, warnings))
+                    pieces.record("interop", || {
+                        crate::session::create_from_otio(&target, &path, &format, false)
+                            .map(|(_, path, warnings)| (path, warnings))
+                    })
                 }));
             }
             if save_as.is_some() {
@@ -121,7 +126,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             Step::Now(
                 format
                     .and_then(|format| to_make(&path, create, force, &format))
-                    .and_then(|new| live.open_project(&path, new))
+                    .and_then(|new| {
+                        job.pieces
+                            .record("storage", || live.open_project(&path, new))
+                    })
                     .map(|()| {
                         let (state, track_names) = live.state_answer();
                         Response {
