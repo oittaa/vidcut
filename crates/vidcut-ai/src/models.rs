@@ -1,8 +1,8 @@
 use std::ffi::{CString, c_int, c_void};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use sha2::{Digest, Sha256};
@@ -12,7 +12,54 @@ use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg::ffi;
 use vidcut_project::export::notes::{Progress, Stage};
 
-pub use vidcut_project::catalog::{File, Need, listed, needs, size};
+pub use vidcut_project::catalog::{File, Need, listed, size};
+
+pub trait DownloadWriter {
+    fn target(&self) -> &Path;
+    fn part(&self) -> &Path;
+    fn already_present(&self) -> bool;
+    fn open_writer(&self, append: bool) -> std::io::Result<std::fs::File>;
+    fn discard_part(&self);
+    fn finish(self: Box<Self>) -> std::io::Result<PathBuf>;
+}
+
+pub trait UploadGuard {
+    fn path(&self) -> &Path;
+}
+
+pub trait ModelStore: Send + Sync {
+    fn dir(&self) -> PathBuf;
+    fn has_file(&self, dir: &Path, name: &str, bytes: u64) -> bool;
+    fn runtime_home(&self, dir: &Path, version: &str) -> PathBuf;
+    fn has_runtime(&self, dir: &Path, version: &str, library: &str) -> bool;
+    fn begin_download(&self, dir: &Path, name: &str) -> std::io::Result<Box<dyn DownloadWriter>>;
+    fn unpack_runtime(
+        &self,
+        dir: &Path,
+        archive: &Path,
+        version: &str,
+        library: &str,
+    ) -> std::io::Result<()>;
+    fn upload_dir(&self) -> std::io::Result<PathBuf>;
+    fn upload_file(&self, dir: &Path, name: &str) -> Box<dyn UploadGuard>;
+}
+
+static MODEL_STORE: OnceLock<&'static dyn ModelStore> = OnceLock::new();
+
+pub fn set_store(store: &'static dyn ModelStore) {
+    let _ = MODEL_STORE.set(store);
+}
+
+pub(crate) fn store() -> Result<&'static dyn ModelStore> {
+    MODEL_STORE
+        .get()
+        .copied()
+        .ok_or_else(|| Error::Invalid("model store is not configured".into()))
+}
+
+pub fn needs(dir: &Path, f: &File) -> Vec<Need> {
+    vidcut_project::catalog::needs(f, present(dir, f))
+}
 
 pub fn network() {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -24,7 +71,9 @@ pub fn network() {
 }
 
 pub fn present(dir: &Path, f: &File) -> bool {
-    f.present(dir)
+    MODEL_STORE
+        .get()
+        .is_some_and(|s| s.has_file(dir, f.name, f.bytes))
 }
 
 pub(crate) fn ready(dir: &Path, f: &File, download: bool) -> Result<()> {
@@ -252,22 +301,19 @@ impl Fetch {
 }
 
 pub fn fetch(f: &Fetch, dir: &Path) -> Result<PathBuf> {
-    let target = dir.join(&f.name);
-    let had = target.is_file();
-    let _held = vidcut_system::temp::lock(&target)?;
-    if !had && target.is_file() {
-        return Ok(target);
+    let dl = store()?.begin_download(dir, &f.name)?;
+    if dl.already_present() {
+        return Ok(dl.target().to_path_buf());
     }
     vidcut_media::progress::note(vidcut_project::export::notes::Note::Downloading {
         name: format!("{} ({})", f.title, size(f.bytes)),
     });
-    let part = dir.join(format!("{}.part", f.name));
     let stop = vidcut_media::cancel::current().unwrap_or_default();
     let started = Instant::now();
     let url = f.url.clone();
     let mut hash = Sha256::new();
     let mut have = 0u64;
-    if let Ok(mut old) = std::fs::File::open(&part)
+    if let Ok(mut old) = std::fs::File::open(dl.part())
         && old.metadata().is_ok_and(|m| m.len() < f.bytes)
     {
         let mut buf = vec![0u8; 1 << 20];
@@ -287,29 +333,21 @@ pub fn fetch(f: &Fetch, dir: &Path) -> Result<PathBuf> {
         if at != have as i64 {
             (hash, have) = (Sha256::new(), 0);
             drop(connection);
-            download_from(f, &target, &part, open(&url, &stop)?, hash, have, started)?;
-            return Ok(target);
+            return download_from(f, dl, open(&url, &stop)?, hash, have, started);
         }
     }
-    download_from(f, &target, &part, connection, hash, have, started)?;
-    Ok(target)
+    download_from(f, dl, connection, hash, have, started)
 }
 
 fn download_from(
     f: &Fetch,
-    target: &Path,
-    part: &Path,
+    dl: Box<dyn DownloadWriter>,
     connection: Connection,
     mut hash: Sha256,
     mut have: u64,
     started: Instant,
-) -> Result<()> {
-    let mut out = std::fs::OpenOptions::new()
-        .create(true)
-        .append(have > 0)
-        .write(true)
-        .truncate(have == 0)
-        .open(part)?;
+) -> Result<PathBuf> {
+    let mut out = dl.open_writer(have > 0)?;
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if vidcut_media::cancel::cancelled() {
@@ -334,7 +372,7 @@ fn download_from(
             break;
         }
         vidcut_media::progress::report(
-            target,
+            dl.target(),
             Progress::stage(
                 Stage::Downloading,
                 have as i64,
@@ -347,12 +385,11 @@ fn download_from(
     drop(out);
     let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if have != f.bytes || digest != f.sha256 {
-        let _ = std::fs::remove_file(part);
+        dl.discard_part();
         return Err(Error::Invalid(format!(
             "{}: downloaded {have} bytes with SHA-256 {digest}, expected {} bytes with {}",
             f.url, f.bytes, f.sha256
         )));
     }
-    std::fs::rename(part, target)?;
-    Ok(())
+    Ok(dl.finish()?)
 }

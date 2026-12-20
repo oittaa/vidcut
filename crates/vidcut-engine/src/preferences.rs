@@ -10,7 +10,6 @@ use vidcut_settings::shortcuts::{
 };
 use vidcut_storage::cache::{self, Policy};
 use vidcut_storage::settings::{key_sets, preferences as prefs_storage, themes};
-use vidcut_system::dirs;
 
 use crate::thumbcache;
 
@@ -817,7 +816,7 @@ fn cache_usage(p: &Preferences) -> vidcut_commands::CacheUsageInfo {
         files: usage.files as u64,
         mb: mb(usage.bytes),
         keep_free_percent: cache::KEEP_FREE_PERCENT,
-        models: folder_usage(&dirs::models()),
+        models: folder_usage(&vidcut_storage::models::dir()),
         replies: {
             let (files, bytes) = vidcut_storage::cache_db::CacheDb::speech_replies_usage();
             vidcut_commands::FolderUsageInfo {

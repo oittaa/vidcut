@@ -180,7 +180,7 @@ impl Model {
 
 pub fn model() -> Result<Arc<Model>> {
     static LOADED: Mutex<Option<(PathBuf, Arc<Model>)>> = Mutex::new(None);
-    let dir = vidcut_system::dirs::models();
+    let dir = crate::models::store()?.dir();
     let path = dir.join(DPDFNET.name);
     let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((p, m)) = loaded.as_ref()

@@ -430,7 +430,7 @@ pub(crate) fn ask_download(
         if needs.iter().any(|n| !n.system) {
             dialog::note(
                 ui,
-                format!("Kept in {}", vidcut_system::dirs::models().display()),
+                format!("Kept in {}", crate::bridge::ask().models_dir().display()),
             );
         }
         if needs.iter().any(|n| n.system) {

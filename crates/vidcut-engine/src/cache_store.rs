@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use vidcut_ai::models::{DownloadWriter, ModelStore, UploadGuard};
 use vidcut_ai::speech_api::ReplyCache;
 use vidcut_draw::light::LightCache;
 use vidcut_media::hw::DecoderTestStore;
@@ -11,6 +12,7 @@ use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::render_cache::MadeRecord;
 use vidcut_storage::cache;
 use vidcut_storage::cache_db::CacheDb;
+use vidcut_storage::models;
 
 struct DbPluginStore;
 
@@ -166,11 +168,91 @@ impl DecoderTestStore for DiskDecoderTests {
     }
 }
 
+struct StorageDownload(models::Download);
+
+impl DownloadWriter for StorageDownload {
+    fn target(&self) -> &Path {
+        self.0.target()
+    }
+
+    fn part(&self) -> &Path {
+        self.0.part()
+    }
+
+    fn already_present(&self) -> bool {
+        self.0.already_present()
+    }
+
+    fn open_writer(&self, append: bool) -> std::io::Result<std::fs::File> {
+        self.0.open_writer(append)
+    }
+
+    fn discard_part(&self) {
+        self.0.discard_part();
+    }
+
+    fn finish(self: Box<Self>) -> std::io::Result<PathBuf> {
+        self.0.finish()
+    }
+}
+
+struct StorageUpload(models::UploadFile);
+
+impl UploadGuard for StorageUpload {
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+struct StorageModelStore;
+
+impl ModelStore for StorageModelStore {
+    fn dir(&self) -> PathBuf {
+        models::dir()
+    }
+
+    fn has_file(&self, dir: &Path, name: &str, bytes: u64) -> bool {
+        models::has_file(dir, name, bytes)
+    }
+
+    fn runtime_home(&self, dir: &Path, version: &str) -> PathBuf {
+        models::runtime_home(dir, version)
+    }
+
+    fn has_runtime(&self, dir: &Path, version: &str, library: &str) -> bool {
+        models::has_runtime(dir, version, library)
+    }
+
+    fn begin_download(&self, dir: &Path, name: &str) -> std::io::Result<Box<dyn DownloadWriter>> {
+        models::begin_download(dir, name)
+            .map(|d| Box::new(StorageDownload(d)) as Box<dyn DownloadWriter>)
+    }
+
+    fn unpack_runtime(
+        &self,
+        dir: &Path,
+        archive: &Path,
+        version: &str,
+        library: &str,
+    ) -> std::io::Result<()> {
+        models::unpack_runtime(dir, archive, version, library)
+    }
+
+    fn upload_dir(&self) -> std::io::Result<PathBuf> {
+        models::upload_dir()
+    }
+
+    fn upload_file(&self, dir: &Path, name: &str) -> Box<dyn UploadGuard> {
+        Box::new(StorageUpload(models::UploadFile::new(dir, name)))
+    }
+}
+
 static PLUGIN_STORE: DbPluginStore = DbPluginStore;
 static REPLY_CACHE: DbReplyCache = DbReplyCache;
 static RENDER_META: DbRenderMeta = DbRenderMeta;
 static LIGHT_CACHE: DiskLightCache = DiskLightCache;
 static MASK_CACHE: DiskMaskCache = DiskMaskCache;
+static MODEL_STORE: StorageModelStore = StorageModelStore;
 pub(crate) static DECODER_TESTS: DiskDecoderTests = DiskDecoderTests;
 
 pub(crate) fn ready() {
@@ -180,4 +262,5 @@ pub(crate) fn ready() {
     vidcut_play::render_cache::set_meta_store(&RENDER_META);
     vidcut_draw::light::set_cache(&LIGHT_CACHE);
     vidcut_project::masks::set_cache(&MASK_CACHE);
+    vidcut_ai::models::set_store(&MODEL_STORE);
 }

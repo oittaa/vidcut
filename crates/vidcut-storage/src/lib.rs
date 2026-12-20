@@ -5,6 +5,7 @@ pub mod disk_cache;
 mod history;
 pub mod live_file;
 mod lock;
+pub mod models;
 pub mod settings;
 pub mod store;
 

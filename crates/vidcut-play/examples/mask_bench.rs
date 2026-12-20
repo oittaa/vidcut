@@ -310,7 +310,7 @@ fn run_bench(args: &[String]) {
     let mut download = false;
     let mut frames_n = 16usize;
     let mut subjects_list = vec![1usize, 2usize];
-    let mut models_dir = vidcut_system::dirs::models();
+    let mut models_dir = vidcut_storage::models::dir();
     let mut compare = false;
     let mut i = 0;
     while i < args.len() {

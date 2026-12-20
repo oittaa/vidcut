@@ -1,32 +1,37 @@
+use std::path::PathBuf;
+
 use super::Answers;
-use vidcut_ai::{interpolate, isolate, salience, subjects, transcribe, upscale, vittrack};
+use vidcut_ai::{interpolate, isolate, models, salience, subjects, transcribe, upscale, vittrack};
 use vidcut_bridge::{AiModels, Model};
 use vidcut_play::mask;
-use vidcut_project::catalog::{File, Need, WESPEAKER_ONNX, needs};
+use vidcut_project::catalog::{File, Need, WESPEAKER_ONNX};
 use vidcut_project::model::{FindModel, Media, Subject, TimelineSpace, Upscaler};
-use vidcut_system::dirs;
 
 impl AiModels for Answers {
+    fn models_dir(&self) -> PathBuf {
+        vidcut_storage::models::dir()
+    }
+
     fn missing(&self, model: Model) -> Vec<Need> {
-        let dir = dirs::models();
+        let dir = vidcut_storage::models::dir();
         match model {
             Model::Finder(subject, model) => subjects::needed(&dir, subject, model),
             Model::Tracker => vittrack::needed(&dir),
             Model::Salience => salience::needed(&dir),
             Model::Mask(size) => mask::needed(&dir, crate::env::mask_size(size)),
             Model::Isolation => isolate::needed(&dir),
-            Model::Voices => needs(&dir, &WESPEAKER_ONNX),
+            Model::Voices => models::needs(&dir, &WESPEAKER_ONNX),
             Model::Retime(r) => interpolate::needed(&dir, r),
             Model::Upscale(u) => upscale::needed(&dir, u),
         }
     }
 
     fn missing_for_speech(&self, files: &[&File]) -> Vec<Need> {
-        transcribe::needed(&dirs::models(), files)
+        transcribe::needed(&vidcut_storage::models::dir(), files)
     }
 
     fn has(&self, file: &File) -> bool {
-        file.present(&dirs::models())
+        vidcut_storage::models::has_catalog_file(&vidcut_storage::models::dir(), file)
     }
 
     fn speech_gpu(&self) -> Option<String> {

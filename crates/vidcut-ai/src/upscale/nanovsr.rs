@@ -1728,7 +1728,7 @@ impl Engine {
         if self.net.is_some() {
             return Ok(());
         }
-        let dir = vidcut_system::dirs::models();
+        let dir = crate::models::store()?.dir();
         get_ready(&dir, false)?;
         let net = read(&dir.join(WEIGHTS.name))?;
         self.load_net(&net);
