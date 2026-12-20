@@ -10,7 +10,7 @@ const EVERY: Duration = Duration::from_secs(3);
 
 type Files = Vec<(vidcut_project::model::MediaId, PathBuf)>;
 
-pub(in crate::live) struct MissingWatch {
+pub(super) struct MissingWatch {
     files: Arc<Mutex<(Files, Files)>>,
     wake: Sender<()>,
 }
@@ -20,7 +20,7 @@ fn gone(path: &Path) -> bool {
 }
 
 impl MissingWatch {
-    pub(in crate::live) fn start(tx: Sender<Msg>) -> Self {
+    pub(super) fn start(tx: Sender<Msg>) -> Self {
         let files: Arc<Mutex<(Files, Files)>> = Arc::default();
         let (wake, woken) = channel();
         let list = files.clone();
@@ -58,11 +58,11 @@ impl MissingWatch {
         Self { files, wake }
     }
 
-    pub(in crate::live) fn look_again(&self) {
+    pub(super) fn look_again(&self) {
         let _ = self.wake.send(());
     }
 
-    pub(in crate::live) fn watch(&self, media: Files, proxies: Files) {
+    pub(super) fn watch(&self, media: Files, proxies: Files) {
         let mut list = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let files = (media, proxies);
         if *list != files {

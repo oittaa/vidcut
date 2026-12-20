@@ -2261,7 +2261,7 @@ impl Live {
             ),
             Request::Export(ExportCommand::JobsList {}) => Step::Now(Ok(Response {
                 result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::JobsList(
-                    self.jobs.iter().map(JobInfo::report).collect(),
+                    self.jobs.reports(),
                 )),
                 ..Response::default()
             })),
@@ -2274,13 +2274,7 @@ impl Live {
                 }))
             }
             Request::Export(ExportCommand::JobsCancel { job }) => {
-                if let Some(c) = self.job_controls.get(&job) {
-                    c.cancel();
-                }
-                if self.gates.remove(&job).is_some() {
-                    self.turns.ended(&job);
-                }
-                Step::Now(self.job_report(&job).map(|r| Response {
+                Step::Now(self.jobs.cancel(&job).map(|r| Response {
                     result: vidcut_commands::Answer::Export(
                         vidcut_commands::ExportAnswer::JobsCancel(Box::new(r)),
                     ),
@@ -2334,7 +2328,7 @@ impl Live {
                 duck: Some(Some(_)),
                 ..
             })) if !envelope.dry_run => {
-                self.duck_failed.clear();
+                self.media_facts.clear_duck_failed();
                 self.start_calc(envelope, job.origin)
             }
             _ if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run => {

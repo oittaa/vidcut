@@ -38,21 +38,18 @@ use vidcut_commands::{
 use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
 use vidcut_system::threads::Work;
 pub use window::for_window;
-use workers::Workers;
 
 use crate::env::AvEnv;
 use crate::ipc;
 use crate::ipc::Instance;
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vidcut_base::lru::Lru;
 use vidcut_base::{Error, Result};
 use vidcut_plan::render::TapeEntry;
-use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{ClipId, Title};
@@ -66,6 +63,8 @@ struct Live {
     rx: Receiver<Msg>,
     messages: owners::messages::MessagesOwner,
     settings: owners::settings::SettingsOwner,
+    jobs: owners::jobs::JobsOwner,
+    media_facts: owners::media_facts::MediaFactsOwner,
     published_ready: (bool, bool),
     notify: Arc<dyn Fn() + Send + Sync>,
     renderer: Arc<dyn Renderer>,
@@ -107,27 +106,9 @@ struct Live {
     pool: PoolView,
     clipboard: clipboard::Clipboard,
     copies: u64,
-    thumbs: Arc<HashSet<MediaId>>,
-    missing: Arc<HashSet<MediaId>>,
-    transcribed: Arc<HashSet<MediaId>>,
-    lost_proxies: Arc<HashMap<MediaId, PathBuf>>,
-    proxy_dir: Arc<Path>,
-    still_dir: Arc<Path>,
     powergrades: Arc<vidcut_project::model::PowerGrades>,
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
-    missing_watch: owners::media_facts::missing::MissingWatch,
-    thumbs_wanted: HashMap<MediaId, String>,
-    waveforms: Arc<HashMap<MediaId, Arc<vidcut_project::waveform::Waveform>>>,
-    waveforms_wanted: HashMap<MediaId, String>,
-    workers: Workers,
-    jobs: Arc<Vec<JobInfo>>,
-    job_controls: HashMap<String, owners::jobs::JobControl>,
-    turns: owners::jobs::Turns,
-    gates: HashMap<String, Sender<()>>,
-    job_replies: HashMap<String, (Job, bool)>,
-    next_job: u64,
-    hearing: usize,
     audio_scrubbing: bool,
     playback_post_roll: bool,
     looping: bool,
@@ -138,9 +119,6 @@ struct Live {
     edit_only_rev: u64,
     source_controls: vidcut_commands::SourceControls,
     source_controls_rev: u64,
-    masks_making: bool,
-    after_tracks: Vec<(String, Envelope, Job)>,
-    masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
     playing: bool,
     waits: Vec<Wait>,
     next_capture: u64,
@@ -153,9 +131,6 @@ struct Live {
     preview_wanted: Option<(PreviewAt, u64)>,
     previews: Option<Sender<Preview>>,
     past: vidcut_edit::past::Past,
-    duck_measuring: HashSet<Unmeasured>,
-    duck_failed: HashSet<Unmeasured>,
-    duck_kept: timeline::DuckKept,
     coloring: Option<Arc<Project>>,
     uncolored: Option<Arc<Project>>,
     playheads: vidcut_base::lru::Lru<SheetKey, i64, PLAYHEADS_KEPT>,
@@ -227,12 +202,9 @@ impl Live {
     pub(super) fn shutdown(&mut self) {
         self.render.stop();
         self.settings.stop_layout_work();
-        for c in self.job_controls.values() {
-            c.cancel();
-        }
-        self.gates.clear();
+        self.jobs.cancel_all();
         let deadline = Instant::now() + Duration::from_secs(3);
-        while !self.job_controls.is_empty() {
+        while self.jobs.has_active() {
             match self
                 .rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -247,24 +219,19 @@ impl Live {
                     encode: Some(id),
                     ..
                 }) => {
-                    self.job_controls.remove(&id);
+                    self.jobs.remove_control(&id);
                     reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                 }
                 Ok(Msg::NeedDone { inflight, .. }) => {
                     if let Some(id) = inflight.encode_id {
-                        self.job_controls.remove(&id);
+                        self.jobs.remove_control(&id);
                     }
                     if let Some(job) = inflight.job {
                         reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                     }
                 }
                 Ok(Msg::JobPlanned { id, plan }) => {
-                    if let Some(j) = Arc::make_mut(&mut self.jobs)
-                        .iter_mut()
-                        .find(|j| j.id == id)
-                    {
-                        j.planned(plan);
-                    }
+                    self.jobs.mark_planned(&id, plan);
                 }
                 Ok(_) => {}
                 Err(_) => break,
@@ -276,10 +243,7 @@ impl Live {
                 Err(Error::no_instance("the vidcut GUI closed")),
             );
         }
-        for (_, (job, _)) in std::mem::take(&mut self.job_replies) {
-            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
-        }
-        for (_, _, job) in std::mem::take(&mut self.after_tracks) {
+        for job in self.jobs.drain_shutdown() {
             reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
         }
         self.close_project();
@@ -402,11 +366,7 @@ impl Live {
                         };
                         match self.calc_outcome(inflight) {
                             CalcStep::Done(job, res) => {
-                                let after = (encode.as_ref())
-                                    .and_then(|id| {
-                                        self.after_tracks.iter().position(|a| a.0 == *id)
-                                    })
-                                    .map(|i| self.after_tracks.remove(i));
+                                let after = self.jobs.take_after_tracks(encode.as_deref());
                                 let tracked = match &*res {
                                     Ok(r) => Ok(crate::session::masks_note(&r.result)),
                                     Err(e) => Err(e.clone()),
@@ -428,21 +388,16 @@ impl Live {
                                 }
                             }
                             CalcStep::Need(need, mut next) => {
-                                let after = (encode.as_ref())
-                                    .and_then(|id| {
-                                        self.after_tracks.iter().position(|a| a.0 == *id)
-                                    })
-                                    .map(|i| self.after_tracks.remove(i));
+                                let after = self.jobs.take_after_tracks(encode.as_deref());
                                 if let Some(id) = &encode {
                                     self.job_ended(id, &Ok(Response::default()), Vec::new());
                                 }
                                 if let Some(job) = next.job.take() {
                                     let next_id = self.start_need(job, *need, *next);
-                                    if let Some(mut entry) = after
+                                    if let Some(entry) = after
                                         && let Some(id) = next_id
                                     {
-                                        entry.0 = id;
-                                        self.after_tracks.push(entry);
+                                        self.jobs.push_after_tracks(id, entry.1, entry.2);
                                     }
                                 } else if let Some((_, _, job)) = after {
                                     self.finish(
@@ -459,9 +414,7 @@ impl Live {
                 if let Some(id) = &encode {
                     self.job_ended(id, &result, Vec::new());
                 }
-                let after = (encode.as_ref())
-                    .and_then(|id| self.after_tracks.iter().position(|a| a.0 == *id))
-                    .map(|i| self.after_tracks.remove(i));
+                let after = self.jobs.take_after_tracks(encode.as_deref());
                 let tracked = match &result {
                     Ok(r) => Ok(crate::session::masks_note(&r.result)),
                     Err(e) => Err(e.clone()),
@@ -486,9 +439,7 @@ impl Live {
                     result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
                 match value {
                     Err(e) => {
-                        let after = (encode_id.as_ref())
-                            .and_then(|id| self.after_tracks.iter().position(|a| a.0 == *id))
-                            .map(|i| self.after_tracks.remove(i));
+                        let after = self.jobs.take_after_tracks(encode_id.as_deref());
                         let err_clone = e.clone();
                         let res = Err(e);
                         if let Some(id) = &encode_id {
@@ -507,11 +458,7 @@ impl Live {
                         v.insert_into(&mut inflight.known);
                         match self.calc_outcome(inflight) {
                             CalcStep::Done(job, res) => {
-                                let after = (encode_id.as_ref())
-                                    .and_then(|id| {
-                                        self.after_tracks.iter().position(|a| a.0 == *id)
-                                    })
-                                    .map(|i| self.after_tracks.remove(i));
+                                let after = self.jobs.take_after_tracks(encode_id.as_deref());
                                 let tracked = match &*res {
                                     Ok(r) => Ok(crate::session::masks_note(&r.result)),
                                     Err(e) => Err(e.clone()),
@@ -535,22 +482,17 @@ impl Live {
                                 }
                             }
                             CalcStep::Need(need, mut next) => {
-                                let after = (encode_id.as_ref())
-                                    .and_then(|id| {
-                                        self.after_tracks.iter().position(|a| a.0 == *id)
-                                    })
-                                    .map(|i| self.after_tracks.remove(i));
+                                let after = self.jobs.take_after_tracks(encode_id.as_deref());
                                 if let Some(id) = &encode_id {
                                     self.job_ended(id, &Ok(Response::default()), Vec::new());
                                 }
                                 let job = next.job.take();
                                 if let Some(job) = job {
                                     let next_id = self.start_need(job, *need, *next);
-                                    if let Some(mut entry) = after
+                                    if let Some(entry) = after
                                         && let Some(id) = next_id
                                     {
-                                        entry.0 = id;
-                                        self.after_tracks.push(entry);
+                                        self.jobs.push_after_tracks(id, entry.1, entry.2);
                                     }
                                 } else if let Some((_, _, job)) = after {
                                     self.finish(
@@ -564,10 +506,7 @@ impl Live {
                 }
             }
             Msg::MasksMade { failed, error } => {
-                self.masks_making = false;
-                for name in failed {
-                    self.masks_failed.insert(name, ());
-                }
+                self.media_facts.finish_masks(failed);
                 if let Some(e) = error {
                     self.notice(format!("The Magic Mask isn't made: {e}"), true);
                 }
@@ -582,18 +521,9 @@ impl Live {
                 failed,
                 failed_ids,
             } => {
-                let heard = apply_duck_heard(
-                    &mut self.duck_measuring,
-                    &mut self.duck_failed,
-                    &mut self
-                        .duck_kept
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner),
-                    measured,
-                    kept,
-                    failed,
-                    failed_ids,
-                );
+                let heard = self
+                    .media_facts
+                    .apply_duck_heard(measured, kept, failed, failed_ids);
                 if let Some(e) = heard.notice {
                     self.notice(format!("Ducking isn't heard: {e}"), true);
                 }
@@ -619,13 +549,11 @@ impl Live {
                 if reloaded.post_roll_changed && self.playback_post_roll {
                     self.schedule_timeline();
                 }
-                if !self.masks_failed.is_empty() {
-                    self.masks_failed.clear();
+                if self.media_facts.clear_masks_failed() {
                     self.schedule_timeline();
                 }
                 if reloaded.thumbs_toggled {
-                    self.thumbs = Arc::new(HashSet::new());
-                    self.thumbs_wanted.clear();
+                    self.media_facts.clear_thumbs();
                     self.check_media();
                 }
                 self.follow_budget();
@@ -635,7 +563,9 @@ impl Live {
                 if self.render.follow(&reloaded.prefs) {
                     self.recount_render_cache();
                 }
-                if self.project.is_some() && self.proxy_folder() != *self.proxy_dir {
+                if self.project.is_some()
+                    && self.proxy_folder() != *self.media_facts.proxy_dir_path()
+                {
                     self.project_changed(None);
                 }
             }
@@ -648,53 +578,48 @@ impl Live {
                 let saved = self.project.as_mut().map(OpenProject::saved);
                 changed = self.saved(saved.unwrap_or_default());
             }
-            Msg::Thumbs { media, wanted, .. }
-                if self.thumbs_wanted.get(&media) != Some(&wanted) =>
-            {
+            Msg::Thumbs { media, wanted, .. } if !self.media_facts.thumb_wanted(media, &wanted) => {
                 changed = false;
             }
             Msg::Thumbs { media, result, .. } => match result {
                 Ok(true) => {
-                    Arc::make_mut(&mut self.thumbs).insert(media);
+                    self.media_facts.record_thumb(media);
                 }
                 Ok(false) => changed = false,
                 Err(e) => self.notice(format!("thumbnails for {media}: {e}"), true),
             },
             Msg::Waveform { media, wanted, .. }
-                if self.waveforms_wanted.get(&media) != Some(&wanted) =>
+                if !self.media_facts.waveform_wanted(media, &wanted) =>
             {
                 changed = false;
             }
             Msg::Waveform { media, result, .. } => match result {
                 Ok(w) => {
-                    let mut map = (*self.waveforms).clone();
-                    map.insert(media, Arc::new(w));
-                    self.waveforms = Arc::new(map);
+                    self.media_facts.record_waveform(media, w);
                 }
                 Err(e) => self.notice(format!("waveform of {media}: {e}"), true),
             },
             Msg::Missing { media, proxies } => {
-                let font_changed = self.project.as_ref().is_some_and(|o| {
-                    o.project().pool_media().any(|m| {
-                        m.is_font() && self.missing.contains(&m.id) != media.contains(&m.id)
+                let fonts: Vec<MediaId> = self
+                    .project
+                    .as_ref()
+                    .map(|o| {
+                        o.project()
+                            .pool_media()
+                            .filter(|m| m.is_font())
+                            .map(|m| m.id)
+                            .collect()
                     })
-                });
-                let lost: Vec<MediaId> = proxies
-                    .iter()
-                    .filter(|(id, path)| self.lost_proxies.get(*id) != Some(*path))
-                    .map(|(id, _)| *id)
-                    .collect();
-                let changed = *self.lost_proxies != proxies;
-                self.missing = Arc::new(media);
-                self.lost_proxies = Arc::new(proxies);
-                if font_changed
+                    .unwrap_or_default();
+                let update = self.media_facts.apply_missing(media, proxies, &fonts);
+                if update.font_changed
                     && let Some(open) = &self.project
                     && let Some(snap) = &mut self.project_snap
                 {
                     snap.fonts = crate::present_fonts(open.project()).into();
                     self.schedule_timeline();
                     self.refresh_source();
-                } else if changed
+                } else if update.proxies_changed
                     && self
                         .project
                         .as_ref()
@@ -703,8 +628,8 @@ impl Live {
                     self.schedule_timeline();
                     self.refresh_source();
                 }
-                if !lost.is_empty() {
-                    self.make_proxies(Some(&lost));
+                if !update.lost.is_empty() {
+                    self.make_proxies(Some(&update.lost));
                 }
             }
             Msg::JobPlanned { id, plan } => self.job_planned(id, plan),
@@ -712,23 +637,12 @@ impl Live {
                 id,
                 output,
                 progress,
-            } => {
-                if let Some(j) = Arc::make_mut(&mut self.jobs)
-                    .iter_mut()
-                    .find(|j| j.id == id)
-                {
-                    j.progressed(output, progress);
-                }
-            }
+            } => self.jobs.record_progress(&id, output, progress),
             Msg::JobNote { id, note } => {
                 if let vidcut_project::export::notes::Note::NotRewound { why } = &note {
                     self.notice(format!("export {id} isn't rewound: {why}"), true);
                 }
-                if let Some(j) = Arc::make_mut(&mut self.jobs)
-                    .iter_mut()
-                    .find(|j| j.id == id)
-                {
-                    j.details.note(note);
+                if self.jobs.record_note(&id, note) {
                     self.dirty = true;
                 }
             }
@@ -753,8 +667,7 @@ impl Live {
             .player
             .drop_counts(TIMELINE)
             .filter(|_| smart && timeline);
-        let quiet =
-            self.job_controls.is_empty() && !self.render.rendering() && self.renderer.shown();
+        let quiet = !self.jobs.has_active() && !self.render.rendering() && self.renderer.shown();
         let (speed, position, counts) = counts.unwrap_or_default();
         let sample = drops::Sample {
             counting: speed == 1.0 && quiet,
@@ -836,7 +749,7 @@ impl Live {
             rev: self.project.as_ref().map(|o| o.project().rev),
             at: self.player.position(TIMELINE),
             playing,
-            busy: !self.job_controls.is_empty(),
+            busy: self.jobs.has_active(),
         };
         let project = self.project.as_ref().map(OpenProject::project);
         if let Some(due) = self.render.tick(now, mark, project) {
@@ -881,12 +794,7 @@ impl Live {
                     }
                 }
                 Until::Capture { .. } | Until::Settled { .. } => None,
-                Until::Job { ref id } => self
-                    .jobs
-                    .iter()
-                    .find(|j| &j.id == id)
-                    .filter(|j| !j.unfinished())
-                    .map(job_answer),
+                Until::Job { ref id } => self.jobs.finished_answer(id),
             };
             let expired = w.deadline.is_some_and(|d| now >= d);
             let outcome = match outcome {
@@ -938,6 +846,8 @@ impl Live {
     pub(super) fn snapshot(&self) -> Snapshot {
         let messages = self.messages.snapshot_part();
         let settings = self.settings.snapshot_part();
+        let jobs = self.jobs.snapshot_part();
+        let media_facts = self.media_facts.snapshot_part();
         Snapshot {
             seq: self.seq,
             pid: std::process::id(),
@@ -979,18 +889,18 @@ impl Live {
             grade_clipboard: self.clipboard.grade.is_some(),
             window_clipboard: (self.clipboard.window.as_ref()).map(|w| w.shape.kind()),
             notices: messages.notices,
-            thumbs: self.thumbs.clone(),
-            missing: self.missing.clone(),
-            transcribed: self.transcribed.clone(),
+            thumbs: media_facts.thumbs,
+            missing: media_facts.missing,
+            transcribed: media_facts.transcribed,
             fillers: settings.fillers,
-            lost_proxies: self.lost_proxies.clone(),
+            lost_proxies: media_facts.lost_proxies,
             render_cache: self.render.line(),
-            proxy_dir: self.proxy_dir.clone(),
-            still_dir: self.still_dir.clone(),
+            proxy_dir: media_facts.proxy_dir,
+            still_dir: media_facts.still_dir,
             powergrades: self.powergrades.clone(),
             powergrades_dir: self.powergrades_dir.clone(),
-            waveforms: self.waveforms.clone(),
-            jobs: self.jobs.clone(),
+            waveforms: media_facts.waveforms,
+            jobs: jobs.jobs,
             audio_scrubbing: self.audio_scrubbing,
             playback_post_roll: self.playback_post_roll,
             shuttle_audio: settings.shuttle_audio,
