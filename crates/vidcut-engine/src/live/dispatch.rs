@@ -23,11 +23,21 @@ impl Live {
         areas::dispatch(self, envelope, job)
     }
 
-    pub(in crate::live) fn projectless_task(&self, envelope: Envelope) -> Step {
-        Step::Task(
-            Work::Interactive,
-            Box::new(move |_| crate::session::run(None, envelope)),
-        )
+    pub(in crate::live) fn run_projectless(
+        &self,
+        dry_run: bool,
+        task: impl FnOnce() -> Result<Response> + Send + 'static,
+    ) -> Step {
+        let run = move || {
+            let mut r = task()?;
+            r.dry_run |= dry_run;
+            Ok(r)
+        };
+        if self.headless {
+            Step::Now(run())
+        } else {
+            Step::Task(Work::Interactive, Box::new(move |_| run()))
+        }
     }
 
     pub(in crate::live) fn default_step(&mut self, envelope: Envelope, job: &Job) -> Step {

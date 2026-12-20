@@ -44,7 +44,7 @@ pub(in crate::live) struct PlaybackSnapshot {
 }
 
 pub(in crate::live) struct PlaybackOwner {
-    player: player::Player,
+    player: Option<player::Player>,
     playing: bool,
     timeline_due: bool,
     audio_scrubbing: bool,
@@ -58,7 +58,7 @@ pub(in crate::live) struct PlaybackOwner {
     title_preview: Option<(ClipId, Title)>,
     heard: Option<Arc<Heard>>,
     preview_error: Option<String>,
-    render: render_cache::Background,
+    render: Option<render_cache::Background>,
     drops: drops::Drops,
 }
 
@@ -70,7 +70,7 @@ impl PlaybackOwner {
         prefs: &Preferences,
     ) -> Self {
         Self {
-            player,
+            player: Some(player),
             playing: false,
             timeline_due: false,
             audio_scrubbing: true,
@@ -84,16 +84,39 @@ impl PlaybackOwner {
             title_preview: None,
             heard: None,
             preview_error,
-            render: render_cache::Background::new(tx, prefs),
+            render: Some(render_cache::Background::new(tx, prefs)),
+            drops: drops::Drops::default(),
+        }
+    }
+
+    pub(in crate::live) fn headless() -> Self {
+        Self {
+            player: None,
+            playing: false,
+            timeline_due: false,
+            audio_scrubbing: true,
+            playback_post_roll: false,
+            looping: false,
+            fast_review: false,
+            review_speed: None,
+            skipping: None,
+            free_title: None,
+            free_pictures: Vec::new(),
+            title_preview: None,
+            heard: None,
+            preview_error: None,
+            render: None,
             drops: drops::Drops::default(),
         }
     }
 
     pub(in crate::live) fn reset_for_project(&mut self) {
-        self.player.unload(SOURCE);
-        self.player.unload(TIMELINE);
+        if let Some(player) = &mut self.player {
+            player.unload(SOURCE);
+            player.unload(TIMELINE);
+            player.end_audition();
+        }
         self.skipping = None;
-        self.player.end_audition();
         self.free_title = None;
         self.free_pictures.clear();
         self.title_preview = None;
@@ -101,11 +124,15 @@ impl PlaybackOwner {
     }
 
     pub(in crate::live) fn set_subtitles(&mut self, view: Option<SubtitleView>) {
-        self.player.set_subtitles(view);
+        if let Some(player) = &mut self.player {
+            player.set_subtitles(view);
+        }
     }
 
     pub(in crate::live) fn set_source_subtitles(&mut self, view: Option<SubtitleView>) {
-        self.player.set_source_subtitles(view);
+        if let Some(player) = &mut self.player {
+            player.set_source_subtitles(view);
+        }
     }
 
     pub(in crate::live) fn set_title_preview(&mut self, title: Option<(ClipId, Title)>) -> bool {
@@ -120,7 +147,9 @@ impl PlaybackOwner {
         if self.free_pictures == pictures {
             return false;
         }
-        self.player.preview_pictures(pictures.clone());
+        if let Some(player) = &mut self.player {
+            player.preview_pictures(pictures.clone());
+        }
         self.free_pictures = pictures;
         true
     }
@@ -134,7 +163,9 @@ impl PlaybackOwner {
     }
 
     pub(in crate::live) fn preview_grade(&self, grade: Option<Grade>) {
-        self.player.preview_grade(grade);
+        if let Some(player) = &self.player {
+            player.preview_grade(grade);
+        }
     }
 
     pub(in crate::live) fn free_pictures(&self) -> &[(ClipId, Picture)] {
@@ -154,7 +185,7 @@ impl PlaybackOwner {
     }
 
     pub(in crate::live) fn player_skipping(&self) -> bool {
-        self.player.skipping()
+        self.player.as_ref().is_some_and(player::Player::skipping)
     }
 
     pub(in crate::live) fn set_skipping(&mut self, parts: Option<Vec<ClipSpans>>) {
@@ -162,7 +193,9 @@ impl PlaybackOwner {
     }
 
     pub(in crate::live) fn auditioning(&self) -> bool {
-        self.player.auditioning()
+        self.player
+            .as_ref()
+            .is_some_and(player::Player::auditioning)
     }
 
     pub(in crate::live) fn audition(
@@ -172,28 +205,33 @@ impl PlaybackOwner {
         speed: f64,
         skips: Option<Vec<(i64, i64)>>,
     ) -> Option<u64> {
-        self.player.audition(plan, at, speed, skips)
+        self.player.as_mut()?.audition(plan, at, speed, skips)
     }
 
     pub(in crate::live) fn end_audition(&mut self) -> Option<u64> {
-        self.player.end_audition()
+        self.player.as_mut()?.end_audition()
     }
 
     pub(in crate::live) fn picture_landed(&mut self) {
-        self.player.picture_landed();
+        if let Some(player) = &mut self.player {
+            player.picture_landed();
+        }
     }
 
     pub(in crate::live) fn presented(&mut self, motion: u64, frame: Option<i64>) {
-        self.player.presented(motion, frame);
+        if let Some(player) = &mut self.player {
+            player.presented(motion, frame);
+        }
     }
 
     pub(in crate::live) fn present_due(&mut self, now: Instant, tx: &Sender<Msg>) -> Option<u64> {
-        let motion = self.player.present_due(now)?;
+        let player = self.player.as_mut()?;
+        let motion = player.present_due(now)?;
         let tx = tx.clone();
         let done: Presented = Box::new(move |frame| {
             let _ = tx.send(Msg::Presented { motion, frame });
         });
-        match self.player.viewer() {
+        match player.viewer() {
             Some(viewer) => viewer.present(done),
             None => done(None),
         }
@@ -201,76 +239,80 @@ impl PlaybackOwner {
     }
 
     pub(in crate::live) fn capture(&self, done: Capture) {
-        match self.player.viewer() {
+        match self.player.as_ref().and_then(player::Player::viewer) {
             Some(viewer) => viewer.capture(done),
             None => done(Err(vidcut_base::Error::internal("there is no viewer"))),
         }
     }
 
     pub(in crate::live) fn bounce(&mut self) {
-        self.player.bounce();
+        if let Some(player) = &mut self.player {
+            player.bounce();
+        }
     }
 
     pub(in crate::live) fn next_change(&self, now: Instant) -> Option<Duration> {
-        self.player.next_change(now)
+        self.player.as_ref()?.next_change(now)
     }
 
     pub(in crate::live) fn position(&self, id: PlayerId) -> i64 {
-        self.player.position(id)
+        self.player.as_ref().map_or(0, |p| p.position(id))
     }
 
     pub(in crate::live) fn target(&self) -> i64 {
-        self.player.target()
+        self.player.as_ref().map_or(0, player::Player::target)
     }
 
     pub(in crate::live) fn motion(&self) -> u64 {
-        self.player.motion()
+        self.player.as_ref().map_or(0, player::Player::motion)
     }
 
     pub(in crate::live) fn shown(&self) -> u64 {
-        self.player.shown()
+        self.player.as_ref().map_or(0, player::Player::shown)
     }
 
     pub(in crate::live) fn failure(&self) -> Option<String> {
-        self.player.failure()
+        self.player.as_ref()?.failure()
     }
 
     pub(in crate::live) fn error(&self) -> Option<&str> {
-        self.player.error().map(String::as_str)
+        self.player.as_ref()?.error().map(String::as_str)
     }
 
     pub(in crate::live) fn stats(&self) -> Option<vidcut_bridge::PlayerStats> {
-        self.player.stats()
+        self.player.as_ref()?.stats()
     }
 
     pub(in crate::live) fn playing(&self) -> bool {
-        self.player.playing()
+        self.player.as_ref().is_some_and(player::Player::playing)
     }
 
     pub(in crate::live) fn sync_playing(&mut self) -> (bool, bool) {
-        let playing = self.player.playing();
+        let playing = self.playing();
         let changed = playing != self.playing;
         self.playing = playing;
         (playing, changed)
     }
 
     pub(in crate::live) fn ready_pair(&self) -> (bool, bool) {
-        (
-            self.player.snap(SOURCE).ready,
-            self.player.snap(TIMELINE).ready,
-        )
+        match &self.player {
+            Some(player) => (player.snap(SOURCE).ready, player.snap(TIMELINE).ready),
+            None => (false, false),
+        }
     }
 
     pub(in crate::live) fn snap(&self, id: PlayerId) -> PlayerSnap {
-        self.player.snap(id)
+        self.player
+            .as_ref()
+            .map_or_else(PlayerSnap::default, |p| p.snap(id))
     }
 
     pub(in crate::live) fn misses(&self) -> (u64, u64) {
-        self.player.misses()
+        self.player.as_ref().map_or((0, 0), player::Player::misses)
     }
 
     pub(in crate::live) fn is_loaded(&self, id: PlayerId) -> bool {
-        self.player.is_loaded(id)
+        self.player.as_ref().is_some_and(|p| p.is_loaded(id))
     }
 
     pub(in crate::live) fn load(
@@ -280,111 +322,134 @@ impl PlaybackOwner {
         timeline: Option<Arc<dyn vidcut_play::player::Timeline>>,
         at: Option<i64>,
     ) -> Option<u64> {
-        self.player.load(id, plan, timeline, at)
+        self.player.as_mut()?.load(id, plan, timeline, at)
     }
 
     pub(in crate::live) fn unload(&mut self, id: PlayerId) {
-        self.player.unload(id);
+        if let Some(player) = &mut self.player {
+            player.unload(id);
+        }
     }
 
     pub(in crate::live) fn show(&mut self, id: PlayerId) -> Option<u64> {
-        self.player.show(id)
+        self.player.as_mut()?.show(id)
     }
 
     pub(in crate::live) fn seek(&mut self, id: PlayerId, frame: i64, sound: bool) -> Option<u64> {
-        self.player.seek(id, frame, sound)
+        self.player.as_mut()?.seek(id, frame, sound)
     }
 
     pub(in crate::live) fn step(&mut self, frames: i64) -> u64 {
-        self.player.step(frames)
+        self.player.as_mut().map_or(0, |p| p.step(frames))
     }
 
     pub(in crate::live) fn play_with(&mut self, speed: f64, smooth: bool) {
-        self.player.play_with(speed, smooth);
+        if let Some(player) = &mut self.player {
+            player.play_with(speed, smooth);
+        }
     }
 
     pub(in crate::live) fn smooth_play(&mut self, speed: f64) {
-        self.player.smooth_play(speed);
+        if let Some(player) = &mut self.player {
+            player.smooth_play(speed);
+        }
     }
 
     pub(in crate::live) fn pause(&mut self) {
-        self.player.pause();
+        if let Some(player) = &mut self.player {
+            player.pause();
+        }
     }
 
     pub(in crate::live) fn bounds(&self) -> Option<((i64, i64), player::Wrap)> {
-        self.player.bounds()
+        self.player.as_ref()?.bounds()
     }
 
     pub(in crate::live) fn set_bounds(&mut self, bounds: Option<((i64, i64), player::Wrap)>) {
-        self.player.set_bounds(bounds);
+        if let Some(player) = &mut self.player {
+            player.set_bounds(bounds);
+        }
     }
 
     pub(in crate::live) fn set_loop(&mut self, on: bool, marks: Option<(i64, i64)>) {
-        self.player.set_loop(on, marks);
+        if let Some(player) = &mut self.player {
+            player.set_loop(on, marks);
+        }
     }
 
     pub(in crate::live) fn muted(&self) -> bool {
-        self.player.muted()
+        self.player.as_ref().is_some_and(player::Player::muted)
     }
 
     pub(in crate::live) fn set_muted(&mut self, muted: bool) {
-        self.player.set_muted(muted);
+        if let Some(player) = &mut self.player {
+            player.set_muted(muted);
+        }
     }
 
     pub(in crate::live) fn audio_device(&self) -> Option<&str> {
-        self.player.audio_device()
+        self.player.as_ref()?.audio_device()
     }
 
     pub(in crate::live) fn audio_error(&self) -> Option<String> {
-        self.player.audio_error()
+        self.player.as_ref()?.audio_error()
     }
 
     pub(in crate::live) fn audio_notice(&self) -> Option<String> {
-        self.player.audio_notice()
+        self.player.as_ref()?.audio_notice()
     }
 
     pub(in crate::live) fn follow_decoding(&mut self, decoding: GpuDecoding) -> bool {
-        self.player.follow_decoding(decoding)
+        self.player
+            .as_mut()
+            .is_some_and(|p| p.follow_decoding(decoding))
     }
 
     pub(in crate::live) fn follow_audio(&mut self, device: Option<String>) -> bool {
-        self.player.follow_audio(device)
+        self.player.as_mut().is_some_and(|p| p.follow_audio(device))
     }
 
     pub(in crate::live) fn follow_shuttle_audio(&mut self, mode: ShuttleAudio) -> bool {
-        self.player.follow_shuttle_audio(mode)
+        self.player
+            .as_mut()
+            .is_some_and(|p| p.follow_shuttle_audio(mode))
     }
 
     pub(in crate::live) fn reread_luts(&mut self) {
-        self.player.reread_luts();
+        if let Some(player) = &mut self.player {
+            player.reread_luts();
+        }
     }
 
     pub(in crate::live) fn timeline_playing(&self) -> bool {
-        self.player.timeline_playing()
+        self.player
+            .as_ref()
+            .is_some_and(player::Player::timeline_playing)
     }
 
     pub(in crate::live) fn preview_fader(&mut self, track: TrackId, db: f64) -> Option<bool> {
-        self.player.preview_fader(track, db)
+        self.player.as_mut()?.preview_fader(track, db)
     }
 
     pub(in crate::live) fn preview_bus(&mut self, bus: BusId, db: f64) -> Option<bool> {
-        self.player.preview_bus(bus, db)
+        self.player.as_mut()?.preview_bus(bus, db)
     }
 
     pub(in crate::live) fn clear_bus_preview(&mut self, bus: BusId) -> Option<bool> {
-        self.player.clear_bus_preview(bus)
+        self.player.as_mut()?.clear_bus_preview(bus)
     }
 
     pub(in crate::live) fn clear_previews(&mut self) {
-        self.player.clear_previews();
+        if let Some(player) = &mut self.player {
+            player.clear_previews();
+        }
     }
 
     pub(in crate::live) fn set_loudness_running(&self, on: bool) {
-        let mut meter = self
-            .player
-            .loudness()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let Some(player) = &self.player else {
+            return;
+        };
+        let mut meter = player.loudness().lock().unwrap_or_else(|e| e.into_inner());
         if on {
             meter.start();
         } else {
@@ -393,24 +458,31 @@ impl PlaybackOwner {
     }
 
     pub(in crate::live) fn reset_loudness(&self) {
-        self.player
-            .loudness()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .reset();
+        if let Some(player) = &self.player {
+            player
+                .loudness()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .reset();
+        }
     }
 
     pub(in crate::live) fn loudness_reading(&self) -> vidcut_project::loudness::Reading {
-        self.player
-            .loudness()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .reading()
+        match &self.player {
+            Some(player) => player
+                .loudness()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .reading(),
+            None => vidcut_project::loudness::Meter::new(48_000, vec![1.0, 1.0]).reading(),
+        }
     }
 
     pub(in crate::live) fn toggle_audio_scrubbing(&mut self, on: Option<bool>) {
         self.audio_scrubbing = on.unwrap_or(!self.audio_scrubbing);
-        self.player.set_scrubbing(self.audio_scrubbing);
+        if let Some(player) = &mut self.player {
+            player.set_scrubbing(self.audio_scrubbing);
+        }
     }
 
     pub(in crate::live) fn audio_scrubbing(&self) -> bool {
@@ -488,27 +560,33 @@ impl PlaybackOwner {
     }
 
     pub(in crate::live) fn render_stop(&mut self) {
-        self.render.stop();
+        if let Some(render) = &mut self.render {
+            render.stop();
+        }
     }
 
     pub(in crate::live) fn render_touch(&mut self) {
-        self.render.touch();
+        if let Some(render) = &mut self.render {
+            render.touch();
+        }
     }
 
     pub(in crate::live) fn render_event(&mut self, event: render_cache::Event) -> bool {
-        self.render.event(event)
+        self.render.as_mut().is_some_and(|r| r.event(event))
     }
 
     pub(in crate::live) fn render_open(&mut self, project_file: &Path) {
-        self.render.open(project_file);
+        if let Some(render) = &mut self.render {
+            render.open(project_file);
+        }
     }
 
-    pub(in crate::live) fn render_files(&self) -> &PlaybackFiles {
-        self.render.files()
+    pub(in crate::live) fn render_files(&self) -> Option<&PlaybackFiles> {
+        self.render.as_ref().map(render_cache::Background::files)
     }
 
     pub(in crate::live) fn render_follow(&mut self, prefs: &Preferences) -> bool {
-        self.render.follow(prefs)
+        self.render.as_mut().is_some_and(|r| r.follow(prefs))
     }
 
     pub(in crate::live) fn render_plan(
@@ -517,18 +595,20 @@ impl PlaybackOwner {
         sheet_id: &SheetId,
         upscale: bool,
     ) -> bool {
-        self.render.plan(project, sheet_id, upscale)
+        self.render
+            .as_mut()
+            .is_some_and(|r| r.plan(project, sheet_id, upscale))
     }
 
     pub(in crate::live) fn render_recount(&mut self) {
-        if let Some(heard) = &self.heard {
-            self.render.recount(&heard.project);
+        if let (Some(render), Some(heard)) = (&mut self.render, &self.heard) {
+            render.recount(&heard.project);
         }
         self.timeline_due = true;
     }
 
     pub(in crate::live) fn render_kept(&mut self, project: &Project) -> Option<render_cache::Kept> {
-        self.render.kept(project)
+        self.render.as_mut()?.kept(project)
     }
 
     pub(in crate::live) fn render_status(
@@ -536,8 +616,8 @@ impl PlaybackOwner {
         project: &Project,
         sheet_id: &SheetId,
         dry_run: bool,
-    ) -> vidcut_commands::CacheStatusAnswer {
-        self.render.status(project, sheet_id, dry_run)
+    ) -> Option<vidcut_commands::CacheStatusAnswer> {
+        Some(self.render.as_mut()?.status(project, sheet_id, dry_run))
     }
 
     pub(in crate::live) fn render_now(
@@ -545,12 +625,12 @@ impl PlaybackOwner {
         project: &Project,
         sheet_id: &SheetId,
         at: i64,
-    ) -> vidcut_commands::CacheStatusAnswer {
-        self.render.render_now(project, sheet_id, at)
+    ) -> Option<vidcut_commands::CacheStatusAnswer> {
+        Some(self.render.as_mut()?.render_now(project, sheet_id, at))
     }
 
     pub(in crate::live) fn render_delete_all(&mut self, dry_run: bool) -> usize {
-        self.render.delete_all(dry_run)
+        self.render.as_mut().map_or(0, |r| r.delete_all(dry_run))
     }
 
     pub(in crate::live) fn render_delete_unused(
@@ -559,7 +639,9 @@ impl PlaybackOwner {
         sheet_id: &SheetId,
         dry_run: bool,
     ) -> usize {
-        self.render.delete_unused(project, sheet_id, dry_run)
+        self.render
+            .as_mut()
+            .map_or(0, |r| r.delete_unused(project, sheet_id, dry_run))
     }
 
     pub(in crate::live) fn render_delete_frames(
@@ -570,7 +652,8 @@ impl PlaybackOwner {
         dry_run: bool,
     ) -> usize {
         self.render
-            .delete_frames(project, sheet_id, ranges, dry_run)
+            .as_mut()
+            .map_or(0, |r| r.delete_frames(project, sheet_id, ranges, dry_run))
     }
 
     pub(in crate::live) fn render_clear(
@@ -579,15 +662,19 @@ impl PlaybackOwner {
         has_project: bool,
         dry_run: bool,
     ) -> Result<vidcut_commands::CacheClearAnswer> {
-        let open = has_project.then(|| self.render.folder());
-        let render = &mut self.render;
+        let Some(render) = &mut self.render else {
+            return crate::render_caches::clear(projects, dry_run, |_| None);
+        };
+        let open = has_project.then(|| render.folder());
         crate::render_caches::clear(projects, dry_run, |dir| {
             (open.as_deref() == Some(dir)).then(|| render.delete_all(false))
         })
     }
 
     pub(in crate::live) fn render_line(&self) -> Arc<Vec<Part>> {
-        self.render.line()
+        self.render
+            .as_ref()
+            .map_or_else(Arc::default, render_cache::Background::line)
     }
 
     pub(in crate::live) fn render_tick(
@@ -597,13 +684,14 @@ impl PlaybackOwner {
         busy: bool,
         project: Option<&Project>,
     ) -> Option<Instant> {
+        let render = self.render.as_mut()?;
         let mark = render_cache::Mark {
             rev,
-            at: self.player.position(TIMELINE),
+            at: self.player.as_ref().map_or(0, |p| p.position(TIMELINE)),
             playing: self.playing,
             busy,
         };
-        self.render.tick(now, mark, project)
+        render.tick(now, mark, project)
     }
 
     pub(in crate::live) fn watch_drops(
@@ -612,15 +700,17 @@ impl PlaybackOwner {
         check: DropCheck,
         project: Option<&Project>,
     ) -> bool {
-        let counts = self
-            .player
+        let (Some(player), Some(render)) = (&self.player, &mut self.render) else {
+            return false;
+        };
+        let counts = player
             .drop_counts(TIMELINE)
             .filter(|_| check.smart && check.timeline);
-        let quiet = check.jobs_idle && !self.render.rendering() && check.renderer_shown;
+        let quiet = check.jobs_idle && !render.rendering() && check.renderer_shown;
         let (speed, position, counts) = counts.unwrap_or_default();
         let sample = drops::Sample {
             counting: speed == 1.0 && quiet,
-            motion: self.player.motion(),
+            motion: player.motion(),
             position,
             fps: check.fps,
             counts,
@@ -631,17 +721,25 @@ impl PlaybackOwner {
         let Some(p) = project else {
             return false;
         };
-        self.render.mark(p, stretch)
+        render.mark(p, stretch)
     }
 
     pub(in crate::live) fn snapshot_part(&self) -> PlaybackSnapshot {
         PlaybackSnapshot {
-            source: self.player.snap(SOURCE),
-            timeline: self.player.snap(TIMELINE),
-            render_cache: self.render.line(),
+            source: self.snap(SOURCE),
+            timeline: self.snap(TIMELINE),
+            render_cache: self.render_line(),
             audio_scrubbing: self.audio_scrubbing,
             playback_post_roll: self.playback_post_roll,
-            loudness: self.player.loudness().clone(),
+            loudness: self.player.as_ref().map_or_else(
+                || {
+                    Arc::new(std::sync::Mutex::new(vidcut_project::loudness::Meter::new(
+                        48_000,
+                        vec![1.0, 1.0],
+                    )))
+                },
+                |p| p.loudness().clone(),
+            ),
             looping: self.looping,
             fast_review: self.fast_review,
             preview_error: self.preview_error.clone(),

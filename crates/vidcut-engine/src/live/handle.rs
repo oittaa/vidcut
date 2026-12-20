@@ -181,6 +181,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         seq: 0,
         dirty: true,
         answers: Vec::new(),
+        headless: false,
     };
     let shared = Arc::new(Mutex::new(Arc::new(live.snapshot())));
     let thread_shared = shared.clone();

@@ -100,6 +100,7 @@ pub(in crate::live) struct ProjectOwner {
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
     registers: Arc<RegistersSnapshot>,
+    headless_path: Option<PathBuf>,
     registers_dir: Option<Arc<Path>>,
 }
 
@@ -129,8 +130,37 @@ impl ProjectOwner {
                 project: proj_regs,
                 global: glob_regs,
             }),
+            headless_path: None,
             registers_dir,
         }
+    }
+
+    pub(in crate::live) fn headless(path: Option<PathBuf>) -> Self {
+        Self {
+            open: None,
+            snap: None,
+            open_epoch: 0,
+            history_preview: None,
+            preview_wanted: None,
+            previews: None,
+            past: Default::default(),
+            coloring: None,
+            uncolored: None,
+            powergrades: Arc::default(),
+            powergrades_dir: Arc::from(Path::new("")),
+            powergrades_stamp: None,
+            registers: Arc::new(RegistersSnapshot {
+                project: Vec::new(),
+                global: Vec::new(),
+            }),
+            headless_path: path,
+            registers_dir: None,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(in crate::live) fn headless_path(&self) -> Option<&Path> {
+        self.headless_path.as_deref()
     }
 
     pub(in crate::live) fn prepare_open(

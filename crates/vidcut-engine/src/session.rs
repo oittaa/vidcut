@@ -132,20 +132,6 @@ pub(crate) struct Hooks<'a> {
     pub progress: &'a mut dyn FnMut(usize, usize, &Path, Progress),
 }
 
-pub(crate) fn run(project: Option<&Path>, envelope: Envelope) -> Result<Response> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    run_with(
-        project,
-        envelope,
-        &mut Hooks {
-            cancel: &cancel,
-            control: None,
-            latest_project: None,
-            progress: &mut |_, _, _, _| {},
-        },
-    )
-}
-
 pub(crate) struct HeadlessCtx<'a, 'h> {
     pub(crate) project: Option<&'a Path>,
     pub(crate) envelope: &'a Envelope,

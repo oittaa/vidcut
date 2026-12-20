@@ -578,7 +578,15 @@ impl Live {
 
     pub(super) fn finish(&mut self, job: Job, result: Result<Response>) {
         let rev = self.open_rev();
-        self.answered(job, result.map(|r| Response { rev, ..r }));
+        self.answered(
+            job,
+            result.map(|mut r| {
+                if !self.headless {
+                    r.rev = rev;
+                }
+                r
+            }),
+        );
     }
 
     pub(super) fn rejected(
@@ -605,7 +613,9 @@ impl Live {
         {
             self.notice(format!("{method}: {}", error.message), true);
         }
-        self.dirty = true;
+        if !self.headless {
+            self.dirty = true;
+        }
         if let Some(reply) = reply {
             self.answers.push(Answering {
                 reply,
@@ -616,10 +626,23 @@ impl Live {
     }
 
     pub(super) fn answered(&mut self, job: Job, result: Result<Response>) {
-        areas::after_answered(self, &job.request, &result);
-        let rev = self.open_rev();
+        if !self.headless {
+            areas::after_answered(self, &job.request, &result);
+        }
+        let rev = if self.headless {
+            result.as_ref().map_or(0, |r| r.rev)
+        } else {
+            self.open_rev()
+        };
         let result = result.map(|mut r| {
-            r.via = format!("gui:{}", std::process::id());
+            r.via = if self.headless {
+                "headless".into()
+            } else {
+                format!("gui:{}", std::process::id())
+            };
+            if self.headless {
+                r.dry_run |= job.dry_run;
+            }
             for note in job.notes.iter().rev() {
                 crate::session::noted(&mut r, Some(note.clone()));
             }
@@ -653,10 +676,12 @@ impl Live {
         {
             self.notice(format!("{}: {}", job.request.method(), e.message), true);
         }
-        self.dirty = true;
-        self.tool_notice(&job, &result);
-        self.history_notice(&job, &result);
-        self.auto_proxies(&job, &result);
+        if !self.headless {
+            self.dirty = true;
+            self.tool_notice(&job, &result);
+            self.history_notice(&job, &result);
+            self.auto_proxies(&job, &result);
+        }
         if let Some(reply) = job.reply {
             let edit = job.said.is_some() && !job.dry_run && matches!(job.origin, Origin::Ipc);
             let save = if edit && result.is_ok() {

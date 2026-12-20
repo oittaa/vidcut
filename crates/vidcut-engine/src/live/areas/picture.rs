@@ -40,10 +40,14 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 Err(e) => Step::Now(Err(e)),
             }
         }
-        r if r.is_projectless() => live.projectless_task(Envelope {
-            request: r,
-            ..envelope
-        }),
+        r if r.is_projectless() => {
+            let dry_run = envelope.dry_run;
+            let env = Envelope {
+                request: r,
+                ..envelope
+            };
+            live.run_projectless(dry_run, move || run_projectless(env))
+        }
         request @ Request::Picture(PictureCommand::PictureAnalyzeLens { .. })
             if !envelope.dry_run =>
         {
@@ -197,7 +201,7 @@ pub(in crate::live) fn tool_notice(cmd: &PictureCommand, r: &Response) -> Option
     }
 }
 
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+fn run_projectless(envelope: Envelope) -> Result<Response> {
     let response = match &envelope.request {
         Request::Picture(PictureCommand::LooksList { kind }) => crate::session::picture_answer(
             vidcut_commands::PictureAnswer::LooksList(Box::new(crate::session::list_looks(*kind))),
@@ -288,23 +292,13 @@ pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Res
                 },
             ))
         }
-        Request::Picture(PictureCommand::EffectsFavorites {
-            add,
-            remove,
-            toggle,
-        }) => crate::session::picture_answer(vidcut_commands::PictureAnswer::EffectsFavorites(
-            vidcut_commands::EffectsFavoritesAnswer {
-                favorites: crate::preferences::set_favorite_effects(
-                    add.as_deref(),
-                    remove.as_deref(),
-                    toggle.as_deref(),
-                    envelope.dry_run,
-                )?,
-            },
-        )),
-        _ => crate::session::run_calc_fallback(ctx, envelope)?,
+        _ => return Err(Error::internal("command is not projectless")),
     };
     Ok(response)
+}
+
+pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+    crate::session::run_calc_fallback(ctx, envelope)
 }
 
 pub(crate) fn headless_render(

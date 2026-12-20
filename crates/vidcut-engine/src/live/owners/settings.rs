@@ -185,6 +185,55 @@ impl SettingsOwner {
         (owner, theme_error)
     }
 
+    pub(in crate::live) fn headless() -> Self {
+        let prefs = Preferences::default();
+        Self {
+            _preferences: None,
+            _themes: None,
+            omarchy: None,
+            omarchy_due: None,
+            theme: Arc::new(vidcut_settings::themes::default_theme().clone()),
+            theme_error: None,
+            bindings: Arc::new(Bindings::default()),
+            layout_locked: prefs.appearance.layout_locked,
+            active_layout: prefs.appearance.active_layout,
+            layout_prefs_rev: 0,
+            layout_work: None,
+            index_layout: prefs.index_layout,
+            index_layouts: Arc::new(prefs.index_layouts),
+            lut_folders: Arc::new(prefs.luts.folders),
+            luts: Arc::default(),
+            luts_read: 0,
+            fillers: Arc::new(prefs.transcripts.fillers),
+            thumbs_on: prefs.thumbnails.disk_cache,
+            shuttle_audio: prefs.player.shuttle_audio,
+            shuttle_ramp: prefs.player.shuttle_ramp,
+            shuttle_step: prefs.player.shuttle_step,
+            guides: prefs.viewer.guides,
+            scopes: prefs.viewer.scopes,
+            show_upscale: prefs.viewer.upscale,
+            favorite_effects: Arc::new(prefs.favorite_effects),
+            decompose_on_edit: prefs.editing.decompose_on_edit,
+            create_tracks_on_edit: prefs.editing.create_tracks_on_edit,
+            automation_glide_ms: prefs.editing.automation_glide_ms,
+            fast_nudge_frames: prefs.editing.fast_nudge_frames,
+            pre_roll_secs: prefs.editing.pre_roll_secs,
+            post_roll_secs: prefs.editing.post_roll_secs,
+            show_playhead_shadow: prefs.editing.show_playhead_shadow,
+            pre_playhead_shadow_frames: prefs.editing.pre_playhead_shadow_frames,
+            post_playhead_shadow_frames: prefs.editing.post_playhead_shadow_frames,
+            trim_editor_single_viewer: prefs.editing.trim_editor_single_viewer,
+            prioritize_in_out_paste: prefs.editing.prioritize_in_out_paste,
+            switching_clips: prefs.color.switching_clips,
+            show_thumbnails: prefs.color.show_thumbnails,
+            disable_thumbnail_refresh: prefs.color.disable_thumbnail_refresh,
+            loudness_absolute: false,
+            stats: false,
+            timecode_display: TimecodeDisplay::Auto,
+            timer1_origin: Timer1Origin::default(),
+        }
+    }
+
     pub(in crate::live) fn reload_preferences(&mut self, tx: &Sender<Msg>) -> PrefsReloaded {
         let cache_policy = crate::preferences::cache_policy();
         let (prefs, own_layout) =

@@ -74,9 +74,12 @@ impl Live {
             return;
         };
         let home = updated.path.parent();
-        let folder = cache::proxies_dir(self.playback.render_files(), home);
+        let Some(files) = self.playback.render_files() else {
+            return;
+        };
+        let folder = cache::proxies_dir(files, home);
         self.media_facts
-            .set_still_dir(cache::stills_dir(self.playback.render_files(), home));
+            .set_still_dir(cache::stills_dir(files, home));
         let p = &*updated.project;
         let proxy_dir_changed = self.media_facts.set_proxy_dir(folder.clone());
         if !updated.same_media || proxy_dir_changed {

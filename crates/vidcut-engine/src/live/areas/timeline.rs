@@ -46,10 +46,14 @@ pub(in crate::live) fn frame_rate_notice(
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     let sheet_id = &live.sheet();
     match envelope.request {
-        r if r.is_projectless() => live.projectless_task(Envelope {
-            request: r,
-            ..envelope
-        }),
+        r if r.is_projectless() => {
+            let dry_run = envelope.dry_run;
+            let env = Envelope {
+                request: r,
+                ..envelope
+            };
+            live.run_projectless(dry_run, move || run_projectless(env))
+        }
         Request::Timeline(TimelineCommand::SelectionGet {}) => {
             let state = live.renderer.gui_state();
             let tracks = track_places(live.project.project(), sheet_id);
@@ -225,7 +229,7 @@ pub(in crate::live) fn tool_notice(cmd: &TimelineCommand, r: &Response) -> Optio
     frame_rate_notice(retimed.dropped_clips, retimed.dropped_transitions)
 }
 
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+fn run_projectless(envelope: Envelope) -> Result<Response> {
     let response = match &envelope.request {
         Request::Timeline(TimelineCommand::IndexLayoutsList {}) => Response {
             result: vidcut_commands::Answer::Timeline(
@@ -270,9 +274,13 @@ pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Res
             ),
             ..Response::default()
         },
-        _ => crate::session::run_calc_fallback(ctx, envelope)?,
+        _ => return Err(Error::internal("command is not projectless")),
     };
     Ok(response)
+}
+
+pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+    crate::session::run_calc_fallback(ctx, envelope)
 }
 
 pub(crate) fn headless_render(

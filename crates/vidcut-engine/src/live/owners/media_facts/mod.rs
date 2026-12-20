@@ -39,11 +39,11 @@ pub(in crate::live) struct MediaFactsOwner {
     waveforms_wanted: HashMap<MediaId, String>,
     missing: Arc<HashSet<MediaId>>,
     lost_proxies: Arc<HashMap<MediaId, PathBuf>>,
-    missing_watch: missing::MissingWatch,
+    missing_watch: Option<missing::MissingWatch>,
     proxy_dir: Arc<Path>,
     still_dir: Arc<Path>,
     transcribed: Arc<HashSet<MediaId>>,
-    workers: Workers,
+    workers: Option<Workers>,
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
     duck_kept: DuckKept,
@@ -60,11 +60,32 @@ impl MediaFactsOwner {
             waveforms_wanted: HashMap::new(),
             missing: Arc::new(HashSet::new()),
             lost_proxies: Arc::new(HashMap::new()),
-            missing_watch: missing::MissingWatch::start(tx),
+            missing_watch: Some(missing::MissingWatch::start(tx)),
             proxy_dir: Arc::from(Path::new("")),
             still_dir: Arc::from(Path::new("")),
             transcribed: Arc::new(HashSet::new()),
-            workers: Workers::new(2),
+            workers: Some(Workers::new(2)),
+            duck_measuring: HashSet::new(),
+            duck_failed: HashSet::new(),
+            duck_kept: Default::default(),
+            masks_making: false,
+            masks_failed: Lru::new(),
+        }
+    }
+
+    pub(in crate::live) fn headless() -> Self {
+        Self {
+            thumbs: Arc::new(HashSet::new()),
+            thumbs_wanted: HashMap::new(),
+            waveforms: Arc::new(HashMap::new()),
+            waveforms_wanted: HashMap::new(),
+            missing: Arc::new(HashSet::new()),
+            lost_proxies: Arc::new(HashMap::new()),
+            missing_watch: None,
+            proxy_dir: Arc::from(Path::new("")),
+            still_dir: Arc::from(Path::new("")),
+            transcribed: Arc::new(HashSet::new()),
+            workers: None,
             duck_measuring: HashSet::new(),
             duck_failed: HashSet::new(),
             duck_kept: Default::default(),
@@ -90,7 +111,9 @@ impl MediaFactsOwner {
     }
 
     pub(in crate::live) fn clear_watch(&self) {
-        self.missing_watch.watch(Vec::new(), Vec::new());
+        if let Some(watch) = &self.missing_watch {
+            watch.watch(Vec::new(), Vec::new());
+        }
     }
 
     pub(in crate::live) fn watch_files(
@@ -98,11 +121,15 @@ impl MediaFactsOwner {
         media: Vec<(MediaId, PathBuf)>,
         proxies: Vec<(MediaId, PathBuf)>,
     ) {
-        self.missing_watch.watch(media, proxies);
+        if let Some(watch) = &self.missing_watch {
+            watch.watch(media, proxies);
+        }
     }
 
     pub(in crate::live) fn look_again(&self) {
-        self.missing_watch.look_again();
+        if let Some(watch) = &self.missing_watch {
+            watch.look_again();
+        }
     }
 
     pub(in crate::live) fn set_still_dir(&mut self, dir: PathBuf) {
@@ -201,7 +228,9 @@ impl MediaFactsOwner {
         if self.thumbs.contains(&id) {
             Arc::make_mut(&mut self.thumbs).remove(&id);
         }
-        self.workers.run(job);
+        if let Some(workers) = &self.workers {
+            workers.run(job);
+        }
     }
 
     pub(in crate::live) fn thumb_wanted(&self, media: MediaId, wanted: &str) -> bool {
@@ -227,7 +256,9 @@ impl MediaFactsOwner {
             map.remove(&id);
             self.waveforms = Arc::new(map);
         }
-        self.workers.run(job);
+        if let Some(workers) = &self.workers {
+            workers.run(job);
+        }
     }
 
     pub(in crate::live) fn waveform_wanted(&self, media: MediaId, wanted: &str) -> bool {

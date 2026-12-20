@@ -113,10 +113,6 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 Err(e) => Step::Now(Err(e)),
             }
         }
-        r if r.is_projectless() => live.projectless_task(Envelope {
-            request: r,
-            ..envelope
-        }),
         Request::Window(WindowCommand::ViewerSet(vidcut_commands::ViewerSet {
             mut mode,
             display,
@@ -1508,20 +1504,6 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
 
 pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
     let response = match &envelope.request {
-        Request::Window(WindowCommand::ViewerGuides(patch)) => {
-            let a = crate::preferences::set_guides(patch, envelope.dry_run)?;
-            Response {
-                result: Answer::Window(WindowAnswer::ViewerGuides(a)),
-                ..Response::default()
-            }
-        }
-        Request::Window(WindowCommand::ViewerScopes(patch)) => {
-            let a = crate::preferences::set_scopes(patch, envelope.dry_run)?;
-            Response {
-                result: Answer::Window(WindowAnswer::ViewerScopes(a)),
-                ..Response::default()
-            }
-        }
         Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_)) => {
             let (store, editor) = ctx.read()?;
             let project = editor.project().clone();

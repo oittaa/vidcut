@@ -22,6 +22,7 @@ pub enum Origin {
     Gui { drag: bool },
     Ipc,
     Session,
+    Headless,
 }
 
 impl Origin {
@@ -30,6 +31,7 @@ impl Origin {
             Self::Gui { .. } => "gui",
             Self::Ipc => "ipc",
             Self::Session => "session",
+            Self::Headless => "headless",
         }
     }
 }
