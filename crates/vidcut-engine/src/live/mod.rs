@@ -7,6 +7,7 @@ mod handle;
 mod helpers;
 mod jobs;
 mod missing;
+mod owners;
 mod playback;
 mod player;
 mod project;
@@ -1302,7 +1303,7 @@ impl Live {
             return;
         }
         if self.omarchy.is_none() {
-            self.omarchy = project::watcher(
+            self.omarchy = owners::settings::watcher(
                 vidcut_storage::settings::themes::omarchy_relevant,
                 self.tx.clone(),
                 || Msg::OmarchyChanged,

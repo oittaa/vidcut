@@ -19,8 +19,8 @@ use super::drops;
 use super::helpers::*;
 use super::jobs;
 use super::missing;
+use super::owners;
 use super::player::Player;
-use super::project;
 use super::render_cache;
 use super::workers::Workers;
 use super::*;
@@ -188,8 +188,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         let _ = look_changed.send(Msg::PreferencesChanged);
     }));
     let mut live = Live {
-        _preferences: project::watch(&preferences, tx.clone(), || Msg::PreferencesChanged),
-        _themes: project::watch_dir(&themes, tx.clone(), || Msg::PreferencesChanged),
+        _preferences: owners::settings::watch(&preferences, tx.clone(), || Msg::PreferencesChanged),
+        _themes: owners::settings::watch_dir(&themes, tx.clone(), || Msg::PreferencesChanged),
         omarchy: None,
         omarchy_due: None,
         theme,
