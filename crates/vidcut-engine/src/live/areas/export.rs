@@ -220,12 +220,15 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
     let progress_tx = first.progress_tx();
     let origin = first.origin.name();
     let request = first.request.clone();
+    let command = Some(request.method());
     let open_tag = live.open_tag();
     let started = live.jobs.start(
         StartJob {
             kind: JobKind::MaskRetrack,
             title: Some(MASKS_FIRST.into()),
             origin,
+            command,
+            owner: None,
             request: Some(request),
             render: None,
             timeline: None,
@@ -315,11 +318,14 @@ fn start_export(live: &mut Live, envelope: Envelope, job: Job) {
     } else {
         (None, Some(job))
     };
+    let command = Some(request.method());
     let started = live.jobs.start(
         StartJob {
             kind: JobKind::Export,
             title: None,
             origin,
+            command,
+            owner: None,
             request: Some(request),
             render: None,
             timeline,
@@ -455,6 +461,8 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
                 kind: JobKind::Export,
                 title: None,
                 origin: job.origin.name(),
+                command: Some(job.request.method()),
+                owner: None,
                 request: Some(params),
                 render: Some(picked.job),
                 timeline,

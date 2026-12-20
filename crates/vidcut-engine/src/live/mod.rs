@@ -224,6 +224,7 @@ impl Live {
                 render_work::RenderAction::StartIndex { dir } => {
                     self.jobs.start_background(
                         JobKind::RenderIndex,
+                        "playback",
                         owners::jobs::JobWork::RenderIndex { dir },
                         &self.tx,
                     );
@@ -231,6 +232,7 @@ impl Live {
                 render_work::RenderAction::StartPlan(work) => {
                     self.jobs.start_background(
                         JobKind::RenderPlan,
+                        "playback",
                         owners::jobs::JobWork::RenderPlan(work),
                         &self.tx,
                     );
@@ -240,6 +242,7 @@ impl Live {
         if let Some(work) = start_cache {
             let id = self.jobs.start_background(
                 JobKind::RenderCache,
+                "playback",
                 owners::jobs::JobWork::RenderCache(work),
                 &self.tx,
             );
@@ -251,6 +254,7 @@ impl Live {
         if let Some(project) = self.project.take_color_work() {
             self.jobs.start_background(
                 JobKind::Colors,
+                "project",
                 owners::jobs::JobWork::Colors(project),
                 &self.tx,
             );
@@ -272,31 +276,34 @@ impl Live {
                     id,
                     outcome,
                     pieces,
-                }) => match *outcome {
-                    owners::jobs::JobOutcome::Export {
-                        result,
-                        rendered_clips,
-                    } => self.job_done(id, result, rendered_clips, pieces),
-                    owners::jobs::JobOutcome::Failed { error, .. } => {
-                        if self.jobs.is_listed(id) {
-                            self.job_ended(id, &Err(error), Vec::new());
-                        } else {
+                }) => {
+                    self.jobs.log_ended(id, &outcome, &pieces);
+                    match *outcome {
+                        owners::jobs::JobOutcome::Export {
+                            result,
+                            rendered_clips,
+                        } => self.job_done(id, result, rendered_clips, pieces),
+                        owners::jobs::JobOutcome::Failed { error, .. } => {
+                            if self.jobs.is_listed(id) {
+                                self.job_ended(id, &Err(error), Vec::new());
+                            } else {
+                                self.jobs.finish_unlisted(id, &self.tx);
+                            }
+                            if let Some(job) = self.jobs.take_waiting_job(id) {
+                                reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                            }
+                            if let Some((_, _, job)) = self.jobs.take_after_tracks(Some(id)) {
+                                reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                            }
+                        }
+                        _ => {
                             self.jobs.finish_unlisted(id, &self.tx);
-                        }
-                        if let Some(job) = self.jobs.take_waiting_job(id) {
-                            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
-                        }
-                        if let Some((_, _, job)) = self.jobs.take_after_tracks(Some(id)) {
-                            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                            if let Some(job) = self.jobs.take_waiting_job(id) {
+                                reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                            }
                         }
                     }
-                    _ => {
-                        self.jobs.finish_unlisted(id, &self.tx);
-                        if let Some(job) = self.jobs.take_waiting_job(id) {
-                            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
-                        }
-                    }
-                },
+                }
                 Ok(Msg::JobUpdate { id, update }) => {
                     if let JobUpdate::Planned(plan) = *update {
                         self.jobs.mark_planned(id, plan);
@@ -386,6 +393,7 @@ impl Live {
             Msg::WipeWanted(req) => {
                 self.jobs.start_background(
                     JobKind::Wipe,
+                    "playback",
                     owners::jobs::JobWork::Wipe(req),
                     &self.tx,
                 );
@@ -575,6 +583,7 @@ impl Live {
         if let Some(work) = preview_work {
             self.jobs.start_background(
                 JobKind::HistoryPreview,
+                "project",
                 owners::jobs::JobWork::HistoryPreview(Box::new(work)),
                 &self.tx,
             );
@@ -807,6 +816,7 @@ impl Live {
             {
                 self.jobs.start_background(
                     JobKind::HistoryCompact,
+                    "project",
                     owners::jobs::JobWork::HistoryCompact(store),
                     &self.tx,
                 );

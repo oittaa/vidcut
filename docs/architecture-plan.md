@@ -288,7 +288,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | | **The engine** | | |
 | 20 | Each item of the app's state has an owner | no | done |
 | 21 | One method to run a command | no | done |
-| 22 | One method to run slow work | no | open |
+| 22 | One method to run slow work | no | done |
 | 23 | Parts get their settings and do not read them | no | open |
 | | **Picture and sound** | | |
 | 24 | One renderer, and a dedicated part for audio plugins | no | open |
@@ -758,10 +758,10 @@ Checks:
 
 ## Step 22: One method to run slow work
 
-- [ ] Measurements, analysis, downloads, proxies, rendered video and exports are all jobs. The task that finds audio plugins is also a job.
-- [ ] A job gets its input as data when it starts, and gives its result as data at its end. It does not change the project or the state of the engine directly.
-- [ ] Wait, progress, cancel and the sequence of jobs are the same for all jobs.
-- [ ] The log gives the name of the part that ran each job, and the command that started the job.
+- [x] Measurements, analysis, downloads, proxies, rendered video and exports are all jobs. The task that finds audio plugins is also a job.
+- [x] A job gets its input as data when it starts, and gives its result as data at its end. It does not change the project or the state of the engine directly.
+- [x] Wait, progress, cancel and the sequence of jobs are the same for all jobs.
+- [x] The log gives the name of the part that ran each job, and the command that started the job.
 
 Checks:
 

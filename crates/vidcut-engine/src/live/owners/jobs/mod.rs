@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
 
 use vidcut_base::{Error, Result};
 use vidcut_bridge::{
@@ -298,12 +297,96 @@ impl WaitingJob {
             Self::Need(inflight) | Self::EditNeed(inflight) => inflight.job,
         }
     }
+
+    fn command(&self) -> String {
+        match self {
+            Self::Export { job, .. }
+            | Self::MaskRetrack { job, .. }
+            | Self::Measure { job, .. }
+            | Self::CreateFromOtio { job, .. }
+            | Self::Task { job, .. }
+            | Self::GuiChange { job, .. }
+            | Self::Layout { job, .. }
+            | Self::RenderQueueHeadless { job, .. } => job.request.method(),
+            Self::Need(inflight) | Self::EditNeed(inflight) => inflight.envelope.request.method(),
+        }
+    }
+}
+
+impl JobWork {
+    fn default_part(&self) -> &'static str {
+        match self {
+            Self::Export { .. }
+            | Self::GalleryGrab { .. }
+            | Self::RenderQueueItem { .. }
+            | Self::GalleryExport { .. }
+            | Self::CacheRender { .. }
+            | Self::WriteScreenshot { .. }
+            | Self::RenderCache(_) => "export",
+            Self::MaskRetrack { .. } | Self::Masks { .. } | Self::Ducking { .. } => "analysis",
+            Self::Need(need) | Self::EditNeed(need) => crate::live::helpers::need_part(need),
+            Self::UnpackOtioz { .. } | Self::CreateFromOtio { .. } => "interop",
+            Self::Projectless(_) | Self::ProjectTask { .. } => "engine",
+            Self::SaveDynamicsPreset { .. }
+            | Self::HistoryCompact(_)
+            | Self::HistoryPreview(_)
+            | Self::RenderIndex { .. } => "storage",
+            Self::AwaitGui(_) | Self::Layout { .. } => "window",
+            Self::Colors(_) | Self::RenderPlan(_) => "plan",
+            Self::Thumbnails { .. } | Self::Waveforms { .. } => "media",
+            Self::Wipe(req) => match req.as_ref() {
+                WipeRequest::Still { .. } => "media",
+                WipeRequest::Frame { .. } => "export",
+            },
+        }
+    }
+}
+
+impl JobOutcome {
+    fn error_message(&self) -> Option<&str> {
+        match self {
+            Self::Export { result: Err(e), .. }
+            | Self::MaskRetrack(Err(e))
+            | Self::Need(Err(e))
+            | Self::EditNeed(Err(e))
+            | Self::Measured(Err(e))
+            | Self::CreatedFromOtio { result: Err(e), .. }
+            | Self::Task(Err(e))
+            | Self::RenderQueueItem { error: Some(e), .. }
+            | Self::Layout { result: Err(e), .. }
+            | Self::HistoryPreview { result: Err(e), .. }
+            | Self::Wipe { result: Err(e), .. }
+            | Self::Failed { error: e, .. } => Some(e.message.as_str()),
+            Self::GuiState(res) => res.as_ref().as_ref().err().map(|e| e.message.as_str()),
+            Self::Need(Ok(v)) | Self::EditNeed(Ok(v)) => v.error_message(),
+            Self::Masks { error: Some(e), .. }
+            | Self::Ducking {
+                failed: Some(e), ..
+            }
+            | Self::Thumbs { result: Err(e), .. }
+            | Self::Waveform { result: Err(e), .. }
+            | Self::RenderCache { error: Some(e), .. } => Some(e.as_str()),
+            _ => None,
+        }
+    }
+}
+
+struct JobMeta {
+    kind: JobKind,
+    listed: bool,
+    part: &'static str,
+    command: Option<String>,
+    owner: Option<&'static str>,
+    title: String,
+    started: std::time::Instant,
 }
 
 pub(in crate::live) struct StartJob {
     pub(in crate::live) kind: JobKind,
     pub(in crate::live) title: Option<String>,
     pub(in crate::live) origin: &'static str,
+    pub(in crate::live) command: Option<String>,
+    pub(in crate::live) owner: Option<&'static str>,
     pub(in crate::live) request: Option<Request>,
     pub(in crate::live) render: Option<RenderJobId>,
     pub(in crate::live) timeline: Option<TimelineId>,
@@ -327,12 +410,10 @@ pub(in crate::live) struct JobsSnapshot {
 
 pub(in crate::live) struct EndedSummary {
     pub(in crate::live) kind: JobKind,
-    pub(in crate::live) title: String,
     pub(in crate::live) origin: &'static str,
     pub(in crate::live) render: Option<RenderJobId>,
     pub(in crate::live) output: Option<PathBuf>,
     pub(in crate::live) elapsed: f64,
-    pub(in crate::live) took: Duration,
 }
 
 pub(in crate::live) struct EndedJob {
@@ -475,6 +556,7 @@ pub(in crate::live) struct JobsOwner {
     gates: HashMap<JobId, Sender<()>>,
     layout_gates: HashMap<JobId, Sender<()>>,
     waiting: HashMap<JobId, WaitingJob>,
+    active_meta: HashMap<JobId, JobMeta>,
     next_job: u64,
     next_hidden: u64,
     hearing: usize,
@@ -493,6 +575,7 @@ impl JobsOwner {
             gates: HashMap::new(),
             layout_gates: HashMap::new(),
             waiting: HashMap::new(),
+            active_meta: HashMap::new(),
             next_job: 1,
             next_hidden: 1u64 << 62,
             hearing: 0,
@@ -543,6 +626,10 @@ impl JobsOwner {
             }
             _ => (None, None),
         };
+        let command = spec
+            .command
+            .or_else(|| spec.waiting.as_ref().map(WaitingJob::command))
+            .or_else(|| spec.request.as_ref().map(Request::method));
         let title = if rules.listed {
             let request = spec.request.expect("listed job requires request");
             let mut info = match spec.kind {
@@ -572,6 +659,19 @@ impl JobsOwner {
             };
             self.job_controls.insert(id, control);
         }
+        let part = spec.work.default_part();
+        self.active_meta.insert(
+            id,
+            JobMeta {
+                kind: spec.kind,
+                listed: rules.listed,
+                part,
+                command,
+                owner: spec.owner,
+                title: title.clone(),
+                started: std::time::Instant::now(),
+            },
+        );
         let gate = match rules.queue {
             JobQueue::Main { export_priority } => {
                 Some(self.take_turn(id, export_priority, &title, spec.progress_tx.as_ref()))
@@ -633,6 +733,8 @@ impl JobsOwner {
                 kind,
                 title: None,
                 origin: "",
+                command: None,
+                owner: None,
                 request: None,
                 render: None,
                 timeline: None,
@@ -652,6 +754,7 @@ impl JobsOwner {
     pub(in crate::live) fn start_background(
         &mut self,
         kind: JobKind,
+        owner: &'static str,
         work: JobWork,
         tx: &Sender<Msg>,
     ) -> JobId {
@@ -660,6 +763,8 @@ impl JobsOwner {
                 kind,
                 title: None,
                 origin: "",
+                command: None,
+                owner: Some(owner),
                 request: None,
                 render: None,
                 timeline: None,
@@ -674,6 +779,61 @@ impl JobsOwner {
             tx,
         )
         .id
+    }
+
+    pub(in crate::live) fn log_ended(
+        &mut self,
+        id: JobId,
+        outcome: &JobOutcome,
+        pieces: &[vidcut_log::Piece],
+    ) {
+        let Some(meta) = self.active_meta.remove(&id) else {
+            return;
+        };
+        let mut unique: Vec<&'static str> = Vec::new();
+        for p in pieces {
+            if !unique.contains(&p.part) {
+                unique.push(p.part);
+            }
+        }
+        let part: std::borrow::Cow<'static, str> = match unique.as_slice() {
+            [] => std::borrow::Cow::Borrowed(meta.part),
+            [one] => std::borrow::Cow::Borrowed(one),
+            many => std::borrow::Cow::Owned(many.join(",")),
+        };
+        let error = outcome.error_message();
+        let result = if error.is_some() { "error" } else { "ok" };
+        let nanos = meta.started.elapsed().as_nanos();
+        let label = if !meta.title.is_empty() {
+            meta.title.as_str()
+        } else if let Some(cmd) = meta.command.as_deref() {
+            cmd
+        } else {
+            meta.kind.as_str()
+        };
+        if meta.listed || meta.command.is_some() {
+            vidcut_log::info!(
+                job = meta.kind.as_str(),
+                part = part.as_ref(),
+                command = meta.command.as_deref(),
+                owner = meta.owner,
+                result,
+                error,
+                nanos,
+                "{label}"
+            );
+        } else {
+            vidcut_log::debug!(
+                job = meta.kind.as_str(),
+                part = part.as_ref(),
+                command = meta.command.as_deref(),
+                owner = meta.owner,
+                result,
+                error,
+                nanos,
+                "{label}"
+            );
+        }
     }
 
     pub(in crate::live) fn has_active(&self) -> bool {
@@ -1012,16 +1172,14 @@ impl JobsOwner {
             .iter_mut()
             .find(|j| j.id == id)
             .map(|j| {
-                let took = j.ended(result);
+                let _ = j.ended(result);
                 let output = j.params.export_output().map(std::path::Path::to_path_buf);
                 EndedSummary {
                     kind: j.kind,
-                    title: j.title.clone(),
                     origin: j.origin,
                     render: j.render,
                     output,
                     elapsed: j.elapsed,
-                    took,
                 }
             });
         EndedJob {
