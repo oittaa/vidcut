@@ -13,7 +13,7 @@ use vidcut_project::image::Image;
 use vidcut_project::model::{ClipId, TimelineSpace};
 
 use super::draw::ViewerHandle;
-use super::render_cache;
+use super::owners::playback::render_cache;
 use crate::env::Handed;
 
 pub(crate) type Presented = Box<dyn FnOnce(Option<i64>) + Send>;

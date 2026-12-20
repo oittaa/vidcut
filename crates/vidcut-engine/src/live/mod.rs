@@ -1,14 +1,11 @@
 mod dispatch;
 pub(crate) mod draw;
-mod drops;
 mod export;
 mod handle;
 mod helpers;
 mod owners;
 mod playback;
-mod player;
 mod project;
-mod render_cache;
 mod stats;
 #[cfg(test)]
 mod tests;
@@ -26,8 +23,9 @@ use handle::{
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
 use helpers::*;
-use player::Player;
-pub(crate) use player::speakers;
+use owners::playback::{drops, player};
+use owners::playback::player::Player;
+pub(crate) use owners::playback::speakers;
 use project::OpenProject;
 pub use types::*;
 use vidcut_bridge::*;
@@ -98,7 +96,7 @@ struct Live {
     heard: Option<Arc<timeline::Heard>>,
     registers: Arc<RegistersSnapshot>,
     registers_dir: Option<Arc<Path>>,
-    render: render_cache::Background,
+    render: owners::playback::render_cache::Background,
     drops: drops::Drops,
 }
 
@@ -699,7 +697,7 @@ impl Live {
         self.sync_camera();
         self.sync_loop();
         self.follow_review();
-        let mark = render_cache::Mark {
+        let mark = owners::playback::render_cache::Mark {
             rev: self.project.as_ref().map(|o| o.project().rev),
             at: self.player.position(TIMELINE),
             playing,

@@ -5,7 +5,7 @@ use vidcut_draw::screen::Decoder;
 use vidcut_plan::render::{RenderPlan, VideoPiece};
 use vidcut_play::player::{self as engine, AudioOutput, PacedOutput, Played, PlaysOn};
 
-use super::draw::ViewerHandle;
+use crate::live::draw::ViewerHandle;
 use vidcut_bridge::{PlayerId, PlayerSnap};
 use vidcut_project::model::ClipId;
 
@@ -197,7 +197,8 @@ impl Player {
 
     pub(crate) fn stats(&self) -> Option<vidcut_bridge::PlayerStats> {
         let viewer = self.viewer.as_ref().map(ViewerHandle::stats);
-        self.shown_engine().map(|e| super::stats::player(e, viewer))
+        self.shown_engine()
+            .map(|e| crate::live::stats::player(e, viewer))
     }
 
     pub(crate) fn playing(&self) -> bool {
@@ -894,7 +895,7 @@ fn hwdec(decoder: Option<Decoder>) -> &'static str {
 }
 
 fn with_end(plan: &mut RenderPlan) {
-    super::timeline::lengthen(plan, 1);
+    crate::live::timeline::lengthen(plan, 1);
     plan.video.push(VideoPiece::black(1));
 }
 

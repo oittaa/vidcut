@@ -11,11 +11,10 @@ use vidcut_project::model::{Format, Marks, MediaId};
 use vidcut_project::{Project, fingerprint};
 use vidcut_system::threads::Work;
 
-use super::drops;
 use super::helpers::*;
 use super::owners;
-use super::player::Player;
-use super::render_cache;
+use super::owners::playback::player::Player;
+use super::owners::playback::{drops, render_cache};
 use super::*;
 
 #[derive(Clone)]

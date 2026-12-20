@@ -12,7 +12,7 @@ use vidcut_play::player;
 use vidcut_project::Project;
 use vidcut_project::model::{Media, Title};
 
-use super::render_cache::Kept;
+use super::owners::playback::render_cache::Kept;
 use super::{DUCK_KEPT, Msg, shown, trim_duck_kept};
 use crate::env::MeasureKey;
 

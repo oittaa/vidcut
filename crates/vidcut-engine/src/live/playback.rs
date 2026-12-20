@@ -14,7 +14,7 @@ use vidcut_storage::cache;
 use vidcut_system::threads::Work;
 
 use super::helpers::*;
-use super::player::skipped_to;
+use super::owners::playback::player::skipped_to;
 use super::project;
 use super::project::OpenProject;
 use super::*;
