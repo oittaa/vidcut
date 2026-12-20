@@ -155,7 +155,15 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 || angle.is_some()
                 || alone.is_some();
             match rest || (multicam.is_none() && tracks.is_none() && !grid) {
-                true => live.viewer_set(mode, display, reset_timer1, paste, angle, alone),
+                true => live.viewer_set(
+                    mode,
+                    display,
+                    reset_timer1,
+                    paste,
+                    angle,
+                    alone,
+                    &job.pieces,
+                ),
                 false => {
                     live.dirty = true;
                     Step::Now(Ok(live.state_response_as(WindowAnswer::ViewerSet)))
@@ -172,11 +180,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
         })) => {
             let marks = (mark_in.as_ref(), out.as_ref(), duration.as_ref());
             Step::Now(match live.open_timeline_clip().cloned() {
-                Some(t) => live.trim_timeline_clip(&t, marks, (ripple, slip, alone)),
+                Some(t) => live.trim_timeline_clip(&t, marks, (ripple, slip, alone), &job.pieces),
                 None if ripple || slip || alone => Err(Error::usage(
                     "ripple, slip and alone go with a timeline clip in the viewer",
                 )),
-                None => live.viewer_marks_set(marks.0, marks.1, marks.2),
+                None => live.viewer_marks_set(marks.0, marks.1, marks.2, &job.pieces),
             })
         }
         Request::Window(WindowCommand::ViewerMarksClear {})
@@ -253,7 +261,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 return Step::Now(Err(e));
             }
             let opens = clip.is_some() || inner || live.workspace.viewer() == ViewerMode::Timeline;
-            match live.match_frame(clip.as_ref(), inner) {
+            match live.match_frame(clip.as_ref(), inner, &job.pieces) {
                 Ok(motion) if opens => live
                     .end_multicam()
                     .shown_as(motion, WindowAnswer::ViewerMatchFrame),
@@ -261,12 +269,14 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 Err(e) => Step::Now(Err(e)),
             }
         }
-        Request::Window(WindowCommand::ViewerSwap {}) => match live.swap_timeline_source() {
-            Ok(motion) => live
-                .end_multicam()
-                .shown_as(motion, WindowAnswer::ViewerSwap),
-            Err(e) => Step::Now(Err(e)),
-        },
+        Request::Window(WindowCommand::ViewerSwap {}) => {
+            match live.swap_timeline_source(&job.pieces) {
+                Ok(motion) => live
+                    .end_multicam()
+                    .shown_as(motion, WindowAnswer::ViewerSwap),
+                Err(e) => Step::Now(Err(e)),
+            }
+        }
         Request::Window(WindowCommand::ViewerFrame { mode }) => {
             live.workspace.set_viewer_frame(mode);
             Step::Now(Ok(live.state_response_as(WindowAnswer::ViewerFrame)))
