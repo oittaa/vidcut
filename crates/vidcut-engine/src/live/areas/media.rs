@@ -40,10 +40,14 @@ pub(crate) fn proxy_generate_request(ids: Vec<MediaId>) -> Request {
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match envelope.request {
-        r if r.is_projectless() => live.projectless_task(Envelope {
-            request: r,
-            ..envelope
-        }),
+        r if r.is_projectless() => {
+            let dry_run = envelope.dry_run;
+            let env = Envelope {
+                request: r,
+                ..envelope
+            };
+            live.run_projectless(dry_run, move || run_projectless(env))
+        }
         Request::Media(MediaCommand::PoolSet(vidcut_commands::PoolSet {
             bin,
             sort,
@@ -198,7 +202,7 @@ pub(in crate::live) fn tool_notice(cmd: &MediaCommand, r: &Response) -> Option<S
     None
 }
 
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+fn run_projectless(envelope: Envelope) -> Result<Response> {
     let response = match &envelope.request {
         Request::Media(MediaCommand::VoicesList {}) => {
             let path = vidcut_storage::app_db::path();
@@ -252,6 +256,13 @@ pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Res
                 ..Response::default()
             }
         }
+        _ => return Err(Error::internal("command is not projectless")),
+    };
+    Ok(response)
+}
+
+pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+    let response = match &envelope.request {
         Request::Media(MediaCommand::StoryboardRender(_)) => {
             let (store, editor) = ctx.read()?;
             let project = editor.project().clone();

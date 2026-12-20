@@ -43,6 +43,11 @@ pub fn run(
                     path.display()
                 )));
             }
+            if envelope.request.is_projectless() || envelope.request.is_live() {
+                return crate::live::run_headless(project, envelope, cancel, &mut |r| {
+                    progress(&progress_json(r))
+                });
+            }
             let started = std::time::Instant::now();
             let name = envelope.request.method();
             let result = crate::session::run_with(
@@ -84,6 +89,15 @@ pub fn run(
             )
         }
     }
+}
+
+fn progress_json(r: &vidcut_commands::ProgressReport) -> Value {
+    json!({
+        "output": r.output, "outputs": r.outputs, "path": r.path,
+        "frames": r.frames, "total": r.total,
+        "pass": r.pass, "passes": r.passes, "measuring": r.measuring,
+        "stage": r.stage, "elapsed": r.elapsed,
+    })
 }
 
 pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) -> Result<Route> {

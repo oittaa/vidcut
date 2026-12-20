@@ -16,8 +16,8 @@ mod window;
 mod workers;
 use dispatch::CalcStep;
 use handle::{
-    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, POSITIONS_KEPT, Shown, SourceContent, Until, WAIT_LIMIT,
-    Wait, make_thumbs, media_version, nested_timeline_marks, timeline_marks,
+    CLIENT_POLL, DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, POSITIONS_KEPT, Shown, SourceContent,
+    Until, WAIT_LIMIT, Wait, make_thumbs, media_version, nested_timeline_marks, timeline_marks,
 };
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
@@ -64,12 +64,122 @@ struct Live {
     seq: u64,
     dirty: bool,
     answers: Vec<Answering>,
+    headless: bool,
+}
+
+struct HeadlessRenderer;
+
+impl Renderer for HeadlessRenderer {
+    fn capture_window(&self, _: Capture) {}
+    fn window(&self, _: WindowChange) {}
+    fn quit(&self) {}
+}
+
+pub(crate) fn run_headless(
+    project: Option<&std::path::Path>,
+    envelope: Envelope,
+    cancel: &Arc<AtomicBool>,
+    progress: &mut dyn FnMut(&ProgressReport),
+) -> Result<Response> {
+    let mut live = Live::new_headless(project.map(std::path::Path::to_path_buf));
+    live.run_one(envelope, cancel, progress)
 }
 
 const SOURCE: PlayerId = PlayerId::Source;
 const TIMELINE: PlayerId = PlayerId::Timeline;
 
 impl Live {
+    fn new_headless(project: Option<PathBuf>) -> Self {
+        crate::cache_store::ready();
+        let (tx, rx) = std::sync::mpsc::channel();
+        Self {
+            tx,
+            rx,
+            messages: owners::messages::MessagesOwner::new(),
+            settings: owners::settings::SettingsOwner::headless(),
+            jobs: owners::jobs::JobsOwner::new(),
+            media_facts: owners::media_facts::MediaFactsOwner::headless(),
+            workspace: owners::workspace::WorkspaceOwner::new(),
+            playback: owners::playback::PlaybackOwner::headless(),
+            project: owners::project::ProjectOwner::headless(project),
+            published_ready: (false, false),
+            notify: Arc::new(|| {}),
+            renderer: Arc::new(HeadlessRenderer),
+            instance: None,
+            waits: Vec::new(),
+            next_capture: 1,
+            seq: 0,
+            dirty: false,
+            answers: Vec::new(),
+            headless: true,
+        }
+    }
+
+    fn run_one(
+        &mut self,
+        envelope: Envelope,
+        cancel: &Arc<AtomicBool>,
+        progress: &mut dyn FnMut(&ProgressReport),
+    ) -> Result<Response> {
+        let (tx, reply_rx) = std::sync::mpsc::channel();
+        let reply_cancel = Arc::new(AtomicBool::new(false));
+        let mut cancelled = false;
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            reply_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            cancelled = true;
+        }
+        self.request(
+            envelope,
+            Origin::Headless,
+            None,
+            Some(Reply {
+                tx,
+                cancel: reply_cancel.clone(),
+                notice: false,
+            }),
+        );
+        let outcome = 'wait: loop {
+            for a in self.answers.extract_if(.., |a| a.save.is_none()) {
+                reply(Some(a.reply), a.result);
+            }
+            loop {
+                match reply_rx.try_recv() {
+                    Ok(ReplyEvent::Progress(r)) => progress(&r),
+                    Ok(ReplyEvent::Done(r)) => break 'wait *r,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        break 'wait Err(Error::internal(
+                            "headless engine closed without replying",
+                        ));
+                    }
+                }
+            }
+            if !cancelled && cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                cancelled = true;
+                reply_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.jobs.cancel_all();
+            }
+            match self.rx.recv_timeout(CLIENT_POLL) {
+                Ok(msg) => {
+                    if !self.handle(msg) {
+                        break 'wait Err(Error::internal("headless engine stopped"));
+                    }
+                    while let Ok(msg) = self.rx.try_recv() {
+                        if !self.handle(msg) {
+                            break 'wait Err(Error::internal("headless engine stopped"));
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    break 'wait Err(Error::internal("headless engine stopped"));
+                }
+            }
+        };
+        self.shutdown();
+        outcome
+    }
+
     fn sheet(&self) -> SheetId {
         self.project.open_sheet()
     }
@@ -928,15 +1038,30 @@ impl Live {
         let sheet_id = &self.sheet();
         let mut envelope = envelope.normalized();
         if envelope.client.is_none() {
-            let kind = match origin {
-                Origin::Ipc => ClientKind::Ipc,
-                Origin::Gui { .. } | Origin::Session => ClientKind::Gui,
-            };
-            envelope.client = Some(Client::new(kind, None));
+            match origin {
+                Origin::Ipc => envelope.client = Some(Client::new(ClientKind::Ipc, None)),
+                Origin::Gui { .. } | Origin::Session => {
+                    envelope.client = Some(Client::new(ClientKind::Gui, None));
+                }
+                Origin::Headless => {}
+            }
         }
         if let Err(e) = envelope.request.check_and_normalize() {
             let method = envelope.request.method();
             return self.rejected(started, &method, origin, reply, e);
+        }
+        if self.headless && envelope.request.is_live() {
+            let method = envelope.request.method();
+            return self.rejected(
+                started,
+                &method,
+                origin,
+                reply,
+                Error::no_instance(format!(
+                    "{method} controls a running vidcut GUI, and none is reachable; start one \
+                     with `vidcut -p FILE` (the CLI forwards to it automatically)"
+                )),
+            );
         }
         let before = self.project.project();
         let said = envelope

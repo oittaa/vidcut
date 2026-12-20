@@ -52,10 +52,14 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 }),
             )
         }
-        r if r.is_projectless() => live.projectless_task(Envelope {
-            request: r,
-            ..envelope
-        }),
+        r if r.is_projectless() => {
+            let dry_run = envelope.dry_run;
+            let env = Envelope {
+                request: r,
+                ..envelope
+            };
+            live.run_projectless(dry_run, move || run_projectless(env))
+        }
         Request::Sound(SoundCommand::MixerPreview { strip, volume_db }) => {
             let sheet_id = &live.sheet();
             use vidcut_commands::StripRef;
@@ -192,7 +196,7 @@ pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &SoundCommand
     }
 }
 
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+fn run_projectless(envelope: Envelope) -> Result<Response> {
     let response = match &envelope.request {
         Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
             let dir = vidcut_storage::settings::dynamics::presets_dir();
@@ -208,49 +212,25 @@ pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Res
         }
         Request::Sound(SoundCommand::DynamicsPresetsSave {
             name,
-            track,
+            track: None,
             dynamics,
             overwrite,
         }) => {
             let dir = vidcut_storage::settings::dynamics::presets_dir();
-            let (preset, path) = match (track.as_ref(), dynamics.as_deref()) {
-                (Some(target), None) => {
-                    let (_, editor) = ctx.read()?;
-                    let d = vidcut_edit::editor::track_dynamics(
-                        editor.project(),
-                        &editor.project().open_sheet(),
-                        target,
-                    )?;
-                    vidcut_storage::settings::dynamics::save_user_preset(
-                        &dir,
-                        name,
-                        &d,
-                        *overwrite,
-                        envelope.dry_run,
-                    )?
-                }
-                (None, Some(set)) => {
-                    let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
-                    let d = vidcut_settings::dynamics::patched_named(set, &users)?;
-                    vidcut_storage::settings::dynamics::save_user_preset(
-                        &dir,
-                        name,
-                        &d,
-                        *overwrite,
-                        envelope.dry_run,
-                    )?
-                }
-                (Some(_), Some(_)) => {
-                    return Err(Error::usage(
-                        "dynamics.presets.save takes `track` or `dynamics`, not both",
-                    ));
-                }
-                (None, None) => {
-                    return Err(Error::usage(
-                        "dynamics.presets.save needs `track` or `dynamics`",
-                    ));
-                }
+            let Some(set) = dynamics.as_deref() else {
+                return Err(Error::usage(
+                    "dynamics.presets.save needs `track` or `dynamics`",
+                ));
             };
+            let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
+            let d = vidcut_settings::dynamics::patched_named(set, &users)?;
+            let (preset, path) = vidcut_storage::settings::dynamics::save_user_preset(
+                &dir,
+                name,
+                &d,
+                *overwrite,
+                envelope.dry_run,
+            )?;
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsSave(
                     DynamicsPresetSavedAnswer { preset, path },
@@ -273,6 +253,46 @@ pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Res
                         path,
                     },
                 )),
+                ..Response::default()
+            }
+        }
+        _ => return Err(Error::internal("command is not projectless")),
+    };
+    Ok(response)
+}
+
+pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+    let response = match &envelope.request {
+        Request::Sound(SoundCommand::DynamicsPresetsSave {
+            name,
+            track: Some(target),
+            dynamics,
+            overwrite,
+        }) => {
+            if dynamics.is_some() {
+                return Err(Error::usage(
+                    "dynamics.presets.save takes `track` or `dynamics`, not both",
+                ));
+            }
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
+            let (_, editor) = ctx.read()?;
+            let d = vidcut_edit::editor::track_dynamics(
+                editor.project(),
+                &editor.project().open_sheet(),
+                target,
+            )?;
+            let (preset, path) = vidcut_storage::settings::dynamics::save_user_preset(
+                &dir,
+                name,
+                &d,
+                *overwrite,
+                envelope.dry_run,
+            )?;
+            Response {
+                result: Answer::Sound(SoundAnswer::DynamicsPresetsSave(
+                    DynamicsPresetSavedAnswer { preset, path },
+                )),
+                dry_run: envelope.dry_run,
                 ..Response::default()
             }
         }

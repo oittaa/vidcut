@@ -23,7 +23,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             Step::Now(live.cache_clear(&projects.to_vec(), envelope.dry_run))
         }
         Request::Project(ProjectCommand::RegistersList { scope }) => {
-            live.refresh_registers();
+            if !live.headless {
+                live.refresh_registers();
+            }
             Step::Now(live.project.registers_list(scope).map(|a| Response {
                 result: vidcut_commands::Answer::Project(
                     vidcut_commands::ProjectAnswer::RegistersList(a),
@@ -37,7 +39,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 Ok(res) => res,
                 Err(e) => return Step::Now(Err(e)),
             };
-            if updated {
+            if updated && !live.headless {
                 live.dirty = true;
             }
             Step::Now(Ok(Response {
@@ -48,10 +50,14 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 ..Response::default()
             }))
         }
-        r if r.is_projectless() => live.projectless_task(Envelope {
-            request: r,
-            ..envelope
-        }),
+        r if r.is_projectless() => {
+            let dry_run = envelope.dry_run;
+            let env = Envelope {
+                request: r,
+                ..envelope
+            };
+            live.run_projectless(dry_run, move || run_projectless(env))
+        }
         Request::Project(ProjectCommand::ProjectOpen(vidcut_commands::ProjectOpen {
             path,
             create,
@@ -128,7 +134,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
         }
         Request::Project(ProjectCommand::CacheStatus {}) => match live.project.project() {
             Some(p) => {
-                let status = live.playback.render_status(p, sheet_id, envelope.dry_run);
+                let Some(status) = live.playback.render_status(p, sheet_id, envelope.dry_run)
+                else {
+                    return Step::Now(Err(Error::internal("no render cache")));
+                };
                 Step::Now(Ok(Response {
                     result: vidcut_commands::Answer::Project(
                         vidcut_commands::ProjectAnswer::CacheStatus(Box::new(status)),
@@ -147,6 +156,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                         let at = live.playback.position(TIMELINE);
                         live.playback.render_now(p, sheet_id, at)
                     }
+                };
+                let Some(status) = status else {
+                    return Step::Now(Err(Error::internal("no render cache")));
                 };
                 Step::Now(Ok(Response {
                     result: vidcut_commands::Answer::Project(
@@ -340,7 +352,7 @@ pub(in crate::live) fn tool_notice(cmd: &ProjectCommand, r: &Response) -> Option
     super::timeline::frame_rate_notice(retimed.dropped_clips, retimed.dropped_transitions)
 }
 
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+fn run_projectless(envelope: Envelope) -> Result<Response> {
     let project_answer = crate::session::project_answer;
     let response = match &envelope.request {
         Request::Project(ProjectCommand::Schema { method }) => project_answer(
@@ -478,6 +490,133 @@ pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Res
                 vidcut_media::files::read_luts(&vidcut_storage::settings::luts_dir(), &folders),
             ))
         }
+        Request::Project(ProjectCommand::EncodersList { refresh }) => {
+            let detected = crate::export::detected(*refresh);
+            let ans = crate::export::encoders_list_answer(
+                &detected,
+                &vidcut_play::export::encode::in_use(&detected),
+                crate::preferences::gpu_acceleration(),
+            );
+            project_answer(vidcut_commands::ProjectAnswer::EncodersList(Box::new(ans)))
+        }
+        Request::Project(ProjectCommand::DecodersList {}) => {
+            let decoders = vidcut_media::hw::decoders(&crate::cache_store::DECODER_TESTS)
+                .into_iter()
+                .map(|d| vidcut_commands::DecoderStatusInfo {
+                    decoder: d.decoder,
+                    kind: d.kind.to_string(),
+                    codec: d.codec.to_string(),
+                    ok: d.ok,
+                    error: d.error,
+                })
+                .collect();
+            project_answer(vidcut_commands::ProjectAnswer::DecodersList(
+                vidcut_commands::DecodersListAnswer { decoders },
+            ))
+        }
+        Request::Project(ProjectCommand::ModelsList {}) => project_answer(
+            vidcut_commands::ProjectAnswer::ModelsList(crate::session::models_list()),
+        ),
+        Request::Project(ProjectCommand::ModelsCheck { model, download }) => {
+            project_answer(vidcut_commands::ProjectAnswer::ModelsCheck(Box::new(
+                crate::session::models_check(model, *download)?,
+            )))
+        }
+        Request::Project(ProjectCommand::PreferencesGet {}) => project_answer(
+            vidcut_commands::ProjectAnswer::PreferencesGet(Box::new(crate::preferences::get()?)),
+        ),
+        Request::Project(ProjectCommand::CacheList {}) => project_answer(
+            vidcut_commands::ProjectAnswer::CacheList(crate::render_caches::list()?),
+        ),
+        Request::Project(ProjectCommand::KeysList { key }) => project_answer(
+            vidcut_commands::ProjectAnswer::KeysList(crate::preferences::keys_list(*key)?),
+        ),
+        Request::Project(ProjectCommand::KeysSet { action, keys }) => {
+            project_answer(vidcut_commands::ProjectAnswer::KeysSet(Box::new(
+                crate::preferences::keys_set(*action, keys, envelope.dry_run)?,
+            )))
+        }
+        Request::Project(ProjectCommand::KeysReset { action }) => {
+            project_answer(vidcut_commands::ProjectAnswer::KeysReset(Box::new(
+                crate::preferences::keys_reset(*action, envelope.dry_run)?,
+            )))
+        }
+        Request::Project(ProjectCommand::KeysSets {}) => project_answer(
+            vidcut_commands::ProjectAnswer::KeysSets(crate::preferences::keys_sets()?),
+        ),
+        Request::Project(ProjectCommand::KeysUse { set }) => {
+            project_answer(vidcut_commands::ProjectAnswer::KeysUse(Box::new(
+                crate::preferences::keys_use(set, envelope.dry_run)?,
+            )))
+        }
+        Request::Project(ProjectCommand::KeysSave {
+            name,
+            overwrite,
+            keys,
+            from,
+        }) => project_answer(vidcut_commands::ProjectAnswer::KeysSave(
+            crate::preferences::keys_save(
+                name,
+                *overwrite,
+                keys.as_ref(),
+                from.as_deref(),
+                envelope.dry_run,
+            )?,
+        )),
+        Request::Project(ProjectCommand::KeysDelete { name }) => {
+            project_answer(vidcut_commands::ProjectAnswer::KeysDelete(
+                crate::preferences::keys_delete(name, envelope.dry_run)?,
+            ))
+        }
+        Request::Project(ProjectCommand::KeysExport { set, path }) => {
+            project_answer(vidcut_commands::ProjectAnswer::KeysExport(
+                crate::preferences::keys_export(set, path, envelope.dry_run)?,
+            ))
+        }
+        Request::Project(ProjectCommand::KeysImport {
+            path,
+            name,
+            overwrite,
+        }) => project_answer(vidcut_commands::ProjectAnswer::KeysImport(Box::new(
+            crate::preferences::keys_import(path, name.as_deref(), *overwrite, envelope.dry_run)?,
+        ))),
+        Request::Project(ProjectCommand::ServicesSetKey { service, key }) => {
+            project_answer(vidcut_commands::ProjectAnswer::ServicesSetKey(
+                crate::services::set_key(*service, key.as_deref(), envelope.dry_run)?,
+            ))
+        }
+        Request::Project(ProjectCommand::ServicesRemoveKey { service }) => {
+            project_answer(vidcut_commands::ProjectAnswer::ServicesRemoveKey(
+                crate::services::remove_key(*service, envelope.dry_run)?,
+            ))
+        }
+        Request::Project(ProjectCommand::PreferencesSet(patch)) => {
+            project_answer(vidcut_commands::ProjectAnswer::PreferencesSet(Box::new(
+                crate::preferences::set(patch, envelope.dry_run)?,
+            )))
+        }
+        Request::Project(ProjectCommand::PreferencesReset {}) => {
+            project_answer(vidcut_commands::ProjectAnswer::PreferencesReset(Box::new(
+                crate::preferences::reset(envelope.dry_run)?,
+            )))
+        }
+        Request::Project(ProjectCommand::Probe { .. }) => {
+            let mut editor = vidcut_edit::Editor::new(
+                vidcut_project::Project::new(Default::default()),
+                Default::default(),
+            );
+            let env = AvEnv::new();
+            let settings = env.settings_for(&envelope.request);
+            crate::env::apply_sync(&mut editor, envelope, &settings, &env, None)?
+        }
+        _ => return Err(Error::internal("command is not projectless")),
+    };
+    Ok(response)
+}
+
+pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+    let project_answer = crate::session::project_answer;
+    let response = match &envelope.request {
         Request::Project(ProjectCommand::RegistersList { scope }) => {
             let store = match scope {
                 Some(RegisterScope::Global) => None,
@@ -566,121 +705,6 @@ pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Res
             r.dry_run = envelope.dry_run;
             r
         }
-        Request::Project(ProjectCommand::EncodersList { refresh }) => {
-            let detected = crate::export::detected(*refresh);
-            let ans = crate::export::encoders_list_answer(
-                &detected,
-                &vidcut_play::export::encode::in_use(&detected),
-                crate::preferences::gpu_acceleration(),
-            );
-            project_answer(vidcut_commands::ProjectAnswer::EncodersList(Box::new(ans)))
-        }
-        Request::Project(ProjectCommand::DecodersList {}) => {
-            let decoders = vidcut_media::hw::decoders(&crate::cache_store::DECODER_TESTS)
-                .into_iter()
-                .map(|d| vidcut_commands::DecoderStatusInfo {
-                    decoder: d.decoder,
-                    kind: d.kind.to_string(),
-                    codec: d.codec.to_string(),
-                    ok: d.ok,
-                    error: d.error,
-                })
-                .collect();
-            project_answer(vidcut_commands::ProjectAnswer::DecodersList(
-                vidcut_commands::DecodersListAnswer { decoders },
-            ))
-        }
-        Request::Project(ProjectCommand::ModelsList {}) => project_answer(
-            vidcut_commands::ProjectAnswer::ModelsList(crate::session::models_list()),
-        ),
-        Request::Project(ProjectCommand::ModelsCheck { model, download }) => {
-            project_answer(vidcut_commands::ProjectAnswer::ModelsCheck(Box::new(
-                crate::session::models_check(model, *download)?,
-            )))
-        }
-        Request::Project(ProjectCommand::PreferencesGet {}) => project_answer(
-            vidcut_commands::ProjectAnswer::PreferencesGet(Box::new(crate::preferences::get()?)),
-        ),
-        Request::Project(ProjectCommand::CacheList {}) => project_answer(
-            vidcut_commands::ProjectAnswer::CacheList(crate::render_caches::list()?),
-        ),
-        Request::Project(ProjectCommand::CacheClear { projects }) => {
-            project_answer(vidcut_commands::ProjectAnswer::CacheClear(
-                crate::render_caches::clear(&projects.to_vec(), envelope.dry_run, |_| None)?,
-            ))
-        }
-        Request::Project(ProjectCommand::KeysList { key }) => project_answer(
-            vidcut_commands::ProjectAnswer::KeysList(crate::preferences::keys_list(*key)?),
-        ),
-        Request::Project(ProjectCommand::KeysSet { action, keys }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysSet(Box::new(
-                crate::preferences::keys_set(*action, keys, envelope.dry_run)?,
-            )))
-        }
-        Request::Project(ProjectCommand::KeysReset { action }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysReset(Box::new(
-                crate::preferences::keys_reset(*action, envelope.dry_run)?,
-            )))
-        }
-        Request::Project(ProjectCommand::KeysSets {}) => project_answer(
-            vidcut_commands::ProjectAnswer::KeysSets(crate::preferences::keys_sets()?),
-        ),
-        Request::Project(ProjectCommand::KeysUse { set }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysUse(Box::new(
-                crate::preferences::keys_use(set, envelope.dry_run)?,
-            )))
-        }
-        Request::Project(ProjectCommand::KeysSave {
-            name,
-            overwrite,
-            keys,
-            from,
-        }) => project_answer(vidcut_commands::ProjectAnswer::KeysSave(
-            crate::preferences::keys_save(
-                name,
-                *overwrite,
-                keys.as_ref(),
-                from.as_deref(),
-                envelope.dry_run,
-            )?,
-        )),
-        Request::Project(ProjectCommand::KeysDelete { name }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysDelete(
-                crate::preferences::keys_delete(name, envelope.dry_run)?,
-            ))
-        }
-        Request::Project(ProjectCommand::KeysExport { set, path }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysExport(
-                crate::preferences::keys_export(set, path, envelope.dry_run)?,
-            ))
-        }
-        Request::Project(ProjectCommand::KeysImport {
-            path,
-            name,
-            overwrite,
-        }) => project_answer(vidcut_commands::ProjectAnswer::KeysImport(Box::new(
-            crate::preferences::keys_import(path, name.as_deref(), *overwrite, envelope.dry_run)?,
-        ))),
-        Request::Project(ProjectCommand::ServicesSetKey { service, key }) => {
-            project_answer(vidcut_commands::ProjectAnswer::ServicesSetKey(
-                crate::services::set_key(*service, key.as_deref(), envelope.dry_run)?,
-            ))
-        }
-        Request::Project(ProjectCommand::ServicesRemoveKey { service }) => {
-            project_answer(vidcut_commands::ProjectAnswer::ServicesRemoveKey(
-                crate::services::remove_key(*service, envelope.dry_run)?,
-            ))
-        }
-        Request::Project(ProjectCommand::PreferencesSet(patch)) => {
-            project_answer(vidcut_commands::ProjectAnswer::PreferencesSet(Box::new(
-                crate::preferences::set(patch, envelope.dry_run)?,
-            )))
-        }
-        Request::Project(ProjectCommand::PreferencesReset {}) => {
-            project_answer(vidcut_commands::ProjectAnswer::PreferencesReset(Box::new(
-                crate::preferences::reset(envelope.dry_run)?,
-            )))
-        }
         Request::Project(ProjectCommand::CacheRender {}) => {
             let (store, editor) = ctx.read()?;
             let project = editor.project().clone();
@@ -694,15 +718,6 @@ pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Res
                     envelope.dry_run,
                 )?,
             )))
-        }
-        Request::Project(ProjectCommand::Probe { .. }) => {
-            let mut editor = vidcut_edit::Editor::new(
-                vidcut_project::Project::new(Default::default()),
-                Default::default(),
-            );
-            let env = AvEnv::new();
-            let settings = env.settings_for(&envelope.request);
-            crate::env::apply_sync(&mut editor, envelope, &settings, &env, None)?
         }
         _ => crate::session::run_calc_fallback(ctx, envelope)?,
     };
