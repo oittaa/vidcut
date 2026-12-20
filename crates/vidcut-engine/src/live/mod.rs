@@ -695,10 +695,9 @@ impl Live {
                     Until::Shown { .. } => {
                         Err(Error::internal("timed out waiting for the frame to show"))
                     }
-                    Until::Capture { .. } => Err(Error::internal(
-                        "timed out waiting for the picture (target=window needs a visible \
-                         window; target=viewer works while it is hidden)",
-                    )),
+                    Until::Capture { .. } => {
+                        Err(Error::internal("timed out waiting for the picture"))
+                    }
                     Until::Settled { .. } => Err(Error::internal(
                         "timed out waiting for the viewer to settle",
                     )),

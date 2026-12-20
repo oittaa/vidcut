@@ -458,9 +458,9 @@ pub enum PathTool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenshotTarget {
-    /// The viewer picture as displayed (works while the window is hidden).
+    /// The viewer picture as displayed.
     #[default]
     Viewer,
-    /// The whole window (needs it to be visible).
+    /// The whole window.
     Window,
 }
