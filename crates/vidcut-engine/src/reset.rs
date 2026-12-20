@@ -61,10 +61,13 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
         skip,
     );
     let (mut removed, kept) = plan_skipping(&dirs, &keep, &skip)?;
-    let app_db_rows = if !saved {
-        vidcut_storage::app_db::AppDb::reset_report(&dirs.config)?
+    let (app_db_rows, mut app_db_err) = if !saved {
+        match vidcut_storage::app_db::AppDb::reset_report(&dirs.config) {
+            Ok(rows) => (rows, None),
+            Err(e) => (Vec::new(), Some(e)),
+        }
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
     let cache_db_rows = if keep_downloads {
         vidcut_storage::cache_db::CacheDb::reset_report(&dirs.cache)?
@@ -73,16 +76,19 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
     };
     if !dry_run {
         vidcut_log::new_file();
-        if !saved {
-            vidcut_storage::app_db::AppDb::reset_keep_user_data(&dirs.config)?;
+        for path in &removed {
+            remove(path)?;
         }
         if keep_downloads {
             vidcut_storage::cache_db::CacheDb::reset_keep_downloads(&dirs.cache)?;
         }
-        for path in &removed {
-            remove(path)?;
+        if !saved && app_db_err.is_none() {
+            app_db_err = vidcut_storage::app_db::AppDb::reset_keep_user_data(&dirs.config).err();
         }
         vidcut_log::new_file();
+    }
+    if let Some(e) = app_db_err {
+        return Err(e);
     }
     let db_path = vidcut_storage::app_db::path_in(&dirs.config);
     for section in app_db_rows {

@@ -126,7 +126,7 @@ pub enum MediaCommand {
     /// List the known voices saved across projects beside `preferences.toml`.
     #[serde(rename = "voices.list")]
     VoicesList {},
-    /// Enroll a speaker from this project into known voices (`voices.json`),
+    /// Enroll a speaker from this project into known voices (`app.db`),
     /// by `person` (`speakers.list`), by `media` + `speaker`, or by `media` +
     /// `start` and `end` seconds.
     #[serde(rename = "voices.save")]
@@ -140,7 +140,7 @@ pub enum MediaCommand {
         #[serde(default)]
         color: Option<String>,
     },
-    /// Remove a known voice from `voices.json`.
+    /// Remove a known voice from `app.db`.
     #[serde(rename = "voices.remove")]
     VoicesRemove { voice: String },
     /// Leave words of a pool item out of every edit of it, as Delete does in
