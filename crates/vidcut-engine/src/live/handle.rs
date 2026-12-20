@@ -5,9 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use vidcut_base::lru::Lru;
 use vidcut_base::{Error, Result};
-use vidcut_commands::{Envelope, ProgressReport, Response, ViewerFrame, ViewerMode};
+use vidcut_commands::{Envelope, ProgressReport, Response};
 use vidcut_project::model::{Format, Marks, MediaId};
 use vidcut_project::{Project, fingerprint};
 use vidcut_system::threads::Work;
@@ -178,6 +177,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         settings,
         jobs: owners::jobs::JobsOwner::new(),
         media_facts: owners::media_facts::MediaFactsOwner::new(tx.clone()),
+        workspace: owners::workspace::WorkspaceOwner::new(),
         tx: tx.clone(),
         rx,
         published_ready: (false, false),
@@ -186,41 +186,11 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         instance,
         project: None,
         project_snap: None,
-        viewer: ViewerMode::Timeline,
-        viewer_frame: ViewerFrame::Page,
-        last_source: ViewerMode::SourceClip,
-        source_media: None,
-        source_generator: None,
-        source_compound: None,
-        source_loaded_timeline: None,
-        timeline_open_seq: 0,
-        source_timeline: None,
-        source_grid: Default::default(),
-        multi_marks: Default::default(),
-        multi_alone: false,
-        multicam: false,
-        angle_tracks: Default::default(),
-        multicam_grid: Default::default(),
-        multicam_page: 1,
-        multicam_held: None,
-        multi_bin: None,
-        multi_position: 0,
-        multi_media: None,
-        generator_position: 0,
-        source_content: None,
-        source_positions: Lru::new(),
-        tape_position: 0,
-        tape: Arc::new(Vec::new()),
-        tape_media: None,
         player,
         skipping: None,
         free_title: None,
         free_pictures: Vec::new(),
         title_preview: None,
-        selection: Selection::default(),
-        pool: PoolView::default(),
-        clipboard: Default::default(),
-        copies: 0,
         powergrades,
         powergrades_dir,
         powergrades_stamp,
@@ -232,11 +202,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         looping: false,
         fast_review: false,
         review_speed: None,
-        video_only: false,
-        audio_only: false,
-        edit_only_rev: 0,
-        source_controls: vidcut_commands::SourceControls::default(),
-        source_controls_rev: 0,
         registers,
         playing: false,
         waits: Vec::new(),
@@ -252,11 +217,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         past: Default::default(),
         coloring: None,
         uncolored: None,
-        playheads: vidcut_base::lru::Lru::new(),
-        open_timeline: None,
         open_epoch: 0,
         heard: None,
-        source_cache: None,
     };
     let shared = Arc::new(Mutex::new(Arc::new(live.snapshot())));
     let thread_shared = shared.clone();

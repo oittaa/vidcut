@@ -6,8 +6,8 @@ use vidcut_commands::{Response, ViewerMode};
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
-use vidcut_project::model::{Media, MediaId, TimelineSpace};
-use vidcut_project::model::{SheetId, SheetKey};
+use vidcut_project::model::SheetId;
+use vidcut_project::model::{Media, TimelineSpace};
 use vidcut_project::time::rescale;
 use vidcut_project::{Project, fingerprint};
 use vidcut_storage::cache;
@@ -48,21 +48,7 @@ impl Live {
         }
         self.project = Some(open);
         self.open_epoch = self.open_epoch.wrapping_add(1);
-        self.selection = Selection::default();
-        self.source_media = None;
-        self.source_generator = None;
-        self.source_compound = None;
-        self.source_loaded_timeline = None;
-        self.source_timeline = None;
-        self.generator_position = 0;
-        self.multi_marks = Default::default();
-        self.multi_alone = false;
-        self.multi_bin = None;
-        self.multi_position = 0;
-        self.multi_media = None;
-        self.source_content = None;
-        self.source_positions.clear();
-        self.tape_position = 0;
+        self.workspace.reset_for_project();
         self.player.unload(SOURCE);
         self.player.unload(TIMELINE);
         self.skipping = None;
@@ -71,7 +57,6 @@ impl Live {
         self.free_pictures.clear();
         self.title_preview = None;
         self.heard = None;
-        self.source_cache = None;
         self.media_facts.reset_for_project();
         self.remember_recent(path);
         self.register();
@@ -93,8 +78,7 @@ impl Live {
         let Some(open) = &self.project else {
             self.project_snap = None;
             self.media_facts.clear_watch();
-            self.playheads.clear();
-            self.open_timeline = None;
+            self.workspace.clear_playheads();
             return;
         };
         let env = AvEnv::for_project(open.store.path());
@@ -169,49 +153,23 @@ impl Live {
             fonts,
         });
         let p = &*project;
-        let in_pool = |m: &MediaId| p.media(*m).is_some_and(|m| !m.removed);
-        self.selection.media.retain(in_pool);
-        self.selection
-            .clips
-            .retain(|&c| p.clip(sheet_id, c).is_some());
-        self.selection
-            .thumbnails
-            .retain(|&c| p.clip(sheet_id, c).is_some());
-        self.selection.stills.retain(|s| p.still(*s).is_some());
-        self.selection
-            .cues
-            .retain(|&c| p.cue(sheet_id, c).is_some());
-        self.selection.keep_order();
-        if let Some(t) = self.source_timeline.as_mut()
-            && let Some(c) = p.clip(sheet_id, t.clip)
-        {
+        let marks = self.workspace.source_timeline().and_then(|t| {
+            let c = p.clip(sheet_id, t.clip)?;
             if let Some(id) = t.timeline
                 && let Some(k) = p.played(id)
             {
-                t.marks = nested_timeline_marks(p, &c, k);
-                self.sync_loop();
-            } else if let Some(m) = t.media.and_then(|id| p.media(id)) {
-                t.marks = timeline_marks(p, &c, m);
-                self.sync_loop();
+                Some(nested_timeline_marks(p, &c, k))
+            } else {
+                let m = t.media.and_then(|id| p.media(id))?;
+                Some(timeline_marks(p, &c, m))
             }
+        });
+        if let Some(marks) = marks {
+            self.workspace.set_source_timeline_marks(marks);
+            self.sync_loop();
         }
-        if self.source_media.as_ref().is_some_and(|m| !in_pool(m)) {
-            self.source_media = None;
-        }
-        let compound_open = self.source_compound.is_some();
-        if self
-            .source_compound
-            .is_some_and(|k| p.pooled_compound(k).is_none())
-        {
-            self.source_compound = None;
-        }
-        let source_timeline_open = self.source_loaded_timeline.is_some();
-        if self
-            .source_loaded_timeline
-            .is_some_and(|id| p.find_timeline(id).is_none())
-        {
-            self.source_loaded_timeline = None;
-        }
+        let (compound_open, source_timeline_open, has_generator) =
+            self.workspace.prune_for_project(p, sheet_id);
         let _ = response;
         if !same_media || !same_settings {
             self.check_media();
@@ -227,7 +185,7 @@ impl Live {
                 p_diff.as_ref(),
                 proxy_dir_changed,
                 compound_open || source_timeline_open,
-                self.source_generator.is_some(),
+                has_generator,
                 prev_colors != Some(colors),
             )
         {
@@ -298,24 +256,7 @@ impl Live {
         diff: &vidcut_commands::project_diff::ProjectDiff,
         at: i64,
     ) {
-        if !diff.retimed.is_empty() {
-            let held: Vec<(SheetKey, i64)> = (self.playheads.iter())
-                .map(|(key, &at)| (key.clone(), at))
-                .collect();
-            let moved = |key: &SheetKey| {
-                let id = key.timeline.filter(|_| key.path.is_empty())?;
-                diff.retimed
-                    .iter()
-                    .find(|(t, _, _)| *t == id)
-                    .map(|(_, a, b)| (*a, *b))
-            };
-            if held.iter().any(|(key, _)| moved(key).is_some()) {
-                for (key, at) in held {
-                    let at = moved(&key).map_or(at, |(a, b)| rescale(at, a, b));
-                    self.playheads.insert(key, at);
-                }
-            }
-        }
+        self.workspace.retime_playheads(&diff.retimed);
         if !diff.sheet_key_changed && was_fps != now_fps {
             self.seek(TIMELINE, rescale(at, was_fps, now_fps), false);
         }
@@ -324,46 +265,14 @@ impl Live {
     pub(super) fn switch_playhead(&mut self) {
         let Some(open) = &self.project else { return };
         let p = open.project();
-        let path = open.store.path().to_path_buf();
-        let now = p.sheet_key().map(|id| (path.clone(), id));
-        if self
-            .open_timeline
-            .as_ref()
-            .is_some_and(|(at, _)| *at != path)
-        {
-            self.playheads.clear();
-        }
-        let active_key = p.sheet_key();
-        let stale: Vec<SheetKey> = self
-            .playheads
-            .iter()
-            .filter_map(|(key, _)| {
-                let keep = !key.path.is_empty()
-                    || active_key.as_ref() == Some(key)
-                    || key.timeline.is_some_and(|t| p.find_timeline(t).is_some());
-                (!keep).then(|| key.clone())
-            })
-            .collect();
-        for id in stale {
-            self.playheads.remove(&id);
-        }
-        if now == self.open_timeline {
-            return;
-        }
-        let was = std::mem::replace(&mut self.open_timeline, now.clone());
-        let same_project = was.as_ref().is_some_and(|(at, _)| *at == path);
-        if let Some((_, old)) = was.filter(|_| same_project) {
-            self.playheads.insert(old, self.player.position(TIMELINE));
-        }
-        if same_project {
-            self.selection.clips.clear();
-            self.selection.thumbnails.clear();
-            self.selection.cues.clear();
-            self.selection.ranges.clear();
-        }
-        let Some((_, id)) = now else { return };
-        if same_project {
-            let at = self.playheads.get(&id).copied().unwrap_or(0);
+        let path = open.store.path();
+        let seek_to = self.workspace.switch_playhead(
+            path,
+            p.sheet_key(),
+            |t| p.find_timeline(t).is_some(),
+            self.player.position(TIMELINE),
+        );
+        if let Some(at) = seek_to {
             self.seek(TIMELINE, at, false);
         }
     }
@@ -451,7 +360,7 @@ impl Live {
             self.player.smooth_play(speed);
             return;
         }
-        if !(self.viewer == ViewerMode::Timeline && self.play_skipping(speed)) {
+        if !(self.workspace.viewer() == ViewerMode::Timeline && self.play_skipping(speed)) {
             self.player.play_with(speed, smooth);
         }
     }
@@ -492,7 +401,7 @@ impl Live {
             return 0;
         };
         let p = open.project();
-        match self.viewer {
+        match self.workspace.viewer() {
             ViewerMode::Timeline => {
                 let at = self.player.position(TIMELINE);
                 p.tracks(sheet_id)
@@ -509,21 +418,23 @@ impl Live {
                     .unwrap_or(0)
             }
             ViewerMode::SourceClip => self
-                .source_media
-                .as_ref()
-                .and_then(|&id| p.media(id).map(|m| p.media_frames(m)))
-                .or(self.source_generator.as_ref().map(|g| g.frames))
+                .workspace
+                .source_media()
+                .and_then(|id| p.media(id).map(|m| p.media_frames(m)))
+                .or(self.workspace.source_generator().map(|g| g.frames))
                 .or(self
-                    .source_compound
+                    .workspace
+                    .source_compound()
                     .and_then(|k| p.pooled_compound(k))
                     .map(|k| vidcut_project::nesting::length(p, sheet_id, k)))
                 .or(self
-                    .source_loaded_timeline
+                    .workspace
+                    .source_loaded_timeline()
                     .and_then(|id| timeline_source_length(p, id)))
                 .unwrap_or(0),
             ViewerMode::SourceTape | ViewerMode::MultiSource => {
                 let at = self.player.position(SOURCE);
-                vidcut_bridge::source_entry(self.viewer, &self.tape, at)
+                vidcut_bridge::source_entry(self.workspace.viewer(), self.workspace.tape(), at)
                     .map(|e| e.frames.max(0))
                     .unwrap_or(0)
             }
@@ -554,7 +465,7 @@ impl Live {
         self.skipping = parts;
         let skipping = self.player.skipping();
         let starts = self.skipping.is_some()
-            && self.viewer == ViewerMode::Timeline
+            && self.workspace.viewer() == ViewerMode::Timeline
             && !self.player.auditioning();
         if self.player.playing() && (skipping || starts) {
             let speed = self.player.snap(TIMELINE).speed;

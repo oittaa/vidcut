@@ -20,8 +20,8 @@ use vidcut_project::model::{
 use vidcut_project::time::{Keyword, TimeSpec};
 use vidcut_system::threads::Work;
 
-use super::clipboard::Held;
 use super::helpers::*;
+use super::owners::workspace::PasteClipsOrCues;
 use super::player;
 use super::*;
 use vidcut_project::lookup;
@@ -337,25 +337,23 @@ impl Live {
             })) => {
                 self.follow_page();
                 if let Some(t) = tracks {
-                    self.angle_tracks = t;
+                    self.workspace.set_angle_tracks(t);
                 }
                 if let Some(on) = multicam {
-                    self.multicam = on;
+                    self.workspace.set_multicam(on);
                     mode = mode.or(on.then_some(ViewerMode::Timeline));
                 }
                 if let Some(g) = multicam_grid {
                     let angles = self.grid_angles();
-                    let first = (self.shown_page() - 1) as usize * self.multicam_grid.cells(angles);
-                    self.multicam_grid = g;
-                    self.multicam_page = (first / g.cells(angles)) as u32 + 1;
+                    self.workspace.set_multicam_grid(g, angles, self.held_now());
                 }
                 if let Some(c) = multicam_page {
                     let (shown, pages) = (self.shown_page(), self.grid_pages());
-                    self.multicam_page = match c {
+                    self.workspace.set_multicam_page(match c {
                         AngleChoice::Number(n) => n.clamp(1, pages),
                         AngleChoice::Step(AngleStep::Next) => (shown + 1).min(pages),
                         AngleChoice::Step(AngleStep::Previous) => (shown - 1).max(1),
-                    };
+                    });
                 }
                 let grid = multicam_grid.is_some() || multicam_page.is_some();
                 let rest = mode.is_some()
@@ -441,7 +439,7 @@ impl Live {
                 )
             }
             Request::Window(WindowCommand::ViewerMarksClear {}) => {
-                *self.viewer_marks_mut() = Marks::default();
+                self.workspace.set_viewer_marks(Marks::default());
                 self.sync_loop();
                 self.dirty = true;
                 Step::Now(Ok(Response {
@@ -482,7 +480,8 @@ impl Live {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
-                let opens = clip.is_some() || inner || self.viewer == ViewerMode::Timeline;
+                let opens =
+                    clip.is_some() || inner || self.workspace.viewer() == ViewerMode::Timeline;
                 match self.match_frame(clip.as_ref(), inner) {
                     Ok(motion) if opens => self
                         .end_multicam()
@@ -500,7 +499,7 @@ impl Live {
                 Err(e) => Step::Now(Err(e)),
             },
             Request::Window(WindowCommand::ViewerFrame { mode }) => {
-                self.viewer_frame = mode;
+                self.workspace.set_viewer_frame(mode);
                 Step::Now(Ok(
                     self.state_response_as(vidcut_commands::WindowAnswer::ViewerFrame)
                 ))
@@ -561,7 +560,7 @@ impl Live {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
-                let id = PlayerId::of(self.viewer);
+                let id = PlayerId::of(self.workspace.viewer());
                 let target = match self.viewer_context() {
                     Ok(c) => c.resolve_from(&at, self.player.position(id)),
                     Err(e) => return Step::Now(Err(e)),
@@ -581,7 +580,7 @@ impl Live {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
-                let id = PlayerId::of(self.viewer);
+                let id = PlayerId::of(self.workspace.viewer());
                 if id == PlayerId::Timeline && self.timeline_due {
                     self.refresh_timeline(None);
                 }
@@ -746,7 +745,7 @@ impl Live {
             }
             Request::Window(WindowCommand::PlayerFastReview { on }) => {
                 self.fast_review = on.unwrap_or(!self.fast_review);
-                let id = PlayerId::of(self.viewer);
+                let id = PlayerId::of(self.workspace.viewer());
                 let snap = self.player.snap(id);
                 if self.fast_review {
                     if snap.playing && (snap.speed - 1.0).abs() < 0.001 {
@@ -820,41 +819,30 @@ impl Live {
                 let tape = bin.is_some()
                     || sort.is_some()
                     || descending.is_some()
-                    || view.is_some_and(|v| cards(v) != cards(self.pool.view));
-                if let Some(b) = bin {
+                    || view.is_some_and(|v| cards(v) != cards(self.workspace.pool().view));
+                if let Some(b) = &bin {
                     let known = b.is_empty()
                         || self
                             .project
                             .as_ref()
-                            .is_some_and(|o| o.project().bins.contains(&b));
+                            .is_some_and(|o| o.project().bins.contains(b));
                     if !known {
                         return Step::Now(Err(Error::not_found(format!("no bin {b:?}"))));
                     }
-                    self.pool.bin = b;
                 }
-                if let Some(s) = sort {
-                    self.pool.sort = s;
-                }
-                if let Some(d) = descending {
-                    self.pool.descending = d;
-                }
-                if let Some(v) = view {
-                    self.pool.view = v;
-                }
-                if let Some(s) = search {
-                    self.pool.search = s;
-                }
+                self.workspace.set_pool(bin, sort, descending, view, search);
                 if tape {
                     self.refresh_source();
                 }
+                let pool = self.workspace.pool();
                 Step::Now(Ok(Response {
                     result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::PoolSet(
                         vidcut_commands::PoolViewAnswer {
-                            bin: self.pool.bin.clone(),
-                            sort: self.pool.sort,
-                            descending: self.pool.descending,
-                            view: self.pool.view,
-                            search: self.pool.search.clone(),
+                            bin: pool.bin.clone(),
+                            sort: pool.sort,
+                            descending: pool.descending,
+                            view: pool.view,
+                            search: pool.search.clone(),
                         },
                     )),
                     ..Response::default()
@@ -863,7 +851,8 @@ impl Live {
             Request::Timeline(TimelineCommand::SelectionGet {}) => {
                 let state = self.renderer.gui_state();
                 let tracks = track_places(self.project.as_ref(), sheet_id);
-                let (sel, track_names) = selection_answer(&self.selection, state.as_ref(), &tracks);
+                let (sel, track_names) =
+                    selection_answer(self.workspace.selection(), state.as_ref(), &tracks);
                 Step::Now(Ok(Response {
                     result: vidcut_commands::Answer::Timeline(
                         vidcut_commands::TimelineAnswer::SelectionGet(Box::new(sel)),
@@ -957,7 +946,7 @@ impl Live {
                 if changes.is_empty() {
                     let state = self.renderer.gui_state();
                     let (sel, track_names) =
-                        selection_answer(&self.selection, state.as_ref(), &tracks);
+                        selection_answer(self.workspace.selection(), state.as_ref(), &tracks);
                     return Step::Now(Ok(Response {
                         result: vidcut_commands::Answer::Timeline(
                             vidcut_commands::TimelineAnswer::SelectionSet(Box::new(sel)),
@@ -966,7 +955,7 @@ impl Live {
                         ..Response::default()
                     }));
                 }
-                let selection = self.selection.clone();
+                let selection = self.workspace.selection().clone();
                 self.gui_change_typed(changes, move |s| {
                     let (sel, names) = selection_answer(&selection, Some(&s), &tracks);
                     (
@@ -984,7 +973,7 @@ impl Live {
                         Step::Wait(Until::Capture {
                             id,
                             out,
-                            player: Some(PlayerId::of(self.viewer)),
+                            player: Some(PlayerId::of(self.workspace.viewer())),
                         })
                     } else {
                         Step::Wait(Until::Settled { out })
@@ -1501,11 +1490,14 @@ impl Live {
             Request::Window(WindowCommand::GuiOnly {
                 video_only,
                 audio_only,
-            }) => match edit_only(self.video_only, self.audio_only, video_only, audio_only) {
+            }) => match edit_only(
+                self.workspace.video_only(),
+                self.workspace.audio_only(),
+                video_only,
+                audio_only,
+            ) {
                 Ok((video, audio)) => {
-                    self.video_only = video;
-                    self.audio_only = audio;
-                    self.edit_only_rev = self.edit_only_rev.saturating_add(1);
+                    self.workspace.set_edit_only(video, audio);
                     Step::Now(Ok(Response {
                         result: vidcut_commands::Answer::Window(
                             vidcut_commands::WindowAnswer::GuiOnly(
@@ -1521,7 +1513,7 @@ impl Live {
                 Err(message) => Step::Now(Err(Error::usage(message))),
             },
             Request::Window(WindowCommand::GuiSourceTracks { off, rows }) => {
-                let mut next = self.source_controls.clone();
+                let mut next = self.workspace.source_controls().clone();
                 if let Some(off) = off {
                     next.off = off;
                 }
@@ -1530,8 +1522,7 @@ impl Live {
                 }
                 match next.checked() {
                     Ok(()) => {
-                        self.source_controls = next.clone();
-                        self.source_controls_rev = self.source_controls_rev.saturating_add(1);
+                        self.workspace.set_source_controls(next.clone());
                         Step::Now(Ok(Response {
                             result: vidcut_commands::Answer::Window(
                                 vidcut_commands::WindowAnswer::GuiSourceTracks(next),
@@ -1975,11 +1966,12 @@ impl Live {
                                 Some(id)
                             }
                             None => match self
-                                .selection
+                                .workspace
+                                .selection()
                                 .clips
                                 .iter()
                                 .find(|&&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
-                                .or(self.selection.clips.first())
+                                .or(self.workspace.selection().clips.first())
                                 .copied()
                             {
                                 Some(id) => Some(id),
@@ -2010,11 +2002,12 @@ impl Live {
                                     return Step::Now(Err(no_project()));
                                 };
                                 let Some(id) = self
-                                    .selection
+                                    .workspace
+                                    .selection()
                                     .clips
                                     .iter()
                                     .find(|&&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
-                                    .or(self.selection.clips.first())
+                                    .or(self.workspace.selection().clips.first())
                                     .copied()
                                 else {
                                     return Step::Now(Err(Error::usage("no clip selected to pin")));
@@ -2078,11 +2071,12 @@ impl Live {
                         }
                     }
                     None => match self
-                        .selection
+                        .workspace
+                        .selection()
                         .clips
                         .iter()
                         .find(|&&id| open.project().clip(sheet_id, id).is_some_and(|c| c.video))
-                        .or(self.selection.clips.first())
+                        .or(self.workspace.selection().clips.first())
                         .copied()
                     {
                         Some(id) => id,
@@ -2563,7 +2557,7 @@ impl Live {
     pub(super) fn color_targets(&self, playhead: i64) -> Result<OneOrMany<ClipRef>> {
         let sheet_id = &self.sheet();
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
-        let mut targets = self.selection.thumbnails.clone();
+        let mut targets = self.workspace.selection().thumbnails.clone();
         if let Some(at) = lookup::gallery::color_clip(p, sheet_id, playhead)
             && !targets.contains(&at)
         {
@@ -2583,12 +2577,12 @@ impl Live {
         let clips = clips.raw();
         let first = &clips.first()?.clip;
         let p = self.project.as_ref()?.project();
-        self.copies += 1;
+        let copy = self.workspace.next_copy();
         let source = vidcut_edit::ops::attributes::source(clips);
         Some(Arc::new(CopiedClip {
             name: p.clip_name(first).unwrap_or_default(),
             picked: vidcut_edit::ops::attributes::picked_at_open(p, &source),
-            copy: self.copies,
+            copy,
         }))
     }
 
@@ -2700,29 +2694,39 @@ impl Live {
                 cues,
                 fps,
                 ..
-            })) if clips.is_none() && cues.is_none() => match &self.clipboard.held {
-                Held::Clips {
-                    clips: copied,
-                    compounds: used,
-                    ..
-                } => {
-                    (*clips, *fps) = copied.parts();
-                    if compounds.is_empty() {
-                        compounds.clone_from(used);
+            })) if clips.is_none() && cues.is_none() => {
+                match self.workspace.paste_clips_or_cues() {
+                    Some(PasteClipsOrCues::Clips {
+                        clips: copied,
+                        fps: copied_fps,
+                        compounds: used,
+                    }) => {
+                        *clips = copied;
+                        *fps = copied_fps;
+                        if compounds.is_empty() {
+                            *compounds = used;
+                        }
                     }
+                    Some(PasteClipsOrCues::Cues {
+                        cues: copied,
+                        fps: copied_fps,
+                    }) => {
+                        *cues = copied;
+                        *fps = copied_fps;
+                    }
+                    None => return Err(Error::usage("the clipboard is empty")),
                 }
-                Held::Cues(copied) => (*cues, *fps) = copied.parts(),
-                _ => return Err(Error::usage("the clipboard is empty")),
-            },
+            }
             Request::Edit(EditCommand::ClipPasteAttributes(
                 vidcut_commands::ClipPasteAttributes {
                     from, copied, fps, ..
                 },
             )) if from.is_none() && copied.is_none() => {
-                let Held::Clips { clips, .. } = &self.clipboard.held else {
+                let Some((got, got_fps)) = self.workspace.paste_clips() else {
                     return Err(Error::usage("the clipboard has no clip"));
                 };
-                (*copied, *fps) = clips.parts();
+                *copied = got;
+                *fps = got_fps;
             }
             Request::Color(
                 ColorCommand::GalleryApply(vidcut_commands::GalleryApply {
@@ -2750,20 +2754,22 @@ impl Live {
             Request::Picture(PictureCommand::KeyframesPaste { keyframes, fps, .. })
                 if keyframes.is_none() =>
             {
-                let Held::Keys(copied) = &self.clipboard.held else {
+                let Some((got, got_fps)) = self.workspace.paste_keys() else {
                     return Err(Error::usage("the clipboard has no keyframes"));
                 };
-                (*keyframes, *fps) = copied.parts();
+                *keyframes = got;
+                *fps = got_fps;
             }
             Request::Sound(SoundCommand::AutomationPaste(vidcut_commands::AutomationPaste {
                 automation,
                 fps,
                 ..
             })) if automation.is_none() => {
-                let Held::Automation { line, .. } = &self.clipboard.held else {
+                let Some((got, got_fps)) = self.workspace.paste_automation() else {
                     return Err(Error::usage("the clipboard has no automation"));
                 };
-                (*automation, *fps) = line.parts();
+                *automation = got;
+                *fps = got_fps;
             }
             Request::Color(
                 ColorCommand::GalleryGrab {
@@ -2779,10 +2785,11 @@ impl Live {
             Request::Color(ColorCommand::GradePaste { settings, fps, .. })
                 if settings.is_none() =>
             {
-                let Some(copied) = &self.clipboard.node else {
+                let Some((got, got_fps)) = self.workspace.paste_node() else {
                     return Err(Error::usage("the clipboard has no node"));
                 };
-                (*settings, *fps) = copied.parts();
+                *settings = got;
+                *fps = got_fps;
             }
             Request::Color(ColorCommand::GradeApply(vidcut_commands::GradeApply {
                 from: None,
@@ -2791,19 +2798,20 @@ impl Live {
                 fps,
                 ..
             })) if grade.is_none() => {
-                let Some(copied) = &self.clipboard.grade else {
+                let Some((got, got_fps)) = self.workspace.paste_grade() else {
                     return Err(Error::usage("the clipboard has no grade"));
                 };
-                (*grade, *fps) = copied.parts();
+                *grade = got;
+                *fps = got_fps;
             }
             Request::Color(ColorCommand::GradeWindowPaste(vidcut_commands::GradeWindowPaste {
                 settings,
                 ..
             })) if settings.is_none() => {
-                if self.clipboard.window.is_none() {
+                let Some(got) = self.workspace.paste_window() else {
                     return Err(Error::usage("the clipboard has no window"));
-                }
-                settings.clone_from(&self.clipboard.window);
+                };
+                *settings = Some(got);
             }
             Request::Timeline(TimelineCommand::MarksClip { timeline, at, .. })
                 if timeline.is_some() && at.is_none() =>
@@ -2988,34 +2996,27 @@ impl Live {
                 )
             )
         {
-            self.multi_alone = false;
+            self.workspace.set_multi_alone(false);
         }
-        if changed
-            && let Request::Media(MediaCommand::BinsRename { path, to }) = &request
-            && let Some(rest) = self.pool.bin.strip_prefix(path.as_str())
-            && (rest.is_empty() || rest.starts_with('/'))
-        {
-            self.pool.bin = format!("{to}{rest}");
+        if changed && let Request::Media(MediaCommand::BinsRename { path, to }) = &request {
+            self.workspace.rename_pool_bin(path.as_str(), to.as_str());
         }
         if let Request::Media(MediaCommand::MediaAddFolder { .. }) = &request
             && let Ok(r) = &result
             && !r.dry_run
             && let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaAddFolder(a)) =
                 &r.result
-            && self.pool.bin != a.bin
+            && self.workspace.set_pool_bin_if_changed(&a.bin)
+            && !changed
         {
-            self.pool.bin = a.bin.clone();
-            if !changed {
-                self.refresh_source();
-            }
+            self.refresh_source();
         }
         if changed {
             self.project_changed(result.as_ref().ok());
         }
         if let Ok(r) = &result {
             if !r.dry_run && request_opens_timeline(request) {
-                self.timeline_open_seq += 1;
-                self.selection.ranges.clear();
+                self.workspace.bump_timeline_open_seq();
                 self.dirty = true;
             }
             match &request {
@@ -3030,15 +3031,15 @@ impl Live {
                                 vidcut_commands::CopiedAnswer::Clips(c) => {
                                     let clips = Copied::new(c.clips.clone(), c.fps);
                                     let shown = self.copied(&clips);
-                                    self.clipboard.held = Held::Clips {
+                                    self.workspace.set_copied_clips(
                                         clips,
-                                        compounds: c.compounds.clone(),
+                                        c.compounds.clone(),
                                         shown,
-                                    };
+                                    );
                                 }
                                 vidcut_commands::CopiedAnswer::Cues(c) => {
-                                    self.clipboard.held =
-                                        Held::Cues(Copied::new(c.cues.clone(), c.fps));
+                                    self.workspace
+                                        .set_copied_cues(Copied::new(c.cues.clone(), c.fps));
                                 }
                             }
                         }
@@ -3047,26 +3048,23 @@ impl Live {
                         ) => {
                             let clips = Copied::new(c.clips.clone(), c.fps);
                             let shown = self.copied(&clips);
-                            self.clipboard.held = Held::Clips {
-                                clips,
-                                compounds: c.compounds.clone(),
-                                shown,
-                            };
+                            self.workspace
+                                .set_copied_clips(clips, c.compounds.clone(), shown);
                         }
                         vidcut_commands::Answer::Edit(vidcut_commands::EditAnswer::EditCut(a)) => {
                             match a.as_ref() {
                                 vidcut_commands::CutAnswer::Clips(c) => {
                                     let clips = Copied::new(c.clips.clone(), c.fps);
                                     let shown = self.copied(&clips);
-                                    self.clipboard.held = Held::Clips {
+                                    self.workspace.set_copied_clips(
                                         clips,
-                                        compounds: c.compounds.clone(),
+                                        c.compounds.clone(),
                                         shown,
-                                    };
+                                    );
                                 }
                                 vidcut_commands::CutAnswer::Cues(c) => {
-                                    self.clipboard.held =
-                                        Held::Cues(Copied::new(c.cues.clone(), c.fps));
+                                    self.workspace
+                                        .set_copied_cues(Copied::new(c.cues.clone(), c.fps));
                                 }
                             }
                         }
@@ -3080,13 +3078,13 @@ impl Live {
                         }))
                     ) && !r.dry_run
                     {
-                        self.selection.ranges.clear();
+                        self.workspace.clear_selection_ranges();
                     }
                 }
                 Request::Edit(EditCommand::EditPaste(vidcut_commands::EditPaste {
                     cues, ..
                 })) if !r.dry_run => {
-                    self.selection.ranges.clear();
+                    self.workspace.clear_selection_ranges();
                     if cues.is_none()
                         && let vidcut_commands::Answer::Edit(
                             vidcut_commands::EditAnswer::EditPaste(
@@ -3094,27 +3092,29 @@ impl Live {
                             ),
                         ) = &r.result
                     {
-                        self.selection.clips = clips.clone().into();
+                        self.workspace.set_selection_clips(clips.clone());
                     }
                 }
                 Request::Edit(EditCommand::EditDeleteRanges { .. }) if !r.dry_run => {
-                    self.selection.ranges.clear();
+                    self.workspace.clear_selection_ranges();
                 }
                 Request::Color(ColorCommand::GradeCopy { .. }) => {
                     if let Answer::Color(ColorAnswer::GradeCopy(copied)) = &r.result {
                         match &**copied {
                             GradeCopyAnswer::Node { settings, fps } => {
-                                self.clipboard.node = Some(Copied::new((**settings).clone(), *fps));
+                                self.workspace
+                                    .set_copied_node(Copied::new((**settings).clone(), *fps));
                             }
                             GradeCopyAnswer::Grade { grade, fps, .. } => {
-                                self.clipboard.grade = Some(Copied::new(grade.clone(), *fps));
+                                self.workspace
+                                    .set_copied_grade(Copied::new(grade.clone(), *fps));
                             }
                         }
                     }
                 }
                 Request::Color(ColorCommand::GradeWindowCopy { .. }) => {
                     if let Answer::Color(ColorAnswer::GradeWindowCopy(w)) = &r.result {
-                        self.clipboard.window = Some(w.settings.clone());
+                        self.workspace.set_copied_window(w.settings.clone());
                     }
                 }
                 Request::Picture(
@@ -3125,7 +3125,8 @@ impl Live {
                         | vidcut_commands::PictureAnswer::KeyframesCut(a),
                     ) = &r.result
                     {
-                        self.clipboard.held = Held::Keys(Copied::new(a.keyframes.clone(), a.fps));
+                        self.workspace
+                            .set_copied_keys(Copied::new(a.keyframes.clone(), a.fps));
                     }
                 }
                 Request::Sound(
@@ -3136,10 +3137,10 @@ impl Live {
                         | vidcut_commands::SoundAnswer::AutomationCut(a),
                     ) = &r.result
                     {
-                        self.clipboard.held = Held::Automation {
-                            track: a.track,
-                            line: Copied::new(a.automation.clone(), a.fps),
-                        };
+                        self.workspace.set_copied_automation(
+                            a.track,
+                            Copied::new(a.automation.clone(), a.fps),
+                        );
                     }
                 }
                 Request::Sound(SoundCommand::AutomationRecord { .. }) if !r.dry_run => {

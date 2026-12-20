@@ -1,4 +1,3 @@
-mod clipboard;
 mod dispatch;
 pub(crate) mod draw;
 mod drops;
@@ -32,10 +31,8 @@ pub(crate) use player::speakers;
 use project::OpenProject;
 pub use types::*;
 use vidcut_bridge::*;
-use vidcut_commands::{
-    Client, ClientKind, Envelope, ExportCommand, Request, Response, ViewerFrame, ViewerMode,
-};
-use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
+use vidcut_commands::{Client, ClientKind, Envelope, ExportCommand, Request, Response};
+use vidcut_project::model::{MediaId, SheetId, TimelineId};
 use vidcut_system::threads::Work;
 pub use window::for_window;
 
@@ -47,9 +44,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use vidcut_base::lru::Lru;
 use vidcut_base::{Error, Result};
-use vidcut_plan::render::TapeEntry;
 use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{ClipId, Title};
@@ -65,47 +60,18 @@ struct Live {
     settings: owners::settings::SettingsOwner,
     jobs: owners::jobs::JobsOwner,
     media_facts: owners::media_facts::MediaFactsOwner,
+    workspace: owners::workspace::WorkspaceOwner,
     published_ready: (bool, bool),
     notify: Arc<dyn Fn() + Send + Sync>,
     renderer: Arc<dyn Renderer>,
     instance: Option<Instance>,
     project: Option<OpenProject>,
     project_snap: Option<ProjectSnap>,
-    viewer: ViewerMode,
-    viewer_frame: ViewerFrame,
-    last_source: ViewerMode,
-    source_media: Option<MediaId>,
-    source_generator: Option<vidcut_bridge::SourceGenerator>,
-    source_compound: Option<TimelineId>,
-    source_loaded_timeline: Option<TimelineId>,
-    timeline_open_seq: u64,
-    source_timeline: Option<vidcut_bridge::TimelineSource>,
-    generator_position: i64,
-    source_grid: Arc<vidcut_project::lookup::multicam::SourceGrid>,
-    multi_marks: vidcut_project::model::Marks,
-    multi_alone: bool,
-    multicam: bool,
-    angle_tracks: vidcut_project::model::AngleTracks,
-    multicam_grid: vidcut_project::model::MulticamGrid,
-    multicam_page: u32,
-    multicam_held: Option<TimelineId>,
-    multi_bin: Option<String>,
-    multi_position: i64,
-    multi_media: Option<MediaId>,
-    source_content: Option<SourceContent>,
-    source_positions: Lru<Shown, i64, POSITIONS_KEPT>,
-    tape_position: i64,
-    tape: Arc<Vec<TapeEntry>>,
-    tape_media: Option<MediaId>,
     player: Player,
     skipping: Option<Vec<ClipSpans>>,
     free_title: Option<FreeTitle>,
     free_pictures: Vec<(ClipId, vidcut_project::model::Picture)>,
     title_preview: Option<(ClipId, Title)>,
-    selection: Selection,
-    pool: PoolView,
-    clipboard: clipboard::Clipboard,
-    copies: u64,
     powergrades: Arc<vidcut_project::model::PowerGrades>,
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
@@ -114,11 +80,6 @@ struct Live {
     looping: bool,
     fast_review: bool,
     review_speed: Option<f64>,
-    video_only: bool,
-    audio_only: bool,
-    edit_only_rev: u64,
-    source_controls: vidcut_commands::SourceControls,
-    source_controls_rev: u64,
     playing: bool,
     waits: Vec<Wait>,
     next_capture: u64,
@@ -133,26 +94,16 @@ struct Live {
     past: vidcut_edit::past::Past,
     coloring: Option<Arc<Project>>,
     uncolored: Option<Arc<Project>>,
-    playheads: vidcut_base::lru::Lru<SheetKey, i64, PLAYHEADS_KEPT>,
-    open_timeline: Option<(PathBuf, SheetKey)>,
     open_epoch: u64,
     heard: Option<Arc<timeline::Heard>>,
-    source_cache: Option<SourceCache>,
     registers: Arc<RegistersSnapshot>,
     registers_dir: Option<Arc<Path>>,
     render: render_cache::Background,
     drops: drops::Drops,
 }
 
-struct SourceCache {
-    project: Arc<Project>,
-    pool: PoolView,
-    multi_tape: bool,
-}
-
 type PgStamp = u64;
 
-const PLAYHEADS_KEPT: usize = 64;
 const SOURCE: PlayerId = PlayerId::Source;
 const TIMELINE: PlayerId = PlayerId::Timeline;
 
@@ -662,7 +613,7 @@ impl Live {
         let smart =
             settings.is_some_and(|s| s.render_cache == vidcut_project::model::RenderCache::Smart);
         let fps = settings.map_or(0.0, |s| s.fps.as_f64());
-        let timeline = PlayerId::of(self.viewer) == TIMELINE;
+        let timeline = PlayerId::of(self.workspace.viewer()) == TIMELINE;
         let counts = self
             .player
             .drop_counts(TIMELINE)
@@ -691,7 +642,10 @@ impl Live {
         let Some(motion) = self.player.present_due(Instant::now()) else {
             return;
         };
-        vidcut_log::debug!("{:?}: present motion {motion}", PlayerId::of(self.viewer));
+        vidcut_log::debug!(
+            "{:?}: present motion {motion}",
+            PlayerId::of(self.workspace.viewer())
+        );
         let tx = self.tx.clone();
         let done: Presented = Box::new(move |frame| {
             let _ = tx.send(Msg::Presented { motion, frame });
@@ -765,7 +719,7 @@ impl Live {
                     self.waits[i].until = Until::Capture {
                         id,
                         out,
-                        player: Some(PlayerId::of(self.viewer)),
+                        player: Some(PlayerId::of(self.workspace.viewer())),
                     };
                 }
             }
@@ -847,46 +801,41 @@ impl Live {
         let settings = self.settings.snapshot_part();
         let jobs = self.jobs.snapshot_part();
         let media_facts = self.media_facts.snapshot_part();
+        let workspace = self.workspace.snapshot_part();
         Snapshot {
             seq: self.seq,
             pid: std::process::id(),
             socket: self.instance.as_ref().map(|i| i.socket.clone()),
             project: self.project_snap.clone(),
-            viewer: self.viewer,
-            viewer_frame: self.viewer_frame,
-            last_source: self.last_source,
+            viewer: workspace.viewer,
+            viewer_frame: workspace.viewer_frame,
+            last_source: workspace.last_source,
             source: self.player.snap(SOURCE),
             timeline: self.player.snap(TIMELINE),
-            source_media: self.source_media,
-            source_generator: self.source_generator.clone(),
-            source_compound: self.source_compound,
-            source_loaded_timeline: self.source_loaded_timeline,
-            timeline_open_seq: self.timeline_open_seq,
-            source_timeline: self.source_timeline.clone(),
-            playheads: Arc::new(
-                self.playheads
-                    .iter()
-                    .map(|(k, &v)| (k.clone(), v))
-                    .collect(),
-            ),
-            source_grid: self.source_grid.clone(),
-            multi_marks: self.multi_marks.clone(),
-            multi_alone: self.multi_alone,
-            multicam: self.multicam,
-            angle_tracks: self.angle_tracks,
-            multicam_grid: self.multicam_grid,
+            source_media: workspace.source_media,
+            source_generator: workspace.source_generator,
+            source_compound: workspace.source_compound,
+            source_loaded_timeline: workspace.source_loaded_timeline,
+            timeline_open_seq: workspace.timeline_open_seq,
+            source_timeline: workspace.source_timeline,
+            playheads: workspace.playheads,
+            source_grid: workspace.source_grid,
+            multi_marks: workspace.multi_marks,
+            multi_alone: workspace.multi_alone,
+            multicam: workspace.multicam,
+            angle_tracks: workspace.angle_tracks,
+            multicam_grid: workspace.multicam_grid,
             multicam_page: self.shown_page(),
-            tape: self.tape.clone(),
-            selection: self.selection.clone(),
-            pool: self.pool.clone(),
-            clipboard: self.clipboard.clips(),
-            copied_clip: self.clipboard.shown(),
-            key_clipboard: self.clipboard.keys(),
-            automation_clipboard: (self.clipboard.automation())
-                .map(|(t, c)| (*t, c.param, c.params())),
-            node_clipboard: self.clipboard.node.is_some(),
-            grade_clipboard: self.clipboard.grade.is_some(),
-            window_clipboard: (self.clipboard.window.as_ref()).map(|w| w.shape.kind()),
+            tape: workspace.tape,
+            selection: workspace.selection,
+            pool: workspace.pool,
+            clipboard: workspace.clipboard,
+            copied_clip: workspace.copied_clip,
+            key_clipboard: workspace.key_clipboard,
+            automation_clipboard: workspace.automation_clipboard,
+            node_clipboard: workspace.node_clipboard,
+            grade_clipboard: workspace.grade_clipboard,
+            window_clipboard: workspace.window_clipboard,
             notices: messages.notices,
             thumbs: media_facts.thumbs,
             missing: media_facts.missing,
@@ -909,11 +858,11 @@ impl Live {
             loudness_absolute: settings.loudness_absolute,
             looping: self.looping,
             fast_review: self.fast_review,
-            video_only: self.video_only,
-            audio_only: self.audio_only,
-            edit_only_rev: self.edit_only_rev,
-            source_controls: self.source_controls.clone(),
-            source_controls_rev: self.source_controls_rev,
+            video_only: workspace.video_only,
+            audio_only: workspace.audio_only,
+            edit_only_rev: workspace.edit_only_rev,
+            source_controls: workspace.source_controls,
+            source_controls_rev: workspace.source_controls_rev,
             stats: settings.stats,
             timecode_display: settings.timecode_display,
             timer1_origin: settings.timer1_origin,
