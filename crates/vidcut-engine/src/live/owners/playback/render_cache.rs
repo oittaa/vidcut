@@ -13,7 +13,7 @@ use vidcut_project::model::{Project, RenderCache as Mode};
 use vidcut_project::render_cache::Part;
 use vidcut_settings::preferences::{Gpu, PlaybackFiles, Preferences, Proxies, RenderCachePrefs};
 
-use super::Msg;
+use crate::live::Msg;
 
 const SECONDS_EACH: i64 = 2;
 const FAIL_STREAK: u32 = 3;
@@ -43,7 +43,7 @@ pub(super) struct Mark {
 }
 
 #[derive(Clone)]
-pub(super) struct Kept {
+pub(in crate::live) struct Kept {
     cache: Arc<Mutex<Cache>>,
     prefs: RenderCachePrefs,
     proxies: Proxies,
@@ -92,7 +92,7 @@ impl Kept {
         })
     }
 
-    pub(super) fn apply(&self, plan: &mut RenderPlan, project: &Project) {
+    pub(in crate::live) fn apply(&self, plan: &mut RenderPlan, project: &Project) {
         let of = (project, project.settings.render_cache);
         self.with(of, |setup| self.lock().apply(plan, setup, &Path::is_file));
     }
@@ -103,7 +103,7 @@ type Planned = (Arc<RenderPlan>, BTreeMap<PathBuf, String>);
 fn planned(project: &Project, sheet_id: &SheetId, upscale: bool) -> vidcut_base::Result<Planned> {
     let mut plan = vidcut_plan::render::flatten_video(project, sheet_id, 0, project.end(sheet_id))?;
     plan.fonts = crate::present_fonts(project);
-    let plan = super::shown(plan, upscale);
+    let plan = crate::live::shown(plan, upscale);
     let luts = vidcut_media::files::lut_stamps(plan.lut_files());
     Ok((plan.into(), luts))
 }
@@ -696,7 +696,7 @@ pub(crate) fn render_all(
             work.tx = None;
             match work.render() {
                 Ok(true) => {}
-                Ok(false) => return Err(super::cancelled()),
+                Ok(false) => return Err(crate::live::cancelled()),
                 Err(e) => {
                     return Err(vidcut_base::Error::new(vidcut_base::ErrorCode::Media, e));
                 }

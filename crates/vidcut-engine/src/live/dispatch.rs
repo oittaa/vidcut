@@ -96,7 +96,7 @@ impl Live {
             Request::Window(WindowCommand::PlayerSeek { .. } | WindowCommand::PlayerStep { .. })
                 | Request::Project(ProjectCommand::ProjectOpen(_))
         );
-        if request.is_live() && !loads && self.timeline_due {
+        if request.is_live() && !loads && self.playback.timeline_due() {
             self.refresh_timeline(None);
         }
         match request {
@@ -519,10 +519,10 @@ impl Live {
                         "speed must be non-zero, within ±{MAX_SPEED}"
                     ))));
                 }
-                if omitted && self.fast_review {
+                if omitted && self.playback.fast_review() {
                     self.play_reviewed();
                 } else {
-                    self.review_speed = None;
+                    self.playback.set_review_speed(None);
                     self.play_with(speed, smooth);
                 }
                 Step::Now(Ok(
@@ -533,8 +533,8 @@ impl Live {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
-                self.review_speed = None;
-                self.player.pause();
+                self.playback.set_review_speed(None);
+                self.playback.pause();
                 Step::Now(Ok(
                     self.state_response_as(vidcut_commands::WindowAnswer::PlayerPause)
                 ))
@@ -543,13 +543,13 @@ impl Live {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
-                if self.player.playing() {
-                    self.review_speed = None;
-                    self.player.pause();
-                } else if self.fast_review {
+                if self.playback.playing() {
+                    self.playback.set_review_speed(None);
+                    self.playback.pause();
+                } else if self.playback.fast_review() {
                     self.play_reviewed();
                 } else {
-                    self.review_speed = None;
+                    self.playback.set_review_speed(None);
                     self.play(1.0);
                 }
                 Step::Now(Ok(
@@ -562,7 +562,7 @@ impl Live {
                 }
                 let id = PlayerId::of(self.workspace.viewer());
                 let target = match self.viewer_context() {
-                    Ok(c) => c.resolve_from(&at, self.player.position(id)),
+                    Ok(c) => c.resolve_from(&at, self.playback.position(id)),
                     Err(e) => return Step::Now(Err(e)),
                 };
                 match target {
@@ -581,10 +581,10 @@ impl Live {
                     return Step::Now(Err(e));
                 }
                 let id = PlayerId::of(self.workspace.viewer());
-                if id == PlayerId::Timeline && self.timeline_due {
+                if id == PlayerId::Timeline && self.playback.timeline_due() {
                     self.refresh_timeline(None);
                 }
-                let motion = self.player.step(frames);
+                let motion = self.playback.step(frames);
                 self.shown_as(Some(motion), vidcut_commands::WindowAnswer::PlayerStep)
             }
             Request::Window(WindowCommand::PlayerState {}) => Step::Now(Ok(
@@ -594,7 +594,7 @@ impl Live {
                 use vidcut_commands::StripRef;
                 use vidcut_project::model::Strip;
                 let heard = match &strip {
-                    StripRef::Id(Strip::Bus(id)) => self.player.preview_bus(*id, volume_db),
+                    StripRef::Id(Strip::Bus(id)) => self.playback.preview_bus(*id, volume_db),
                     StripRef::Id(Strip::Vca(id)) => self.preview_vca(*id, volume_db),
                     StripRef::Id(Strip::Track(id)) => {
                         match self
@@ -603,8 +603,8 @@ impl Live {
                             .and_then(|o| o.project().tracks(sheet_id).by_id(*id))
                             .map(|t| t.id)
                         {
-                            Some(id) => self.player.preview_fader(id, volume_db),
-                            None => self.player.timeline_playing().then_some(false),
+                            Some(id) => self.playback.preview_fader(id, volume_db),
+                            None => self.playback.timeline_playing().then_some(false),
                         }
                     }
                     StripRef::Slot(slot) => {
@@ -614,11 +614,11 @@ impl Live {
                             .and_then(|o| o.project().tracks(sheet_id).by_slot(*slot))
                             .map(|t| t.id)
                         {
-                            Some(id) => self.player.preview_fader(id, volume_db),
-                            None => self.player.timeline_playing().then_some(false),
+                            Some(id) => self.playback.preview_fader(id, volume_db),
+                            None => self.playback.timeline_playing().then_some(false),
                         }
                     }
-                    StripRef::Name(_) => self.player.timeline_playing().then_some(false),
+                    StripRef::Name(_) => self.playback.timeline_playing().then_some(false),
                 };
                 match heard {
                     None => Step::Now(Ok(Response {
@@ -668,16 +668,7 @@ impl Live {
             )),
             Request::Sound(SoundCommand::LoudnessSet { running, absolute }) => {
                 if let Some(on) = running {
-                    let mut meter = self
-                        .player
-                        .loudness()
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    if on {
-                        meter.start();
-                    } else {
-                        meter.pause();
-                    }
+                    self.playback.set_loudness_running(on);
                 }
                 if let Some(a) = absolute {
                     self.settings.set_loudness_absolute(a);
@@ -687,24 +678,19 @@ impl Live {
                 ))
             }
             Request::Sound(SoundCommand::LoudnessReset {}) => {
-                (self.player.loudness().lock())
-                    .unwrap_or_else(|e| e.into_inner())
-                    .reset();
+                self.playback.reset_loudness();
                 Step::Now(Ok(
                     self.loudness_response(vidcut_commands::SoundAnswer::LoudnessReset)
                 ))
             }
             Request::Window(WindowCommand::PlayerAudioScrubbing { on }) => {
-                self.audio_scrubbing = on.unwrap_or(!self.audio_scrubbing);
-                self.player.set_scrubbing(self.audio_scrubbing);
+                self.playback.toggle_audio_scrubbing(on);
                 Step::Now(Ok(self.state_response_as(
                     vidcut_commands::WindowAnswer::PlayerAudioScrubbing,
                 )))
             }
             Request::Window(WindowCommand::PlayerPostRoll { on }) => {
-                let next = on.unwrap_or(!self.playback_post_roll);
-                if next != self.playback_post_roll {
-                    self.playback_post_roll = next;
+                if self.playback.set_playback_post_roll(on) {
                     self.schedule_timeline();
                 }
                 Step::Now(Ok(
@@ -712,7 +698,7 @@ impl Live {
                 ))
             }
             Request::Window(WindowCommand::PlayerLoop { on }) => {
-                self.looping = on.unwrap_or(!self.looping);
+                self.playback.toggle_looping(on);
                 self.sync_loop();
                 Step::Now(Ok(
                     self.state_response_as(vidcut_commands::WindowAnswer::PlayerLoop)
@@ -738,20 +724,20 @@ impl Live {
                         )));
                     }
                 };
-                self.player.set_bounds(bounds);
+                self.playback.set_bounds(bounds);
                 Step::Now(Ok(
                     self.state_response_as(vidcut_commands::WindowAnswer::PlayerBounds)
                 ))
             }
             Request::Window(WindowCommand::PlayerFastReview { on }) => {
-                self.fast_review = on.unwrap_or(!self.fast_review);
+                self.playback.toggle_fast_review(on);
                 let id = PlayerId::of(self.workspace.viewer());
-                let snap = self.player.snap(id);
-                if self.fast_review {
+                let snap = self.playback.snap(id);
+                if self.playback.fast_review() {
                     if snap.playing && (snap.speed - 1.0).abs() < 0.001 {
                         self.play_reviewed();
                     }
-                } else if self.review_speed.take().is_some() && snap.playing {
+                } else if self.playback.take_review_speed().is_some() && snap.playing {
                     self.play(1.0);
                 }
                 Step::Now(Ok(self.state_response_as(
@@ -766,9 +752,9 @@ impl Live {
             }
             Request::Project(ProjectCommand::CacheStatus {}) => match &self.project {
                 Some(open) => {
-                    let status = self
-                        .render
-                        .status(open.project(), sheet_id, envelope.dry_run);
+                    let status =
+                        self.playback
+                            .render_status(open.project(), sheet_id, envelope.dry_run);
                     Step::Now(Ok(Response {
                         result: vidcut_commands::Answer::Project(
                             vidcut_commands::ProjectAnswer::CacheStatus(Box::new(status)),
@@ -782,10 +768,10 @@ impl Live {
             Request::Project(ProjectCommand::CacheRender {}) => match &self.project {
                 Some(open) => {
                     let status = match envelope.dry_run {
-                        true => self.render.status(open.project(), sheet_id, true),
+                        true => self.playback.render_status(open.project(), sheet_id, true),
                         false => {
-                            let at = self.player.position(TIMELINE);
-                            self.render.render_now(open.project(), sheet_id, at)
+                            let at = self.playback.position(TIMELINE);
+                            self.playback.render_now(open.project(), sheet_id, at)
                         }
                     };
                     Step::Now(Ok(Response {
@@ -802,8 +788,8 @@ impl Live {
                 Step::Now(self.cache_delete(what, clips, envelope.dry_run))
             }
             Request::Window(WindowCommand::PlayerMute { mute }) => {
-                let mute = mute.unwrap_or(!self.player.muted());
-                self.player.set_muted(mute);
+                let mute = mute.unwrap_or(!self.playback.muted());
+                self.playback.set_muted(mute);
                 Step::Now(Ok(
                     self.state_response_as(vidcut_commands::WindowAnswer::PlayerMute)
                 ))
@@ -901,7 +887,7 @@ impl Live {
                             },
                         };
                         let near = match p
-                            .time_context(sheet_id, Some(self.player.position(TIMELINE)))
+                            .time_context(sheet_id, Some(self.playback.position(TIMELINE)))
                             .resolve(&at)
                         {
                             Ok(f) => f,
@@ -1948,7 +1934,7 @@ impl Live {
                     .gui_state()
                     .and_then(|s| s.pinned_clip)
                     .filter(|&id| p.is_some_and(|p| p.clip(sheet_id, id).is_some()));
-                let playhead = Some(self.player.position(TIMELINE));
+                let playhead = Some(self.playback.position(TIMELINE));
                 let target: Option<ClipId> = match pinned {
                     Some(false) => None,
                     Some(true) => {
@@ -2057,7 +2043,7 @@ impl Live {
                 let Some(open) = &self.project else {
                     return Step::Now(Err(no_project()));
                 };
-                let playhead = Some(self.player.position(TIMELINE));
+                let playhead = Some(self.playback.position(TIMELINE));
                 let clip_id = match clip {
                     Some(cref) => {
                         match vidcut_edit::editor::resolve_clip(
@@ -2199,7 +2185,7 @@ impl Live {
                 }
                 let at = match at {
                     Some(t) => match p
-                        .time_context(sheet_id, Some(self.player.position(TIMELINE)))
+                        .time_context(sheet_id, Some(self.playback.position(TIMELINE)))
                         .resolve(&t)
                     {
                         Ok(f) => Some(f),
@@ -2347,7 +2333,7 @@ impl Live {
             Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
                 match self.measuring(&envelope) {
                     Some(measure) => {
-                        let playhead = Some(self.player.position(TIMELINE));
+                        let playhead = Some(self.playback.position(TIMELINE));
                         Step::Measure(measure, Box::new(envelope), playhead)
                     }
                     None => Step::Now(self.edit(envelope, job.origin)),
@@ -2358,7 +2344,7 @@ impl Live {
                 let Some(tag) = self.open_tag() else {
                     return Step::Now(Err(no_project()));
                 };
-                let playhead = self.player.position(TIMELINE);
+                let playhead = self.playback.position(TIMELINE);
                 let inflight = InFlight {
                     job: None,
                     origin: job.origin,
@@ -2379,7 +2365,7 @@ impl Live {
             }
             Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) if !envelope.dry_run => {
                 let mut envelope = envelope;
-                let playhead = self.player.position(TIMELINE);
+                let playhead = self.playback.position(TIMELINE);
                 if let Request::Picture(PictureCommand::PictureAnalyzeLens { at, .. }) =
                     &mut envelope.request
                 {
@@ -2472,7 +2458,7 @@ impl Live {
         match motion {
             Some(m) => Step::Wait(Until::Shown {
                 motion: m,
-                at: self.player.target,
+                at: self.playback.target(),
                 wrap,
             }),
             None => Step::Now(Ok(self.state_response_as(wrap))),
@@ -2488,7 +2474,7 @@ impl Live {
         let path = open.store.path().to_path_buf();
         let context = open
             .project()
-            .time_context(sheet_id, Some(self.player.position(TIMELINE)));
+            .time_context(sheet_id, Some(self.playback.position(TIMELINE)));
         let envelope = bind_playhead(envelope, &context);
         let work = match envelope.request {
             Request::Media(
@@ -2550,7 +2536,7 @@ impl Live {
     }
 
     pub(super) fn edit(&mut self, envelope: Envelope, origin: Origin) -> Result<Response> {
-        let playhead = self.player.position(TIMELINE);
+        let playhead = self.playback.position(TIMELINE);
         self.edit_at(envelope, origin, playhead, Handed::new())
     }
 
@@ -2570,7 +2556,7 @@ impl Live {
     fn clip_of(&self, r: &ClipRef) -> Result<ClipId> {
         let sheet_id = &self.sheet();
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
-        vidcut_edit::editor::resolve_clip(p, sheet_id, r, Some(self.player.position(TIMELINE)))
+        vidcut_edit::editor::resolve_clip(p, sheet_id, r, Some(self.playback.position(TIMELINE)))
     }
 
     fn copied(&mut self, clips: &Copied<Vec<TrackClip>>) -> Option<Arc<CopiedClip>> {
@@ -2602,7 +2588,7 @@ impl Live {
         let Some(p) = self.project.as_ref().map(|o| o.project()) else {
             return envelope;
         };
-        let playhead = Some(self.player.position(TIMELINE));
+        let playhead = Some(self.playback.position(TIMELINE));
         if let Some(r) = clip
             && let Ok(id) = vidcut_edit::editor::resolve_clip(p, sheet_id, r, playhead)
         {
@@ -2633,7 +2619,7 @@ impl Live {
         ) {
             return Step::Now(self.edit(envelope, origin));
         }
-        let playhead = self.player.position(TIMELINE);
+        let playhead = self.playback.position(TIMELINE);
         let envelope = match self.bind_envelope(envelope, playhead) {
             Ok(e) => e,
             Err(e) => return Step::Now(Err(e)),
@@ -2822,7 +2808,7 @@ impl Live {
                     (self.open_source_timeline() == Some(id)).then_some(id)
                 });
                 if shown.is_some() {
-                    *at = Some(TimeSpec::Frames(self.player.position(SOURCE)));
+                    *at = Some(TimeSpec::Frames(self.playback.position(SOURCE)));
                 }
             }
             Request::Media(MediaCommand::MediaMarksSet(vidcut_commands::MediaMarksSet {
@@ -2845,7 +2831,7 @@ impl Live {
                 });
                 let base = match (compound, &shown_compound, timeline, &shown_timeline) {
                     (Some(_), Some(_), _, _) | (_, _, Some(_), Some(_)) => {
-                        Some(self.player.position(SOURCE))
+                        Some(self.playback.position(SOURCE))
                     }
                     (Some(_), None, _, _) | (_, _, Some(_), None) => None,
                     (None, _, None, _) => media.and_then(|m| self.source_frame_of(m)),
@@ -3144,7 +3130,7 @@ impl Live {
                     }
                 }
                 Request::Sound(SoundCommand::AutomationRecord { .. }) if !r.dry_run => {
-                    self.player.clear_previews();
+                    self.playback.clear_previews();
                 }
                 _ => {}
             }
