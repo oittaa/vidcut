@@ -283,7 +283,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 15 | One interface for the project file | no | done |
 | 16 | Undo without JSON | yes | done |
 | 17 | The project file without JSON | yes | done |
-| 18 | The files of the app in one location | no | open |
+| 18 | The files of the app in one location | no | done |
 | 19 | Cached files, proxies and AI models in one location | no | open |
 | | **The engine** | | |
 | 20 | Each item of the app's state has an owner | no | open |
@@ -667,27 +667,27 @@ Before this step, each part of the app writes JSON files for its data. This step
 
 The app database contains the items that the user made and the condition of the app when it closed:
 
-- [ ] The attribute registers, the PowerGrade library and the known voices.
-- [ ] The recent projects and the known projects.
-- [ ] The size and position of each window, the viewer background, the folders, and the options of the pool, the mixer and the timeline.
+- [x] The attribute registers, the PowerGrade library and the known voices.
+- [x] The recent projects and the known projects.
+- [x] The size and position of each window, the viewer background, the folders, and the options of the pool, the mixer and the timeline.
 
 It is always safe to delete the cache database:
 
-- [ ] Which encoders and hardware decoders operate on this computer.
-- [ ] The list of audio plugins.
-- [ ] The replies of speech services.
-- [ ] The data about each cached video.
+- [x] Which encoders and hardware decoders operate on this computer.
+- [x] The list of audio plugins.
+- [x] The replies of speech services.
+- [x] The data about each cached video.
 
 Other items:
 
-- [ ] More than one vidcut process can use the two databases at the same time.
-- [ ] Reset vidcut removes and keeps the same items as before this plan. The log files are the only difference.
-- [ ] The file of each vidcut process stays a small dedicated file. `vidcut instances` continues to print JSON.
-- [ ] Preferences, presets, shortcut sets, dynamics presets, themes, looks and layouts stay files that users can edit or give to other users. Storage reads and writes them.
-- [ ] Storage sees when a user edits one of these files, and tells the engine.
-- [ ] The window does not save files. It gets its saved values when it starts, and sends changes through the bridge.
-- [ ] Storage knows only the data model, the settings and the commands. Storage saves data for the window, the engine and the export. The types of that data move into the data model, the settings or the commands, not into storage. For example, the options of the mixer move to the settings.
-- [ ] The app gives the log its folder when vidcut starts.
+- [x] More than one vidcut process can use the two databases at the same time.
+- [x] Reset vidcut removes and keeps the same items as before this plan. The log files are the only difference.
+- [x] The file of each vidcut process stays a small dedicated file. `vidcut instances` continues to print JSON.
+- [x] Preferences, presets, shortcut sets, dynamics presets, themes, looks and layouts stay files that users can edit or give to other users. Storage reads and writes them.
+- [x] Storage sees when a user edits one of these files, and tells the engine.
+- [x] The window does not save files. It gets its saved values when it starts, and sends changes through the bridge.
+- [x] Storage knows only the data model, the settings and the commands. Storage saves data for the window, the engine and the export. The types of that data move into the data model, the settings or the commands, not into storage. For example, the options of the mixer move to the settings.
+- [x] The app gives the log its folder when vidcut starts.
 
 Checks:
 

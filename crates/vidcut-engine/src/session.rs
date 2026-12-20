@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use vidcut_project::model::SheetId;
-use vidcut_system::dirs;
 use vidcut_system::threads::Work;
 
 use serde_json::{Value, json};
@@ -315,7 +314,7 @@ pub(crate) fn run_with(
         Request::Project(ProjectCommand::LutsList {}) => {
             let folders = crate::preferences::load()?.luts.folders;
             project_answer(vidcut_commands::ProjectAnswer::LutsList(
-                vidcut_media::files::read_luts(&folders),
+                vidcut_media::files::read_luts(&vidcut_storage::settings::luts_dir(), &folders),
             ))
         }
         Request::Picture(PictureCommand::PluginsList { format, all }) => {
@@ -520,7 +519,11 @@ pub(crate) fn run_with(
                 None => project.map(|_| open()).transpose()?,
             };
             project_answer(vidcut_commands::ProjectAnswer::RegistersList(
-                crate::registers::list(store.as_ref(), *scope, &vidcut_system::dirs::config())?,
+                crate::registers::list(
+                    store.as_ref(),
+                    *scope,
+                    &vidcut_storage::settings::config_dir(),
+                )?,
             ))
         }
         Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
@@ -546,7 +549,7 @@ pub(crate) fn run_with(
                 Some(&store),
                 editor.project(),
                 &editor.project().open_sheet(),
-                &vidcut_system::dirs::config(),
+                &vidcut_storage::settings::config_dir(),
                 *slot,
                 *scope,
                 clip_id,
@@ -572,7 +575,7 @@ pub(crate) fn run_with(
             let env = AvEnv::for_project(store.path());
             let (next, meta) = crate::registers::paste_envelope(
                 Some(&store),
-                &vidcut_system::dirs::config(),
+                &vidcut_storage::settings::config_dir(),
                 (envelope.if_rev, envelope.dry_run, envelope.client),
                 *slot,
                 *scope,
@@ -597,7 +600,7 @@ pub(crate) fn run_with(
             };
             let (reply, _) = crate::registers::clear(
                 store.as_ref(),
-                &vidcut_system::dirs::config(),
+                &vidcut_storage::settings::config_dir(),
                 *slot,
                 *scope,
                 envelope.dry_run,
@@ -2027,7 +2030,7 @@ pub(crate) fn doctor() -> vidcut_commands::DoctorAnswer {
         audio_outputs,
         gpus,
         display_gpus: display_gpus(),
-        state_dir: dirs::state(),
+        state_dir: vidcut_storage::settings::state_dir(),
         test_data: vidcut_media::testdata::root(),
         macos_frame_processors,
     }

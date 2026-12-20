@@ -224,8 +224,8 @@ pub fn find_sequence(path: &Path) -> vidcut_base::error::Result<ImageSequence> {
     vidcut_project::sequence::find_among(path, &names)
 }
 
-pub fn read_luts(folders: &[PathBuf]) -> LutList {
-    let folder = vidcut_project::luts::dir();
+pub fn read_luts(default_folder: &Path, folders: &[PathBuf]) -> LutList {
+    let folder = default_folder.to_path_buf();
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     for root in std::iter::once(&folder).chain(folders) {

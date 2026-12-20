@@ -202,8 +202,8 @@ dep_err=$(
       may["vidcut-log"] = ""
       may["vidcut-base"] = ""
       may["vidcut-system"] = "base|log"
-      may["vidcut-project"] = "base|log|system" # system: steps 18, 19
-      may["vidcut-settings"] = "base|log|project|system" # system: step 18
+      may["vidcut-project"] = "base|log|system" # system: step 19
+      may["vidcut-settings"] = "base|log|project"
       may["vidcut-plan"] = "base|log|project|system" # system: step 19
       may["vidcut-commands"] = "base|log|project|settings"
       may["vidcut-edit"] = "base|log|project|settings|commands"
@@ -214,7 +214,7 @@ dep_err=$(
       may["vidcut-ai"] = "base|log|system|project|plan|media" # plan: step 25
       may["vidcut-draw"] = "base|log|system|project|plan|media"
       may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw" # ai, draw: steps 24, 25
-      may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: steps 18, 26
+      may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: step 26
       may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|ai|draw|play"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"
@@ -937,15 +937,14 @@ fi
 
 step "vidcut-project uses no files, threads or clock"
 # Allowlisted files until their owning step removes them:
-#   luts.rs (dir only): step 18
-#   plugins.rs: steps 18, 24
+#   plugins.rs: step 24
 #   catalog.rs, masks.rs: step 19
 # playback.rs holds an Instant field only (never reads a clock; step 25).
 project_io=$(
   grep -E '^crates/vidcut-project/src/.*\.rs$' "$tmp_check/rs_files" \
     | grep -v -E '^crates/vidcut-project/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
     | LC_ALL=C xargs awk '
-      FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; in_std_use = 0; in_luts_dir = 0; line = "" }
+      FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; in_std_use = 0; line = "" }
       function clean(s) {
         gsub(/\047([^\\\047]|\\.)*\047/, "", s)
         gsub(/"([^"\\]|\\.)*"/, "", s)
@@ -985,11 +984,6 @@ project_io=$(
       }
       {
         s = clean($0)
-        if (FILENAME == "crates/vidcut-project/src/luts.rs") {
-          if (s ~ /^pub fn dir\(\) -> PathBuf \{/) { in_luts_dir = 1; next }
-          if (in_luts_dir && s ~ /^\}/) { in_luts_dir = 0; next }
-          if (in_luts_dir && s ~ /^[ \t]*vidcut_system::dirs::config\(\)\.join\(\)[ \t]*$/) next
-        }
         if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+std::/) in_std_use = 1
         if (s ~ /(^|[^A-Za-z0-9_])(std::fs|std::thread|SystemTime|Instant::now|vidcut_system)([^A-Za-z0-9_]|$)/ ||
             (in_std_use && s ~ /(^|[^A-Za-z0-9_])(fs|thread)([^A-Za-z0-9_]|$)/) ||
@@ -1061,6 +1055,95 @@ edit_io=$(
 if [[ -n "$edit_io" ]]; then
   echo "vidcut-edit must not use files, threads, clock, or vidcut_system:" >&2
   printf '%s\n' "$edit_io" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "only storage and startup call dirs::config or dirs::state"
+config_state_calls=$(
+  grep -E '^crates/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^crates/vidcut-storage/|^crates/vidcut-system/src/dirs\.rs$|^crates/vidcut/src/main\.rs$' \
+    | LC_ALL=C xargs awk '
+      FNR == 1 { in_dirs_use = 0 }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\.)*\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      {
+        s = clean($0)
+        if (s ~ /(^|[^A-Za-z0-9_])dirs::(config|state)([^A-Za-z0-9_]|$)/) {
+          printf "%s:%d:%s\n", FILENAME, FNR, $0
+          next
+        }
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+.*dirs::/) {
+          in_dirs_use = 1
+        }
+        if (in_dirs_use && s ~ /(^|[^A-Za-z0-9_])(config|state)([^A-Za-z0-9_]|$)/) {
+          printf "%s:%d:%s\n", FILENAME, FNR, $0
+        }
+        if (in_dirs_use && s ~ /;/) in_dirs_use = 0
+      }'
+)
+if [[ -n "$config_state_calls" ]]; then
+  echo "only vidcut-storage, vidcut-system/src/dirs.rs, and vidcut/src/main.rs may use dirs::config or dirs::state:" >&2
+  printf '%s\n' "$config_state_calls" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "vidcut-settings uses no files, threads or clock"
+settings_io=$(
+  grep -E '^crates/vidcut-settings/src/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^crates/vidcut-settings/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
+    | LC_ALL=C xargs awk '
+      FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; in_std_use = 0; line = "" }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\.)*\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      /^[ \t]*#\[cfg\(test\)\]/ {
+        line = $0
+        sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
+        pending = 1
+        if (line == "") next
+      }
+      pending {
+        line = (line != "") ? line : $0
+        if (line ~ /^[ \t]*#\[/) { line = ""; next }
+        s = clean(line); line = ""
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) {
+          started = 1; in_test = 1; pending = 0; depth = o - c
+          if (depth <= 0) { in_test = 0; started = 0 }
+        } else if (s ~ /;[ \t]*$/) {
+          pending = 0
+        }
+        next
+      }
+      in_test {
+        s = clean($0)
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) started = 1
+        depth += o - c
+        if (started && depth <= 0) { in_test = 0; started = 0 }
+        next
+      }
+      {
+        s = clean($0)
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+std::/) in_std_use = 1
+        if (s ~ /(^|[^A-Za-z0-9_])(std::fs|std::thread|SystemTime|Instant::now|vidcut_system)([^A-Za-z0-9_]|$)/ ||
+            (in_std_use && s ~ /(^|[^A-Za-z0-9_])(fs|thread)([^A-Za-z0-9_]|$)/) ||
+            s ~ /\.(is_file|is_dir|exists|metadata|read_dir|canonicalize)\(/) {
+          printf "%s:%d:%s\n", FILENAME, FNR, $0
+        }
+        if (in_std_use && s ~ /;/) in_std_use = 0
+      }'
+)
+if [[ -n "$settings_io" ]]; then
+  echo "vidcut-settings must not use files, threads, clock, or vidcut_system:" >&2
+  printf '%s\n' "$settings_io" | sed 's/^/  /' >&2
   exit 1
 fi
 

@@ -94,7 +94,7 @@ impl Live {
     pub(super) fn remember_recent(&self, path: &Path) {
         let canonical = vidcut_system::dirs::canonical(path).unwrap_or(path.to_path_buf());
         if let Err(e) = vidcut_storage::app_db::AppDb::remember_recent_project_in(
-            &vidcut_system::dirs::config(),
+            &vidcut_storage::settings::config_dir(),
             &canonical,
         ) {
             vidcut_log::warn!("recent projects: {e}");

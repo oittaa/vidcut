@@ -173,7 +173,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let registers_dir: Arc<Path> = Arc::from(
         config
             .registers_dir
-            .unwrap_or_else(vidcut_system::dirs::config),
+            .unwrap_or_else(vidcut_storage::settings::config_dir),
     );
     let (proj_regs, glob_regs) = crate::registers::load_summaries(None, &registers_dir);
     let registers = Arc::new(RegistersSnapshot {

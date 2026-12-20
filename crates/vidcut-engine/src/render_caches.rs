@@ -23,7 +23,7 @@ pub(crate) fn known_projects() -> Vec<PathBuf> {
 pub(crate) fn remember(project: &Path) {
     let path = canonical(project);
     if let Err(e) = vidcut_storage::app_db::AppDb::remember_known_project_in(
-        &vidcut_system::dirs::config(),
+        &vidcut_storage::settings::config_dir(),
         &path,
     ) {
         vidcut_log::warn!("{}: {e}", vidcut_storage::app_db::path().display());

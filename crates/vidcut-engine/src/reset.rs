@@ -12,9 +12,9 @@ pub(crate) struct Dirs {
 impl Dirs {
     fn here() -> Self {
         Self {
-            config: vidcut_system::dirs::config(),
+            config: vidcut_storage::settings::config_dir(),
             cache: vidcut_system::dirs::cache(),
-            state: vidcut_system::dirs::state(),
+            state: vidcut_storage::settings::state_dir(),
         }
     }
 }

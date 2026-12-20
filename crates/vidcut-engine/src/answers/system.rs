@@ -92,6 +92,10 @@ impl System for Answers {
         vidcut_storage::settings::preferences_path()
     }
 
+    fn lut_folder(&self) -> std::path::PathBuf {
+        vidcut_storage::settings::luts_dir()
+    }
+
     fn key_set(&self, name: &str) -> Result<KeySet> {
         vidcut_storage::settings::key_sets::find(&vidcut_storage::settings::key_sets::dir(), name)
     }

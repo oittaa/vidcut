@@ -341,6 +341,7 @@ pub trait System {
     -> Receiver<std::result::Result<Vec<OutputDevice>, String>>;
     fn themes(&self) -> Vec<Listed>;
     fn preferences_path(&self) -> PathBuf;
+    fn lut_folder(&self) -> PathBuf;
     fn key_set(&self, name: &str) -> Result<KeySet>;
     fn dynamics_user_presets(&self) -> Vec<DynamicsUserPreset>;
     fn dynamics_preset_exists(&self, name: &str) -> bool;
