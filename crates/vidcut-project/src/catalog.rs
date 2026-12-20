@@ -370,12 +370,12 @@ pub const SILERO_VAD_GGUF: File = File {
     sha256: "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
 };
 
-pub const SORTFORMER_GGUF: File = File {
-    name: "diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf",
-    title: "Sortformer speaker detection",
-    url: "https://huggingface.co/handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf/resolve/60ebab3ef7cae9869be0abcde13360347e96ba03/diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf",
-    bytes: 139_310_336,
-    sha256: "a5dacdc650790266c7a362e54e6bf51952015487edaa606c4e11632bc32442a9",
+pub const NEMOTRON_GGUF: File = File {
+    name: "Nemotron-3-Diarization-Q8_0.gguf",
+    title: "Nemotron 3 speaker detection",
+    url: "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/dfb4385f5adcd8a108821404b787dbf3835b4590/Nemotron-3-Diarization-Q8_0.gguf",
+    bytes: 108_664_384,
+    sha256: "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
 };
 
 pub const MOSS_GGUF: File = File {
@@ -453,18 +453,18 @@ static SILERO_VAD: Model = Model {
     price: None,
 };
 
-pub static SORTFORMER: Model = Model {
-    id: "sortformer",
+pub static NEMOTRON: Model = Model {
+    id: "nemotron",
     times: None,
-    title: "Sortformer speaker detection",
-    files: &[SORTFORMER_GGUF],
+    title: "Nemotron 3 speaker detection",
+    files: &[NEMOTRON_GGUF],
     service: None,
     languages: &[],
     limits: &[limit(
         Measure::Speakers,
-        4.0,
+        8.0,
         Kind::Cap,
-        Source::Doc("https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1"),
+        Source::Doc("https://huggingface.co/nvidia/Nemotron-3-Diarization"),
     )],
     price: None,
 };
@@ -950,7 +950,7 @@ pub static ALL: [&Model; 22] = [
     &QWEN3_ASR,
     &WHISPER_LARGE_V3,
     &SILERO_VAD,
-    &SORTFORMER,
+    &NEMOTRON,
     &MOSS,
     &WESPEAKER,
     &XAI,
@@ -984,7 +984,7 @@ pub(crate) fn speakers(model: SpeakerModel) -> Option<&'static Model> {
     match model {
         SpeakerModel::Auto => None,
         SpeakerModel::Moss => Some(&MOSS),
-        SpeakerModel::Sortformer => Some(&SORTFORMER),
+        SpeakerModel::Nemotron => Some(&NEMOTRON),
     }
 }
 
@@ -1032,9 +1032,9 @@ pub fn needs(f: &File, present: bool) -> Vec<Need> {
 pub fn speaker_file(language: Option<&str>, choice: SpeakerModel) -> &'static File {
     match choice {
         SpeakerModel::Moss => &MOSS_GGUF,
-        SpeakerModel::Sortformer => &SORTFORMER_GGUF,
+        SpeakerModel::Nemotron => &NEMOTRON_GGUF,
         SpeakerModel::Auto if language.is_some_and(|l| MOSS.languages.contains(&l)) => &MOSS_GGUF,
-        SpeakerModel::Auto => &SORTFORMER_GGUF,
+        SpeakerModel::Auto => &NEMOTRON_GGUF,
     }
 }
 
@@ -1075,7 +1075,7 @@ pub const PIECES: Pieces = Pieces {
     qwen3_mb_per_second: 6.0,
 };
 
-pub const TRANSCRIBE_CPP: &str = "0.5.2";
+pub const TRANSCRIBE_CPP: &str = "0.6.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Runtime {
@@ -1101,32 +1101,32 @@ impl Runtime {
 const RUNTIMES: [Runtime; 5] = [
     Runtime {
         lane: "windows-x86_64-cpu-vulkan",
-        bytes: 17_825_819,
-        sha256: "1a6e671b2cbf12020772583b14aad0ee0b23b8264cd5fec376fee1112eb028ae",
+        bytes: 18_044_508,
+        sha256: "d30604227513b5b6545544940806379b5d4e2349efd47265d4db6611cdab453f",
         library: "transcribe.dll",
     },
     Runtime {
         lane: "macos-arm64-metal",
-        bytes: 2_619_280,
-        sha256: "e61421afccf8fb3d93154e6c84b518b485fb45a06e33038628555d96f8e720f7",
+        bytes: 2_823_711,
+        sha256: "fd0449374270bf29e38669dbb503d9ab646b0ee6f04a6fff208f2e76c41bde2a",
         library: "libtranscribe.dylib",
     },
     Runtime {
         lane: "macos-x86_64-cpu",
-        bytes: 1_689_111,
-        sha256: "f2aec2d32908ec471ace9fdebc595752117bdb23421837db9d9334263fb976e2",
+        bytes: 1_913_238,
+        sha256: "0b5382a82b973c6d2bed58a6fb309af0eb863fc3296a220d5f548dc2c7c3967f",
         library: "libtranscribe.dylib",
     },
     Runtime {
         lane: "linux-x86_64-cpu-vulkan",
-        bytes: 22_352_827,
-        sha256: "f1180f3f4f533cceb2771931c6c4183f0f4e45443988892c9163dcfe656ac439",
+        bytes: 22_614_272,
+        sha256: "6c5825c73f98f7413c66450fabb31e9c3213434f9491356aa78e09ea8964da6d",
         library: "libtranscribe.so",
     },
     Runtime {
         lane: "linux-aarch64-cpu-vulkan",
-        bytes: 18_032_561,
-        sha256: "76ed08e7625a3d677e30249714af50be9297c78761bcc5f247a7f11ad03a061f",
+        bytes: 18_271_700,
+        sha256: "22f68478b923c78cb3a9bd2e7a014dc3f978397db81cffc379d47c53299184f4",
         library: "libtranscribe.so",
     },
 ];

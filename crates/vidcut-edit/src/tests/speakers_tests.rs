@@ -186,7 +186,7 @@ fn signed_speech(
         found: vidcut_project::speech::FindSpeech::Sound,
         sound_db: None,
         speakers: Some(run.into()),
-        speakers_by: Some("sortformer".into()),
+        speakers_by: Some("nemotron".into()),
         signatures,
         notes: Vec::new(),
     })
