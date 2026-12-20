@@ -74,18 +74,8 @@ impl Live {
         Some(true)
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn follow_budget(&mut self) {
-        vidcut_play::player::set_budget(self.settings.player_budget());
-    }
-
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    pub(super) fn follow_budget(&mut self) {
-        let mut budget = self.settings.player_budget();
-        if self.jobs.is_hearing() {
-            budget.video = Some(budget.video.map_or(HEARING_VIDEO, |v| v.min(HEARING_VIDEO)));
-        }
-        vidcut_play::player::set_budget(budget);
+        super::set_player_budget(self.effective_player_budget());
     }
 
     pub(super) fn start_need(

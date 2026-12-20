@@ -37,6 +37,7 @@ pub(in crate::live) struct PrefsReloaded {
     pub(in crate::live) prefs: Preferences,
     pub(in crate::live) gpu_decoding: GpuDecoding,
     pub(in crate::live) audio_device: Option<String>,
+    pub(in crate::live) audio_plugins: vidcut_play::plugins::ScanConfig,
     pub(in crate::live) cache_policy: Policy,
 }
 
@@ -283,6 +284,7 @@ impl SettingsOwner {
         let cache_policy = preferences::policy_of(&prefs);
         let gpu_decoding = GpuDecoding::of(&prefs.gpu);
         let audio_device = preferences::audio_device_of(&prefs);
+        let audio_plugins = crate::system::audio_plugin_scan_config(&prefs);
         let mut changed = false;
         let mut upscale_changed = false;
         let mut post_roll_changed = false;
@@ -432,6 +434,7 @@ impl SettingsOwner {
             prefs,
             gpu_decoding,
             audio_device,
+            audio_plugins,
             cache_policy,
         }
     }
@@ -567,6 +570,10 @@ impl SettingsOwner {
 
     pub(in crate::live) fn audio_device(&self) -> Option<String> {
         preferences::audio_device_of(&self.prefs)
+    }
+
+    pub(in crate::live) fn audio_plugin_scan_config(&self) -> vidcut_play::plugins::ScanConfig {
+        crate::system::audio_plugin_scan_config(&self.prefs)
     }
 
     pub(in crate::live) fn shuttle_audio(&self) -> ShuttleAudio {
@@ -936,7 +943,7 @@ impl SettingsOwner {
 }
 
 fn load_prefs() -> (Preferences, Vec<String>, Option<Error>) {
-    match preferences::read_noting_and_apply() {
+    match preferences::read_noting() {
         Ok((p, ignored)) => (p, ignored, None),
         Err(e) => (Preferences::default(), Vec::new(), Some(e)),
     }

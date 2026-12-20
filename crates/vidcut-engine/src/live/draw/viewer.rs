@@ -45,6 +45,7 @@ struct State {
     stats: ViewerStats,
     gpu_decoding: crate::system::GpuDecoding,
     audio_device: Option<String>,
+    audio_plugins: vidcut_play::plugins::ScanConfig,
     woken: bool,
     stop: bool,
 }
@@ -198,10 +199,17 @@ impl ViewerHandle {
         &self,
         gpu_decoding: crate::system::GpuDecoding,
         audio_device: Option<String>,
+        audio_plugins: vidcut_play::plugins::ScanConfig,
     ) {
         let mut s = self.shared.lock();
+        let wake = (s.gpu_decoding.on, &s.gpu_decoding.gpu) != (gpu_decoding.on, &gpu_decoding.gpu);
         s.gpu_decoding = gpu_decoding;
         s.audio_device = audio_device;
+        s.audio_plugins = audio_plugins;
+        if wake {
+            s.woken = true;
+            self.shared.wake.notify_all();
+        }
     }
 
     pub(crate) fn gpu_decoding(&self) -> crate::system::GpuDecoding {
@@ -210,6 +218,10 @@ impl ViewerHandle {
 
     pub(crate) fn audio_device(&self) -> Option<String> {
         self.shared.lock().audio_device.clone()
+    }
+
+    pub(crate) fn audio_plugins(&self) -> vidcut_play::plugins::ScanConfig {
+        self.shared.lock().audio_plugins.clone()
     }
 
     pub(crate) fn wipe_loaded(&self, key: WipeKey, loaded: Option<(u32, u32, Vec<f32>)>) {
@@ -429,7 +441,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
     let mut other_shown = false;
     let mut next: Option<Instant> = None;
     loop {
-        let (tasks, engine, engine_tx, loaded_wipes, wanted) = {
+        let (tasks, engine, engine_tx, loaded_wipes, wanted, gpu_decoding) = {
             let mut s = shared.lock();
             while !s.woken && !s.stop {
                 let wait = next.map_or(IDLE, |n| n.saturating_duration_since(Instant::now()));
@@ -452,6 +464,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
                 s.engine_tx.clone(),
                 std::mem::take(&mut s.loaded_wipes),
                 s.wanted.clone(),
+                s.gpu_decoding.on,
             )
         };
         let Wanted {
@@ -486,6 +499,8 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
         });
         screen.set_wipe(wipe_overlay);
         screen.set_alpha(alpha);
+        screen.set_gpu_decoding(gpu_decoding);
+        other.set_gpu_decoding(gpu_decoding);
         let now = Instant::now();
         let shown = engine.as_ref().and_then(|e| e.present(now));
         let counting = engine

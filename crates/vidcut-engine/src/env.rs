@@ -208,7 +208,8 @@ impl AvEnv {
             .map_or_else(String::new, |t| t.full().replacen(' ', "-", 1));
         let audio_plugins = if load_plugins {
             crate::cache_store::ready();
-            vidcut_play::plugins::catalog()
+            let cfg = crate::system::audio_plugin_scan_config(prefs);
+            vidcut_play::plugins::catalog(&cfg)
         } else {
             vidcut_project::plugins::PluginCatalog::default()
         };
@@ -967,6 +968,11 @@ impl AvEnv {
         stream: u32,
         download: bool,
     ) -> Result<Arc<VoiceActivity>> {
+        let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
+        let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
+                   strips: &[vidcut_plan::render::Strip],
+                   rate: u32,
+                   channels: u16| mixed(lanes, strips, rate, channels, &plugins);
         measured(
             &self.memos.voices,
             measure_key(media, stream, DuckDetect::Speech),
@@ -976,7 +982,7 @@ impl AvEnv {
                     stream,
                     &vidcut_storage::models::dir(),
                     download,
-                    mixed,
+                    &mix,
                 )
             },
             VoiceActivity::to_bytes,
@@ -1411,7 +1417,8 @@ impl AvEnv {
         {
             return Ok(*l);
         }
-        let l = vidcut_play::export::loudness::loudness(plan).map_err(av_error)?;
+        let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
+        let l = vidcut_play::export::loudness::loudness(plan, &plugins).map_err(av_error)?;
         lock().insert(key, l);
         Ok(l)
     }
@@ -1610,11 +1617,16 @@ impl AvEnv {
                 .insert(mem_key, cached.clone());
             return Ok(cached);
         }
+        let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
+        let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
+                   strips: &[vidcut_plan::render::Strip],
+                   rate: u32,
+                   channels: u16| mixed(lanes, strips, rate, channels, &plugins);
         let extracted = vidcut_ai::voices::extract_from_plan(
             &vidcut_storage::models::dir(),
             plan,
             speech,
-            mixed,
+            &mix,
             download,
         )
         .map_err(av_error)?;
@@ -1637,12 +1649,17 @@ impl AvEnv {
         download: bool,
     ) -> Result<vidcut_project::voices::Signature> {
         let plan = &vidcut_plan::render::spec::build(p, spec)?;
+        let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
+        let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
+                   strips: &[vidcut_plan::render::Strip],
+                   rate: u32,
+                   channels: u16| mixed(lanes, strips, rate, channels, &plugins);
         vidcut_ai::voices::extract_span_from_plan(
             &vidcut_storage::models::dir(),
             plan,
             start,
             end,
-            mixed,
+            &mix,
             download,
         )
         .map_err(av_error)
@@ -2336,6 +2353,7 @@ fn fetch_one_transcript(
     plan: &RenderPlan,
     asked: &Asked,
     gpu: bool,
+    plugins: &vidcut_play::plugins::ScanConfig,
 ) -> Result<(String, Arc<Speech>)> {
     let key = heard_key(plan, asked);
     if !asked.model.paid()
@@ -2346,7 +2364,11 @@ fn fetch_one_transcript(
     {
         return Ok((key, s.clone()));
     }
-    let speech = vidcut_ai::transcribe::transcribe(plan, asked, &speech_options(asked, gpu)?)
+    let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
+               strips: &[vidcut_plan::render::Strip],
+               rate: u32,
+               channels: u16| mixed(lanes, strips, rate, channels, plugins);
+    let speech = vidcut_ai::transcribe::transcribe(plan, asked, &speech_options(asked, gpu, &mix)?)
         .map_err(av_error)?;
     let speech = Arc::new(speech);
     if !asked.model.paid() {
@@ -2370,7 +2392,9 @@ pub(crate) fn fetch_need(
             asked,
         } => {
             let plan = vidcut_plan::render::spec::build(&project, &spec)?;
-            let (sound_key, speech) = fetch_one_transcript(&plan, &asked, prefs.gpu.acceleration)?;
+            let plugins = crate::system::audio_plugin_scan_config(prefs);
+            let (sound_key, speech) =
+                fetch_one_transcript(&plan, &asked, prefs.gpu.acceleration, &plugins)?;
             Ok(NeedValue::Transcript {
                 step,
                 spec: *spec,
@@ -2404,7 +2428,9 @@ pub(crate) fn fetch_need(
                     .iter()
                     .enumerate()
                     .map(|(i, plan)| {
-                        let (_, s) = fetch_one_transcript(plan, &asked, prefs.gpu.acceleration)?;
+                        let plugins = crate::system::audio_plugin_scan_config(prefs);
+                        let (_, s) =
+                            fetch_one_transcript(plan, &asked, prefs.gpu.acceleration, &plugins)?;
                         vidcut_project::transcript::spoken(&s).map_err(Error::invalid)?;
                         let (id, stream, _) = &files[i];
                         if let Some(m) = project.media(*id)
@@ -2418,10 +2444,17 @@ pub(crate) fn fetch_need(
                     .collect::<Result<Vec<_>>>()?
             } else {
                 let refs: Vec<&RenderPlan> = plans.iter().collect();
+                let plugins = crate::system::audio_plugin_scan_config(prefs);
+                let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
+                           strips: &[vidcut_plan::render::Strip],
+                           rate: u32,
+                           channels: u16| {
+                    mixed(lanes, strips, rate, channels, &plugins)
+                };
                 let raw = vidcut_ai::transcribe::transcribe_files(
                     &refs,
                     &asked,
-                    &speech_options(&asked, prefs.gpu.acceleration)?,
+                    &speech_options(&asked, prefs.gpu.acceleration, &mix)?,
                 )
                 .map_err(av_error)?;
                 raw.into_iter()
@@ -3652,7 +3685,11 @@ fn start_timecode(
     }
 }
 
-fn speech_options(asked: &Asked, gpu: bool) -> Result<vidcut_ai::transcribe::Options<'static>> {
+fn speech_options<'a>(
+    asked: &Asked,
+    gpu: bool,
+    mix: vidcut_media::sound::Mix<'a>,
+) -> Result<vidcut_ai::transcribe::Options<'a>> {
     crate::cache_store::ready();
     static MODELS: LazyLock<PathBuf> = LazyLock::new(vidcut_storage::models::dir);
     let key = match asked.model.paid() && asked.model_file.is_none() {
@@ -3663,7 +3700,7 @@ fn speech_options(asked: &Asked, gpu: bool) -> Result<vidcut_ai::transcribe::Opt
         models: &MODELS,
         gpu,
         key,
-        mix: mixed,
+        mix,
     })
 }
 

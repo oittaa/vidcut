@@ -52,7 +52,7 @@ pub(crate) mod worker;
 use instance::{Facts, Instance, Settings, Setup};
 pub use worker::{HOST_FLAG, SCAN_FLAG, run_host_worker, run_scan_command};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanConfig {
     pub vst3: bool,
     pub au: bool,
@@ -107,13 +107,6 @@ impl Default for ScanConfig {
 const CATALOGS_KEPT: usize = 1;
 
 static CATALOG: Mutex<Lru<(), PluginCatalog, CATALOGS_KEPT>> = Mutex::new(Lru::new());
-static PREFS: Mutex<ScanConfig> = Mutex::new(ScanConfig {
-    vst3: true,
-    au: true,
-    clap: true,
-    paths: Vec::new(),
-    disabled: Vec::new(),
-});
 
 #[cfg(test)]
 thread_local! {
@@ -134,17 +127,7 @@ pub(crate) fn with_test_catalog<R>(cat: PluginCatalog, f: impl FnOnce() -> R) ->
     f()
 }
 
-pub fn set_config(config: ScanConfig) {
-    if let Ok(mut guard) = PREFS.lock() {
-        *guard = config;
-    }
-}
-
-fn current_config() -> ScanConfig {
-    PREFS.lock().map(|g| g.clone()).unwrap_or_default()
-}
-
-pub fn catalog() -> PluginCatalog {
+pub fn catalog(config: &ScanConfig) -> PluginCatalog {
     #[cfg(test)]
     if let Some(cat) = TEST_CATALOG.with(|cell| cell.borrow().clone()) {
         return cat;
@@ -159,12 +142,10 @@ pub fn catalog() -> PluginCatalog {
         return loaded;
     }
     drop(guard);
-    let cfg = current_config();
-    scan_catalog(&cfg, false)
+    scan_catalog(config, false)
 }
 
 pub fn refresh_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
-    set_config(config.clone());
     scan_catalog(config, force_rescan)
 }
 
@@ -395,12 +376,12 @@ fn settings_of(spec: &AudioPlugin) -> Settings {
 impl HostedPlugin {
     pub(crate) fn open(
         spec: &AudioPlugin,
+        config: &ScanConfig,
         sample_rate: u32,
         channels: u16,
         max_block: usize,
     ) -> Self {
-        let cfg = current_config();
-        if let Some(reason) = cfg.disabled_reason(spec) {
+        if let Some(reason) = config.disabled_reason(spec) {
             return Self::bypassed(
                 spec.display_name().to_string(),
                 spec.clone(),
@@ -409,8 +390,8 @@ impl HostedPlugin {
                 reason,
             );
         }
-        let cat = catalog();
-        Self::open_with_catalog(spec, &cat, &cfg, sample_rate, channels, max_block)
+        let cat = catalog(config);
+        Self::open_with_catalog(spec, &cat, config, sample_rate, channels, max_block)
     }
 
     fn open_with_catalog(

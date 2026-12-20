@@ -1924,6 +1924,10 @@ impl Drawer {
         self
     }
 
+    pub(crate) fn set_gpu_decoding(&mut self, enabled: bool) {
+        self.screen.set_gpu_decoding(enabled);
+    }
+
     fn also(&mut self, more: Vec<MoreOut>) {
         self.more = more
             .into_iter()
@@ -2531,6 +2535,7 @@ impl VideoFrames {
             drawer.screen.set_frame_size(Some(self.timeline_size));
             drawer.screen.set_resize_filter(self.resize_filter);
             drawer.screen.set_fonts(&self.fonts);
+            drawer.screen.set_gpu_decoding(self.decoder.is_some());
             self.max_texture = Some(drawer.on.card.device.limits().max_texture_dimension_2d);
             let (out, reading) = (self.maker.out(), self.maker.reading());
             self.maker = Maker::new(out, drawer.keeps(), reading).holding().drawing();

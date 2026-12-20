@@ -1060,6 +1060,7 @@ fn encode_into(
         Ok(drawer) => drawer.deferred_memory(),
         Err(e) => return Err(Failed::Encoding(writer.abandon(e))),
     };
+    drawer.set_gpu_decoding(decoder.is_some());
     let mut maker = Maker::new(
         (width, height, format::Pixel::YUV420P),
         drawer.keeps(),

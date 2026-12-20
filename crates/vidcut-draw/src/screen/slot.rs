@@ -27,6 +27,7 @@ pub(super) struct Slot {
     pub(super) converted_from: Option<ConvertedFrom>,
     pub(super) composer: Option<blur::Composer>,
     pub(super) fonts: FontSet,
+    pub(super) software_decode: bool,
     pub(super) own: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub(super) around: Option<Box<[Slot; 2]>>,
     pub(super) resampler: blur::ResampleScratch,
@@ -64,6 +65,10 @@ impl Slot {
             self.converted_from = None;
             self.resampled_key = None;
         }
+    }
+
+    pub(super) fn set_gpu_decoding(&mut self, enabled: bool) {
+        self.software_decode = !enabled;
     }
 
     pub(super) fn prepare(
@@ -379,7 +384,7 @@ impl Slot {
                 let composer = self.composer.get_or_insert_with(Default::default);
                 let canvas = composer.canvas(gpu, upright_c);
                 draw(encoder, canvas, &gpu.composing_in, &mip0_bind);
-                composer.compose(gpu, plan, &self.fonts, encoder);
+                composer.compose(gpu, plan, &self.fonts, !self.software_decode, encoder);
                 let canvas_view = composer.canvas(gpu, upright_c).clone();
                 let canvas_bind = bound(params_at, &canvas_view);
                 draw(encoder, &mips[0], &gpu.composing_out, &canvas_bind);

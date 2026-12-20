@@ -956,9 +956,11 @@ impl Composer {
         gpu: &Gpu,
         program: &Program,
         fonts: &FontSet,
+        gpu_decoding: bool,
         encoder: &mut wgpu::CommandEncoder,
     ) {
         self.worked.set_fonts(fonts);
+        self.worked.set_gpu_decoding(gpu_decoding);
         let Some(canvas) = self.canvas.as_ref() else {
             return;
         };

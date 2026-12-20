@@ -63,6 +63,7 @@ pub(crate) struct Player {
     scrubbing: bool,
     decoding: crate::system::GpuDecoding,
     audio_device: Option<String>,
+    audio_plugins: vidcut_play::plugins::ScanConfig,
     shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     plays_on: PlaysOn,
     audio_error: Option<String>,
@@ -76,6 +77,7 @@ impl Player {
         on_picture: Arc<dyn Fn() + Send + Sync>,
         decoding: crate::system::GpuDecoding,
         audio_device: Option<String>,
+        audio_plugins: vidcut_play::plugins::ScanConfig,
         shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     ) -> Self {
         vidcut_log::debug!("the player starts with {decoding}");
@@ -101,6 +103,7 @@ impl Player {
             scrubbing: true,
             decoding,
             audio_device,
+            audio_plugins,
             shuttle_audio,
             plays_on: PlaysOn::Default,
             audio_error: None,
@@ -116,9 +119,10 @@ impl Player {
         &self,
         decoding: crate::system::GpuDecoding,
         audio_device: Option<String>,
+        audio_plugins: vidcut_play::plugins::ScanConfig,
     ) {
         if let Some(viewer) = &self.viewer {
-            viewer.set_settings(decoding, audio_device);
+            viewer.set_settings(decoding, audio_device, audio_plugins);
         }
     }
 
@@ -357,6 +361,7 @@ impl Player {
             hardware: self.decoding.on,
             gpu_pictures: gpu_pictures.clone(),
             shuttle_audio: self.shuttle_audio,
+            audio_plugins: self.audio_plugins.clone(),
         };
         self.audio_error = None;
         match engine::Player::new(plan.clone(), config(), speakers(self.audio_device.clone())) {
@@ -718,6 +723,20 @@ impl Player {
         self.shuttle_audio = mode;
         if let Some(e) = &self.engine {
             e.set_shuttle_audio(mode);
+        }
+        true
+    }
+
+    pub(crate) fn follow_audio_plugins(
+        &mut self,
+        plugins: vidcut_play::plugins::ScanConfig,
+    ) -> bool {
+        if self.audio_plugins == plugins {
+            return false;
+        }
+        self.audio_plugins = plugins.clone();
+        if let Some(e) = &self.engine {
+            e.set_audio_plugins(plugins);
         }
         true
     }

@@ -1752,13 +1752,18 @@ impl Inks {
     }
 }
 
-pub(crate) fn inked(fonts: &FontSet, keys: &[Lettering], sigmas: f64) -> Option<Inks> {
+pub(crate) fn inked(
+    fonts: &FontSet,
+    keys: &[Lettering],
+    sigmas: f64,
+    gpu_decoding: bool,
+) -> Option<Inks> {
     let first = keys.first()?;
     let size = (f64::from(first.size.0), f64::from(first.size.1));
     let mut all: Vec<(usize, Shape, SortKey)> = Vec::new();
     let mut looks: Vec<Look> = Vec::new();
     for (key_idx, key) in keys.iter().enumerate() {
-        let Some((shapes, own_looks)) = shaped(fonts, key, key_idx, sigmas) else {
+        let Some((shapes, own_looks)) = shaped(fonts, key, key_idx, sigmas, gpu_decoding) else {
             continue;
         };
         let base = looks.len();
@@ -2480,7 +2485,13 @@ struct BorderGroup {
     box_unit: f64,
 }
 
-fn shaped(fonts: &FontSet, key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
+fn shaped(
+    fonts: &FontSet,
+    key: &Lettering,
+    key_idx: usize,
+    sigmas: f64,
+    gpu_decoding: bool,
+) -> Option<Drawn> {
     let [
         size,
         _,
@@ -2602,7 +2613,14 @@ fn shaped(fonts: &FontSet, key: &Lettering, key_idx: usize, sigmas: f64) -> Opti
                 extend,
                 stamp,
                 colors,
-            } => clip_picture(Path::new(file), *stamp, *frame, *extend, *colors),
+            } => clip_picture(
+                Path::new(file),
+                *stamp,
+                *frame,
+                *extend,
+                *colors,
+                gpu_decoding,
+            ),
         }?;
         Some((pic, *imaged))
     });
@@ -3220,11 +3238,11 @@ mod tests {
     use std::f64::consts::PI;
 
     fn inked(keys: &[super::Lettering], sigmas: f64) -> Option<super::Inks> {
-        super::inked(&super::FontSet::default(), keys, sigmas)
+        super::inked(&super::FontSet::default(), keys, sigmas, true)
     }
 
     fn shaped(key: &super::Lettering, at: usize, sigmas: f64) -> Option<super::Drawn> {
-        super::shaped(&super::FontSet::default(), key, at, sigmas)
+        super::shaped(&super::FontSet::default(), key, at, sigmas, true)
     }
 
     fn letters(t: &super::TextPlus, size: (u32, u32)) -> Option<vidcut_project::letters::Letters> {

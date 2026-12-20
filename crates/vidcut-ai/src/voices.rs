@@ -369,7 +369,7 @@ pub fn extract_from_plan(
     dir: &Path,
     plan: &RenderPlan,
     speech: &Speech,
-    mix: Mix,
+    mix: Mix<'_>,
     download: bool,
 ) -> Result<BTreeMap<u32, Signature>> {
     let spans = speaker_spans(&speech.said);
@@ -387,7 +387,7 @@ pub fn extract_span_from_plan(
     plan: &RenderPlan,
     start: f64,
     end: f64,
-    mix: Mix,
+    mix: Mix<'_>,
     download: bool,
 ) -> Result<Signature> {
     if !(start.is_finite() && end.is_finite() && end - start >= MIN_SPEECH_SECS) {

@@ -6,7 +6,7 @@ use crate::ffmpeg::{self, ffi, format, frame};
 
 pub type Reads = Box<dyn FnMut(usize) -> Result<Vec<f32>>>;
 
-pub type Mix = fn(&[Vec<AudioPiece>], &[Strip], u32, u16) -> Reads;
+pub type Mix<'a> = &'a dyn Fn(&[Vec<AudioPiece>], &[Strip], u32, u16) -> Reads;
 
 pub const DECLICK_MS: u32 = 3;
 

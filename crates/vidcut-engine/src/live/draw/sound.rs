@@ -26,6 +26,7 @@ impl SyncSound {
                 on_picture: None,
                 hardware: viewer.gpu_decoding().on,
                 gpu_pictures: viewer.gpu_pictures(),
+                audio_plugins: viewer.audio_plugins(),
                 ..Config::default()
             };
             Player::new(plan, config, output)
