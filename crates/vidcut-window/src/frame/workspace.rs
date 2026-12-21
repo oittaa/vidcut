@@ -5585,10 +5585,9 @@ impl Workspace {
         on: crate::panels::inspector::isolation::Isolate,
         change: crate::panels::inspector::isolation::Change,
     ) {
-        let project = self.project_shared();
         if let Some(req) = self
             .inspector
-            .isolate(project.as_deref(), sheet_id, on, change)
+            .isolate(self.snap.project(), sheet_id, on, change)
         {
             self.send_request(req);
         }
@@ -5602,19 +5601,17 @@ impl Workspace {
         amount: Option<f64>,
         label: &str,
     ) -> bool {
-        let project = self.project_shared();
         let (toggled, send) =
             self.inspector
-                .isolation_controls(project.as_deref(), sheet_id, ui, on, amount, label);
-        if let Some(req) = send {
+                .isolation_controls(self.snap.project(), sheet_id, ui, on, amount, label);
+        for req in send {
             self.send_request(req);
         }
         toggled
     }
 
     pub(crate) fn isolation_prompt(&mut self, ctx: &egui::Context) {
-        let project = self.project_shared();
-        if let Some(req) = self.inspector.isolation_prompt(project.as_deref(), ctx) {
+        if let Some(req) = self.inspector.isolation_prompt(self.snap.project(), ctx) {
             self.send_request(req);
         }
     }
@@ -5652,10 +5649,9 @@ impl Workspace {
     }
 
     pub(crate) fn send_asking_request(&mut self, sheet_id: &SheetId, request: Request) {
-        let project = self.project_shared();
-        if let Some(req) = self
-            .inspector
-            .send_asking_request(project.as_deref(), sheet_id, request)
+        if let Some(req) =
+            self.inspector
+                .send_asking_request(self.snap.project(), sheet_id, request)
         {
             self.send_request(req);
         }
@@ -5673,10 +5669,9 @@ impl Workspace {
         media: &[vidcut_project::model::MediaId],
         set: vidcut_commands::MediaSet,
     ) {
-        let project = self.project_shared();
         if let Some(req) =
             self.inspector
-                .set_upscale_request(project.as_deref(), sheet_id, media, set)
+                .set_upscale_request(self.snap.project(), sheet_id, media, set)
         {
             self.send_request(req);
         }
