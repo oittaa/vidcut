@@ -23,13 +23,13 @@ const OVERVIEW: f32 = 36.0;
 const GAP: f32 = 4.0;
 const LANE_GAP: f32 = 2.0;
 
-pub(super) struct Sound {
-    pub(super) wave: Arc<Waveform>,
-    pub(super) origin: f64,
-    pub(super) rate: f64,
-    pub(super) frames: i64,
-    pub(super) at: i64,
-    pub(super) marks: (i64, i64),
+pub(crate) struct Sound {
+    pub(crate) wave: Arc<Waveform>,
+    pub(crate) origin: f64,
+    pub(crate) rate: f64,
+    pub(crate) frames: i64,
+    pub(crate) at: i64,
+    pub(crate) marks: (i64, i64),
 }
 
 impl Sound {
@@ -49,14 +49,14 @@ impl Sound {
     }
 }
 
-pub(super) struct AudioTrackEnv<'a> {
-    pub(super) sound: Option<Sound>,
-    pub(super) silent: bool,
-    pub(super) style: vidcut_commands::WaveformStyle,
-    pub(super) source_position: &'a dyn Fn(i64) -> i64,
+pub(crate) struct AudioTrackEnv<'a> {
+    pub(crate) sound: Option<Sound>,
+    pub(crate) silent: bool,
+    pub(crate) style: vidcut_commands::WaveformStyle,
+    pub(crate) source_position: &'a dyn Fn(i64) -> i64,
 }
 
-pub(super) fn audio_track_on(
+pub(crate) fn audio_track_on(
     page: Page,
     two_viewers: bool,
     mode: ViewerMode,
@@ -66,7 +66,7 @@ pub(super) fn audio_track_on(
 }
 
 impl crate::panels::viewer::ViewerUi {
-    pub(super) fn audio_track_view(
+    pub(crate) fn audio_track_view(
         &self,
         ui: &mut egui::Ui,
         area: Rect,
@@ -218,7 +218,7 @@ impl crate::panels::viewer::ViewerUi {
         }
     }
 
-    pub(super) fn audio_zoom_menu(&mut self, ui: &mut egui::Ui) -> egui::Response {
+    pub(crate) fn audio_zoom_menu(&mut self, ui: &mut egui::Ui) -> egui::Response {
         let mut at = self.audio_zoom.min(SPANS.len() - 1);
         let r = egui::ComboBox::from_id_salt("audio-track-zoom")
             .selected_text(SPANS[at].1)

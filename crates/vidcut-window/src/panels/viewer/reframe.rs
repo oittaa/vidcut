@@ -269,7 +269,7 @@ impl crate::panels::viewer::ViewerUi {
         g.reframe && g.tool.is_none() && !g.color
     }
 
-    pub(super) fn reframe_controls(
+    pub(crate) fn reframe_controls(
         &mut self,
         ui: &egui::Ui,
         resp: &egui::Response,

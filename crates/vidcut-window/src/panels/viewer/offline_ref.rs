@@ -15,7 +15,7 @@ use crate::controls::theme::fit;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct OfflineRefUi {
-    pub(super) compare: OfflineCompare,
+    pub(crate) compare: OfflineCompare,
     pub(super) position: f64,
     pub(super) invert: bool,
 }
@@ -57,7 +57,7 @@ impl OfflineRefUi {
 
 pub(crate) use vidcut_project::lookup::parts::eligible_offline_media;
 
-pub(super) fn route_edit_wipe(
+pub(crate) fn route_edit_wipe(
     viewer: ViewerMode,
     two_viewers: bool,
     want: [i32; 2],
@@ -84,19 +84,19 @@ pub(super) fn offline_wipe_size(timeline: (u32, u32), want: [i32; 2]) -> (u32, u
     (w, h)
 }
 
-pub(super) type WipeTarget = (WipeSource, WipeParams);
+pub(crate) type WipeTarget = (WipeSource, WipeParams);
 
-pub(super) struct OfflineViewEnv<'a> {
-    pub(super) project: Option<std::sync::Arc<Project>>,
-    pub(super) missing: &'a std::collections::HashSet<MediaId>,
-    pub(super) tl_pos: i64,
-    pub(super) tl_frames: i64,
-    pub(super) playing: bool,
-    pub(super) speed: f64,
-    pub(super) colors: vidcut_project::model::TimelineSpace,
-    pub(super) idle_blocked: bool,
-    pub(super) drawer: Option<&'a crate::controls::video::Drawer>,
-    pub(super) cells: &'a mut Option<crate::controls::video::Cells>,
+pub(crate) struct OfflineViewEnv<'a> {
+    pub(crate) project: Option<std::sync::Arc<Project>>,
+    pub(crate) missing: &'a std::collections::HashSet<MediaId>,
+    pub(crate) tl_pos: i64,
+    pub(crate) tl_frames: i64,
+    pub(crate) playing: bool,
+    pub(crate) speed: f64,
+    pub(crate) colors: vidcut_project::model::TimelineSpace,
+    pub(crate) idle_blocked: bool,
+    pub(crate) drawer: Option<&'a crate::controls::video::Drawer>,
+    pub(crate) cells: &'a mut Option<crate::controls::video::Cells>,
 }
 
 #[derive(Default)]
@@ -107,12 +107,12 @@ pub(crate) struct OfflineOut {
     pub(crate) compare: Option<OfflineCompare>,
 }
 
-pub(super) fn offline_on(page: Page, two_viewers: bool, mode: ViewerMode, offline: bool) -> bool {
+pub(crate) fn offline_on(page: Page, two_viewers: bool, mode: ViewerMode, offline: bool) -> bool {
     page == Page::Edit && two_viewers && mode.is_source() && offline
 }
 
 impl crate::panels::viewer::ViewerUi {
-    pub(super) fn set_offline_ref(
+    pub(crate) fn set_offline_ref(
         &mut self,
         compare: Option<OfflineCompare>,
         position: Option<f64>,
@@ -129,7 +129,7 @@ impl crate::panels::viewer::ViewerUi {
         }
     }
 
-    pub(super) fn offline_wipe_target(
+    pub(crate) fn offline_wipe_target(
         &self,
         page: Page,
         project: Option<&std::sync::Arc<Project>>,
@@ -158,7 +158,7 @@ impl crate::panels::viewer::ViewerUi {
         Some((WipeSource::Frame(reference), params))
     }
 
-    pub(super) fn paint_offline_wipe_guide(
+    pub(crate) fn paint_offline_wipe_guide(
         &self,
         ui: &egui::Ui,
         picture: Rect,
@@ -192,7 +192,7 @@ impl crate::panels::viewer::ViewerUi {
         }
     }
 
-    pub(super) fn offline_wipe_controls(
+    pub(crate) fn offline_wipe_controls(
         &mut self,
         ui: &egui::Ui,
         resp: &Response,
@@ -217,7 +217,7 @@ impl crate::panels::viewer::ViewerUi {
         true
     }
 
-    pub(super) fn offline_view(
+    pub(crate) fn offline_view(
         &self,
         ui: &mut egui::Ui,
         area: Rect,
@@ -351,7 +351,7 @@ impl crate::panels::viewer::ViewerUi {
         out
     }
 
-    pub(super) fn offline_controls_row(
+    pub(crate) fn offline_controls_row(
         &mut self,
         ui: &mut egui::Ui,
         project: Option<&Project>,
