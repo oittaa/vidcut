@@ -168,7 +168,6 @@ impl Workspace {
         } else {
             let tray = self.keys.tray(&self.snap.selection.order, sheet_id, &p);
             let boxing_clip = self.keys.boxing.as_ref().map(|b| b.clip);
-            let held_clip = self.keys.clip;
             super::tray::tray_rows(
                 ui,
                 (sheet_id, &p, &tray),
@@ -177,10 +176,10 @@ impl Workspace {
                     lanes: &lanes,
                     shift: shift.as_ref(),
                     boxing_clip,
-                    held_clip: held_clip.as_ref(),
                 },
                 |ui, c, lanes, frame, shift| {
                     self.name_row(ui, &p, c, plot);
+                    let shift = shift.filter(|_| self.keys.clip.as_ref() == Some(&c.id));
                     self.key_rows(ui, c, lanes, plot, frame, shift);
                 },
             );
