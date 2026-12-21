@@ -18,7 +18,6 @@ use crate::controls::grid::GridCell;
 use crate::controls::number::Number;
 use crate::controls::text::timeline_title;
 use crate::controls::theme;
-use crate::frame::shortcuts::Fired;
 use crate::panels::timeline::TimelineView;
 use vidcut_project::lookup::multicam::{angle_count, angle_names, multicam_at};
 use vidcut_settings::shortcuts::Bindings;
@@ -829,7 +828,7 @@ impl TimelineView {
     pub(crate) fn multicam_keys(
         &self,
         sheet_id: &SheetId,
-        fired: &Fired,
+        pressed: &[Action],
         env: &MulticamEnv<'_>,
     ) -> MulticamOut {
         let mut out = MulticamOut::default();
@@ -837,10 +836,10 @@ impl TimelineView {
             return out;
         }
         for (n, (cut, switch)) in (1..=MENU_ANGLES).zip(CUTS.into_iter().zip(SWITCHES)) {
-            if fired.pressed(cut) && env.multicam {
+            if pressed.contains(&cut) && env.multicam {
                 env.cut_to_angle(sheet_id, n, &mut out);
             }
-            if fired.pressed(switch) && n <= env.switch_angles(sheet_id) {
+            if pressed.contains(&switch) && n <= env.switch_angles(sheet_id) {
                 env.switch_angle(sheet_id, AngleChoice::Number(n), true, &mut out);
             }
         }
@@ -848,7 +847,7 @@ impl TimelineView {
             (Action::PreviousAngle, AngleStep::Previous),
             (Action::NextAngle, AngleStep::Next),
         ] {
-            if fired.pressed(action) {
+            if pressed.contains(&action) {
                 env.switch_angle(sheet_id, AngleChoice::Step(step), false, &mut out);
             }
         }
@@ -857,7 +856,7 @@ impl TimelineView {
             Action::AngleVideoOnly,
             Action::AngleAudioOnly,
         ]) {
-            if fired.pressed(action) {
+            if pressed.contains(&action) {
                 env.set_angle_tracks(tracks, &mut out);
             }
         }
@@ -865,7 +864,7 @@ impl TimelineView {
             (Action::PreviousAnglePage, AngleStep::Previous),
             (Action::NextAnglePage, AngleStep::Next),
         ] {
-            if fired.pressed(action) && env.multicam_in_source() {
+            if pressed.contains(&action) && env.multicam_in_source() {
                 out.send
                     .push(Request::Window(WindowCommand::ViewerSet(ViewerSet {
                         multicam_page: Some(AngleChoice::Step(step)),

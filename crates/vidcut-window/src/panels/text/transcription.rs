@@ -16,7 +16,6 @@ use vidcut_commands::{
 use vidcut_project::model::{ClipId, MediaId, Project};
 use vidcut_project::speech::SpokenWord;
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
-use vidcut_settings::shortcuts::{Action, Bindings, Panel};
 
 use super::fillers::{FillerEditor, Lists, Scope};
 use crate::bridge::PlayerId;
@@ -24,16 +23,9 @@ use crate::controls::ask::Ask;
 use crate::controls::subclip::NewSubclip;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::shortcuts::owner;
-use crate::frame::window::{Separate, Tool};
 
 const PAUSE: f64 = 1.0;
 const FOUND: Color32 = Color32::from_rgba_premultiplied(110, 90, 20, 140);
-const WINDOW: Separate = Separate {
-    title: "Transcription",
-    file: "window-transcription.json",
-    size: [560.0, 620.0],
-};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Shown {
@@ -144,7 +136,7 @@ struct Paragraph {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Pressed {
+pub(crate) enum Pressed {
     Delete,
     Sentence,
     All,
@@ -246,7 +238,6 @@ impl Searches {
 pub(super) struct TranscriptionUi {
     pub(super) open: bool,
     pub(super) over: bool,
-    pub(super) window: Tool,
     keys: Vec<Pressed>,
     asking: Option<(Asked, Ask)>,
     shown: Option<(Asked, Words)>,
@@ -276,71 +267,24 @@ pub(super) struct TranscriptionUi {
     subclip: Option<NewSubclip>,
 }
 
-fn digit(key: Key) -> Option<usize> {
-    [
-        Key::Num1,
-        Key::Num2,
-        Key::Num3,
-        Key::Num4,
-        Key::Num5,
-        Key::Num6,
-        Key::Num7,
-        Key::Num8,
-        Key::Num9,
-    ]
-    .iter()
-    .position(|k| *k == key)
-}
-
 impl TranscriptionUi {
-    pub(super) fn take_keys(&mut self, ctx: &egui::Context, b: &Bindings) {
-        let keys = &mut self.keys;
-        let picking = self.picking.is_some();
-        let timeline = self
-            .shown
-            .as_ref()
-            .is_some_and(|(a, _)| a.shown == Shown::Timeline);
-        ctx.input_mut(|i| {
-            i.events.retain(|e| {
-                let pressed = match e {
-                    egui::Event::Key {
-                        key,
-                        pressed: true,
-                        repeat: false,
-                        modifiers,
-                        ..
-                    } if picking && !modifiers.any() && digit(*key).is_some() => {
-                        digit(*key).map(Pressed::Pick)
-                    }
-                    egui::Event::Key {
-                        key: Key::Escape,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } if !modifiers.any() => Some(Pressed::Clear),
-                    _ => match (owner(b, Panel::Transcription, e), owner(b, Panel::App, e)) {
-                        (Some((Action::SelectSentence, false)), _) => Some(Pressed::Sentence),
-                        (_, Some((Action::Delete | Action::DeleteSelected, false))) => {
-                            Some(Pressed::Delete)
-                        }
-                        (_, Some((Action::SelectAll, _))) => Some(Pressed::All),
-                        (_, Some((Action::Copy, _))) => Some(Pressed::Copy),
-                        (_, Some((Action::Cut, _))) if timeline => Some(Pressed::Cut),
-                        (_, Some((Action::Paste, _))) if timeline => Some(Pressed::Paste),
-                        _ => None,
-                    },
-                };
-                match pressed {
-                    Some(k) => {
-                        if !keys.contains(&k) {
-                            keys.push(k);
-                        }
-                        false
-                    }
-                    None => true,
-                }
-            });
-        });
+    pub(super) fn key_state(&self) -> Option<(bool, bool)> {
+        self.over.then(|| {
+            (
+                self.picking.is_some(),
+                self.shown
+                    .as_ref()
+                    .is_some_and(|(a, _)| a.shown == Shown::Timeline),
+            )
+        })
+    }
+
+    pub(super) fn push_keys(&mut self, found: Vec<Pressed>) {
+        for k in found {
+            if !self.keys.contains(&k) {
+                self.keys.push(k);
+            }
+        }
     }
 
     pub(super) fn trigger_select_sentence(&mut self) {
@@ -767,7 +711,6 @@ fn speaker_name(
 }
 
 pub(crate) struct TranscriptionEnv<'a> {
-    pub(crate) owner: Option<eframe::wgpu::rwh::RawWindowHandle>,
     pub(crate) project: Option<&'a Arc<Project>>,
     pub(crate) viewer: ViewerMode,
     pub(crate) transcribed: &'a Arc<std::collections::HashSet<MediaId>>,
@@ -776,7 +719,6 @@ pub(crate) struct TranscriptionEnv<'a> {
     pub(crate) timeline_pos: i64,
     pub(crate) timeline_playing: bool,
     pub(crate) fillers: &'a Arc<Lists>,
-    pub(crate) bindings: &'a Bindings,
     pub(crate) clipboard: usize,
     pub(crate) page: Page,
     pub(crate) pool_bin: &'a str,
@@ -793,6 +735,14 @@ pub(crate) struct TranscriptionOut {
     pub(crate) edit_from: Option<(&'static str, Vec<crate::controls::edit_source::EditSource>)>,
 }
 
+type ShowWindow<'a> = dyn FnMut(&mut bool, &mut dyn FnMut(&mut egui::Ui)) + 'a;
+
+pub(crate) struct TranscriptionHost<'a> {
+    pub(crate) show: &'a mut ShowWindow<'a>,
+    pub(crate) close: &'a mut dyn FnMut(),
+    pub(crate) take_keys: &'a mut dyn FnMut(&egui::Context, bool, bool) -> Vec<Pressed>,
+}
+
 impl super::TextUi {
     pub(crate) fn transcription_window(
         &mut self,
@@ -800,17 +750,27 @@ impl super::TextUi {
         ctx: &egui::Context,
         live: &crate::bridge::Bridge,
         env: &TranscriptionEnv<'_>,
+        host: &mut TranscriptionHost<'_>,
     ) -> TranscriptionOut {
         let mut out = TranscriptionOut::default();
         let mut t = std::mem::take(&mut self.transcription);
         let mut voices = std::mem::take(&mut self.voices);
         if t.open {
-            Self::transcription_frame(sheet_id, ctx, live, env, &mut t, &mut voices, &mut out);
+            Self::transcription_frame(
+                sheet_id,
+                ctx,
+                live,
+                env,
+                host,
+                &mut t,
+                &mut voices,
+                &mut out,
+            );
         } else {
             t.over = false;
             t.keys.clear();
             t.editing = None;
-            t.window.close();
+            (host.close)();
         }
         self.transcription = t;
         self.voices = voices;
@@ -854,25 +814,21 @@ impl super::TextUi {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn transcription_frame(
         sheet_id: &SheetId,
         ctx: &egui::Context,
         live: &crate::bridge::Bridge,
         env: &TranscriptionEnv<'_>,
+        host: &mut TranscriptionHost<'_>,
         t: &mut TranscriptionUi,
         voices: &mut super::voices::VoicesUi,
         out: &mut TranscriptionOut,
     ) {
-        let owner = env.owner;
         let Some(p) = env.project.cloned() else {
-            crate::frame::window::separate_window(
-                ctx,
-                &mut t.window,
-                owner,
-                &WINDOW,
-                &mut t.open,
-                |ui| crate::controls::dialog::note(ui, "Open a project first"),
-            );
+            (host.show)(&mut t.open, &mut |ui| {
+                crate::controls::dialog::note(ui, "Open a project first");
+            });
             return;
         };
         let (shown, clips, missing) = Self::shown_source(env, &p, sheet_id);
@@ -1058,13 +1014,16 @@ impl super::TextUi {
             Some(items) if !needle.is_empty() => t.searches.hits(t.version, &needle, items),
             _ => Arc::default(),
         };
-        let mut window = std::mem::take(&mut t.window);
-        let bindings = env.bindings.clone();
-        crate::frame::window::separate_window(ctx, &mut window, owner, &WINDOW, &mut open, |ui| {
+        (host.show)(&mut open, &mut |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let separate = ui.ctx().viewport_id() != egui::ViewportId::ROOT;
             if separate && !ui.ctx().egui_wants_keyboard_input() {
-                t.take_keys(ui.ctx(), &bindings);
+                let picking = t.picking.is_some();
+                let timeline = t
+                    .shown
+                    .as_ref()
+                    .is_some_and(|(a, _)| a.shown == Shown::Timeline);
+                t.push_keys((host.take_keys)(ui.ctx(), picking, timeline));
                 if !t.keys.is_empty() {
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
@@ -1630,7 +1589,6 @@ impl super::TextUi {
                 out.send.push(req);
             }
         });
-        t.window = window;
         if let (Some(to), Some(items)) = (go, &items)
             && !hits.is_empty()
         {

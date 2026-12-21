@@ -108,15 +108,8 @@ pub(crate) struct ExportUi {
     warnings: Option<(String, Vec<String>)>,
     confirm_quit: bool,
     quit_confirmed: bool,
-    jobs_window: crate::frame::window::Tool,
     disk_cache: vidcut_base::lru::Lru<PathBuf, (std::time::Instant, Option<u64>), DISK_CACHE_CAP>,
 }
-
-const JOBS: crate::frame::window::Separate = crate::frame::window::Separate {
-    title: "Jobs",
-    file: "window-jobs.json",
-    size: [460.0, 560.0],
-};
 
 impl ExportUi {
     fn free_bytes_at(&mut self, dir: &Path) -> Option<u64> {
@@ -1236,7 +1229,6 @@ impl ExportUi {
         }
         self.quick_window(ctx, env);
         self.starting(sheet_id, ctx, live, env, &mut out);
-        self.jobs_window(ctx, live, env, &mut out);
         self.review_window(ctx, live, env);
         self.media_storage_window(ctx, live, env, &mut out);
         self.otio_windows(sheet_id, ctx, live, env, &mut out);
@@ -2303,68 +2295,65 @@ impl ExportUi {
         button
     }
 
-    fn jobs_window(
+    pub(crate) fn show_jobs(&self) -> bool {
+        self.show_jobs
+    }
+
+    pub(crate) fn set_show_jobs(&mut self, open: bool) {
+        self.show_jobs = open;
+    }
+
+    pub(crate) fn jobs_body(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         live: &bridge::Bridge,
         env: &ExportEnv<'_>,
-        out: &mut ExportOut,
-    ) {
-        if !self.show_jobs {
-            self.jobs_window.close();
-            return;
-        }
+    ) -> ExportOut {
+        let mut out = ExportOut::default();
         self.jobs_failed_unseen = false;
         let jobs = env.jobs;
         let rate = env.project.map(|p| p.fps().as_f64());
         let project = env.project_path.map(Path::to_path_buf);
-        let mut open = true;
-        let owner = env.owner;
-        let mut window = std::mem::take(&mut self.jobs_window);
-        crate::frame::window::separate_window(ctx, &mut window, owner, &JOBS, &mut open, |ui| {
-            if jobs.is_empty() {
-                ui.label(dim("No jobs yet. Jobs from the CLI show here too."));
-            }
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for j in jobs.iter().rev() {
-                    ui.group(|ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&j.title).strong());
-                            match j.origin {
-                                "ipc" => ui.label(dim("script")),
-                                "session" => ui.label(dim("automatic")),
-                                _ => ui.label(""),
-                            };
-                        });
-                        job_chips(ui, j);
-                        for w in job_warnings(j) {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(format!("⚠ {w}"))
-                                        .color(ui.visuals().warn_fg_color),
-                                )
-                                .wrap(),
-                            );
-                        }
-                        for n in job_notes(j) {
-                            ui.add(egui::Label::new(dim(n)).wrap());
-                        }
-                        let can_rewind = Self::can_rewind_job(j, env);
-                        let mut job_send = Vec::new();
-                        job_view(ui, j, can_rewind, live, |request| {
-                            job_send.push(request);
-                        });
-                        out.send.extend(job_send);
-                        egui::CollapsingHeader::new("Details")
-                            .id_salt(("job-details", &j.id))
-                            .show(ui, |ui| job_details(ui, j, rate, project.as_deref()));
+        if jobs.is_empty() {
+            ui.label(dim("No jobs yet. Jobs from the CLI show here too."));
+        }
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for j in jobs.iter().rev() {
+                ui.group(|ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&j.title).strong());
+                        match j.origin {
+                            "ipc" => ui.label(dim("script")),
+                            "session" => ui.label(dim("automatic")),
+                            _ => ui.label(""),
+                        };
                     });
-                }
-            });
+                    job_chips(ui, j);
+                    for w in job_warnings(j) {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("⚠ {w}")).color(ui.visuals().warn_fg_color),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    for n in job_notes(j) {
+                        ui.add(egui::Label::new(dim(n)).wrap());
+                    }
+                    let can_rewind = Self::can_rewind_job(j, env);
+                    let mut job_send = Vec::new();
+                    job_view(ui, j, can_rewind, live, |request| {
+                        job_send.push(request);
+                    });
+                    out.send.extend(job_send);
+                    egui::CollapsingHeader::new("Details")
+                        .id_salt(("job-details", &j.id))
+                        .show(ui, |ui| job_details(ui, j, rate, project.as_deref()));
+                });
+            }
         });
-        self.jobs_window = window;
-        self.show_jobs = open;
+        out
     }
 
     pub(crate) fn import_timeline(
@@ -5105,10 +5094,6 @@ impl ExportUi {
 
     pub(crate) fn confirm_quit(&mut self) {
         self.quit_confirmed = true;
-    }
-
-    pub(crate) fn flush(&mut self) {
-        self.jobs_window.flush();
     }
 }
 

@@ -3623,7 +3623,8 @@ impl Workspace {
             asks.push((None, Some(0.0)));
         }
         let shuttle_step = self.snap.shuttle_step;
-        for jkl in (self.viewer).jkl((fired, &bindings), input, false, (speed, shuttle_step)) {
+        let shuttle_keys = crate::frame::shortcuts::shuttle_keys(fired, &bindings, input);
+        for jkl in (self.viewer).jkl(shuttle_keys, false, (speed, shuttle_step)) {
             asks.push(match jkl {
                 Jkl::Play(dir) => (
                     None,

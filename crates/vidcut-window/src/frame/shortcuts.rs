@@ -171,6 +171,32 @@ impl Fired {
     pub(crate) fn iter(&self) -> impl Iterator<Item = (Action, bool)> + '_ {
         self.0.iter().copied()
     }
+
+    pub(crate) fn actions(&self) -> Vec<Action> {
+        self.0.iter().map(|(a, _)| *a).collect()
+    }
+}
+
+pub(crate) fn shuttle_keys(
+    fired: &Fired,
+    b: &Bindings,
+    input: &egui::InputState,
+) -> crate::panels::viewer::shuttle::ShuttleKeys {
+    let pressed = fired
+        .iter()
+        .filter_map(|(action, repeat)| match (action, repeat) {
+            (Action::PlayForward, false) => Some(1.0),
+            (Action::PlayBackward, false) => Some(-1.0),
+            _ => None,
+        })
+        .collect();
+    crate::panels::viewer::shuttle::ShuttleKeys {
+        pressed,
+        stop: held(b, input, Action::Stop),
+        backward: held(b, input, Action::PlayBackward),
+        forward: held(b, input, Action::PlayForward),
+        now: input.time,
+    }
 }
 
 pub(crate) fn take(b: &Bindings, input: &mut egui::InputState, action: Action) -> bool {

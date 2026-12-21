@@ -6,13 +6,11 @@ use vidcut_project::model::SheetId;
 use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
 use vidcut_commands::{ClipView, ScrollbarMode, TimelineOptions, ViewerBackground, WaveformStyle};
 use vidcut_project::model::{Project, TimelineId, TrackId, TrackKind, TrackView};
-use vidcut_settings::shortcuts::Action;
 
 use super::paint::Wave;
 use super::{LEAST_ROW, LOWER_ROWS, LOWER_SUBTITLE, LOWER_SUBTITLE_MINIMIZED, Layout, Rows};
 use crate::controls::number::slider;
 use crate::panels::timeline::TimelineView;
-use vidcut_settings::shortcuts::Bindings;
 
 const TALLEST_ROW: f32 = 300.0;
 const ROWS: RangeInclusive<f32> = LEAST_ROW..=TALLEST_ROW;
@@ -493,20 +491,15 @@ impl TimelineView {
         layout: &Layout,
         edit_rows: bool,
         asking: bool,
-        bindings: &Bindings,
+        skim_held: bool,
         position: i64,
     ) -> Option<i64> {
         if !edit_rows || ui.ctx().egui_wants_keyboard_input() || asking {
             return None;
         }
-        let (held, pos) = ui.input(|i| {
-            (
-                crate::frame::shortcuts::held(bindings, i, Action::Skim),
-                i.pointer.hover_pos(),
-            )
-        });
+        let pos = ui.input(|i| i.pointer.hover_pos());
         let area = layout.lower_ruler.union(layout.lower.area);
-        let q = pos.filter(|q| held && area.contains(*q))?;
+        let q = pos.filter(|q| skim_held && area.contains(*q))?;
         if self.drag.is_some() {
             return None;
         }

@@ -44,7 +44,7 @@ use vidcut_project::model::SheetId;
 use widgets::{header_button, icon};
 use widgets::{label_line, track_color_menu};
 
-use crate::frame::window::SETTLE;
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 pub(crate) use board::Board;
 use eframe::egui;
 use eframe::egui::Rect;

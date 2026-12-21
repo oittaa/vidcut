@@ -37,7 +37,6 @@ use vidcut_project::model::Project;
 use vidcut_project::model::{KeyValue, Timed};
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
-use vidcut_settings::shortcuts::Panel;
 
 use super::curves::{
     CurveActs, curve_buttons, curve_menu, curve_state, eases_request, filter_menu, height_zoom,
@@ -69,7 +68,6 @@ pub(crate) struct KeyEnv<'a> {
     pub(crate) key_window: bool,
     pub(crate) key_tray: bool,
     pub(crate) key_clipboard: usize,
-    pub(crate) bindings: &'a vidcut_settings::shortcuts::Bindings,
     pub(crate) owner: Option<eframe::wgpu::rwh::RawWindowHandle>,
     pub(crate) grade_key_cmd_why: Option<&'static str>,
 }
@@ -96,7 +94,7 @@ impl KeyOut {
         }
     }
 
-    fn merge(&mut self, other: Self) {
+    pub(crate) fn merge(&mut self, other: Self) {
         self.send.extend(other.send);
         self.send_drag.extend(other.send_drag);
         self.send_asking.extend(other.send_asking);
@@ -566,33 +564,6 @@ impl super::Editor {
 
     pub(super) fn tab_docked(env: &KeyEnv<'_>) -> bool {
         Self::tab_shown(env) && !(env.page == Page::Edit && env.key_window)
-    }
-
-    pub(crate) fn keyframe_keys(
-        &mut self,
-        sheet_id: &SheetId,
-        ctx: &egui::Context,
-        env: &KeyEnv<'_>,
-    ) -> KeyOut {
-        if env.project.is_none() || !self.focused || !Self::keys_in_view(env) {
-            return KeyOut::default();
-        }
-        let bindings = env.bindings;
-        let mut mine: Vec<Action> = Vec::new();
-        ctx.input_mut(|i| {
-            i.events.retain(|e| {
-                let Some((action, repeat)) =
-                    crate::frame::shortcuts::owner(bindings, Panel::Keyframes, e)
-                else {
-                    return true;
-                };
-                if !repeat {
-                    mine.push(action);
-                }
-                false
-            });
-        });
-        self.keyframe_actions(sheet_id, &mine, env)
     }
 
     pub(crate) fn keyframe_actions(
@@ -1563,33 +1534,17 @@ impl super::Editor {
         });
     }
 
-    pub(crate) fn key_own_window(
+    pub(crate) fn key_own_window_shown(env: &KeyEnv<'_>) -> bool {
+        env.edit_keyframes && env.key_window && env.page == Page::Edit && env.project.is_some()
+    }
+
+    pub(crate) fn key_own_window_body(
         &mut self,
         sheet_id: &SheetId,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         env: &KeyEnv<'_>,
     ) -> KeyOut {
-        let mut out = KeyOut::default();
-        if env.edit_keyframes && env.key_window && env.page == Page::Edit && env.project.is_some() {
-            let owner = env.owner;
-            let mut window = std::mem::take(&mut self.window);
-            let mut open = true;
-            crate::frame::window::separate_window(
-                ctx,
-                &mut window,
-                owner,
-                &crate::panels::keyframe_editor::WINDOW,
-                &mut open,
-                |ui| out.merge(self.keyframe_window(sheet_id, ui, env)),
-            );
-            self.window = window;
-            if !open {
-                out.set_key_window = Some(false);
-            }
-        } else {
-            self.window.close();
-        }
-        out
+        self.keyframe_window(sheet_id, ui, env)
     }
 }
 

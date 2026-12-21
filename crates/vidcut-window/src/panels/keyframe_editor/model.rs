@@ -53,11 +53,6 @@ pub(super) const LEAST_SCALE: f64 = 0.01;
 pub(super) const TICK_GAP: f32 = 96.0;
 pub(super) const FIELD_W: f32 = 72.0;
 pub(super) const TRAY_ROWS: usize = 7;
-pub(super) const WINDOW: crate::frame::window::Separate = crate::frame::window::Separate {
-    title: "Keyframe Editor",
-    file: "window-keyframes.json",
-    size: [900.0, 420.0],
-};
 pub(super) const SELECT_ONE: &str = "Select a clip or a subtitle.";
 pub(super) const GROUPS: [Group; 7] = [
     Group::Generator,
@@ -595,7 +590,6 @@ pub(crate) struct Editor {
     pub(super) tray_area: Option<Rect>,
     pub(super) panel_area: Option<Rect>,
     pub(super) focused: bool,
-    pub(super) window: crate::frame::window::Tool,
 }
 
 impl Default for Editor {
@@ -645,12 +639,15 @@ impl Default for Editor {
             tray_area: None,
             panel_area: None,
             focused: false,
-            window: crate::frame::window::Tool::default(),
         }
     }
 }
 
 impl Editor {
+    pub(crate) fn focused(&self) -> bool {
+        self.focused
+    }
+
     pub(crate) fn leave(&mut self) {
         self.drag = None;
         self.boxing = None;
