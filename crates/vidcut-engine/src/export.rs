@@ -3372,8 +3372,16 @@ pub(crate) fn frame(
         drawn: size,
         timeline: frame_size,
     };
-    vidcut_play::export::still::write_png(&piece, fps, sizes, finish, out, decoder.as_ref())
-        .map_err(from_av)?;
+    vidcut_play::export::still::write_png(
+        &piece,
+        fps,
+        sizes,
+        finish,
+        out,
+        decoder.as_ref(),
+        caches,
+    )
+    .map_err(from_av)?;
     Ok(vidcut_commands::FrameRenderAnswer {
         path: out.to_path_buf(),
         frame,
@@ -3402,8 +3410,16 @@ pub(crate) fn still(
         ..Finish::ungraded_cached(plan, caches)
     };
     let size = (plan.width, plan.height);
-    vidcut_play::export::still::write_exr(piece, plan.fps, size, finish, out, decoder.as_ref())
-        .map_err(from_av)
+    vidcut_play::export::still::write_exr(
+        piece,
+        plan.fps,
+        size,
+        finish,
+        out,
+        decoder.as_ref(),
+        caches,
+    )
+    .map_err(from_av)
 }
 
 #[cfg(test)]

@@ -99,6 +99,7 @@ pub struct Screen {
     writing: out::Writing,
     spent: (std::time::Duration, std::time::Duration),
     blurred: blur::Blurred,
+    mask_maps: vidcut_project::masks::MaskMaps,
     full: Option<Box<Screen>>,
     part: bool,
     adj: Option<blur::Texture>,
@@ -144,6 +145,7 @@ impl Screen {
     }
 
     pub fn set_masks(&mut self, maps: vidcut_project::masks::MaskMaps) {
+        self.mask_maps = maps.clone();
         self.blurred.set_mask_maps(maps.clone());
         if let Some(full) = &mut self.full {
             full.set_masks(maps);
@@ -995,6 +997,7 @@ impl Screen {
         full.alpha = alpha;
         full.resize_filter = self.resize_filter;
         full.set_fonts(&self.fonts);
+        full.set_masks(self.mask_maps.clone());
         full.set_gpu_decoding(!self.software_decode);
         full.timeline_grade = self.timeline_grade.clone();
         full.set_frame_size(Some(whole));
