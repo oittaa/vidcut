@@ -8145,6 +8145,12 @@ impl Workspace {
         sheet_id: &SheetId,
         out: crate::panels::inspector::actions::ActionsOut,
     ) {
+        if out.end_picture_wheel {
+            self.end_picture_wheel(sheet_id);
+        }
+        if out.cancel_viewer_landing {
+            self.viewer.cancel_landing();
+        }
         for req in out.send {
             self.send_request(req);
         }
@@ -8156,12 +8162,6 @@ impl Workspace {
         }
         if let Some(t) = out.seek {
             self.seek(PlayerId::Timeline, t, false);
-        }
-        if out.end_picture_wheel {
-            self.end_picture_wheel(sheet_id);
-        }
-        if out.cancel_viewer_landing {
-            self.viewer.cancel_landing();
         }
         if let Some((ids, r)) = out.set_retime {
             self.set_retime(sheet_id, &ids, r);
@@ -9164,7 +9164,6 @@ impl Workspace {
         let project = self.project_shared();
         let wanted = self.picture_wanted(sheet_id);
         let picked_track = self.sound.take_picked_track();
-        let plugin_groups = self.sound.plugins_by_category();
         let timeline_colors = self.timeline_colors();
         let zoom_tool = self.viewer.zoom_tool();
         let dropped = self.dropped();
@@ -9185,7 +9184,7 @@ impl Workspace {
                 jobs: &self.snap.jobs,
                 timeline_colors,
                 zoom_tool,
-                plugin_groups: &plugin_groups,
+                plugin_groups: &[],
                 selected_tracks: self.sound.selected_tracks(),
                 picked_track,
                 track_dialog_open,
@@ -9250,7 +9249,10 @@ impl Workspace {
                     }
                     return;
                 };
-                let selected_tracks = self.sound.selected_tracks().to_vec();
+                let plugin_groups = match state.needs_plugin_groups(tab) {
+                    true => self.sound.plugins_by_category(),
+                    false => Vec::new(),
+                };
                 let env = crate::panels::inspector::sections::SectionsEnv {
                     actions: crate::panels::inspector::actions::ActionsEnv {
                         project: project.as_ref(),
@@ -9267,7 +9269,7 @@ impl Workspace {
                     timeline_colors,
                     zoom_tool,
                     plugin_groups: &plugin_groups,
-                    selected_tracks: &selected_tracks,
+                    selected_tracks: &[],
                     picked_track: None,
                     track_dialog_open,
                 };
