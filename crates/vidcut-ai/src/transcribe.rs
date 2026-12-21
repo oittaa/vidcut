@@ -348,13 +348,6 @@ fn files(asked: &Asked, dir: &Path) -> Result<(PathBuf, PathBuf)> {
     Ok((model, vad))
 }
 
-pub fn progress_path(asked: &Asked, dir: &Path) -> Result<PathBuf> {
-    if asked.model.paid() && asked.model_file.is_none() {
-        return Ok(crate::models::store()?.upload_dir()?);
-    }
-    Ok(files(asked, dir)?.0)
-}
-
 pub fn listen(
     mut mix: Reads,
     total: i64,
@@ -843,35 +836,54 @@ fn said_of(r: &tc::Transcript, piece: (i64, i64), stretches: &[(i64, i64)]) -> V
     }]
 }
 
+pub type Hear<'a> = &'a mut dyn FnMut(usize, &Path, Instant) -> Result<Vec<f32>>;
+
 pub fn transcribe_pcms(
-    inputs: &[(&[f32], u16)],
+    channels: &[u16],
     asked: &Asked,
     options: &Options,
-    started: Instant,
+    hear: Hear<'_>,
 ) -> Result<Vec<Speech>> {
     match asked.model.paid() && asked.model_file.is_none() {
-        true => crate::speech_api::transcribe(inputs, asked, options, started),
-        false => inputs
-            .iter()
-            .map(|&(pcm, channels)| transcribe_pcm(pcm, channels, asked, options, started))
+        true => crate::speech_api::transcribe(channels, asked, options, hear),
+        false => (0..channels.len())
+            .map(|i| {
+                transcribe_pcm(channels[i], asked, options, |path, started| {
+                    hear(i, path, started)
+                })
+            })
             .collect(),
     }
 }
 
 pub fn transcribe_pcm(
-    pcm: &[f32],
     channels: u16,
     asked: &Asked,
     options: &Options,
-    started: Instant,
+    hear: impl FnOnce(&Path, Instant) -> Result<Vec<f32>>,
 ) -> Result<Speech> {
+    let mut hear = Some(hear);
     if asked.model.paid() && asked.model_file.is_none() {
-        return crate::speech_api::transcribe(&[(pcm, channels)], asked, options, started)?
-            .pop()
-            .ok_or_else(|| Error::Invalid("no transcript came back".into()));
+        return crate::speech_api::transcribe(
+            &[channels],
+            asked,
+            options,
+            &mut |_, path, started| {
+                hear.take()
+                    .ok_or_else(|| Error::Invalid("already heard".into()))?(
+                    path, started
+                )
+            },
+        )?
+        .pop()
+        .ok_or_else(|| Error::Invalid("no transcript came back".into()));
     }
+    let started = Instant::now();
     let mut telling = Telling::here(asked);
     let (model_path, vad_path) = files(asked, options.models)?;
+    let pcm = hear
+        .take()
+        .ok_or_else(|| Error::Invalid("already heard".into()))?(&model_path, started)?;
     if channels != 1 {
         return Err(Error::Invalid(format!(
             "speech is heard in one channel, not {channels}"
@@ -884,7 +896,7 @@ pub fn transcribe_pcm(
         frame,
         found,
         floor,
-    } = find_speech(&vad_path, pcm, asked, &mut warnings)?;
+    } = find_speech(&vad_path, &pcm, asked, &mut warnings)?;
     report(&model_path, Stage::Loading, 0, 0, started);
     let loaded = load(&model_path, options.gpu, &mut warnings)?;
     vidcut_media::cancel::stop()?;
@@ -994,7 +1006,7 @@ pub fn transcribe_pcm(
             };
             let (turns, by) = speakers_of(
                 &at,
-                pcm,
+                &pcm,
                 heard_language.as_deref(),
                 asked.speaker_model,
                 &mut telling,
@@ -1002,18 +1014,15 @@ pub fn transcribe_pcm(
             )?;
             transcript::give_speakers(&mut said, &turns);
             let spans = vidcut_project::voices::speaker_spans(&said);
-            let signatures = match crate::voices::extract_from_pcm(
-                options.models,
-                pcm,
-                &spans,
-                asked.download,
-            ) {
-                Ok(s) => s,
-                Err(e) => {
-                    warnings.push(format!("voice signatures skipped: {e}"));
-                    Default::default()
-                }
-            };
+            let signatures =
+                match crate::voices::extract_from_pcm(options.models, &pcm, &spans, asked.download)
+                {
+                    Ok(s) => s,
+                    Err(e) => {
+                        warnings.push(format!("voice signatures skipped: {e}"));
+                        Default::default()
+                    }
+                };
             (Some((run_id(), by)), signatures)
         }
         false => (None, Default::default()),

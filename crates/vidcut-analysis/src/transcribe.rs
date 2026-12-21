@@ -100,15 +100,10 @@ pub fn transcribe_files(
     options: &Options<'_>,
     mix: Mix<'_>,
 ) -> Result<Vec<Speech>> {
-    let started = Instant::now();
-    let label = ai::progress_path(asked, options.models)?;
-    let mut pcms = Vec::with_capacity(plans.len());
-    for plan in plans {
-        let pcm = heard_plan(plan, mix, &label, started)?;
-        pcms.push((pcm, plan.channels));
-    }
-    let refs: Vec<(&[f32], u16)> = pcms.iter().map(|(p, c)| (p.as_slice(), *c)).collect();
-    ai::transcribe_pcms(&refs, asked, options, started)
+    let channels: Vec<u16> = plans.iter().map(|p| p.channels).collect();
+    ai::transcribe_pcms(&channels, asked, options, &mut |i, path, started| {
+        heard_plan(plans[i], mix, path, started)
+    })
 }
 
 pub fn transcribe(
@@ -117,8 +112,7 @@ pub fn transcribe(
     options: &Options<'_>,
     mix: Mix<'_>,
 ) -> Result<Speech> {
-    let started = Instant::now();
-    let label = ai::progress_path(asked, options.models)?;
-    let pcm = heard_plan(plan, mix, &label, started)?;
-    ai::transcribe_pcm(&pcm, plan.channels, asked, options, started)
+    ai::transcribe_pcm(plan.channels, asked, options, |path, started| {
+        heard_plan(plan, mix, path, started)
+    })
 }
