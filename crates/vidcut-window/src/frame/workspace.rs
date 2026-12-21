@@ -5334,11 +5334,10 @@ impl Workspace {
     }
 
     pub(crate) fn ducking_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
         let playhead = self.drawn_playhead();
         let at = self.glided_playhead(playhead);
         for req in self.sound.ducking_windows(
-            project.as_deref(),
+            self.snap.project(),
             &self.live,
             (playhead, at),
             sheet_id,
@@ -5357,9 +5356,8 @@ impl Workspace {
     }
 
     pub(crate) fn track_dynamics_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
         let out = self.sound.track_dynamics_window(
-            project.as_deref(),
+            self.snap.project(),
             &self.live,
             self.snap.timeline.playing,
             sheet_id,
@@ -5385,8 +5383,7 @@ impl Workspace {
     }
 
     pub(crate) fn plugin_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
-        let commits = self.sound.plugin_window(project.as_deref(), sheet_id, ctx);
+        let commits = self.sound.plugin_window(self.snap.project(), sheet_id, ctx);
         let answers: Vec<_> = commits
             .into_iter()
             .map(|req| self.send_request_answered(req))
@@ -5401,10 +5398,12 @@ impl Workspace {
     }
 
     pub(crate) fn clip_info_window(&mut self, ctx: &egui::Context) {
-        let project = self.project_shared();
+        if !self.pool.clip_info_open() {
+            return;
+        }
         let chosen = self.chosen_media();
         if let Some(req) = self.pool.clip_info_window(
-            project.as_deref(),
+            self.snap.project(),
             chosen,
             &self.snap.transcribed,
             &self.live,
@@ -5513,9 +5512,12 @@ impl Workspace {
     }
 
     pub(crate) fn take_dropped(&mut self, ctx: &egui::Context) {
-        let bin = self.import_from().0;
-        self.pool
-            .take_dropped(self.project().is_some(), bin, &self.live, ctx);
+        self.pool.take_dropped(
+            self.snap.project.is_some(),
+            &self.snap.pool.bin,
+            &self.live,
+            ctx,
+        );
     }
 
     pub(crate) fn drop_hint(&self, ctx: &egui::Context, pool: egui::Rect) {
@@ -5523,14 +5525,15 @@ impl Workspace {
     }
 
     pub(crate) fn import_window(&mut self, ctx: &egui::Context) {
-        let bin = self.import_from().0;
+        let has_project = self.snap.project.is_some();
+        let fps = self.fps();
         let env = crate::panels::pool::import::ImportEnv {
-            has_project: self.project().is_some(),
-            fps: self.fps(),
+            has_project,
+            fps,
             folders: &mut self.desk.folders,
             live: &self.live,
         };
-        for req in self.pool.import_window(bin, env, ctx) {
+        for req in self.pool.import_window(&self.snap.pool.bin, env, ctx) {
             self.send_request(req);
         }
     }
@@ -5541,11 +5544,10 @@ impl Workspace {
         on: crate::controls::isolation::Isolate,
         change: crate::controls::isolation::Change,
     ) {
-        let project = self.project_shared();
         if let Some(req) =
             self.inspector
                 .isolation_mut()
-                .isolate(project.as_deref(), sheet_id, on, change)
+                .isolate(self.snap.project(), sheet_id, on, change)
         {
             self.send_request(req);
         }
@@ -5559,27 +5561,25 @@ impl Workspace {
         amount: Option<f64>,
         label: &str,
     ) -> bool {
-        let project = self.project_shared();
         let (toggled, send) = self.inspector.isolation_mut().controls(
-            project.as_deref(),
+            self.snap.project(),
             sheet_id,
             ui,
             on,
             amount,
             label,
         );
-        if let Some(req) = send {
+        for req in send {
             self.send_request(req);
         }
         toggled
     }
 
     pub(crate) fn isolation_prompt(&mut self, ctx: &egui::Context) {
-        let project = self.project_shared();
         if let Some(req) = self
             .inspector
             .isolation_mut()
-            .prompt(project.as_deref(), ctx)
+            .prompt(self.snap.project(), ctx)
         {
             self.send_request(req);
         }
@@ -5618,10 +5618,9 @@ impl Workspace {
     }
 
     pub(crate) fn send_asking_request(&mut self, sheet_id: &SheetId, request: Request) {
-        let project = self.project_shared();
-        if let Some(req) = self
-            .inspector
-            .send_asking_request(project.as_deref(), sheet_id, request)
+        if let Some(req) =
+            self.inspector
+                .send_asking_request(self.snap.project(), sheet_id, request)
         {
             self.send_request(req);
         }
@@ -5639,10 +5638,9 @@ impl Workspace {
         media: &[vidcut_project::model::MediaId],
         set: vidcut_commands::MediaSet,
     ) {
-        let project = self.project_shared();
         if let Some(req) =
             self.inspector
-                .set_upscale_request(project.as_deref(), sheet_id, media, set)
+                .set_upscale_request(self.snap.project(), sheet_id, media, set)
         {
             self.send_request(req);
         }
@@ -5650,7 +5648,7 @@ impl Workspace {
 
     pub(crate) fn batch_fades_window(&mut self, ctx: &egui::Context) {
         if let Some(text) = self.timeline.batch_fades_window(&self.live, ctx) {
-            self.desk.flash = Some((text, std::time::Instant::now()));
+            self.say(text);
         }
     }
 
@@ -5659,7 +5657,7 @@ impl Workspace {
             .timeline
             .normalize_window(self.desk.asked, &self.live, ctx)
         {
-            self.desk.flash = Some((text, std::time::Instant::now()));
+            self.say(text);
         }
     }
 
@@ -5757,18 +5755,17 @@ impl Workspace {
             project: self.project(),
             sheet_id,
             viewer: self.snap.viewer,
-            source_media: self.snap.source_at().map(|(m, _)| m),
+            source_media: self.snap.source_media,
             selected_clips: &self.snap.selection.clips,
         }
     }
 
     pub(crate) fn flag_tool(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> egui::Response {
-        let project = self.project_shared();
         let env = crate::panels::timeline::flags::FlagEnv {
-            project: project.as_deref(),
+            project: self.snap.project(),
             sheet_id,
             viewer: self.snap.viewer,
-            source_media: self.snap.source_at().map(|(m, _)| m),
+            source_media: None,
             selected_clips: &self.snap.selection.clips,
         };
         let (resp, send) = self.timeline.flag_tool(&env, &self.snap.bindings, ui);
@@ -5813,9 +5810,8 @@ impl Workspace {
     }
 
     pub(crate) fn attributes_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
         if let Some(req) = self.timeline.attributes_window(
-            project.as_deref(),
+            self.snap.project(),
             self.snap.copied_clip.as_deref(),
             sheet_id,
             ctx,
@@ -5860,10 +5856,9 @@ impl Workspace {
     }
 
     pub(crate) fn take_clip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let project = self.project_shared();
         if let Some(req) = self.timeline.take_clip_menu(
             self.desk.page,
-            project.as_deref(),
+            self.snap.project(),
             &self.snap.selection.clips,
             sheet_id,
             ui,
