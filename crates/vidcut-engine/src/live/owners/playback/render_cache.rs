@@ -53,7 +53,7 @@ impl Kept {
             prefs: &self.prefs,
             project,
             slow: &slow,
-            upscaled: &vidcut_ai::upscale::sizes::ai_size,
+            upscaled: &vidcut_render::upscale_sizes::ai_size,
             lut_stamp: &vidcut_media::files::lut_stamp,
             font_present: &Path::is_file,
             look: &look,

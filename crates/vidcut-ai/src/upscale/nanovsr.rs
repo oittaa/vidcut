@@ -61,7 +61,7 @@ pub(crate) fn get_ready(dir: &Path, download: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn check(sizes: &[(u32, u32)], dir: &Path, download: bool) -> Result<()> {
+pub fn check(sizes: &[(u32, u32)], dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     with_engine(|e| {
         for &size in sizes {

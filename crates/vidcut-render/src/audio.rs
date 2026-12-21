@@ -3772,8 +3772,24 @@ fn add_peaked(from: &[f32], into: &mut [f32], peaks: &mut [f32]) {
     }
 }
 
+pub fn voice_isolation_wanted(plan: &RenderPlan) -> bool {
+    let mixes = plan.mixes().into_iter();
+    mixes.flat_map(|m| m.audio.iter().flatten()).any(|p| {
+        matches!(
+            p,
+            AudioPiece::Source {
+                isolation: Some(_),
+                ..
+            }
+        )
+    })
+}
+
 pub fn check_voice_isolation(plan: &RenderPlan) -> Result<()> {
-    vidcut_ai::isolate::check(plan)
+    if voice_isolation_wanted(plan) {
+        vidcut_ai::isolate::ensure_model()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

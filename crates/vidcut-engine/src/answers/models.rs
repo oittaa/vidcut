@@ -56,6 +56,6 @@ impl AiModels for Answers {
         upscaler: Upscaler,
         timeline: TimelineSpace,
     ) -> Option<&'static str> {
-        upscale::unfit(m, upscaler, timeline)
+        vidcut_render::upscale_sizes::unfit(m, upscaler, timeline)
     }
 }

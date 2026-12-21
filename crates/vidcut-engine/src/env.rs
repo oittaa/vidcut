@@ -983,7 +983,7 @@ impl AvEnv {
             &self.memos.voices,
             measure_key(media, stream, DuckDetect::Speech),
             || {
-                vidcut_ai::transcribe::voice_activity(
+                vidcut_analysis::transcribe::voice_activity(
                     media,
                     stream,
                     &vidcut_storage::models::dir(),
@@ -1668,7 +1668,7 @@ impl AvEnv {
                 self.caches.render.plugin_cache(),
             )
         };
-        let extracted = vidcut_ai::voices::extract_from_plan(
+        let extracted = vidcut_analysis::voices::extract_from_plan(
             &vidcut_storage::models::dir(),
             plan,
             speech,
@@ -1710,7 +1710,7 @@ impl AvEnv {
                 self.caches.render.plugin_cache(),
             )
         };
-        vidcut_ai::voices::extract_span_from_plan(
+        vidcut_analysis::voices::extract_span_from_plan(
             &vidcut_storage::models::dir(),
             plan,
             start,
@@ -2441,9 +2441,13 @@ fn fetch_one_transcript(
             caches.render.plugin_cache(),
         )
     };
-    let speech =
-        vidcut_ai::transcribe::transcribe(plan, asked, &speech_options(asked, gpu, &models, &mix)?)
-            .map_err(av_error)?;
+    let speech = vidcut_analysis::transcribe::transcribe(
+        plan,
+        asked,
+        &speech_options(asked, gpu, &models)?,
+        &mix,
+    )
+    .map_err(av_error)?;
     let speech = Arc::new(speech);
     if !asked.model.paid() {
         caches
@@ -2540,10 +2544,11 @@ pub(crate) fn fetch_need(
                     )
                 };
                 let models = vidcut_storage::models::dir();
-                let raw = vidcut_ai::transcribe::transcribe_files(
+                let raw = vidcut_analysis::transcribe::transcribe_files(
                     &refs,
                     &asked,
-                    &speech_options(&asked, prefs.gpu.acceleration, &models, &mix)?,
+                    &speech_options(&asked, prefs.gpu.acceleration, &models)?,
+                    &mix,
                 )
                 .map_err(av_error)?;
                 raw.into_iter()
@@ -3779,19 +3784,13 @@ fn speech_options<'a>(
     asked: &Asked,
     gpu: bool,
     models: &'a Path,
-    mix: vidcut_ai::transcribe::Mix<'a>,
 ) -> Result<vidcut_ai::transcribe::Options<'a>> {
     crate::cache_store::ready();
     let key = match asked.model.paid() && asked.model_file.is_none() {
         true => crate::services::key(asked.model)?,
         false => None,
     };
-    Ok(vidcut_ai::transcribe::Options {
-        models,
-        gpu,
-        key,
-        mix,
-    })
+    Ok(vidcut_ai::transcribe::Options { models, gpu, key })
 }
 
 fn no_room(dir: &Path) -> Error {

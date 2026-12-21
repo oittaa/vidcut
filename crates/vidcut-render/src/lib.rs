@@ -5,6 +5,7 @@ mod reverb;
 pub mod stretch;
 pub mod subtitles;
 pub mod titles;
+pub mod upscale_sizes;
 pub mod video;
 
 pub mod screen {

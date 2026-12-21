@@ -18,7 +18,7 @@ use vidcut_project::time::Rational;
 
 use crate::ahead::Ahead;
 use crate::subtitles::{Canvas, Cue, Subtitles};
-use vidcut_ai::upscale::sizes::{enlarged, layer_size};
+use crate::upscale_sizes::{enlarged, layer_size};
 use vidcut_draw::burn::FontSet;
 use vidcut_draw::make::{Fitting, Maker, Single};
 use vidcut_draw::screen::{
