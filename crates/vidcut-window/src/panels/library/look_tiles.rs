@@ -8,8 +8,8 @@ use vidcut_settings::looks::{Look, Styled};
 use super::title_browser::picture;
 use crate::bridge::{self, Fonts};
 use crate::controls::dialog;
+use crate::controls::fonts::shown_fonts;
 use crate::controls::theme;
-use crate::panels::text::subtitles::shown_fonts;
 
 const SAMPLE: &str = "say it";
 const SAMPLE_WORDS: [i64; 2] = [0, 10];

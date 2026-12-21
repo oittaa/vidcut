@@ -16,7 +16,8 @@ use vidcut_project::model::{
 };
 
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::pages::edit_page::EditLeft;
 
 #[derive(Default)]
@@ -314,6 +315,29 @@ impl LibraryUi {
 
     pub(crate) fn effects_shown(&self) -> bool {
         self.effects_tab == effect_browser::EffectsTab::Video
+    }
+
+    pub(crate) fn luts_frame(
+        &mut self,
+        snap: &crate::bridge::Snapshot,
+        live: &crate::bridge::Bridge,
+    ) -> bool {
+        self.luts.frame(snap, live)
+    }
+
+    pub(crate) fn update_luts(&mut self, live: &crate::bridge::Bridge) {
+        self.luts.update(live);
+    }
+
+    pub(crate) fn monitor_luts(
+        snap: &crate::bridge::Snapshot,
+        page: vidcut_commands::Page,
+    ) -> [Option<std::path::PathBuf>; 2] {
+        luts::Luts::monitor_luts(snap, page)
+    }
+
+    pub(crate) fn open_lut_folder(live: &crate::bridge::Bridge) -> Option<String> {
+        luts::Luts::open_folder(live)
     }
 }
 

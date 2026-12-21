@@ -807,13 +807,8 @@ panels/library/effects_search.rs impl_workspace
 panels/library/effects_search.rs upward
 panels/library/generator_browser.rs impl_workspace
 panels/library/generator_browser.rs upward
-panels/library/look_tiles.rs cross:text
-panels/library/luts.rs impl_workspace
-panels/library/luts.rs upward
 panels/library/mod.rs impl_workspace
 panels/library/mod.rs upward
-panels/library/title_browser.rs cross:export
-panels/library/title_browser.rs cross:text
 panels/library/title_browser.rs impl_workspace
 panels/library/title_browser.rs upward
 panels/library/transition_browser.rs impl_workspace

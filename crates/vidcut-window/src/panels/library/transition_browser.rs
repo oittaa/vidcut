@@ -11,7 +11,8 @@ use vidcut_project::model::{SheetId, TrackSlot};
 use vidcut_project::time::TimeSpec;
 
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::library::{audio_transition_key, cards_area, favorite_star, transition_key};
 
 type Card = (&'static str, PictureTransition);

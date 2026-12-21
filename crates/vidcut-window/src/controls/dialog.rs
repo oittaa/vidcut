@@ -2,6 +2,12 @@ use eframe::egui::{self, RichText};
 
 use crate::controls::theme;
 
+pub(crate) fn escape_cancels<T>(ctx: &egui::Context, modal: &egui::ModalResponse<T>) -> bool {
+    modal.is_top_modal
+        && !modal.any_popup_open
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
 pub(crate) fn near_center(ctx: &egui::Context, w: f32, h: f32) -> egui::Pos2 {
     let r = ctx.content_rect();
     egui::pos2(

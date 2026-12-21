@@ -11,7 +11,8 @@ use vidcut_project::model::{Clip, ClipId, EffectType};
 use vidcut_project::time::TimeSpec;
 
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::library::{ADJUSTMENT_KEY, cards_area, effect_key, favorite_star, plugin_key};
 use vidcut_project::lookup;
 

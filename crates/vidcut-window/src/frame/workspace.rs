@@ -206,6 +206,28 @@ impl Workspace {
         );
     }
 
+    pub(crate) fn luts_frame(&mut self) {
+        if self.library.luts_frame(&self.snap, &self.live)
+            && let (Some(tiles), Some(p)) = (&mut self.desk.tiles, self.snap.project())
+        {
+            tiles.check_luts(p);
+        }
+    }
+
+    pub(crate) fn update_luts(&mut self) {
+        self.library.update_luts(&self.live);
+    }
+
+    pub(crate) fn monitor_luts(&self) -> [Option<PathBuf>; 2] {
+        crate::panels::library::LibraryUi::monitor_luts(&self.snap, self.desk.page)
+    }
+
+    pub(crate) fn open_lut_folder(&mut self) {
+        if let Some(err) = crate::panels::library::LibraryUi::open_lut_folder(&self.live) {
+            self.say(err);
+        }
+    }
+
     pub(crate) fn new(live: bridge::Bridge) -> Self {
         let options = crate::panels::timeline::load_options();
         let offline_compare = options.offline_compare;
@@ -3344,19 +3366,7 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
-pub(crate) fn fit(avail: egui::Rect, aspect: f32) -> egui::Rect {
-    let (w, h) = (avail.width(), avail.height());
-    let size = if w / h.max(1.0) > aspect {
-        egui::vec2(h * aspect, h)
-    } else {
-        egui::vec2(w, w / aspect.max(0.01))
-    };
-    egui::Rect::from_center_size(avail.center(), size)
-}
-
-pub(crate) fn dim(text: impl Into<String>) -> RichText {
-    RichText::new(text.into()).color(theme::colors().text_dim)
-}
+pub(crate) use crate::controls::theme::{dim, fit};
 
 pub(crate) struct ViewState {
     folders: crate::controls::folders::Folders,
@@ -3365,11 +3375,7 @@ pub(crate) struct ViewState {
     recent: Vec<PathBuf>,
 }
 
-pub(crate) fn escape_cancels<T>(ctx: &egui::Context, modal: &egui::ModalResponse<T>) -> bool {
-    modal.is_top_modal
-        && !modal.any_popup_open
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
-}
+pub(crate) use crate::controls::dialog::escape_cancels;
 
 pub(crate) fn follow_selection(
     prev: Option<&crate::panels::timeline::FollowKey>,
