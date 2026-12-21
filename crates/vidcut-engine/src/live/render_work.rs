@@ -222,7 +222,22 @@ pub(in crate::live) fn run_cache(
     let mut shown = (*work.base).clone();
     work.cache.apply_clips(&mut shown, &setup, &Path::is_file);
     let kept = vidcut_play::player::Kept::of(&work.base, &shown);
+    struct PlayerKept(vidcut_play::player::Kept);
+    impl vidcut_export::render_cache::KeptPictures for PlayerKept {
+        fn fits(&self, job: &RenderPlan, layer: Option<usize>) -> bool {
+            self.0.fits(job, layer)
+        }
+        fn at(
+            &self,
+            t: i64,
+            layer: Option<usize>,
+            size: (u32, u32),
+        ) -> Option<std::sync::Arc<vidcut_render::screen::Picture>> {
+            self.0.at(t, layer, size)
+        }
+    }
     let mut from = kept.played_from(work.from);
+    let kept = PlayerKept(kept);
     let mut failed: Option<String> = None;
     let mut streak = 0u32;
     loop {

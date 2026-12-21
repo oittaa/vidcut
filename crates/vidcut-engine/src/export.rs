@@ -3190,6 +3190,31 @@ pub(crate) fn run(
                 hdr10plus_shots: m.hdr10plus_shots.clone(),
             })
             .collect();
+        let measured =
+            match engine::loudness_tracks(&o.plan, &o.settings).and_then(|tracks| match tracks {
+                Some((heard, declick)) => {
+                    vidcut_render::audio::check_voice_isolation(&o.plan)?;
+                    engine::loudness::tracks_loudness(
+                        &o.plan,
+                        &heard,
+                        declick,
+                        Some(control),
+                        plugins,
+                        caches,
+                    )
+                }
+                None => Ok(Vec::new()),
+            }) {
+                Ok(m) => m,
+                Err(e) => {
+                    *completed = completed_clips(prepared, done);
+                    return Err(if vidcut_media::cancel::is_cancelled(&e) {
+                        Error::new(ErrorCode::Cancelled, "export cancelled")
+                    } else {
+                        av_error(&e, ErrorCode::Export, format!("{}: ", o.path.display()))
+                    });
+                }
+            };
         let outcome = engine::run_controlled(
             &o.plan,
             &o.settings,
@@ -3197,6 +3222,7 @@ pub(crate) fn run(
             o.numbering.clone(),
             o.hdr10plus_shots.as_deref(),
             &more,
+            &measured,
             available,
             decoder,
             &o.subtitles,

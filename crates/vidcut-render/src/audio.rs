@@ -3772,6 +3772,10 @@ fn add_peaked(from: &[f32], into: &mut [f32], peaks: &mut [f32]) {
     }
 }
 
+pub fn check_voice_isolation(plan: &RenderPlan) -> Result<()> {
+    vidcut_ai::isolate::check(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
