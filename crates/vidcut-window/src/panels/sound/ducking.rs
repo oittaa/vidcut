@@ -273,8 +273,8 @@ impl crate::panels::sound::SoundUi {
         p: &Project,
         sheet_id: &SheetId,
         t: TrackView<'_>,
-    ) -> Option<Request> {
-        let mut send = None;
+    ) -> Vec<Request> {
+        let mut send = Vec::new();
         let mut on = t.duck.as_ref().is_some_and(|d| d.on);
         if ui.checkbox(&mut on, "Ducking").clicked() {
             let set = match &t.duck {
@@ -284,7 +284,7 @@ impl crate::panels::sound::SoundUi {
                     ..DuckSet::default()
                 },
             };
-            send = self.duck(Some(p), sheet_id, t.id, set);
+            send.extend(self.duck(Some(p), sheet_id, t.id, set));
         }
         let Some(d) = t.duck.as_ref().filter(|d| d.on) else {
             return send;
@@ -295,7 +295,7 @@ impl crate::panels::sound::SoundUi {
                 .add_enabled(all != d.sources, egui::Button::new("All Other Tracks"))
                 .clicked()
             {
-                send = self.duck(
+                send.extend(self.duck(
                     Some(p),
                     sheet_id,
                     t.id,
@@ -303,7 +303,7 @@ impl crate::panels::sound::SoundUi {
                         all_other_tracks: true,
                         ..DuckSet::default()
                     },
-                );
+                ));
             }
             ui.separator();
             for x in p
@@ -322,7 +322,7 @@ impl crate::panels::sound::SoundUi {
                         })
                         .map(|y| TrackRef::Id(y.id))
                         .collect();
-                    send = self.duck(
+                    send.extend(self.duck(
                         Some(p),
                         sheet_id,
                         t.id,
@@ -330,7 +330,7 @@ impl crate::panels::sound::SoundUi {
                             sources: Some(sources),
                             ..DuckSet::default()
                         },
-                    );
+                    ));
                 }
             }
         });
@@ -355,7 +355,7 @@ impl crate::panels::sound::SoundUi {
             && let Some((id, v)) = self.ducking.amount.take()
             && tenths(v) != stored
         {
-            send = self.duck(
+            send.extend(self.duck(
                 Some(p),
                 sheet_id,
                 id,
@@ -363,7 +363,7 @@ impl crate::panels::sound::SoundUi {
                     amount_db: Some(tenths(v)),
                     ..DuckSet::default()
                 },
-            );
+            ));
         }
         if by_speech(d) && !speech_needs().is_empty() && ui.button("Download Speech").clicked() {
             self.ducking.asking = Some((
