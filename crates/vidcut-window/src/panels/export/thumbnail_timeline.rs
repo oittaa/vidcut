@@ -2,23 +2,18 @@ use crate::bridge;
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
-use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
-use vidcut_commands::{
-    ClipLabel, ClipRef, ColorCommand, GradeApply, OneOrMany, Page, Request, SelectionSet,
-    TimelineCommand,
-};
-use vidcut_project::model::{Clip, ClipId, Media, MediaId, Project, Timed};
-use vidcut_project::time::TimeSpec;
-
-use crate::bridge::PlayerId;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::controls::tiles;
-use crate::frame::workspace::Workspace;
-use crate::panels::color::versions::{remote_in_use, version_items, version_label};
-use crate::panels::color_groups::group_items;
+use crate::panels::export::ExportUi;
+use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
+use vidcut_commands::{
+    ClipLabel, ClipRef, ColorCommand, GradeApply, OneOrMany, Request, SelectionSet, TimelineCommand,
+};
 use vidcut_project::lookup;
 use vidcut_project::lookup::clip_filter;
+use vidcut_project::lookup::grade_versions::remote_in_use;
+use vidcut_project::model::{Clip, ClipId, ColorGroupId, Media, MediaId, Project, Timed};
 
 pub(crate) const CLIPS_HEIGHT: f32 = 118.0;
 const PICTURE: egui::Vec2 = vec2(96.0, 54.0);
@@ -168,7 +163,13 @@ pub(crate) fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
     lookup::index::source_timecode(p, c, frame)
 }
 
-fn thumbs(p: &Project, sheet_id: &SheetId, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
+fn thumbs(
+    p: &Project,
+    sheet_id: &SheetId,
+    filtered: bool,
+    now: u64,
+    version_label: &dyn Fn(&Project, &Clip) -> String,
+) -> (Vec<Thumb>, Option<u64>) {
     let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| filtered && !f.is_all());
     let clips = clip_filter::strip_at(p, sheet_id, filter, now);
     let expires = filter.and_then(|f| clip_filter::next_expiry(p, sheet_id, f, now));
@@ -211,15 +212,47 @@ fn thumbs(p: &Project, sheet_id: &SheetId, filtered: bool, now: u64) -> (Vec<Thu
     (list, expires)
 }
 
-impl Workspace {
-    pub(crate) fn thumbnail_timeline(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let Some(project) = self.project_shared() else {
-            return;
+pub(crate) struct StripEnv<'a> {
+    pub(crate) project: Option<Arc<Project>>,
+    pub(crate) sheet_id: &'a SheetId,
+    pub(crate) export_page: bool,
+    pub(crate) grading: bool,
+    pub(crate) position: i64,
+    pub(crate) selected: &'a [ClipId],
+    pub(crate) group: Option<ColorGroupId>,
+    pub(crate) tiles: Option<&'a dyn crate::bridge::Strips>,
+    pub(crate) version_label: &'a dyn Fn(&Project, &Clip) -> String,
+    pub(crate) version_menu: &'a mut dyn FnMut(&mut egui::Ui, &Project, ClipId),
+    pub(crate) group_menu: &'a mut dyn FnMut(&mut egui::Ui, &Project, ClipId),
+}
+
+pub(crate) struct StripOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) seek: Option<i64>,
+    pub(crate) mark: Option<(bool, i64)>,
+    pub(crate) render_clip: Option<(i64, i64)>,
+    pub(crate) takers: Vec<ClipId>,
+}
+
+impl ExportUi {
+    pub(crate) fn thumbnail_timeline(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &mut StripEnv<'_>,
+    ) -> StripOut {
+        let mut out = StripOut {
+            send: Vec::new(),
+            seek: None,
+            mark: None,
+            render_clip: None,
+            takers: Vec::new(),
         };
-        let export = self.desk.page == vidcut_commands::Page::Export;
-        let filtered = !export || self.export.render.as_ref().is_some_and(|d| d.per_clip);
+        let Some(project) = env.project.clone() else {
+            return out;
+        };
+        let filtered = !env.export_page || self.render.as_ref().is_some_and(|d| d.per_clip);
         let now = crate::now_ms();
-        let strip = match self.export.strip.take() {
+        let strip = match self.strip.take() {
             Some(s)
                 if Arc::ptr_eq(&s.project, &project)
                     && s.filtered == filtered
@@ -228,7 +261,8 @@ impl Workspace {
                 s
             }
             _ => {
-                let (thumbs, expires) = thumbs(&project, sheet_id, filtered, now);
+                let (thumbs, expires) =
+                    thumbs(&project, env.sheet_id, filtered, now, env.version_label);
                 Strip {
                     thumbs,
                     filtered,
@@ -238,21 +272,18 @@ impl Workspace {
             }
         };
         let (p, list) = (&*strip.project, &strip.thumbs);
-        let at = self.snap.timeline.position;
+        let at = env.position;
         let current = top_at(list, at);
-        let label = self.export.clip_label;
+        let label = self.clip_label;
         let colors = theme::colors();
-        let selected = &self.snap.selection.thumbnails;
+        let selected = env.selected;
         let mut picked = None;
         let mut action: Option<(Mark, i64, i64)> = None;
         let mut cycle = false;
-        let grading = self.desk.page == Page::Color;
+        let grading = env.grading;
         let takers = |from: Option<ClipId>| targets(list, selected, current, from);
         let mut apply = None;
-        let group = self.current_color_group();
-        let clip_mode = self.shown_level(sheet_id).group().is_none();
-        let mut grouping = None;
-        let mut versioning = None;
+        let group = env.group;
         let tied = (current.map(|i| &list[i])).and_then(|t| Some((t.media, t.remote?)));
         let sharing = |t: &Thumb| tied == Some((t.media, t.remote.unwrap_or(0)));
         let shared = list.iter().filter(|t| sharing(t)).count() > 1;
@@ -281,8 +312,9 @@ impl Workspace {
                             painter.rect_filled(rect, 2.0, colors.panel_dark);
                             if ui.is_rect_visible(rect)
                                 && let Some(m) = t.media.and_then(|id| p.media(id))
+                                && let Some(kept) = env.tiles
                                 && let Some(texture) =
-                                    self.clip_picture(ui.ctx(), p, sheet_id, m, t)
+                                    clip_picture(kept, ui.ctx(), p, env.sheet_id, m, t)
                             {
                                 let aspect = m.aspect().unwrap_or(PICTURE.x / PICTURE.y);
                                 let shown = Rect::from_center_size(rect.center(), fit(aspect));
@@ -354,15 +386,11 @@ impl Workspace {
                         }
                         picture.context_menu(|ui| {
                             if grading {
-                                let mut act = None;
-                                version_items(ui, p, sheet_id, (t.clip, clip_mode), &mut act);
-                                versioning = act.map(|a| (a, t.clip));
+                                (env.version_menu)(ui, p, t.clip);
                                 ui.separator();
                             }
                             if grading && current == Some(i) {
-                                let mut act = None;
-                                group_items(ui, p, sheet_id, (t.clip, group), &mut act);
-                                grouping = act.map(|a| (a, t.clip));
+                                (env.group_menu)(ui, p, t.clip);
                                 ui.separator();
                             } else if grading {
                                 let can = !takers(Some(t.clip)).is_empty();
@@ -394,7 +422,7 @@ impl Workspace {
             });
         let pressed = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()));
         if let Some(spot) = pressed.flatten() {
-            self.export.strip_focus = shown.inner_rect.contains(spot);
+            self.strip_focus = shown.inner_rect.contains(spot);
         }
         let pick = picked.and_then(|(i, mods)| pick(list, selected, current, at, i, mods));
         let apply = apply.map(|from| GradeApply {
@@ -404,125 +432,114 @@ impl Workspace {
             )),
             ..Default::default()
         });
-        let grouping = grouping.map(|(act, _)| (act, takers(None)));
-        let versioning = versioning.map(|(act, clip)| {
-            let all = takers(None);
-            let clips = match all.contains(&clip) {
-                true => all,
-                false => vec![clip],
-            };
-            (act, (clip, clips))
-        });
-        self.export.strip = Some(strip);
+        out.takers = takers(None);
+        self.strip = Some(strip);
         if let Some(params) = apply {
-            self.send_request(Request::Color(ColorCommand::GradeApply(params)));
-        }
-        if let Some((act, clips)) = grouping {
-            self.group_act(sheet_id, act, clips);
-        }
-        if let Some((act, clips)) = versioning {
-            self.version_act(sheet_id, act, clips);
+            out.send
+                .push(Request::Color(ColorCommand::GradeApply(params)));
         }
         if cycle {
-            self.export.clip_label = match label {
+            self.clip_label = match label {
                 ClipLabel::Codec => ClipLabel::Name,
                 ClipLabel::Name => ClipLabel::Version,
                 ClipLabel::Version => ClipLabel::Codec,
             };
         }
         if let Some(p) = pick {
-            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
-                SelectionSet {
-                    thumbnails: Some(OneOrMany::Many(
-                        p.clips.into_iter().map(ClipRef::Id).collect(),
-                    )),
-                    ..Default::default()
-                },
-            )));
-            if let Some(frame) = p.seek {
-                self.seek(PlayerId::Timeline, frame, false);
-            }
+            out.send
+                .push(Request::Timeline(TimelineCommand::SelectionSet(
+                    SelectionSet {
+                        thumbnails: Some(OneOrMany::Many(
+                            p.clips.into_iter().map(ClipRef::Id).collect(),
+                        )),
+                        ..Default::default()
+                    },
+                )));
+            out.seek = p.seek;
         }
         match action {
-            Some((Mark::In, a, _)) => self.mark_in_out_frame(true, a),
-            Some((Mark::Out, _, b)) => self.mark_in_out_frame(false, b),
-            Some((Mark::Clip, a, b)) => self.render_clip(a, b),
+            Some((Mark::In, a, _)) => out.mark = Some((true, a)),
+            Some((Mark::Out, _, b)) => out.mark = Some((false, b)),
+            Some((Mark::Clip, a, b)) => out.render_clip = Some((a, b)),
             None => {}
         }
+        out
     }
 
-    fn clip_picture(
+    pub(crate) fn strip_targets(
         &self,
-        ctx: &egui::Context,
-        p: &Project,
-        sheet_id: &SheetId,
-        m: &Media,
-        t: &Thumb,
-    ) -> Option<bridge::Picture> {
-        let kept = self.desk.tiles.as_ref()?;
-        let aspect = m.aspect()?;
-        let height = tiles::tile_height(PICTURE.y * ctx.pixels_per_point());
-        let width = (height as f32 * aspect).round().max(1.0) as u32;
-        let key = bridge::TileKey {
-            of: bridge::Tiled::Graded(t.clip, t.look.clone()),
-            frame: t.start,
-            height,
+        color_clip: Option<ClipId>,
+        position: i64,
+        selected: &[ClipId],
+    ) -> Vec<ClipId> {
+        let Some(s) = self.strip.as_ref() else {
+            return color_clip.into_iter().collect();
         };
-        kept.want_graded(p, sheet_id, m, (t.clip, t.start), &key, width)
+        let current = top_at(&s.thumbs, position);
+        targets(&s.thumbs, selected, current, None)
     }
 
-    fn render_clip(&self, a: i64, b: i64) {
-        self.set_marks_request(TimelineCommand::MarksSet {
-            part: None,
-            mark_in: Some(TimeSpec::Frames(a)),
-            out: Some(TimeSpec::Frames(b)),
-            duration: None,
-        });
-    }
-
-    pub(crate) fn strip_targets(&self) -> Vec<ClipId> {
-        let Some(s) = self.export.strip.as_ref() else {
-            return self.color_clip().into_iter().collect();
-        };
-        let current = top_at(&s.thumbs, self.snap.timeline.position);
-        targets(&s.thumbs, &self.snap.selection.thumbnails, current, None)
-    }
-
-    pub(crate) fn selected_strip_clips(&self, p: &Project, sheet_id: &SheetId) -> Vec<ClipId> {
-        let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
-        let clips = clip_filter::strip(p, sheet_id, filter, crate::now_ms());
-        let current = clip_filter::top_at(&clips, self.snap.timeline.position);
-        let selected = &self.snap.selection.thumbnails;
-        (clips.iter().enumerate())
-            .filter(|(i, (_, c))| current == Some(*i) || selected.contains(&c.id))
-            .map(|(_, (_, c))| c.id)
-            .collect()
-    }
-
-    pub(crate) fn current_strip_clip<'a>(
+    pub(crate) fn strip_grades(
         &self,
-        p: &'a Project,
-        sheet_id: &SheetId,
-    ) -> Option<&'a Clip> {
-        let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
-        let clips = clip_filter::strip(p, sheet_id, filter, crate::now_ms());
-        if let Some(i) = clip_filter::top_at(&clips, self.snap.timeline.position) {
-            return Some(clips[i].1.clip);
-        }
-        let all = clip_filter::strip(p, sheet_id, None, crate::now_ms());
-        clip_filter::top_at(&all, self.snap.timeline.position).map(|i| all[i].1.clip)
-    }
-
-    pub(crate) fn strip_grades(&self) -> Option<(ClipId, Vec<ClipId>)> {
-        if !self.export.strip_focus {
+        position: i64,
+        selected: &[ClipId],
+    ) -> Option<(ClipId, Vec<ClipId>)> {
+        if !self.strip_focus {
             return None;
         }
-        let list = &self.export.strip.as_ref()?.thumbs;
-        let current = top_at(list, self.snap.timeline.position)?;
+        let list = &self.strip.as_ref()?.thumbs;
+        let current = top_at(list, position)?;
         let clip = list[current].clip;
-        let selected = &self.snap.selection.thumbnails;
         Some((clip, targets(list, selected, Some(current), None)))
     }
+}
+
+fn clip_picture(
+    kept: &dyn crate::bridge::Strips,
+    ctx: &egui::Context,
+    p: &Project,
+    sheet_id: &SheetId,
+    m: &Media,
+    t: &Thumb,
+) -> Option<bridge::Picture> {
+    let aspect = m.aspect()?;
+    let height = tiles::tile_height(PICTURE.y * ctx.pixels_per_point());
+    let width = (height as f32 * aspect).round().max(1.0) as u32;
+    let key = bridge::TileKey {
+        of: bridge::Tiled::Graded(t.clip, t.look.clone()),
+        frame: t.start,
+        height,
+    };
+    kept.want_graded(p, sheet_id, m, (t.clip, t.start), &key, width)
+}
+
+pub(crate) fn selected_strip_clips(
+    p: &Project,
+    sheet_id: &SheetId,
+    position: i64,
+    selected: &[ClipId],
+) -> Vec<ClipId> {
+    let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
+    let clips = clip_filter::strip(p, sheet_id, filter, crate::now_ms());
+    let current = clip_filter::top_at(&clips, position);
+    (clips.iter().enumerate())
+        .filter(|(i, (_, c))| current == Some(*i) || selected.contains(&c.id))
+        .map(|(_, (_, c))| c.id)
+        .collect()
+}
+
+pub(crate) fn current_strip_clip<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    position: i64,
+) -> Option<&'a Clip> {
+    let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
+    let clips = clip_filter::strip(p, sheet_id, filter, crate::now_ms());
+    if let Some(i) = clip_filter::top_at(&clips, position) {
+        return Some(clips[i].1.clip);
+    }
+    let all = clip_filter::strip(p, sheet_id, None, crate::now_ms());
+    clip_filter::top_at(&all, position).map(|i| all[i].1.clip)
 }
 
 fn targets(

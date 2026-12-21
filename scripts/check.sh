@@ -696,10 +696,6 @@ panels/export/mod.rs cross:inspector
 panels/export/mod.rs cross:text
 panels/export/mod.rs impl_workspace
 panels/export/mod.rs upward
-panels/export/thumbnail_timeline.rs cross:color
-panels/export/thumbnail_timeline.rs cross:color_groups
-panels/export/thumbnail_timeline.rs impl_workspace
-panels/export/thumbnail_timeline.rs upward
 panels/gallery/mod.rs impl_workspace
 panels/gallery/mod.rs upward
 panels/inspector/actions.rs cross:keyframe_editor

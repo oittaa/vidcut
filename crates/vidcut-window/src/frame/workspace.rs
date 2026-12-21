@@ -4180,6 +4180,104 @@ impl Workspace {
             self.delete_path_points(sheet_id);
         }
     }
+
+    pub(crate) fn thumbnail_timeline(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let group = self.current_color_group();
+        let clip_mode = self.shown_level(sheet_id).group().is_none();
+        let mut grouping = None;
+        let mut versioning = None;
+        let mut version_menu = |ui: &mut egui::Ui, p: &Project, clip: ClipId| {
+            let mut act = None;
+            crate::panels::color::versions::version_items(
+                ui,
+                p,
+                sheet_id,
+                (clip, clip_mode),
+                &mut act,
+            );
+            versioning = act.map(|a| (a, clip));
+        };
+        let mut group_menu = |ui: &mut egui::Ui, p: &Project, clip: ClipId| {
+            let mut act = None;
+            crate::panels::color_groups::group_items(ui, p, sheet_id, (clip, group), &mut act);
+            grouping = act.map(|a| (a, clip));
+        };
+        let mut env = crate::panels::export::thumbnail_timeline::StripEnv {
+            project: self.project_shared(),
+            sheet_id,
+            export_page: self.desk.page == Page::Export,
+            grading: self.desk.page == Page::Color,
+            position: self.snap.timeline.position,
+            selected: &self.snap.selection.thumbnails,
+            group,
+            tiles: self.desk.tiles.as_deref(),
+            version_label: &crate::panels::color::versions::version_label,
+            version_menu: &mut version_menu,
+            group_menu: &mut group_menu,
+        };
+        let out = self.export.thumbnail_timeline(ui, &mut env);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some((act, _)) = grouping {
+            self.group_act(sheet_id, act, out.takers.clone());
+        }
+        if let Some((act, clip)) = versioning {
+            let clips = match out.takers.contains(&clip) {
+                true => out.takers,
+                false => vec![clip],
+            };
+            self.version_act(sheet_id, act, (clip, clips));
+        }
+        if let Some(frame) = out.seek {
+            self.seek(crate::bridge::PlayerId::Timeline, frame, false);
+        }
+        if let Some((is_in, frame)) = out.mark {
+            self.mark_in_out_frame(is_in, frame);
+        }
+        if let Some((a, b)) = out.render_clip {
+            self.set_marks_request(TimelineCommand::MarksSet {
+                part: None,
+                mark_in: Some(vidcut_project::time::TimeSpec::Frames(a)),
+                out: Some(vidcut_project::time::TimeSpec::Frames(b)),
+                duration: None,
+            });
+        }
+    }
+
+    pub(crate) fn strip_targets(&self) -> Vec<ClipId> {
+        self.export.strip_targets(
+            self.color_clip(),
+            self.snap.timeline.position,
+            &self.snap.selection.thumbnails,
+        )
+    }
+
+    pub(crate) fn selected_strip_clips(&self, p: &Project, sheet_id: &SheetId) -> Vec<ClipId> {
+        crate::panels::export::thumbnail_timeline::selected_strip_clips(
+            p,
+            sheet_id,
+            self.snap.timeline.position,
+            &self.snap.selection.thumbnails,
+        )
+    }
+
+    pub(crate) fn current_strip_clip<'a>(
+        &self,
+        p: &'a Project,
+        sheet_id: &SheetId,
+    ) -> Option<&'a vidcut_project::model::Clip> {
+        crate::panels::export::thumbnail_timeline::current_strip_clip(
+            p,
+            sheet_id,
+            self.snap.timeline.position,
+        )
+    }
+
+    pub(crate) fn strip_grades(&self) -> Option<(ClipId, Vec<ClipId>)> {
+        self.export
+            .strip_grades(self.snap.timeline.position, &self.snap.selection.thumbnails)
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
