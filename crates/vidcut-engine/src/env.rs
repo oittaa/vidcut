@@ -3718,7 +3718,7 @@ fn speech_options<'a>(
     asked: &Asked,
     gpu: bool,
     models: &'a Path,
-    mix: vidcut_media::sound::Mix<'a>,
+    mix: vidcut_ai::transcribe::Mix<'a>,
 ) -> Result<vidcut_ai::transcribe::Options<'a>> {
     crate::cache_store::ready();
     let key = match asked.model.paid() && asked.model_file.is_none() {

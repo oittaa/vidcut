@@ -1,4 +1,3 @@
-use vidcut_plan::render::{AudioPiece, Heard, Strip};
 use vidcut_project::model::TrackFormat;
 
 use crate::error::{Error, Result};
@@ -6,7 +5,12 @@ use crate::ffmpeg::{self, ffi, format, frame};
 
 pub type Reads = Box<dyn FnMut(usize) -> Result<Vec<f32>>>;
 
-pub type Mix<'a> = &'a dyn Fn(&[Vec<AudioPiece>], &[Strip], u32, u16) -> Reads;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChannelMap<'a> {
+    pub channels: &'a [u32],
+    pub format: TrackFormat,
+    pub slots: &'a [u32],
+}
 
 pub const DECLICK_MS: u32 = 3;
 
@@ -127,19 +131,24 @@ impl Drop for Resampler {
 
 impl Resampler {
     pub(crate) fn new(src: &frame::Audio, rate: u32, channels: u16) -> Result<Self> {
-        Self::heard(src, rate, channels, &Heard::default())
+        Self::heard(src, rate, channels, ChannelMap::default())
     }
 
     pub(crate) fn heard(
         src: &frame::Audio,
         rate: u32,
         channels: u16,
-        heard: &Heard,
+        heard: ChannelMap<'_>,
     ) -> Result<Self> {
         Self::heard_in(src, rate, channel_layout(channels).bits(), heard)
     }
 
-    pub fn heard_in(src: &frame::Audio, rate: u32, mask: u64, heard: &Heard) -> Result<Self> {
+    pub fn heard_in(
+        src: &frame::Audio,
+        rate: u32,
+        mask: u64,
+        heard: ChannelMap<'_>,
+    ) -> Result<Self> {
         let channels = mask.count_ones() as u16;
         unsafe {
             let f = &*src.as_ptr();
@@ -374,7 +383,7 @@ pub fn mask_of(format: TrackFormat) -> u64 {
     speakers(format).iter().fold(0, |m, s| m | s)
 }
 
-fn heard_matrix(heard: &Heard, ins: usize, out: &ffi::AVChannelLayout) -> Option<Vec<f64>> {
+fn heard_matrix(heard: ChannelMap<'_>, ins: usize, out: &ffi::AVChannelLayout) -> Option<Vec<f64>> {
     let outs = usize::try_from(out.nb_channels).ok()?;
     let one = heard.slots.is_empty() && heard.channels.len() == 1 && heard.format.spreads_mono();
     let spoken = if one {
@@ -423,19 +432,19 @@ mod tests {
     fn heard_matrix_routes_multistream_slots_independently() {
         let mut out: ffi::AVChannelLayout = unsafe { std::mem::zeroed() };
         unsafe { ffi::av_channel_layout_from_mask(&mut out, channel_layout(2).bits()) };
-        let adaptive_slot1 = Heard {
-            channels: vec![0],
+        let adaptive_slot1 = ChannelMap {
+            channels: &[0],
             format: TrackFormat::Adaptive(2),
-            slots: vec![1],
+            slots: &[1],
         };
-        let m1 = heard_matrix(&adaptive_slot1, 1, &out).unwrap();
+        let m1 = heard_matrix(adaptive_slot1, 1, &out).unwrap();
         assert_eq!(m1, vec![0.0, 1.0]);
-        let stereo_slot0 = Heard {
-            channels: vec![0],
+        let stereo_slot0 = ChannelMap {
+            channels: &[0],
             format: TrackFormat::Stereo,
-            slots: vec![0],
+            slots: &[0],
         };
-        let m0 = heard_matrix(&stereo_slot0, 1, &out).unwrap();
+        let m0 = heard_matrix(stereo_slot0, 1, &out).unwrap();
         assert_eq!(m0, vec![1.0, 0.0]);
         unsafe { ffi::av_channel_layout_uninit(&mut out) };
     }

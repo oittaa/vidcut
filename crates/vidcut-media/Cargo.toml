@@ -18,7 +18,6 @@ vidcut-base.workspace = true
 vidcut-system.workspace = true
 vidcut-log.workspace = true
 vidcut-project.workspace = true
-vidcut-plan.workspace = true
 ash.workspace = true
 ffmpeg-next.workspace = true
 thiserror.workspace = true

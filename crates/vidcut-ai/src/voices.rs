@@ -13,8 +13,8 @@ use vidcut_project::transcript::{RATE, Speech};
 use vidcut_project::voices::{MODEL, Signature, centroid, normalize, speaker_spans};
 
 use crate::models::{self, Fetch};
+use crate::transcribe::Mix;
 use vidcut_media::error::{Error, Result};
-use vidcut_media::sound::Mix;
 
 pub use vidcut_project::catalog::WESPEAKER_ONNX as WESPEAKER;
 
