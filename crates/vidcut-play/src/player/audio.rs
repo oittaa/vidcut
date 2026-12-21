@@ -111,13 +111,14 @@ pub(crate) fn run(shared: Arc<Shared>) {
     let sound = first.plan.played.sound();
     let plan = &sound.plan;
     let mut p = Producer {
-        mix: AudioMix::planned_cached(
+        mix: AudioMix::planned_live(
             plan,
             plan.sample_rate,
             plan.channels,
             DECLICK_MS,
             &first.audio_plugins,
             shared.caches.plugin_cache(),
+            shared.live_plugins.clone(),
         ),
         plan: first.plan.clone(),
         plan_gen: first.plan_gen,

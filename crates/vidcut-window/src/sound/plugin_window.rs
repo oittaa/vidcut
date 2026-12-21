@@ -14,7 +14,7 @@ use vidcut_settings::preferences::AudioPluginPrefs;
 
 use super::inserts::CopiedEffect;
 use crate::bridge::Answer;
-use crate::bridge::{self, NativeAsk, PluginAsk, PluginNews};
+use crate::bridge::{self, NativeAsk, PluginAsk, PluginNews, PluginTarget};
 use crate::number::slider;
 use crate::theme;
 use crate::workspace::{Workspace, dim, wake};
@@ -141,12 +141,6 @@ impl PluginsUi {
             .cloned()
             .collect()
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum PluginTarget {
-    Clip { clip: ClipId, index: usize },
-    Insert { track: BusOrTrack, n: usize },
 }
 
 pub(super) struct PluginDialog {
@@ -310,7 +304,14 @@ impl PluginDialog {
         };
         let native = (self.want_native == Some(true)).then(|| self.ask_native());
         let format = (self.sample_rate, self.channels);
-        let opened = bridge::ask().open_plugin(info, self.spec.clone(), format, native, wake(ctx));
+        let opened = bridge::ask().open_plugin(
+            self.target,
+            info,
+            self.spec.clone(),
+            format,
+            native,
+            wake(ctx),
+        );
         if let Some((asks, news)) = opened {
             self.cmd_tx = Some(asks);
             self.evt_rx = Some(news);

@@ -644,6 +644,8 @@ pub fn voice_activity(
         noise_reduction: None,
         reverb: None,
         plugins: Box::default(),
+        clip: None,
+        plugin_slots: Box::default(),
     }];
     let model = vad_model(&crate::models::file_path(models, SILERO_VAD.name)?)?;
     let frame = model.vad_info().map_err(tc_error)?.frame_samples.max(1);

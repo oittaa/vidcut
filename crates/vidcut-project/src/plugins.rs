@@ -364,3 +364,15 @@ mod tests {
         assert!(problem(&p).is_some());
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginSlot {
+    Clip {
+        clip: crate::model::ClipId,
+        index: usize,
+    },
+    Insert {
+        track: crate::model::BusOrTrack,
+        n: usize,
+    },
+}

@@ -1,5 +1,5 @@
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 use vidcut_project::playback::StripMeter;
 
 use vidcut_plan::render::{
@@ -11,9 +11,10 @@ use vidcut_project::dynamics::{Dynamics, DynamicsMeter};
 use vidcut_project::equalizer::Filter;
 use vidcut_project::leveler::Leveler;
 use vidcut_project::model::{
-    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, MediaFile, MediaId,
-    StripStage, TrackDynamics, TrackEqualizer, TrackFormat,
+    AudioPlugin, BusOrTrack, ClipCompressor, ClipId, EffectsOrder, ElasticWave, Equalizer, Insert,
+    MediaFile, MediaId, StripStage, TrackDynamics, TrackEqualizer, TrackFormat,
 };
+use vidcut_project::plugins::{PluginInfo, PluginSlot};
 
 use crate::ahead::Ahead;
 use crate::reverb::Reverberator;
@@ -28,7 +29,286 @@ use vidcut_media::sound::{
 };
 use vidcut_plugins::{CatalogCache, HostedPlugin, ScanConfig};
 
-const PLUGIN_MAX_BLOCK: usize = 4096;
+pub const PLUGIN_MAX_BLOCK: usize = 4096;
+
+struct LiveEntry {
+    host: Arc<Mutex<HostedPlugin>>,
+    format: (u32, u16),
+    pins: usize,
+    generation: u64,
+}
+
+#[derive(Default)]
+struct LiveRack {
+    slots: HashMap<PluginSlot, LiveEntry>,
+}
+
+impl LiveRack {
+    fn prune(&mut self) {
+        self.slots
+            .retain(|_, e| e.pins > 0 || Arc::strong_count(&e.host) > 1);
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct LivePlugins(Arc<Mutex<LiveRack>>);
+
+impl std::fmt::Debug for LivePlugins {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LivePlugins").finish_non_exhaustive()
+    }
+}
+
+impl LivePlugins {
+    pub fn pin_open(
+        &self,
+        slot: PluginSlot,
+        info: &PluginInfo,
+        spec: &AudioPlugin,
+        format: (u32, u16),
+    ) -> (Arc<Mutex<HostedPlugin>>, u64) {
+        let mut rack = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        rack.prune();
+        if let Some(entry) = rack.slots.get_mut(&slot) {
+            let replace_arc = {
+                let mut host = entry.host.lock().unwrap_or_else(PoisonError::into_inner);
+                if entry.format == format {
+                    if host.can_update(spec) {
+                        host.update(spec);
+                        false
+                    } else if host.is_same_plugin(spec) {
+                        host.close_editor();
+                        *host = HostedPlugin::open_info(
+                            info,
+                            spec,
+                            format.0,
+                            format.1,
+                            PLUGIN_MAX_BLOCK,
+                        );
+                        entry.generation += 1;
+                        false
+                    } else {
+                        true
+                    }
+                } else {
+                    host.close_editor();
+                    *host =
+                        HostedPlugin::open_info(info, spec, format.0, format.1, PLUGIN_MAX_BLOCK);
+                    entry.format = format;
+                    entry.generation += 1;
+                    false
+                }
+            };
+            if replace_arc {
+                entry.host = Arc::new(Mutex::new(HostedPlugin::open_info(
+                    info,
+                    spec,
+                    format.0,
+                    format.1,
+                    PLUGIN_MAX_BLOCK,
+                )));
+                entry.generation += 1;
+            }
+            entry.pins += 1;
+            return (Arc::clone(&entry.host), entry.generation);
+        }
+        let host = Arc::new(Mutex::new(HostedPlugin::open_info(
+            info,
+            spec,
+            format.0,
+            format.1,
+            PLUGIN_MAX_BLOCK,
+        )));
+        rack.slots.insert(
+            slot,
+            LiveEntry {
+                host: Arc::clone(&host),
+                format,
+                pins: 1,
+                generation: 1,
+            },
+        );
+        (host, 1)
+    }
+
+    pub fn unpin(&self, slot: PluginSlot, host: &Arc<Mutex<HostedPlugin>>) {
+        let mut rack = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = rack.slots.get_mut(&slot)
+            && Arc::ptr_eq(&entry.host, host)
+        {
+            entry.pins = entry.pins.saturating_sub(1);
+        }
+        rack.prune();
+    }
+
+    pub fn generation(&self, slot: PluginSlot, host: &Arc<Mutex<HostedPlugin>>) -> u64 {
+        let rack = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        rack.slots
+            .get(&slot)
+            .filter(|e| Arc::ptr_eq(&e.host, host))
+            .map_or(0, |e| e.generation)
+    }
+
+    pub fn reopen_pinned(
+        &self,
+        slot: PluginSlot,
+        host: &Arc<Mutex<HostedPlugin>>,
+        info: &PluginInfo,
+        spec: &AudioPlugin,
+        format: (u32, u16),
+    ) -> u64 {
+        let mut rack = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = host.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.close_editor();
+        *guard = HostedPlugin::open_info(info, spec, format.0, format.1, PLUGIN_MAX_BLOCK);
+        drop(guard);
+        if let Some(entry) = rack.slots.get_mut(&slot)
+            && Arc::ptr_eq(&entry.host, host)
+        {
+            entry.format = format;
+            entry.generation += 1;
+            return entry.generation;
+        }
+        0
+    }
+
+    fn acquire_for_audio(
+        &self,
+        slot: PluginSlot,
+        spec: &AudioPlugin,
+        format: (u32, u16),
+        (cfg, cache): (&ScanConfig, &CatalogCache),
+        adc: bool,
+    ) -> Arc<Mutex<HostedPlugin>> {
+        let mut rack = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        rack.prune();
+        if let Some(entry) = rack.slots.get_mut(&slot) {
+            if entry.format == format {
+                let mut host = entry.host.lock().unwrap_or_else(PoisonError::into_inner);
+                if host.can_update(spec) {
+                    host.update(spec);
+                    host.set_adc(adc);
+                    return Arc::clone(&entry.host);
+                }
+                if host.is_same_plugin(spec) {
+                    let mut next =
+                        HostedPlugin::open(spec, cfg, cache, format.0, format.1, PLUGIN_MAX_BLOCK);
+                    next.set_adc(adc);
+                    host.close_editor();
+                    *host = next;
+                    entry.generation += 1;
+                    return Arc::clone(&entry.host);
+                }
+            } else if entry.pins > 0 {
+                let mut host = entry.host.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut next =
+                    HostedPlugin::open(spec, cfg, cache, format.0, format.1, PLUGIN_MAX_BLOCK);
+                next.set_adc(adc);
+                host.close_editor();
+                *host = next;
+                entry.format = format;
+                entry.generation += 1;
+                return Arc::clone(&entry.host);
+            }
+        }
+        let mut opened = HostedPlugin::open(spec, cfg, cache, format.0, format.1, PLUGIN_MAX_BLOCK);
+        opened.set_adc(adc);
+        let host = Arc::new(Mutex::new(opened));
+        rack.slots.insert(
+            slot,
+            LiveEntry {
+                host: Arc::clone(&host),
+                format,
+                pins: 0,
+                generation: 1,
+            },
+        );
+        host
+    }
+
+    fn prune(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .prune();
+    }
+}
+
+enum PluginRun {
+    Own(Box<HostedPlugin>),
+    Shared(Arc<Mutex<HostedPlugin>>),
+}
+
+impl PluginRun {
+    fn open(
+        spec: &AudioPlugin,
+        (cfg, cache): (&ScanConfig, &CatalogCache),
+        (rate, channels): (u32, u16),
+        adc: bool,
+        live: Option<&LivePlugins>,
+        slot: Option<PluginSlot>,
+    ) -> Self {
+        if let (Some(live), Some(slot)) = (live, slot) {
+            return Self::Shared(live.acquire_for_audio(
+                slot,
+                spec,
+                (rate, channels),
+                (cfg, cache),
+                adc,
+            ));
+        }
+        let mut h = HostedPlugin::open(spec, cfg, cache, rate, channels, PLUGIN_MAX_BLOCK);
+        h.set_adc(adc);
+        Self::Own(Box::new(h))
+    }
+
+    fn with<R>(&mut self, f: impl FnOnce(&mut HostedPlugin) -> R) -> R {
+        match self {
+            Self::Own(h) => f(h),
+            Self::Shared(h) => f(&mut h.lock().unwrap_or_else(PoisonError::into_inner)),
+        }
+    }
+
+    fn with_ref<R>(&self, f: impl FnOnce(&HostedPlugin) -> R) -> R {
+        match self {
+            Self::Own(h) => f(h),
+            Self::Shared(h) => f(&h.lock().unwrap_or_else(PoisonError::into_inner)),
+        }
+    }
+
+    fn can_update(&self, next: &AudioPlugin) -> bool {
+        self.with_ref(|h| h.can_update(next))
+    }
+
+    fn update(&mut self, next: &AudioPlugin) -> bool {
+        self.with(|h| h.update(next))
+    }
+
+    fn reset(&mut self) {
+        self.with(HostedPlugin::reset);
+    }
+
+    fn reads_ahead(&self) -> bool {
+        self.with_ref(HostedPlugin::reads_ahead)
+    }
+
+    fn process(&mut self, samples: &mut [f32]) {
+        self.with(|h| h.process(samples));
+    }
+
+    fn take_warning(&mut self) -> Option<String> {
+        self.with(HostedPlugin::take_warning)
+    }
+
+    fn read<E>(
+        &mut self,
+        n: usize,
+        out: &mut Vec<f32>,
+        pull: impl FnMut(usize, &mut Vec<f32>) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        self.with(|h| h.read(n, out, pull))
+    }
+}
 
 fn strip_mask(strip: &Strip, routed: bool, mix: u64) -> u64 {
     match strip.format {
@@ -970,7 +1250,7 @@ struct Lane {
     dynamics: Option<(ClipCompressor, Dynamics)>,
     denoiser: Option<Denoiser>,
     reverb: Option<Reverberator>,
-    plugins: Vec<(AudioPlugin, HostedPlugin)>,
+    plugins: Vec<(Option<PluginSlot>, AudioPlugin, PluginRun)>,
     plugin_format: (u32, u16),
     plugin_fed: i64,
     unheard: Vec<String>,
@@ -1009,10 +1289,13 @@ impl Lane {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sync_plugins(
         &mut self,
         specs: &[AudioPlugin],
-        (plugin_config, plugin_cache): (&ScanConfig, &CatalogCache),
+        clip: Option<ClipId>,
+        slots: &[usize],
+        (plugin_config, plugin_cache, live): (&ScanConfig, &CatalogCache, Option<&LivePlugins>),
         rate: u32,
         channels: u16,
         reset: bool,
@@ -1020,30 +1303,40 @@ impl Lane {
         if specs.is_empty() {
             self.plugins.clear();
             self.plugin_format = (0, 0);
+            if let Some(live) = live {
+                live.prune();
+            }
             return;
         }
+        let target_slot = |k: usize| {
+            clip.zip(slots.get(k).copied())
+                .map(|(clip, index)| PluginSlot::Clip { clip, index })
+        };
         let same_shape = self.plugin_format == (rate, channels)
             && self.plugins.len() == specs.len()
-            && self
-                .plugins
-                .iter()
-                .zip(specs)
-                .all(|((_, host), next)| host.can_update(next));
+            && self.plugins.iter().zip(specs.iter().enumerate()).all(
+                |((old_slot, _, host), (k, next))| {
+                    *old_slot == target_slot(k) && host.can_update(next)
+                },
+            );
         if same_shape {
-            for ((old_spec, host), next) in self.plugins.iter_mut().zip(specs) {
+            for (k, ((old_slot, old_spec, host), next)) in
+                self.plugins.iter_mut().zip(specs).enumerate()
+            {
                 if old_spec != next {
                     if !host.update(next) {
-                        *host = HostedPlugin::open(
+                        *host = PluginRun::open(
                             next,
-                            plugin_config,
-                            plugin_cache,
-                            rate,
-                            channels,
-                            PLUGIN_MAX_BLOCK,
+                            (plugin_config, plugin_cache),
+                            (rate, channels),
+                            true,
+                            live,
+                            target_slot(k),
                         );
                     } else if reset {
                         host.reset();
                     }
+                    *old_slot = target_slot(k);
                     *old_spec = next.clone();
                 } else if reset {
                     host.reset();
@@ -1053,21 +1346,27 @@ impl Lane {
         }
         self.plugins = specs
             .iter()
-            .map(|spec| {
+            .enumerate()
+            .map(|(k, spec)| {
+                let slot = target_slot(k);
                 (
+                    slot,
                     spec.clone(),
-                    HostedPlugin::open(
+                    PluginRun::open(
                         spec,
-                        plugin_config,
-                        plugin_cache,
-                        rate,
-                        channels,
-                        PLUGIN_MAX_BLOCK,
+                        (plugin_config, plugin_cache),
+                        (rate, channels),
+                        true,
+                        live,
+                        slot,
                     ),
                 )
             })
             .collect();
         self.plugin_format = (rate, channels);
+        if let Some(live) = live {
+            live.prune();
+        }
     }
 
     fn start_piece(
@@ -1076,7 +1375,7 @@ impl Lane {
         start: f64,
         rate: u32,
         mask: u64,
-        plugins: (&ScanConfig, &CatalogCache),
+        plugins: (&ScanConfig, &CatalogCache, Option<&LivePlugins>),
     ) -> Result<()> {
         let source = match self.source.take() {
             Some(mut s) if s.plays(from, mask) => {
@@ -1085,7 +1384,13 @@ impl Lane {
             }
             _ => match self.ahead.take(self.piece).transpose()? {
                 Some(s) if s.mask == mask => Feed::File(Box::new(s)),
-                _ => Feed::open(from, start, (rate, mask), self.declick, plugins)?,
+                _ => Feed::open(
+                    from,
+                    start,
+                    (rate, mask),
+                    self.declick,
+                    (plugins.0, plugins.1),
+                )?,
             },
         };
         self.source = Some(source);
@@ -1143,7 +1448,7 @@ impl Lane {
         out: &mut [f32],
         rate: u32,
         mask: u64,
-        plugin_config: (&ScanConfig, &CatalogCache),
+        plugin_config: (&ScanConfig, &CatalogCache, Option<&LivePlugins>),
     ) -> Result<()> {
         let channels = mask.count_ones() as u16;
         let ch = usize::from(channels);
@@ -1175,6 +1480,8 @@ impl Lane {
                 noise_reduction,
                 reverb,
                 plugins,
+                clip,
+                plugin_slots,
                 opens: first,
                 elastic_wave,
                 ..
@@ -1195,7 +1502,15 @@ impl Lane {
                         self.reverb = reverb
                             .as_deref()
                             .and_then(|r| Reverberator::new(*r, rate, channels));
-                        self.sync_plugins(plugins, plugin_config, rate, channels, true);
+                        self.sync_plugins(
+                            plugins,
+                            *clip,
+                            plugin_slots,
+                            plugin_config,
+                            rate,
+                            channels,
+                            true,
+                        );
                     }
                 } else if take > 0 && (self.pos == 0 || !self.started) {
                     self.paced = None;
@@ -1268,7 +1583,15 @@ impl Lane {
                         .as_deref()
                         .and_then(|r| Reverberator::new(*r, rate, channels));
                     self.plugin_fed = self.pos;
-                    self.sync_plugins(plugins, plugin_config, rate, channels, true);
+                    self.sync_plugins(
+                        plugins,
+                        *clip,
+                        plugin_slots,
+                        plugin_config,
+                        rate,
+                        channels,
+                        true,
+                    );
                     self.started = true;
                 }
                 if opens && !keeps_level {
@@ -1280,7 +1603,15 @@ impl Lane {
                     self.filter = equalizer.as_deref().map(|e| Filter::new(e, rate, channels));
                 }
                 if opens {
-                    self.sync_plugins(plugins, plugin_config, rate, channels, false);
+                    self.sync_plugins(
+                        plugins,
+                        *clip,
+                        plugin_slots,
+                        plugin_config,
+                        rate,
+                        channels,
+                        false,
+                    );
                 }
                 let after = self.pieces.get(self.piece + 1);
                 let next_continues = after.is_some_and(|n| {
@@ -1356,7 +1687,7 @@ impl Lane {
                     pre_plugins(take, &mut self.scratch)?;
                 } else {
                     run_clip_plugins(&mut self.plugins, take, &mut self.scratch, &mut pre_plugins)?;
-                    for (_, plugin) in &mut self.plugins {
+                    for (_, _, plugin) in &mut self.plugins {
                         self.unheard.extend(plugin.take_warning());
                     }
                 }
@@ -1452,12 +1783,12 @@ impl Lane {
 }
 
 fn run_clip_plugins(
-    plugins: &mut [(AudioPlugin, HostedPlugin)],
+    plugins: &mut [(Option<PluginSlot>, AudioPlugin, PluginRun)],
     n: usize,
     out: &mut Vec<f32>,
     pull: &mut impl FnMut(usize, &mut Vec<f32>) -> Result<()>,
 ) -> Result<()> {
-    let Some(((_, last), rest)) = plugins.split_last_mut() else {
+    let Some(((_, _, last), rest)) = plugins.split_last_mut() else {
         return pull(n, out);
     };
     last.read(n, out, |hop, part| run_clip_plugins(rest, hop, part, pull))
@@ -1646,10 +1977,11 @@ impl Sent {
 enum Fx {
     Denoise(Box<Denoiser>),
     Reverb(Box<Reverberator>, Vec<f32>),
-    Plugin(Box<HostedPlugin>),
+    Plugin(PluginRun),
 }
 
 struct Inserted {
+    slot: Option<PluginSlot>,
     settings: Insert,
     rate: u32,
     channels: u16,
@@ -1659,11 +1991,12 @@ struct Inserted {
 
 impl Inserted {
     fn new(
+        slot: Option<PluginSlot>,
         settings: Insert,
         rate: u32,
         channels: u16,
         adc: bool,
-        (plugins, plugin_cache): (&ScanConfig, &CatalogCache),
+        (plugins, plugin_cache, live): (&ScanConfig, &CatalogCache, Option<&LivePlugins>),
     ) -> Self {
         let run = match &settings {
             Insert::NoiseReduction(n) => {
@@ -1674,14 +2007,17 @@ impl Inserted {
             Insert::Reverb(r) => {
                 Reverberator::new(*r, rate, channels).map(|r| Fx::Reverb(Box::new(r), Vec::new()))
             }
-            Insert::Plugin(p) => {
-                let mut h =
-                    HostedPlugin::open(p, plugins, plugin_cache, rate, channels, PLUGIN_MAX_BLOCK);
-                h.set_adc(adc);
-                Some(Fx::Plugin(Box::new(h)))
-            }
+            Insert::Plugin(p) => Some(Fx::Plugin(PluginRun::open(
+                p,
+                (plugins, plugin_cache),
+                (rate, channels),
+                adc,
+                live,
+                slot,
+            ))),
         };
         Self {
+            slot,
             settings,
             rate,
             channels,
@@ -1696,11 +2032,12 @@ impl Inserted {
             return;
         }
         *self = Self::new(
+            self.slot,
             self.settings.clone(),
             self.rate,
             self.channels,
             self.adc,
-            (&ScanConfig::default(), &CatalogCache::default()),
+            (&ScanConfig::default(), &CatalogCache::default(), None),
         );
     }
 
@@ -1714,7 +2051,11 @@ impl Inserted {
         }
     }
 
-    fn update(&mut self, next: &Insert, plugins: (&ScanConfig, &CatalogCache)) {
+    fn update(
+        &mut self,
+        next: &Insert,
+        plugins: (&ScanConfig, &CatalogCache, Option<&LivePlugins>),
+    ) {
         if self.settings == *next {
             return;
         }
@@ -1724,7 +2065,14 @@ impl Inserted {
             self.settings = next.clone();
             return;
         }
-        *self = Self::new(next.clone(), self.rate, self.channels, self.adc, plugins);
+        *self = Self::new(
+            self.slot,
+            next.clone(),
+            self.rate,
+            self.channels,
+            self.adc,
+            plugins,
+        );
     }
 
     fn reads_ahead(&self) -> bool {
@@ -1833,7 +2181,7 @@ impl Mixed {
         rate: u32,
         mask: u64,
         declick: i64,
-        plugins: (&ScanConfig, &CatalogCache),
+        plugins: (&ScanConfig, &CatalogCache, Option<&LivePlugins>),
     ) -> Self {
         let channels = mask.count_ones() as u16;
         Self {
@@ -1848,17 +2196,28 @@ impl Mixed {
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
             effects_order: bus.effects_order,
             trim: trim_of(bus),
-            inserts: (bus.inserts.iter())
-                .map(|i| Inserted::new(i.clone(), rate, channels, bus.adc, plugins))
+            inserts: (bus.inserts.iter().enumerate())
+                .map(|(k, i)| {
+                    let slot = bus
+                        .track
+                        .zip(bus.insert_slots.get(k).copied())
+                        .map(|(t, n)| PluginSlot::Insert {
+                            track: BusOrTrack::Track(t),
+                            n,
+                        });
+                    Inserted::new(slot, i.clone(), rate, channels, bus.adc, plugins)
+                })
                 .collect(),
             dynamics: bus.dynamics.clone().map(|d| {
                 let run = Dynamics::track(&d, rate, channels);
                 (d, run)
             }),
-            key: bus
-                .key
-                .as_ref()
-                .map(|k| (k.clone(), AudioMix::inner(k, rate, mask, declick, plugins))),
+            key: bus.key.as_ref().map(|k| {
+                (
+                    k.clone(),
+                    AudioMix::inner(k, rate, mask, declick, (plugins.0, plugins.1)),
+                )
+            }),
             filter: bus
                 .equalizer
                 .as_ref()
@@ -1949,8 +2308,17 @@ impl Mixed {
             && self
                 .inserts
                 .iter()
-                .zip(&bus.inserts)
-                .all(|(old, new)| old.can_update(new))
+                .zip(bus.inserts.iter().enumerate())
+                .all(|(old, (k, new))| {
+                    let slot = bus
+                        .track
+                        .zip(bus.insert_slots.get(k).copied())
+                        .map(|(t, n)| PluginSlot::Insert {
+                            track: BusOrTrack::Track(t),
+                            n,
+                        });
+                    old.slot == slot && old.can_update(new)
+                })
             && self.dynamics.as_ref().map(|d| &d.0) == bus.dynamics.as_ref()
             && self.key.as_ref().map(|k| &k.0) == bus.key.as_ref()
             && self.filter.as_ref().map(Filter::settings) == bus.equalizer.as_ref()
@@ -2134,7 +2502,7 @@ struct Gathering<'a> {
     trims: &'a [f32],
     scratch: &'a mut [StripScratch],
     rate: u32,
-    plugins: (&'a ScanConfig, &'a CatalogCache),
+    plugins: (&'a ScanConfig, &'a CatalogCache, Option<&'a LivePlugins>),
 }
 
 impl Gathering<'_> {
@@ -2277,7 +2645,7 @@ impl Routed {
         declick: i64,
         index: usize,
         count: usize,
-        plugins: (&ScanConfig, &CatalogCache),
+        plugins: (&ScanConfig, &CatalogCache, Option<&LivePlugins>),
     ) -> Self {
         let channels = mask.count_ones() as u16;
         Self {
@@ -2295,17 +2663,26 @@ impl Routed {
             vca_mutes: b.vca_mutes.clone(),
             at: 0,
             effects_order: b.effects_order,
-            inserts: (b.inserts.iter())
-                .map(|i| Inserted::new(i.clone(), rate, channels, true, plugins))
+            inserts: (b.inserts.iter().enumerate())
+                .map(|(k, i)| {
+                    let slot = b
+                        .insert_slots
+                        .get(k)
+                        .copied()
+                        .map(|n| PluginSlot::Insert { track: b.id, n });
+                    Inserted::new(slot, i.clone(), rate, channels, true, plugins)
+                })
                 .collect(),
             dynamics: b.dynamics.clone().map(|d| {
                 let run = Dynamics::bus(&d, rate, channels);
                 (d, run)
             }),
-            key: b
-                .key
-                .as_ref()
-                .map(|k| (k.clone(), AudioMix::inner(k, rate, mask, declick, plugins))),
+            key: b.key.as_ref().map(|k| {
+                (
+                    k.clone(),
+                    AudioMix::inner(k, rate, mask, declick, (plugins.0, plugins.1)),
+                )
+            }),
             key_bus: b.key_bus.filter(|&src| src < count && src != index),
             last_in_peak: 0.0,
             last_out_peak: 0.0,
@@ -2374,8 +2751,15 @@ impl Routed {
             && self
                 .inserts
                 .iter()
-                .zip(&b.inserts)
-                .all(|(old, new)| old.can_update(new))
+                .zip(b.inserts.iter().enumerate())
+                .all(|(old, (k, new))| {
+                    let slot = b
+                        .insert_slots
+                        .get(k)
+                        .copied()
+                        .map(|n| PluginSlot::Insert { track: b.id, n });
+                    old.slot == slot && old.can_update(new)
+                })
             && self.dynamics.as_ref().map(|d| &d.0) == b.dynamics.as_ref()
             && self.key.as_ref().map(|k| &k.0) == b.key.as_ref()
     }
@@ -2458,7 +2842,19 @@ pub struct AudioMix {
     declick: i64,
     plugins: ScanConfig,
     plugin_cache: CatalogCache,
+    live_plugins: Option<LivePlugins>,
     scratch: MixScratch,
+}
+
+impl Drop for AudioMix {
+    fn drop(&mut self) {
+        self.lanes.clear();
+        self.strips.clear();
+        self.buses.clear();
+        if let Some(live) = self.live_plugins.take() {
+            live.prune();
+        }
+    }
 }
 
 impl AudioMix {
@@ -2474,6 +2870,11 @@ impl AudioMix {
 
     pub fn with_plugin_cache(mut self, plugin_cache: CatalogCache) -> Self {
         self.plugin_cache = plugin_cache;
+        self
+    }
+
+    pub fn with_live_plugins(mut self, live_plugins: Option<LivePlugins>) -> Self {
+        self.live_plugins = live_plugins;
         self
     }
 
@@ -2493,16 +2894,15 @@ impl AudioMix {
     }
 
     fn of(lanes: &[Vec<AudioPiece>], rate: u32, mask: u64, declick: i64) -> Self {
-        Self {
-            lanes: lanes.iter().map(|l| Lane::new(l, declick)).collect(),
-            strip_of: vec![None; lanes.len()],
-            rate,
-            mask,
-            channels: mask.count_ones() as u16,
-            gain: 1.0,
-            declick,
-            ..Self::default()
-        }
+        let mut mix = Self::default();
+        mix.lanes = lanes.iter().map(|l| Lane::new(l, declick)).collect();
+        mix.strip_of = vec![None; lanes.len()];
+        mix.rate = rate;
+        mix.mask = mask;
+        mix.channels = mask.count_ones() as u16;
+        mix.gain = 1.0;
+        mix.declick = declick;
+        mix
     }
 
     pub fn planned(
@@ -2530,9 +2930,30 @@ impl AudioMix {
         plugins: &ScanConfig,
         plugin_cache: &CatalogCache,
     ) -> Self {
+        Self::planned_live(
+            plan,
+            rate,
+            channels,
+            declick_ms,
+            plugins,
+            plugin_cache,
+            None,
+        )
+    }
+
+    pub fn planned_live(
+        plan: &RenderPlan,
+        rate: u32,
+        channels: u16,
+        declick_ms: u32,
+        plugins: &ScanConfig,
+        plugin_cache: &CatalogCache,
+        live_plugins: Option<LivePlugins>,
+    ) -> Self {
         let mut mix = Self::new(&plan.audio, rate, channels, declick_ms)
             .with_plugins(plugins.clone())
-            .with_plugin_cache(plugin_cache.clone());
+            .with_plugin_cache(plugin_cache.clone())
+            .with_live_plugins(live_plugins);
         mix.duck(&plan.ducking);
         mix.arrange(&plan.strips, &plan.buses, plan.bus);
         mix
@@ -2577,7 +2998,14 @@ impl AudioMix {
                     Some(i) => {
                         let mut kept = old.swap_remove(i);
                         for (ins, next) in kept.inserts.iter_mut().zip(&b.inserts) {
-                            ins.update(next, (&self.plugins, &self.plugin_cache));
+                            ins.update(
+                                next,
+                                (
+                                    &self.plugins,
+                                    &self.plugin_cache,
+                                    self.live_plugins.as_ref(),
+                                ),
+                            );
                         }
                         kept.silent = b.silent;
                         kept.gain_db = b.gain_db;
@@ -2597,7 +3025,11 @@ impl AudioMix {
                         self.declick,
                         k,
                         buses.len(),
-                        (&self.plugins, &self.plugin_cache),
+                        (
+                            &self.plugins,
+                            &self.plugin_cache,
+                            self.live_plugins.as_ref(),
+                        ),
                     ),
                 }
             })
@@ -2822,7 +3254,14 @@ impl AudioMix {
                     Some(i) => {
                         let mut kept = old.swap_remove(i);
                         for (ins, next) in kept.inserts.iter_mut().zip(&b.inserts) {
-                            ins.update(next, (&self.plugins, &self.plugin_cache));
+                            ins.update(
+                                next,
+                                (
+                                    &self.plugins,
+                                    &self.plugin_cache,
+                                    self.live_plugins.as_ref(),
+                                ),
+                            );
                         }
                         kept.track.clone_from(&b.track);
                         kept.trim = trim_of(b);
@@ -2842,7 +3281,11 @@ impl AudioMix {
                         self.rate,
                         mask,
                         self.declick,
-                        (&self.plugins, &self.plugin_cache),
+                        (
+                            &self.plugins,
+                            &self.plugin_cache,
+                            self.live_plugins.as_ref(),
+                        ),
                     ),
                 },
             )
@@ -2961,6 +3404,9 @@ impl AudioMix {
         for lane in &mut self.lanes {
             lane.seek(sample);
         }
+        if let Some(live) = &self.live_plugins {
+            live.prune();
+        }
         for bus in &mut self.strips {
             bus.seek_key(sample);
             bus.at = sample;
@@ -3027,6 +3473,9 @@ impl AudioMix {
         for lane in &mut self.lanes {
             lane.seek(sample);
         }
+        if let Some(live) = &self.live_plugins {
+            live.prune();
+        }
         for bus in &mut self.strips {
             bus.seek_key(sample);
             bus.at = sample;
@@ -3066,7 +3515,11 @@ impl AudioMix {
                     &mut self.scratch.unrouted,
                     self.rate,
                     mask,
-                    (&self.plugins, &self.plugin_cache),
+                    (
+                        &self.plugins,
+                        &self.plugin_cache,
+                        self.live_plugins.as_ref(),
+                    ),
                 )?,
                 Some(peaks) => {
                     self.scratch.lane_out.fill(0.0);
@@ -3074,7 +3527,11 @@ impl AudioMix {
                         &mut self.scratch.lane_out,
                         self.rate,
                         mask,
-                        (&self.plugins, &self.plugin_cache),
+                        (
+                            &self.plugins,
+                            &self.plugin_cache,
+                            self.live_plugins.as_ref(),
+                        ),
                     )?;
                     add_peaked(
                         &self.scratch.lane_out,
@@ -3108,7 +3565,11 @@ impl AudioMix {
             trims: &self.scratch.trims,
             scratch: &mut self.scratch.strips,
             rate: self.rate,
-            plugins: (&self.plugins, &self.plugin_cache),
+            plugins: (
+                &self.plugins,
+                &self.plugin_cache,
+                self.live_plugins.as_ref(),
+            ),
         };
         for b in 0..feed.strips.len() {
             let gain = feed.pull(b, n)?;
@@ -3339,6 +3800,7 @@ mod tests {
             lanes: vec![0],
             leveler: None,
             inserts: Vec::new(),
+            insert_slots: Vec::new(),
             dynamics: Some(dynamics),
             key: Some(SoundMix::of_lanes(vec![vec![piece(&key)]])),
             equalizer: None,
@@ -3371,6 +3833,7 @@ mod tests {
             lanes: vec![0],
             leveler: None,
             inserts: Vec::new(),
+            insert_slots: Vec::new(),
             dynamics: None,
             key: None,
             equalizer: None,
@@ -3405,6 +3868,7 @@ mod tests {
             vca_faders: Vec::new(),
             vca_mutes: Vec::new(),
             inserts: Vec::new(),
+            insert_slots: Vec::new(),
             effects_order: Default::default(),
             dynamics: None,
             key: None,
@@ -3661,6 +4125,7 @@ mod tests {
                             "Missing Insert",
                         ),
                     )],
+                    insert_slots: Vec::new(),
                     dynamics: None,
                     key: None,
                     equalizer: None,
@@ -3723,6 +4188,7 @@ mod tests {
             lanes: vec![0],
             leveler: None,
             inserts: Vec::new(),
+            insert_slots: Vec::new(),
             dynamics: None,
             key: None,
             equalizer: None,
@@ -3745,6 +4211,7 @@ mod tests {
         };
         let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0).bused(&[strip]);
         mix.strips[0].inserts.push(super::Inserted {
+            slot: None,
             settings: vidcut_project::model::Insert::Plugin(
                 vidcut_project::model::AudioPlugin::new(
                     vidcut_project::model::PluginFormat::Clap,
@@ -3755,9 +4222,9 @@ mod tests {
             rate: RATE,
             channels: 2,
             adc: true,
-            run: Some(super::Fx::Plugin(Box::new(
+            run: Some(super::Fx::Plugin(super::PluginRun::Own(Box::new(
                 vidcut_plugins::HostedPlugin::test_delay(64, 2),
-            ))),
+            )))),
         });
         let out = mix.read(512).unwrap();
         let peak_frame = out
@@ -3803,6 +4270,7 @@ mod tests {
         let mut plugin = vidcut_plugins::HostedPlugin::test_delay(64, 2);
         plugin.set_adc(false);
         mix.strips[0].inserts.push(super::Inserted {
+            slot: None,
             settings: vidcut_project::model::Insert::Plugin(
                 vidcut_project::model::AudioPlugin::new(
                     vidcut_project::model::PluginFormat::Clap,
@@ -3813,7 +4281,7 @@ mod tests {
             rate: RATE,
             channels: 2,
             adc: false,
-            run: Some(super::Fx::Plugin(Box::new(plugin))),
+            run: Some(super::Fx::Plugin(super::PluginRun::Own(Box::new(plugin)))),
         });
         let out = mix.read(512).unwrap();
         let peak_frame = out
@@ -3839,6 +4307,7 @@ mod tests {
             lanes: vec![lane],
             leveler: None,
             inserts: Vec::new(),
+            insert_slots: Vec::new(),
             dynamics: None,
             key: None,
             equalizer: None,
@@ -4193,9 +4662,13 @@ mod tests {
         ];
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
         mix.lanes[0].plugin_format = (RATE, 2);
-        mix.lanes[0]
-            .plugins
-            .push((spec, vidcut_plugins::HostedPlugin::test_echo(200, 0.5, 2)));
+        mix.lanes[0].plugins.push((
+            None,
+            spec,
+            super::PluginRun::Own(Box::new(vidcut_plugins::HostedPlugin::test_echo(
+                200, 0.5, 2,
+            ))),
+        ));
         let out = mix.read(20_000).unwrap();
         assert_eq!(out[9_599 * 2], 0.25);
         assert!(out[9_600 * 2..19_200 * 2].iter().all(|&s| s == 0.0));
@@ -4219,13 +4692,14 @@ mod tests {
         let strip = routed(TrackFormat::Stereo, vec![]);
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0).bused(&[strip]);
         mix.strips[0].inserts.push(super::Inserted {
+            slot: None,
             settings: vidcut_project::model::Insert::Plugin(spec),
             rate: RATE,
             channels: 2,
             adc: true,
-            run: Some(super::Fx::Plugin(Box::new(
+            run: Some(super::Fx::Plugin(super::PluginRun::Own(Box::new(
                 vidcut_plugins::HostedPlugin::test_echo(200, 0.5, 2),
-            ))),
+            )))),
         });
         let out = mix.read(10_000).unwrap();
         assert_eq!(out[9_500 * 2], 0.5);
@@ -4251,13 +4725,14 @@ mod tests {
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
         mix.arrange(&[strip], &buses, 0);
         mix.buses[0].inserts.push(super::Inserted {
+            slot: None,
             settings: vidcut_project::model::Insert::Plugin(spec),
             rate: RATE,
             channels: 2,
             adc: true,
-            run: Some(super::Fx::Plugin(Box::new(
+            run: Some(super::Fx::Plugin(super::PluginRun::Own(Box::new(
                 vidcut_plugins::HostedPlugin::test_echo(200, 0.5, 2),
-            ))),
+            )))),
         });
         let out = mix.read(10_000).unwrap();
         assert_eq!(out[9_500 * 2], 0.5);
@@ -4308,13 +4783,14 @@ mod tests {
         let strip = routed(TrackFormat::Stereo, vec![]);
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0).bused(&[strip]);
         mix.strips[0].inserts.push(super::Inserted {
+            slot: None,
             settings: vidcut_project::model::Insert::Plugin(spec),
             rate: RATE,
             channels: 2,
             adc: true,
-            run: Some(super::Fx::Plugin(Box::new(
+            run: Some(super::Fx::Plugin(super::PluginRun::Own(Box::new(
                 vidcut_plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
-            ))),
+            )))),
         });
         mix.skip_lead(&lead_plan(23)).unwrap();
         let out = mix.read(2_000).unwrap();
@@ -4340,13 +4816,14 @@ mod tests {
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
         mix.arrange(&[strip], &buses, 0);
         mix.buses[0].inserts.push(super::Inserted {
+            slot: None,
             settings: vidcut_project::model::Insert::Plugin(spec),
             rate: RATE,
             channels: 2,
             adc: true,
-            run: Some(super::Fx::Plugin(Box::new(
+            run: Some(super::Fx::Plugin(super::PluginRun::Own(Box::new(
                 vidcut_plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
-            ))),
+            )))),
         });
         mix.skip_lead(&lead_plan(23)).unwrap();
         let out = mix.read(2_000).unwrap();
@@ -4370,8 +4847,11 @@ mod tests {
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
         mix.lanes[0].plugin_format = (RATE, 2);
         mix.lanes[0].plugins.push((
+            None,
             spec,
-            vidcut_plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
+            super::PluginRun::Own(Box::new(vidcut_plugins::HostedPlugin::test_echo(
+                46_400, 0.5, 2,
+            ))),
         ));
         mix.skip_lead(&lead_plan(23)).unwrap();
         let out = mix.read(4_000).unwrap();

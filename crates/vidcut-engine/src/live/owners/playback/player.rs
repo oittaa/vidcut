@@ -65,6 +65,7 @@ pub(crate) struct Player {
     audio_device: Option<String>,
     audio_plugins: vidcut_plugins::ScanConfig,
     caches: vidcut_render::Caches,
+    live_plugins: Option<vidcut_render::audio::LivePlugins>,
     shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     plays_on: PlaysOn,
     audio_error: Option<String>,
@@ -73,6 +74,7 @@ pub(crate) struct Player {
 }
 
 impl Player {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         viewer: Option<ViewerHandle>,
         on_picture: Arc<dyn Fn() + Send + Sync>,
@@ -81,6 +83,7 @@ impl Player {
         audio_plugins: vidcut_plugins::ScanConfig,
         shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
         caches: vidcut_render::Caches,
+        live_plugins: Option<vidcut_render::audio::LivePlugins>,
     ) -> Self {
         vidcut_log::debug!("the player starts with {decoding}");
         Self {
@@ -107,6 +110,7 @@ impl Player {
             audio_device,
             audio_plugins,
             caches,
+            live_plugins,
             shuttle_audio,
             plays_on: PlaysOn::Default,
             audio_error: None,
@@ -366,6 +370,9 @@ impl Player {
             shuttle_audio: self.shuttle_audio,
             audio_plugins: self.audio_plugins.clone(),
             caches: self.caches.clone(),
+            live_plugins: (self.active == PlayerId::Timeline)
+                .then(|| self.live_plugins.clone())
+                .flatten(),
         };
         self.audio_error = None;
         match engine::Player::new(plan.clone(), config(), speakers(self.audio_device.clone())) {

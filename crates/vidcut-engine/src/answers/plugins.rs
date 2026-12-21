@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
-use vidcut_bridge::{NATIVE_POLL, NativeAsk, PluginAsk, PluginNews, Plugins, Wake};
+use std::sync::{Arc, Mutex, PoisonError};
+use vidcut_bridge::{NATIVE_POLL, NativeAsk, PluginAsk, PluginNews, PluginTarget, Plugins, Wake};
 use vidcut_system::threads;
 use vidcut_system::threads::Work;
 
@@ -9,13 +9,31 @@ use super::Answers;
 use vidcut_plugins::{EditorPoll, HostedPlugin};
 use vidcut_project::model::AudioPlugin;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo, PluginParamInfo};
+use vidcut_render::audio::LivePlugins;
 
-const UI_BLOCK: usize = 512;
+struct PinGuard {
+    target: PluginTarget,
+    live: LivePlugins,
+    host: Arc<Mutex<HostedPlugin>>,
+}
+
+impl Drop for PinGuard {
+    fn drop(&mut self) {
+        self.host
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close_editor();
+        self.live.unpin(self.target, &self.host);
+    }
+}
 
 struct UiWorker {
+    target: PluginTarget,
+    live: LivePlugins,
     info: PluginInfo,
     format: (u32, u16),
-    host: HostedPlugin,
+    host: Arc<Mutex<HostedPlugin>>,
+    generation: u64,
     shown: Vec<PluginParamInfo>,
     native: Option<NativeAsk>,
     evt_tx: Sender<PluginNews>,
@@ -29,26 +47,38 @@ impl UiWorker {
     }
 
     fn ready(&mut self) -> bool {
-        let values = self.host.get_params();
-        self.shown = self.host.parameters().to_vec();
+        let (values, faulted, has_editor, params) = {
+            let mut host = self.host.lock().unwrap_or_else(PoisonError::into_inner);
+            let values = host.get_params();
+            (
+                values,
+                host.is_faulted(),
+                host.has_editor(),
+                host.parameters().to_vec(),
+            )
+        };
+        self.shown = params;
         self.send(PluginNews::Ready {
-            faulted: self.host.is_faulted(),
-            has_editor: self.host.has_editor(),
+            faulted,
+            has_editor,
             params: self.shown.clone(),
             values,
         })
     }
 
     fn reopen(&mut self, spec: &AudioPlugin) -> bool {
-        self.host.close_editor();
-        let (rate, channels) = self.format;
-        self.host = HostedPlugin::open_info(&self.info, spec, rate, channels, UI_BLOCK);
+        self.generation =
+            self.live
+                .reopen_pinned(self.target, &self.host, &self.info, spec, self.format);
         let native = self.native.take();
         self.ready() && native.is_none_or(|ask| self.open_native(ask))
     }
 
     fn open_native(&mut self, ask: NativeAsk) -> bool {
-        let opened = (self.host)
+        let opened = self
+            .host
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .open_editor(&ask.title, Arc::clone(&ask.wanted))
             .is_ok();
         self.native = opened.then(|| ask.clone());
@@ -57,25 +87,54 @@ impl UiWorker {
 
     fn close_native(&mut self) -> bool {
         self.native = None;
-        self.host.close_editor();
+        self.host
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close_editor();
         self.tell_fault()
     }
 
     fn tell_fault(&mut self) -> bool {
-        !self.host.is_faulted() || self.ready()
+        let faulted = self
+            .host
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_faulted();
+        !faulted || self.ready()
     }
 
     fn set_params(&mut self, pairs: &[(u32, f64)]) -> bool {
-        let values = self.host.set_params(pairs);
-        if self.host.parameters() != self.shown {
+        let (values, same_params) = {
+            let mut host = self.host.lock().unwrap_or_else(PoisonError::into_inner);
+            let values = host.set_params(pairs);
+            (values, host.parameters() == self.shown)
+        };
+        if !same_params {
             return self.ready();
         }
         self.send(PluginNews::Values(values))
     }
 
     fn poll(&mut self) -> bool {
-        let poll = self.host.poll_editor();
-        if self.host.parameters() != self.shown && !self.ready() {
+        let cur_gen = self.live.generation(self.target, &self.host);
+        if cur_gen != 0 && cur_gen != self.generation {
+            self.generation = cur_gen;
+            let native = self.native.take();
+            if !self.ready() {
+                return false;
+            }
+            if let Some(ask) = native
+                && !self.open_native(ask)
+            {
+                return false;
+            }
+        }
+        let (poll, same_params) = {
+            let mut host = self.host.lock().unwrap_or_else(PoisonError::into_inner);
+            let poll = host.poll_editor();
+            (poll, host.parameters() == self.shown)
+        };
+        if !same_params && !self.ready() {
             return false;
         }
         if !poll.as_ref().is_some_and(|p| p.open)
@@ -96,15 +155,29 @@ impl UiWorker {
     fn answer(&mut self, cmd: PluginAsk) -> bool {
         match cmd {
             PluginAsk::Shutdown => false,
-            PluginAsk::Sync(latest) if self.host.update(&latest) => self.ready(),
-            PluginAsk::Sync(latest) => self.reopen(&latest),
+            PluginAsk::Sync(latest) => {
+                let updated = self
+                    .host
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .update(&latest);
+                if updated {
+                    self.ready()
+                } else {
+                    self.reopen(&latest)
+                }
+            }
             PluginAsk::Reset { spec, native } => {
                 self.native = native;
                 self.reopen(&spec)
             }
             PluginAsk::SetParams(pairs) => self.set_params(&pairs),
             PluginAsk::CaptureState(params) => {
-                let state = self.host.get_state();
+                let state = self
+                    .host
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_state();
                 self.send(PluginNews::StateCaptured { params, state })
             }
             PluginAsk::OpenNative(ask) => self.open_native(ask),
@@ -149,11 +222,13 @@ impl UiWorker {
                 break;
             }
         }
-        self.host.close_editor();
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_ui_worker(
+    target: PluginTarget,
+    live: LivePlugins,
     info: PluginInfo,
     initial: &AudioPlugin,
     format: (u32, u16),
@@ -162,11 +237,19 @@ fn run_ui_worker(
     evt_tx: Sender<PluginNews>,
     wake: Wake,
 ) {
-    let host = HostedPlugin::open_info(&info, initial, format.0, format.1, UI_BLOCK);
+    let (host, generation) = live.pin_open(target, &info, initial, format);
+    let _guard = PinGuard {
+        target,
+        live: live.clone(),
+        host: Arc::clone(&host),
+    };
     let mut worker = UiWorker {
+        target,
+        live,
         info,
         format,
         host,
+        generation,
         shown: Vec::new(),
         native: None,
         evt_tx,
@@ -190,6 +273,7 @@ impl Plugins for Answers {
 
     fn open_plugin(
         &self,
+        target: PluginTarget,
         info: PluginInfo,
         initial: AudioPlugin,
         format: (u32, u16),
@@ -198,8 +282,11 @@ impl Plugins for Answers {
     ) -> Option<(Sender<PluginAsk>, Receiver<PluginNews>)> {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
+        let live = self.live_plugins.clone();
         threads::spawn("vidcut-plugin-ui", Work::Interactive, move || {
-            run_ui_worker(info, &initial, format, native, &cmd_rx, evt_tx, wake)
+            run_ui_worker(
+                target, live, info, &initial, format, native, &cmd_rx, evt_tx, wake,
+            )
         })
         .ok()?;
         Some((cmd_tx, evt_rx))

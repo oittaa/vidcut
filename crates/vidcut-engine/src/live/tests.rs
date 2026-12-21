@@ -448,6 +448,7 @@ fn start_nested_live(
         registers_dir: Some(dir.path().join("registers")),
         bridge_prefs: None,
         caches: None,
+        live_plugins: None,
     });
     (handle, thread, t1, t2)
 }

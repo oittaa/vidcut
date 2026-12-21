@@ -71,6 +71,7 @@ pub struct Config {
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
     pub audio_plugins: vidcut_render::ScanConfig,
     pub caches: vidcut_render::Caches,
+    pub live_plugins: Option<vidcut_render::audio::LivePlugins>,
 }
 
 impl Default for Config {
@@ -84,6 +85,7 @@ impl Default for Config {
             shuttle_audio: vidcut_project::playback::ShuttleAudio::default(),
             audio_plugins: vidcut_render::ScanConfig::default(),
             caches: vidcut_render::Caches::default(),
+            live_plugins: None,
         }
     }
 }
@@ -283,6 +285,7 @@ pub(crate) struct Shared {
     loudness: Mutex<Option<LoudnessMeter>>,
     pub(crate) subtitles: vidcut_render::subtitles::Subtitles,
     pub(crate) caches: vidcut_render::Caches,
+    pub(crate) live_plugins: Option<vidcut_render::audio::LivePlugins>,
     placing: Mutex<Vec<(ClipId, vidcut_project::model::Picture)>>,
     grading: Mutex<Option<vidcut_project::model::Grade>>,
 }
@@ -788,6 +791,7 @@ impl Player {
             loudness: Mutex::new(None),
             subtitles: vidcut_render::subtitles::Subtitles::default(),
             caches: config.caches,
+            live_plugins: config.live_plugins,
             placing: Mutex::new(Vec::new()),
             grading: Mutex::new(None),
         });

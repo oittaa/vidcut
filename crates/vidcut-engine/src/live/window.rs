@@ -10,7 +10,8 @@ use crate::ipc;
 pub fn for_window(project: Option<PathBuf>) -> Start {
     let bridge_prefs = crate::system::SharedPrefs::default();
     let caches = Arc::new(crate::caches::EngineCaches::default());
-    crate::answers::ready_with(bridge_prefs.clone(), caches.clone());
+    let live_plugins = vidcut_render::audio::LivePlugins::default();
+    crate::answers::ready_with(bridge_prefs.clone(), caches.clone(), live_plugins.clone());
     Box::new(move |card, wake, renderer| {
         let viewer = Viewer::start(card, wake.clone(), caches.render.clone());
         let socket = ipc::registry::socket_path(std::process::id());
@@ -26,6 +27,7 @@ pub fn for_window(project: Option<PathBuf>) -> Start {
             registers_dir: None,
             bridge_prefs: Some(bridge_prefs),
             caches: Some(caches),
+            live_plugins: Some(live_plugins),
         });
         let asked = engine.clone();
         let served = ipc::server::start(
