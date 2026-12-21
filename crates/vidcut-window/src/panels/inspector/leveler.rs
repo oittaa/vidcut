@@ -7,7 +7,6 @@ use vidcut_project::sound_sets::DialogueLevelerSet;
 
 use crate::controls::number::Number;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use crate::panels::inspector::{label, reset, switched_group};
 
 const NAME: &str = "Dialogue Leveler";
@@ -127,14 +126,14 @@ fn rows(
     put
 }
 
-impl Workspace {
-    pub(super) fn leveler_section(
+impl crate::panels::inspector::Inspector {
+    pub(crate) fn leveler_section(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
         clips: &[ClipId],
-    ) {
+    ) -> Option<Request> {
         let shown = clips
             .first()
             .and_then(|&id| p.clip(sheet_id, id))
@@ -150,7 +149,7 @@ impl Workspace {
         };
         let (cleared, put) = match shown {
             Some(l) => {
-                let drag = &mut self.inspector.leveler;
+                let drag = &mut self.leveler;
                 let mut put = None;
                 let (flipped, cleared) =
                     switched_group(ui, NAME, Some(true), header(count, changed), |ui| {
@@ -164,19 +163,20 @@ impl Workspace {
             }
         };
         if cleared {
-            self.inspector.leveler = None;
+            self.leveler = None;
             let mut cmd = ClipSet::new(OneOrMany::Many(
                 reset_ids.into_iter().map(ClipRef::Id).collect(),
             ));
             cmd.dialogue_leveler = Some(None);
-            self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
-        } else if let Some(change) = put {
+            return Some(Request::Edit(EditCommand::ClipSet(cmd)));
+        }
+        put.map(|change| {
             let mut cmd = ClipSet::new(OneOrMany::Many(
                 clips.iter().copied().map(ClipRef::Id).collect(),
             ));
             cmd.dialogue_leveler = Some(Some(change));
-            self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
-        }
+            Request::Edit(EditCommand::ClipSet(cmd))
+        })
     }
 }
 

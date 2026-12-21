@@ -697,10 +697,6 @@ panels/inspector/actions.rs upward
 panels/inspector/controls.rs cross:viewer
 panels/inspector/effects.rs cross:timeline
 panels/inspector/fields.rs cross:timeline
-panels/inspector/isolation.rs impl_workspace
-panels/inspector/isolation.rs upward
-panels/inspector/leveler.rs impl_workspace
-panels/inspector/leveler.rs upward
 panels/inspector/looks.rs cross:text
 panels/inspector/looks.rs impl_workspace
 panels/inspector/looks.rs upward
@@ -722,16 +718,12 @@ panels/inspector/sections.rs cross:timeline
 panels/inspector/sections.rs cross:viewer
 panels/inspector/sections.rs impl_workspace
 panels/inspector/sections.rs upward
-panels/inspector/stabilize.rs impl_workspace
-panels/inspector/stabilize.rs upward
 panels/inspector/text_plus_text.rs cross:viewer
 panels/inspector/text_plus_text.rs impl_workspace
 panels/inspector/text_plus_text.rs upward
 panels/inspector/titles.rs cross:text
 panels/inspector/titles.rs impl_workspace
 panels/inspector/titles.rs upward
-panels/inspector/upscale.rs impl_workspace
-panels/inspector/upscale.rs upward
 panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward

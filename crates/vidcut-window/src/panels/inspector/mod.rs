@@ -1,10 +1,10 @@
 pub(crate) mod isolation;
-mod leveler;
+pub(crate) mod leveler;
 pub(crate) mod looks;
 mod noise;
 mod path_settings;
 mod reverb;
-mod stabilize;
+pub(crate) mod stabilize;
 mod text_plus_text;
 pub(crate) mod title_text;
 pub(crate) mod titles;

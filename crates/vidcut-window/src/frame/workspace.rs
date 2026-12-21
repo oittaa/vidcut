@@ -5582,6 +5582,109 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    pub(crate) fn isolate(
+        &mut self,
+        sheet_id: &SheetId,
+        on: crate::panels::inspector::isolation::Isolate,
+        change: crate::panels::inspector::isolation::Change,
+    ) {
+        let project = self.project_shared();
+        if let Some(req) = self
+            .inspector
+            .isolate(project.as_deref(), sheet_id, on, change)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn isolation_controls(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        on: crate::panels::inspector::isolation::Isolate,
+        amount: Option<f64>,
+        label: &str,
+    ) -> bool {
+        let project = self.project_shared();
+        let (toggled, send) =
+            self.inspector
+                .isolation_controls(project.as_deref(), sheet_id, ui, on, amount, label);
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+        toggled
+    }
+
+    pub(crate) fn isolation_prompt(&mut self, ctx: &egui::Context) {
+        let project = self.project_shared();
+        if let Some(req) = self.inspector.isolation_prompt(project.as_deref(), ctx) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn leveler_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        clips: &[ClipId],
+    ) {
+        if let Some(req) = self.inspector.leveler_section(ui, p, sheet_id, clips) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn stabilization_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        ids: &[ClipId],
+    ) {
+        let running = self
+            .snap
+            .jobs
+            .iter()
+            .any(|j| j.unfinished() && j.kind == vidcut_commands::JobKind::Stabilize);
+        for req in self
+            .inspector
+            .stabilization_section(ui, p, sheet_id, ids, running)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn send_asking_request(&mut self, sheet_id: &SheetId, request: Request) {
+        let project = self.project_shared();
+        if let Some(req) = self
+            .inspector
+            .send_asking_request(project.as_deref(), sheet_id, request)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn models_prompt(&mut self, ctx: &egui::Context) {
+        if let Some(req) = self.inspector.models_prompt(ctx) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn set_upscale_request(
+        &mut self,
+        sheet_id: &SheetId,
+        media: &[vidcut_project::model::MediaId],
+        set: vidcut_commands::MediaSet,
+    ) {
+        let project = self.project_shared();
+        if let Some(req) =
+            self.inspector
+                .set_upscale_request(project.as_deref(), sheet_id, media, set)
+        {
+            self.send_request(req);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

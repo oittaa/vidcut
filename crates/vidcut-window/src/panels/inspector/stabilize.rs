@@ -1,7 +1,6 @@
 use eframe::egui::{self, Align, Layout};
 use vidcut_commands::{
-    ClipRef, JobKind, OneOrMany, PictureChange, PictureCommand, PictureStabilize, Request,
-    StabilizationSet,
+    ClipRef, OneOrMany, PictureChange, PictureCommand, PictureStabilize, Request, StabilizationSet,
 };
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
@@ -10,7 +9,6 @@ use vidcut_project::model::{
 
 use crate::controls::dialog;
 use crate::controls::number::Number;
-use crate::frame::workspace::Workspace;
 use crate::panels::inspector::{label, switched_group};
 use vidcut_project::lookup;
 
@@ -144,27 +142,27 @@ fn rows(
     }
 }
 
-impl Workspace {
-    pub(super) fn stabilization_section(
+impl crate::panels::inspector::Inspector {
+    pub(crate) fn stabilization_section(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
         ids: &[ClipId],
-    ) {
+        running: bool,
+    ) -> Vec<Request> {
+        let mut send = Vec::new();
         let clips: Vec<ClipId> = ids
             .iter()
             .copied()
             .filter(|&id| takes(p, sheet_id, id))
             .collect();
         let Some(first) = clips.first().map(|&id| of(p, sheet_id, id)) else {
-            return;
+            return send;
         };
-        let running =
-            (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == JobKind::Stabilize);
         let ready = clips.iter().all(|&id| of(p, sheet_id, id).ready());
         let set = clips.iter().any(|&id| !of(p, sheet_id, id).is_usual());
-        let drag = &mut self.inspector.steady;
+        let drag = &mut self.steady;
         let mut put = StabilizationSet::default();
         let mut go = false;
         let header = |ui: &mut egui::Ui| {
@@ -185,7 +183,7 @@ impl Workspace {
         }
         let refs = || OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect());
         if put != StabilizationSet::default() {
-            self.send_request(Request::Picture(PictureCommand::PictureSet {
+            send.push(Request::Picture(PictureCommand::PictureSet {
                 clips: refs(),
                 at: None,
                 change: Box::new(PictureChange {
@@ -195,17 +193,18 @@ impl Workspace {
             }));
         }
         if cleared {
-            self.send_request(Request::Picture(PictureCommand::PictureClear {
+            send.push(Request::Picture(PictureCommand::PictureClear {
                 clips: refs(),
                 tool: Some(PictureTool::Stabilization),
             }));
         }
         if go {
             for id in clips.iter().filter(|&&id| !of(p, sheet_id, id).ready()) {
-                self.send_request(Request::Picture(PictureCommand::PictureStabilize(
+                send.push(Request::Picture(PictureCommand::PictureStabilize(
                     PictureStabilize::new(ClipRef::Id(*id)),
                 )));
             }
         }
+        send
     }
 }
