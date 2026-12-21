@@ -1543,7 +1543,7 @@ pub(super) fn planned_buses(
             .iter()
             .enumerate()
             .filter(|(_, i)| b.effects_in && i.heard())
-            .map(|(idx, i)| (i.clone(), idx))
+            .map(|(idx, i)| (i.clone(), idx + 1))
             .unzip();
         out.push(BusMix {
             id: BusOrTrack::Bus(b.id),
@@ -1633,7 +1633,7 @@ fn strip_for(p: &Project, t: TrackView<'_>) -> Strip {
         .iter()
         .enumerate()
         .filter(|(_, i)| t.effects_in && i.heard())
-        .map(|(idx, i)| (i.clone(), idx))
+        .map(|(idx, i)| (i.clone(), idx + 1))
         .unzip();
     Strip {
         track: Some(t.id),

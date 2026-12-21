@@ -14,16 +14,14 @@ use vidcut_render::audio::LivePlugins;
 struct PinGuard {
     target: PluginTarget,
     live: LivePlugins,
-    host: Arc<Mutex<HostedPlugin>>,
+    host: Option<Arc<Mutex<HostedPlugin>>>,
 }
 
 impl Drop for PinGuard {
     fn drop(&mut self) {
-        self.host
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .close_editor();
-        self.live.unpin(self.target, &self.host);
+        if let Some(host) = self.host.take() {
+            self.live.unpin(self.target, host);
+        }
     }
 }
 
@@ -241,7 +239,7 @@ fn run_ui_worker(
     let _guard = PinGuard {
         target,
         live: live.clone(),
-        host: Arc::clone(&host),
+        host: Some(Arc::clone(&host)),
     };
     let mut worker = UiWorker {
         target,

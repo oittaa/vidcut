@@ -69,7 +69,7 @@ impl ScanConfig {
         }
     }
 
-    fn disabled_reason(&self, spec: &AudioPlugin) -> Option<String> {
+    pub fn disabled_reason(&self, spec: &AudioPlugin) -> Option<String> {
         if !self.format_enabled(spec.format) {
             return Some(format!(
                 "Audio plugin '{}' ({}) is disabled in Preferences.",
@@ -706,6 +706,10 @@ impl HostedPlugin {
         self.fed = 0;
     }
 
+    pub fn adc(&self) -> bool {
+        self.adc
+    }
+
     pub fn has_editor(&self) -> bool {
         matches!(&self.backend, Some(Backend::Remote(r)) if r.facts().has_editor)
     }
@@ -720,6 +724,10 @@ impl HostedPlugin {
 
     pub fn is_faulted(&self) -> bool {
         self.faulted.is_some()
+    }
+
+    pub fn fault_reason(&self) -> Option<&str> {
+        self.faulted.as_deref()
     }
 
     pub fn set_params(&mut self, pairs: &[(u32, f64)]) -> Vec<(u32, f64, String)> {

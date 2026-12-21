@@ -44,9 +44,17 @@ struct LiveRack {
 }
 
 impl LiveRack {
-    fn prune(&mut self) {
-        self.slots
-            .retain(|_, e| e.pins > 0 || Arc::strong_count(&e.host) > 1);
+    fn prune(&mut self) -> Vec<LiveEntry> {
+        let stale: Vec<PluginSlot> = self
+            .slots
+            .iter()
+            .filter(|(_, e)| e.pins == 0 && Arc::strong_count(&e.host) <= 1)
+            .map(|(k, _)| *k)
+            .collect();
+        stale
+            .into_iter()
+            .filter_map(|k| self.slots.remove(&k))
+            .collect()
     }
 }
 
@@ -68,49 +76,36 @@ impl LivePlugins {
         format: (u32, u16),
     ) -> (Arc<Mutex<HostedPlugin>>, u64) {
         let mut rack = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        rack.prune();
+        let mut dropped = rack.prune();
         if let Some(entry) = rack.slots.get_mut(&slot) {
-            let replace_arc = {
-                let mut host = entry.host.lock().unwrap_or_else(PoisonError::into_inner);
-                if entry.format == format {
-                    if host.can_update(spec) {
-                        host.update(spec);
-                        false
-                    } else if host.is_same_plugin(spec) {
-                        host.close_editor();
-                        *host = HostedPlugin::open_info(
-                            info,
-                            spec,
-                            format.0,
-                            format.1,
-                            PLUGIN_MAX_BLOCK,
-                        );
-                        entry.generation += 1;
-                        false
-                    } else {
-                        true
-                    }
+            let mut host = entry.host.lock().unwrap_or_else(PoisonError::into_inner);
+            if host.is_same_plugin(spec) {
+                let use_format = entry.format;
+                if !host.is_faulted() && host.can_update(spec) {
+                    host.update(spec);
                 } else {
+                    let adc = host.adc();
+                    let mut next = HostedPlugin::open_info(
+                        info,
+                        spec,
+                        use_format.0,
+                        use_format.1,
+                        PLUGIN_MAX_BLOCK,
+                    );
+                    next.set_adc(adc);
                     host.close_editor();
-                    *host =
-                        HostedPlugin::open_info(info, spec, format.0, format.1, PLUGIN_MAX_BLOCK);
-                    entry.format = format;
+                    *host = next;
                     entry.generation += 1;
-                    false
                 }
-            };
-            if replace_arc {
-                entry.host = Arc::new(Mutex::new(HostedPlugin::open_info(
-                    info,
-                    spec,
-                    format.0,
-                    format.1,
-                    PLUGIN_MAX_BLOCK,
-                )));
-                entry.generation += 1;
+                entry.pins += 1;
+                let shared = Arc::clone(&entry.host);
+                let generation = entry.generation;
+                drop(host);
+                drop(rack);
+                drop(dropped);
+                return (shared, generation);
             }
-            entry.pins += 1;
-            return (Arc::clone(&entry.host), entry.generation);
+            drop(host);
         }
         let host = Arc::new(Mutex::new(HostedPlugin::open_info(
             info,
@@ -119,7 +114,7 @@ impl LivePlugins {
             format.1,
             PLUGIN_MAX_BLOCK,
         )));
-        rack.slots.insert(
+        if let Some(old) = rack.slots.insert(
             slot,
             LiveEntry {
                 host: Arc::clone(&host),
@@ -127,18 +122,33 @@ impl LivePlugins {
                 pins: 1,
                 generation: 1,
             },
-        );
+        ) {
+            dropped.push(old);
+        }
+        drop(rack);
+        drop(dropped);
         (host, 1)
     }
 
-    pub fn unpin(&self, slot: PluginSlot, host: &Arc<Mutex<HostedPlugin>>) {
+    pub fn unpin(&self, slot: PluginSlot, host: Arc<Mutex<HostedPlugin>>) {
         let mut rack = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = rack.slots.get_mut(&slot)
-            && Arc::ptr_eq(&entry.host, host)
+        let close_editor = if let Some(entry) = rack.slots.get_mut(&slot)
+            && Arc::ptr_eq(&entry.host, &host)
         {
             entry.pins = entry.pins.saturating_sub(1);
+            entry.pins == 0
+        } else {
+            true
+        };
+        if close_editor {
+            host.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .close_editor();
         }
-        rack.prune();
+        drop(host);
+        let dropped = rack.prune();
+        drop(rack);
+        drop(dropped);
     }
 
     pub fn generation(&self, slot: PluginSlot, host: &Arc<Mutex<HostedPlugin>>) -> u64 {
@@ -158,14 +168,22 @@ impl LivePlugins {
         format: (u32, u16),
     ) -> u64 {
         let mut rack = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let use_format = rack
+            .slots
+            .get(&slot)
+            .filter(|e| Arc::ptr_eq(&e.host, host))
+            .map_or(format, |e| e.format);
         let mut guard = host.lock().unwrap_or_else(PoisonError::into_inner);
+        let adc = guard.adc();
+        let mut next =
+            HostedPlugin::open_info(info, spec, use_format.0, use_format.1, PLUGIN_MAX_BLOCK);
+        next.set_adc(adc);
         guard.close_editor();
-        *guard = HostedPlugin::open_info(info, spec, format.0, format.1, PLUGIN_MAX_BLOCK);
+        *guard = next;
         drop(guard);
         if let Some(entry) = rack.slots.get_mut(&slot)
             && Arc::ptr_eq(&entry.host, host)
         {
-            entry.format = format;
             entry.generation += 1;
             return entry.generation;
         }
@@ -181,40 +199,64 @@ impl LivePlugins {
         adc: bool,
     ) -> Arc<Mutex<HostedPlugin>> {
         let mut rack = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        rack.prune();
+        let mut dropped = rack.prune();
+        let disabled = cfg.disabled_reason(spec);
         if let Some(entry) = rack.slots.get_mut(&slot) {
-            if entry.format == format {
-                let mut host = entry.host.lock().unwrap_or_else(PoisonError::into_inner);
-                if host.can_update(spec) {
-                    host.update(spec);
-                    host.set_adc(adc);
-                    return Arc::clone(&entry.host);
-                }
-                if host.is_same_plugin(spec) {
+            let mut host = entry.host.lock().unwrap_or_else(PoisonError::into_inner);
+            if host.is_same_plugin(spec) {
+                if entry.format == format {
+                    let keep_disabled = disabled
+                        .as_deref()
+                        .is_some_and(|r| host.fault_reason() == Some(r));
+                    let keep_running =
+                        disabled.is_none() && !host.is_faulted() && host.can_update(spec);
+                    if keep_disabled || keep_running {
+                        host.update(spec);
+                        if host.adc() != adc {
+                            host.set_adc(adc);
+                        }
+                        let shared = Arc::clone(&entry.host);
+                        drop(host);
+                        drop(rack);
+                        drop(dropped);
+                        return shared;
+                    }
+                    let was_faulted = host.is_faulted();
+                    let mut next =
+                        HostedPlugin::open(spec, cfg, cache, format.0, format.1, PLUGIN_MAX_BLOCK);
+                    next.set_adc(adc);
+                    let now_faulted = next.is_faulted();
+                    host.close_editor();
+                    *host = next;
+                    if !was_faulted || !now_faulted {
+                        entry.generation += 1;
+                    }
+                    let shared = Arc::clone(&entry.host);
+                    drop(host);
+                    drop(rack);
+                    drop(dropped);
+                    return shared;
+                } else if entry.pins > 0 {
                     let mut next =
                         HostedPlugin::open(spec, cfg, cache, format.0, format.1, PLUGIN_MAX_BLOCK);
                     next.set_adc(adc);
                     host.close_editor();
                     *host = next;
+                    entry.format = format;
                     entry.generation += 1;
-                    return Arc::clone(&entry.host);
+                    let shared = Arc::clone(&entry.host);
+                    drop(host);
+                    drop(rack);
+                    drop(dropped);
+                    return shared;
                 }
-            } else if entry.pins > 0 {
-                let mut host = entry.host.lock().unwrap_or_else(PoisonError::into_inner);
-                let mut next =
-                    HostedPlugin::open(spec, cfg, cache, format.0, format.1, PLUGIN_MAX_BLOCK);
-                next.set_adc(adc);
-                host.close_editor();
-                *host = next;
-                entry.format = format;
-                entry.generation += 1;
-                return Arc::clone(&entry.host);
             }
+            drop(host);
         }
         let mut opened = HostedPlugin::open(spec, cfg, cache, format.0, format.1, PLUGIN_MAX_BLOCK);
         opened.set_adc(adc);
         let host = Arc::new(Mutex::new(opened));
-        rack.slots.insert(
+        if let Some(old) = rack.slots.insert(
             slot,
             LiveEntry {
                 host: Arc::clone(&host),
@@ -222,15 +264,21 @@ impl LivePlugins {
                 pins: 0,
                 generation: 1,
             },
-        );
+        ) {
+            dropped.push(old);
+        }
+        drop(rack);
+        drop(dropped);
         host
     }
 
     fn prune(&self) {
-        self.0
+        let dropped = self
+            .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .prune();
+        drop(dropped);
     }
 }
 
