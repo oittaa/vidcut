@@ -5,9 +5,15 @@ use vidcut_project::export::notes::Decoding;
 
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, filter, format, frame, media, software::scaling};
-use vidcut_plan::render::{self, Image};
 use vidcut_project::model::{Media, MediaFile};
 use vidcut_project::time::Rational;
+
+#[derive(Clone, Copy)]
+pub struct Sequence<'a> {
+    pub pattern: &'a Path,
+    pub first: u64,
+    pub rate: Rational,
+}
 
 pub mod braw;
 pub(crate) mod dng;
@@ -517,18 +523,18 @@ impl Input {
         }
     }
 
-    pub fn of(file: &MediaFile, image: Option<&Image>, rate: Option<Rational>) -> Self {
-        match image {
-            Some(Image::Sequence(numbered)) => Input::Sequence {
+    pub fn of(file: &MediaFile, sequence: Option<Sequence<'_>>, rate: Option<Rational>) -> Self {
+        match sequence {
+            Some(seq) => Input::Sequence {
                 pattern: MediaFile {
-                    path: numbered.pattern.clone(),
+                    path: seq.pattern.to_path_buf(),
                     ..file.clone()
                 },
-                first: numbered.first,
-                rate: numbered.rate,
+                first: seq.first,
+                rate: seq.rate,
                 raw: None,
             },
-            Some(Image::Still) | None => Input::File {
+            None => Input::File {
                 path: file.clone(),
                 rate,
                 raw: None,
@@ -558,7 +564,21 @@ impl Input {
 
     pub fn of_media(m: &Media) -> Self {
         let rate = m.info.video.as_ref().map(|v| v.fps);
-        Self::of(&m.file(), render::image_of(m).as_ref(), rate)
+        match (m.info.video.as_ref(), m.sequence.as_ref()) {
+            (Some(v), Some(s)) => {
+                let pattern = m.path.parent().unwrap_or(Path::new("")).join(&s.pattern);
+                Self::of(
+                    &m.file(),
+                    Some(Sequence {
+                        pattern: &pattern,
+                        first: s.first,
+                        rate: v.fps,
+                    }),
+                    rate,
+                )
+            }
+            _ => Self::of(&m.file(), None, rate),
+        }
     }
 
     pub fn path(&self) -> &Path {

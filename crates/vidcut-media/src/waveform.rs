@@ -4,8 +4,7 @@ use std::path::Path;
 use crate::decode::decode_stream;
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{codec, frame, media};
-use crate::sound::{Resampler, discard_others, frame_channels};
-use vidcut_plan::render::Heard;
+use crate::sound::{ChannelMap, Resampler, discard_others, frame_channels};
 use vidcut_project::waveform::{Bucket, Waveform};
 
 const LOW_HZ: f64 = 250.0;
@@ -63,7 +62,16 @@ fn build(path: &Path, ordinal: u32, per_second: u32, want: Option<u16>) -> Resul
             let n = *held.get_or_insert_with(|| frame_channels(f));
             ch_resampler = Some(match want {
                 Some(_) => Resampler::new(f, f.rate(), n)?,
-                None => Resampler::heard(f, f.rate(), n, &Heard::every(n))?,
+                None => {
+                    let channels: Vec<u32> = (0..u32::from(n)).collect();
+                    let most = u16::from(vidcut_project::model::ADAPTIVE_MOST);
+                    let map = ChannelMap {
+                        channels: &channels,
+                        format: vidcut_project::model::TrackFormat::Adaptive(n.clamp(1, most) as u8),
+                        slots: &[],
+                    };
+                    Resampler::heard(f, f.rate(), n, map)?
+                }
             });
             if ch_acc.is_none() {
                 ch_acc = Some(ChannelAccum::new(per_second, usize::from(n)));

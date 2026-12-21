@@ -13,7 +13,14 @@ use vidcut_project::transcript::{self, Asked, RATE, Said, Speech, Timing, Turn, 
 use crate::models::{Fetch, File, Need, fetch, listed, network, present, size};
 use vidcut_media::cancel::CANCELLED;
 use vidcut_media::error::{Error, Result};
-use vidcut_media::sound::{Mix, Reads};
+use vidcut_media::sound::Reads;
+
+pub type Mix<'a> = &'a dyn Fn(
+    &[Vec<vidcut_plan::render::AudioPiece>],
+    &[vidcut_plan::render::Strip],
+    u32,
+    u16,
+) -> Reads;
 use vidcut_project::export::notes::{Note, Progress, SpeechNote, Stage};
 
 use vidcut_project::catalog::{self, Measure};

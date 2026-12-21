@@ -5599,7 +5599,6 @@ dependencies = [
  "thiserror 2.0.21",
  "vidcut-base",
  "vidcut-log",
- "vidcut-plan",
  "vidcut-project",
  "vidcut-system",
  "wgpu",

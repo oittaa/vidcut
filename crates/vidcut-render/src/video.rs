@@ -29,6 +29,17 @@ use vidcut_media::decode::{Input, Reading, VideoReader};
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg::{self, format, frame};
 
+fn sequence_of(image: Option<&Image>) -> Option<vidcut_media::decode::Sequence<'_>> {
+    match image {
+        Some(Image::Sequence(s)) => Some(vidcut_media::decode::Sequence {
+            pattern: &s.pattern,
+            first: s.first,
+            rate: s.rate,
+        }),
+        Some(Image::Still) | None => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pictures {
     Video,
@@ -3194,8 +3205,12 @@ impl VideoFrames {
             let pictures = Pictures::of(image.as_ref());
             let still = pictures == Pictures::Still;
             let from = if still { 0 } else { layer.position(0) };
-            let input = Input::of(path, image.as_ref(), layer.media_rate(self.fps))
-                .with_raw(camera_raw.as_deref().cloned());
+            let input = Input::of(
+                path,
+                sequence_of(image.as_ref()),
+                layer.media_rate(self.fps),
+            )
+            .with_raw(camera_raw.as_deref().cloned());
             let target = clock.target(from);
             let free: Vec<usize> = (0..self.open.len())
                 .filter(|&s| {
@@ -3339,8 +3354,12 @@ impl VideoFrames {
                 continue;
             };
             let (color_space, upscale) = (*color_space, *upscale);
-            let input = Input::of(path, image.as_ref(), layer.media_rate(self.fps))
-                .with_raw(camera_raw.as_deref().cloned());
+            let input = Input::of(
+                path,
+                sequence_of(image.as_ref()),
+                layer.media_rate(self.fps),
+            )
+            .with_raw(camera_raw.as_deref().cloned());
             let free = |s: &usize| {
                 !used[*s]
                     && self.open[*s].reader.input() == &input

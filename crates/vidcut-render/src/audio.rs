@@ -622,7 +622,12 @@ impl SourceAudio {
             if let Some(mut old) = self.resampler.take() {
                 old.convert(None, &mut self.pending)?;
             }
-            self.resampler = Some(Resampler::heard_in(f, self.rate, self.mask, &self.heard)?);
+            let map = vidcut_media::sound::ChannelMap {
+                channels: &self.heard.channels,
+                format: self.heard.format,
+                slots: &self.heard.slots,
+            };
+            self.resampler = Some(Resampler::heard_in(f, self.rate, self.mask, map)?);
         }
         self.resampler
             .as_mut()

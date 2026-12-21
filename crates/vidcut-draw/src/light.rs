@@ -102,8 +102,16 @@ impl Span {
         else {
             return None;
         };
-        let input = Input::of(path, image.as_ref(), piece.media_rate(fps))
-            .with_raw(camera_raw.as_deref().cloned());
+        let seq = match image.as_ref() {
+            Some(Image::Sequence(s)) => Some(vidcut_media::decode::Sequence {
+                pattern: &s.pattern,
+                first: s.first,
+                rate: s.rate,
+            }),
+            Some(Image::Still) | None => None,
+        };
+        let input =
+            Input::of(path, seq, piece.media_rate(fps)).with_raw(camera_raw.as_deref().cloned());
         if matches!(image, Some(Image::Still)) {
             return Some(Self {
                 input,
