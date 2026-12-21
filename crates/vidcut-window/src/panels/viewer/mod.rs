@@ -1149,15 +1149,13 @@ impl Workspace {
         let out = self.viewer.offline_view(ui, area, idle, env);
         self.apply_offline_out(out);
         ui.add_space(4.0);
-        let project = self.project_shared();
-        let out = self.viewer.offline_controls_row(ui, project.as_deref());
+        let out = self.viewer.offline_controls_row(ui, self.snap.project());
         self.apply_offline_out(out);
         self.transport(sheet_id, ui, id, None);
     }
 
     pub(crate) fn offline_ref_menu(&mut self, ui: &mut egui::Ui) {
-        let project = self.project_shared();
-        let out = self.viewer.offline_ref_menu(ui, project.as_deref());
+        let out = self.viewer.offline_ref_menu(ui, self.snap.project());
         self.apply_offline_out(out);
     }
 
@@ -1166,8 +1164,8 @@ impl Workspace {
         ui: &mut egui::Ui,
         timeline_id: vidcut_project::model::TimelineId,
     ) {
-        let project = self.project_shared();
-        if let Some(req) = offline_ref::link_offline_menu_for(ui, project.as_deref(), timeline_id) {
+        if let Some(req) = offline_ref::link_offline_menu_for(ui, self.snap.project(), timeline_id)
+        {
             self.send_request(req);
         }
     }
@@ -1179,54 +1177,62 @@ impl Workspace {
         resp: &egui::Response,
         picture: Rect,
     ) -> bool {
-        let p = self.project_shared();
         let at = self.snap.player(PlayerId::Timeline).position;
-        let wanted = self.picture_wanted(sheet_id);
-        let inspector = &self.inspector;
-        let shown_fn = |id: vidcut_project::model::ClipId,
-                        stored: &vidcut_project::model::Picture| {
-            wanted
-                .iter()
-                .find(|(w, _)| *w == id)
-                .map_or_else(|| stored.clone(), |(_, x)| x.clone())
+        let wanted = match self.viewer.effects_overlay_shown() {
+            true => self.picture_wanted(sheet_id),
+            false => Vec::new(),
         };
-        let picked_fn =
-            |id: vidcut_project::model::ClipId, len: usize| inspector.effect_in_view(id, len);
-        let env = effect_overlay::EffectInteract {
-            project: p.as_deref(),
-            sheet_id,
-            selected: &self.snap.selection.clips,
-            at,
-            position: self.snap.timeline.position,
-            shown: &shown_fn,
-            picked: &picked_fn,
+        let out = {
+            let inspector = &self.inspector;
+            let shown_fn = |id: vidcut_project::model::ClipId,
+                            stored: &vidcut_project::model::Picture| {
+                wanted
+                    .iter()
+                    .find(|(w, _)| *w == id)
+                    .map_or_else(|| stored.clone(), |(_, x)| x.clone())
+            };
+            let picked_fn =
+                |id: vidcut_project::model::ClipId, len: usize| inspector.effect_in_view(id, len);
+            let env = effect_overlay::EffectInteract {
+                project: self.snap.project(),
+                sheet_id,
+                selected: &self.snap.selection.clips,
+                at,
+                position: self.snap.timeline.position,
+                shown: &shown_fn,
+                picked: &picked_fn,
+            };
+            self.viewer.effect_interact(ui, resp, picture, env)
         };
-        let out = self.viewer.effect_interact(ui, resp, picture, env);
         if let Some(req) = out.send {
             self.send_request(req);
         }
-        self.sync_picture_preview(sheet_id);
-        if let (Some(p), Some((clip_id, picked))) = (p.as_deref(), out.mark)
-            && let Some(clip) = p.clip(sheet_id, clip_id)
-        {
-            let stored = clip.picture.as_deref().cloned().unwrap_or_default();
-            let shown = self
-                .picture_wanted(sheet_id)
-                .into_iter()
-                .find(|(id, _)| *id == clip_id)
-                .map_or(stored, |(_, x)| x);
-            self.viewer.paint_effect_mark(
-                ui,
-                picture,
-                effect_overlay::EffectMark {
-                    project: p,
-                    sheet_id,
-                    clip,
-                    shown,
-                    picked,
-                    at,
-                },
-            );
+        if out.mark.is_some() {
+            self.sync_picture_preview(sheet_id);
+        }
+        if let Some((clip_id, Some(picked))) = out.mark {
+            let wanted = self.picture_wanted(sheet_id);
+            if let Some(p) = self.snap.project()
+                && let Some(clip) = p.clip(sheet_id, clip_id)
+            {
+                let stored = clip.picture.as_deref().cloned().unwrap_or_default();
+                let shown = wanted
+                    .into_iter()
+                    .find(|(id, _)| *id == clip_id)
+                    .map_or(stored, |(_, x)| x);
+                self.viewer.paint_effect_mark(
+                    ui,
+                    picture,
+                    effect_overlay::EffectMark {
+                        project: p,
+                        sheet_id,
+                        clip,
+                        shown,
+                        picked: Some(picked),
+                        at,
+                    },
+                );
+            }
         }
         out.busy
     }
@@ -1242,7 +1248,7 @@ impl Workspace {
         let sound = self.snap.source_at().and_then(|(media, at)| {
             let p = self.project()?;
             let m = p.media(media)?;
-            Some(audio_track::AudioSound {
+            Some(audio_track::Sound {
                 wave: self.snap.waveforms.get(&media)?.clone(),
                 origin: m.origin(),
                 rate: m.rate(p.settings.fps).as_f64().max(1.0),
