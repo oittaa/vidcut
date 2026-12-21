@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
@@ -728,23 +727,6 @@ pub(super) struct OtioFile {
     format: Format,
 }
 
-impl OtioFile {
-    pub(super) fn read(otio: PathBuf) -> Result<Self, String> {
-        let t = bridge::ask().otio_file(&otio).map_err(|e| e.message)?;
-        Ok(Self {
-            target: otio.with_extension("vidcut"),
-            ours: t.ours,
-            format: Format {
-                rate: rate_text(t.fps),
-                ..Format::default()
-            },
-            otio,
-        })
-    }
-}
-
-pub(super) type Found = Arc<Mutex<Option<Result<OtioFile, String>>>>;
-
 #[derive(Clone, Default)]
 pub(crate) struct NewFormat {
     fps: Option<String>,
@@ -759,14 +741,20 @@ enum OpenOtio {
     Opening(OtioFile, Ask),
 }
 
+type PickingProject = (Option<NewFormat>, Picked);
+type ReadingOtio = (
+    PathBuf,
+    bridge::Pending<vidcut_base::Result<bridge::OtioFile>>,
+);
+
 #[derive(Default)]
 pub(super) struct ProjectUi {
     new: Option<NewProject>,
     settings: Option<(Format, Format)>,
     raw_profile: Option<vidcut_project::camera_raw::RawFormat>,
-    pub(super) found: Found,
     otio: Option<OpenOtio>,
-    picking: Option<(Option<NewFormat>, Picked)>,
+    picking: Vec<PickingProject>,
+    reading_otio: Vec<ReadingOtio>,
 }
 
 fn file_name(path: &Path) -> String {
@@ -806,23 +794,19 @@ impl Workspace {
     }
 
     fn open_otio_window(&mut self, ctx: &egui::Context) {
-        if let Some((new, picked)) = self.dialogs.project.picking.take() {
+        for (new, picked) in std::mem::take(&mut self.dialogs.project.picking) {
             match picked.take() {
-                None => self.dialogs.project.picking = Some((new, picked)),
+                None => self.dialogs.project.picking.push((new, picked)),
                 Some(None) => {}
                 Some(Some(mut path)) => {
                     use crate::controls::folders::Kind;
                     let folders = &self.desk.folders;
                     if new.is_none() && vidcut_project::lookup::timelines::is_timeline_file(&path) {
                         folders.remember(Kind::Projects, &path);
-                        let file = crate::frame::dialogs::project::OtioFile::read(path);
-                        *self
-                            .dialogs
-                            .project
-                            .found
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner()) = Some(file);
-                        ctx.request_repaint();
+                        let pending = self
+                            .live
+                            .otio_file_bg(path.clone(), crate::frame::workspace::wake(ctx));
+                        self.dialogs.project.reading_otio.push((path, pending));
                     } else {
                         let open = if let Some(format) = new {
                             let force = path.extension().is_some();
@@ -848,17 +832,23 @@ impl Workspace {
                 }
             }
         }
-        let found = self
-            .dialogs
-            .project
-            .found
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        match found {
-            Some(Ok(f)) => self.otio_next(ctx, f),
-            Some(Err(message)) => self.say(message),
-            None => {}
+        for (otio, pending) in std::mem::take(&mut self.dialogs.project.reading_otio) {
+            match pending.take() {
+                None => self.dialogs.project.reading_otio.push((otio, pending)),
+                Some(Ok(t)) => {
+                    let f = OtioFile {
+                        target: otio.with_extension("vidcut"),
+                        ours: t.ours,
+                        format: Format {
+                            rate: rate_text(t.fps),
+                            ..Format::default()
+                        },
+                        otio,
+                    };
+                    self.otio_next(ctx, f);
+                }
+                Some(Err(e)) => self.say(e.message),
+            }
         }
         let Some(state) = self.dialogs.project.otio.take() else {
             return;
@@ -1144,7 +1134,10 @@ impl Workspace {
                 .pickers
                 .pick_file("Open Project", &folder, &["vidcut", "otio", "otioz"])
         };
-        self.dialogs.project.picking = Some((new, Picked::ask(ctx, fut)));
+        self.dialogs
+            .project
+            .picking
+            .push((new, Picked::ask(ctx, fut)));
     }
 }
 

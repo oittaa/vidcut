@@ -148,6 +148,22 @@ impl Engine for Handle {
         vidcut_bridge::Pending(rx)
     }
 
+    fn otio_file_bg(
+        &self,
+        path: PathBuf,
+        wake: vidcut_bridge::Wake,
+    ) -> vidcut_bridge::Pending<Result<vidcut_bridge::OtioFile>> {
+        let (tx, rx) = channel();
+        let _ = self
+            .tx
+            .send(Msg::WindowTask(owners::jobs::WindowWork::OtioFile {
+                path,
+                tx,
+                wake,
+            }));
+        vidcut_bridge::Pending(rx)
+    }
+
     fn still_picture_bg(
         &self,
         path: PathBuf,
@@ -208,8 +224,11 @@ impl Engine for Handle {
         owners::jobs::spawn::quit_after(self.clone(), patience);
     }
 
-    fn finish_session(&self, patience: Duration) {
+    fn exit_within(&self, patience: Duration) {
         vidcut_system::threads::end_within(patience);
+    }
+
+    fn finish_session(&self) {
         vidcut_system::threads::ending("the session");
         let started = Instant::now();
         self.shutdown();

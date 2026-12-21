@@ -2991,6 +2991,8 @@ impl Workspace {
         self.project_windows(sheet_id, &ctx);
         self.timeline_windows(&ctx);
         self.import_window(&ctx);
+        self.clip_image_picks_tick();
+        self.gallery_import_tick();
         self.relink_window(&ctx);
         self.remove_media_window(&ctx);
         self.delete_all_window(&ctx);
