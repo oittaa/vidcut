@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, vec2};
 use vidcut_commands::{ProjectCommand, Request, SoundCommand, StripRef};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Bus, FIRST_VCA, Project, Strip, TrackView, VCAS_MOST, VcaId};
+use vidcut_project::model::{FIRST_VCA, Project, Strip, TrackView, VCAS_MOST, VcaId};
 
 use crate::controls::dialog;
 use crate::controls::theme;
@@ -58,24 +58,13 @@ pub(super) fn can_assign_vca_strip(p: &Project, strip: &Strip, target: Option<Vc
     false
 }
 
-fn current_vca(p: &Project, sheet_id: &SheetId, strip: Strip) -> Option<VcaId> {
-    match strip {
-        Strip::Track(id) => p.tracks(sheet_id).by_id(id).and_then(|t| t.vca),
-        Strip::Bus(id) => {
-            let buses = p.buses();
-            Bus::position(&buses, id).and_then(|i| buses[i].vca)
-        }
-        Strip::Vca(id) => p.vca(id).and_then(|v| v.vca),
-    }
-}
-
 pub(super) fn toggle_vca_command(
     p: &Project,
     sheet_id: &SheetId,
     strip: Strip,
     vca: VcaId,
 ) -> Option<Request> {
-    let on = current_vca(p, sheet_id, strip) == Some(vca);
+    let on = vidcut_project::lookup::buses::current_vca(p, sheet_id, strip) == Some(vca);
     let next = (!on).then_some(vca);
     if !can_assign_vca_strip(p, &strip, next) {
         return None;

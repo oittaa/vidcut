@@ -85,3 +85,15 @@ pub fn vca_member_count(p: &Project, sheet_id: &SheetId, id: crate::model::VcaId
     let vcas = p.vcas().iter().filter(|v| v.vca == Some(id)).count();
     tracks + buses + vcas
 }
+
+pub fn current_vca(
+    p: &Project,
+    sheet_id: &SheetId,
+    strip: crate::model::Strip,
+) -> Option<crate::model::VcaId> {
+    match strip {
+        crate::model::Strip::Track(id) => p.tracks(sheet_id).by_id(id).and_then(|t| t.vca),
+        crate::model::Strip::Bus(id) => p.bus(id).and_then(|b| b.vca),
+        crate::model::Strip::Vca(id) => p.vca(id).and_then(|v| v.vca),
+    }
+}

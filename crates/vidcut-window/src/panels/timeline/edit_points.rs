@@ -3,7 +3,7 @@ use super::gesture::Gesture;
 use eframe::egui::Pos2;
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project, TrackKind, TrackSlot, TrackView};
+use vidcut_project::model::{Clip, ClipId, Project, TrackKind, TrackView};
 
 use super::{geometry, track_of_clip};
 use vidcut_project::lookup;
@@ -11,16 +11,34 @@ use vidcut_project::model::Edge;
 
 pub(crate) use crate::controls::edit_sel::{EditSel, Side};
 
+fn to_sel(pt: lookup::linked::EditPoint) -> EditSel {
+    let side = match pt.side {
+        lookup::linked::EditSide::Out => Side::Out,
+        lookup::linked::EditSide::In => Side::In,
+        lookup::linked::EditSide::Both => Side::Both,
+    };
+    EditSel {
+        at: pt.at,
+        side,
+        track: pt.track,
+    }
+}
+
+fn to_point(e: &EditSel) -> lookup::linked::EditPoint {
+    let side = match e.side {
+        Side::Out => lookup::linked::EditSide::Out,
+        Side::In => lookup::linked::EditSide::In,
+        Side::Both | Side::Audio => lookup::linked::EditSide::Both,
+    };
+    lookup::linked::EditPoint {
+        at: e.at,
+        side,
+        track: e.track,
+    }
+}
+
 pub(crate) fn edit_points_on(p: &Project, sheet_id: &SheetId, auto_select: bool) -> Vec<i64> {
-    let mut v: Vec<i64> = p
-        .tracks(sheet_id)
-        .iter()
-        .filter(|t| !auto_select || t.auto_select)
-        .flat_map(|t| t.edit_points())
-        .collect();
-    v.sort_unstable();
-    v.dedup();
-    v
+    lookup::linked::edit_points_on(p, sheet_id, auto_select)
 }
 
 pub(crate) fn edit_at_on(
@@ -29,29 +47,7 @@ pub(crate) fn edit_at_on(
     at: i64,
     auto_select: bool,
 ) -> Option<EditSel> {
-    [TrackKind::Video, TrackKind::Audio]
-        .into_iter()
-        .find_map(|kind| {
-            let mut rows = p.tracks_of(sheet_id, kind);
-            rows.sort_by_key(|&i| p.tracks(sheet_id).at(i).number());
-            rows.into_iter().find_map(|i| {
-                let t = p.tracks(sheet_id).at(i);
-                if auto_select && !t.auto_select {
-                    return None;
-                }
-                let side = match (t.clips.ending(at), t.clips.starting(at)) {
-                    (Some(_), Some(_)) => Side::Both,
-                    (None, Some(_)) => Side::In,
-                    (Some(_), None) => Side::Out,
-                    (None, None) => return None,
-                };
-                Some(EditSel {
-                    at,
-                    side,
-                    track: t.id,
-                })
-            })
-        })
+    lookup::linked::edit_at_on(p, sheet_id, at, auto_select).map(to_sel)
 }
 
 pub(super) fn nearest_edit_on(
@@ -60,24 +56,7 @@ pub(super) fn nearest_edit_on(
     now: i64,
     auto_select: bool,
 ) -> Option<(i64, EditSel)> {
-    let candidates: Vec<(i64, EditSel)> = edit_points_on(p, sheet_id, auto_select)
-        .into_iter()
-        .filter_map(|at| edit_at_on(p, sheet_id, at, auto_select).map(|sel| (at, sel)))
-        .collect();
-    if candidates.is_empty() && !auto_select {
-        let track = p.tracks(sheet_id).id_of_slot(TrackSlot::MAIN)?;
-        return Some((
-            0,
-            EditSel {
-                at: 0,
-                side: Side::Both,
-                track,
-            },
-        ));
-    }
-    candidates
-        .into_iter()
-        .min_by_key(|&(at, _)| ((at - now).abs(), at))
+    lookup::linked::nearest_edit_on(p, sheet_id, now, auto_select).map(|(at, pt)| (at, to_sel(pt)))
 }
 
 pub(super) fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
@@ -110,15 +89,7 @@ pub(super) fn gap_grab(
 }
 
 pub(super) fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
-    p.find_clip(sheet_id, clip).is_some_and(|(ti, ci)| {
-        let tracks = p.tracks(sheet_id);
-        let start = tracks.at(ti).clips.at(ci).start;
-        tracks.at(ti).is_main()
-            || tracks
-                .by_slot(TrackSlot::MAIN)
-                .and_then(|v1| v1.clips.last())
-                .is_none_or(|x| x.end() <= start)
-    })
+    lookup::linked::ripples(p, sheet_id, clip)
 }
 
 pub(super) fn blade_at(
@@ -140,29 +111,11 @@ pub(super) fn blade_at(
 
 pub(super) fn linked_edits(p: &Project, sheet_id: &SheetId, found: Vec<EditSel>) -> Vec<EditSel> {
     let mut out = found.clone();
-    for e in &found {
-        let Some(t) = p.tracks(sheet_id).by_id(e.track) else {
-            continue;
-        };
-        for c in (t.clips.within(e.at - 1, e.at + 1).iter())
-            .filter(|c| c.start == e.at || c.end() == e.at)
-        {
-            let head = c.start == e.at;
-            for id in p.tied(sheet_id, c.id) {
-                let (Some(x), Some(track)) = (p.clip(sheet_id, id), track_of_clip(p, sheet_id, id))
-                else {
-                    continue;
-                };
-                let at = if head { x.start } else { x.end() };
-                let s = EditSel {
-                    at,
-                    side: Side::Both,
-                    track,
-                };
-                if !out.iter().any(|y| y.same(&s)) {
-                    out.push(s);
-                }
-            }
+    let points: Vec<lookup::linked::EditPoint> = found.iter().map(to_point).collect();
+    for pt in lookup::linked::linked_edits(p, sheet_id, &points) {
+        let s = to_sel(pt);
+        if !out.iter().any(|y| y.same(&s)) {
+            out.push(s);
         }
     }
     out

@@ -49,3 +49,46 @@ pub fn leveler_reset_targets(
         })
         .collect()
 }
+
+pub fn media_usage(
+    p: &Project,
+    sheet_id: &SheetId,
+) -> std::collections::HashMap<crate::model::MediaId, usize> {
+    let mut counts = std::collections::HashMap::new();
+    let mut seen_links: std::collections::HashSet<(u32, crate::model::MediaId)> =
+        std::collections::HashSet::new();
+    for track in p.tracks(sheet_id) {
+        for clip in track.every_clip() {
+            let Some(media) = clip.media() else {
+                continue;
+            };
+            if let Some(link) = clip.link
+                && !seen_links.insert((link, media))
+            {
+                continue;
+            }
+            *counts.entry(media).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+pub fn holes(p: &Project, sheet_id: &SheetId) -> Vec<(i64, i64)> {
+    let mut spans: Vec<(i64, i64)> = p
+        .tracks(sheet_id)
+        .every_clip()
+        .map(|c| (c.start, c.end()))
+        .collect();
+    spans.sort_unstable();
+    let mut out = Vec::new();
+    let mut reach: Option<i64> = None;
+    for (a, b) in spans {
+        if let Some(r) = reach
+            && a > r
+        {
+            out.push((r, a));
+        }
+        reach = Some(reach.map_or(b, |r| r.max(b)));
+    }
+    out
+}

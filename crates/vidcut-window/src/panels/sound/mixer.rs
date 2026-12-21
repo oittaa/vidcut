@@ -1755,14 +1755,6 @@ fn vca_menu(
     }
 }
 
-fn strip_current_vca(p: &Project, sheet_id: &SheetId, strip: &MixerStrip) -> Option<VcaId> {
-    match strip {
-        MixerStrip::Track(id) => p.tracks(sheet_id).by_id(*id).and_then(|t| t.vca),
-        MixerStrip::Bus(id) => p.bus(*id).and_then(|b| b.vca),
-        MixerStrip::Vca(id) => p.vca(*id).and_then(|v| v.vca),
-    }
-}
-
 pub(super) fn vca_assign_targets(
     p: &Project,
     sheet_id: &SheetId,
@@ -1793,7 +1785,7 @@ pub(super) fn vca_assign_targets(
     } else {
         vec![*clicked]
     };
-    candidates.retain(|id| strip_current_vca(p, sheet_id, id) != target);
+    candidates.retain(|id| lookup::buses::current_vca(p, sheet_id, *id) != target);
     let mut sim = p.clone();
     let mut out = Vec::new();
     for id in candidates {

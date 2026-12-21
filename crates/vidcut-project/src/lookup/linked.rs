@@ -157,3 +157,132 @@ pub fn fixes(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<[bool; 4]> {
         [true, d > 0, others, others && d < 0]
     })
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditSide {
+    Out,
+    In,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditPoint {
+    pub at: i64,
+    pub side: EditSide,
+    pub track: crate::model::TrackId,
+}
+
+pub fn edit_points_on(p: &Project, sheet_id: &SheetId, auto_select: bool) -> Vec<i64> {
+    let mut v: Vec<i64> = p
+        .tracks(sheet_id)
+        .iter()
+        .filter(|t| !auto_select || t.auto_select)
+        .flat_map(|t| t.edit_points())
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+pub fn edit_at_on(
+    p: &Project,
+    sheet_id: &SheetId,
+    at: i64,
+    auto_select: bool,
+) -> Option<EditPoint> {
+    [TrackKind::Video, TrackKind::Audio]
+        .into_iter()
+        .find_map(|kind| {
+            let mut rows = p.tracks_of(sheet_id, kind);
+            rows.sort_by_key(|&i| p.tracks(sheet_id).at(i).number());
+            rows.into_iter().find_map(|i| {
+                let t = p.tracks(sheet_id).at(i);
+                if auto_select && !t.auto_select {
+                    return None;
+                }
+                let side = match (t.clips.ending(at), t.clips.starting(at)) {
+                    (Some(_), Some(_)) => EditSide::Both,
+                    (None, Some(_)) => EditSide::In,
+                    (Some(_), None) => EditSide::Out,
+                    (None, None) => return None,
+                };
+                Some(EditPoint {
+                    at,
+                    side,
+                    track: t.id,
+                })
+            })
+        })
+}
+
+pub fn nearest_edit_on(
+    p: &Project,
+    sheet_id: &SheetId,
+    now: i64,
+    auto_select: bool,
+) -> Option<(i64, EditPoint)> {
+    let candidates: Vec<(i64, EditPoint)> = edit_points_on(p, sheet_id, auto_select)
+        .into_iter()
+        .filter_map(|at| edit_at_on(p, sheet_id, at, auto_select).map(|sel| (at, sel)))
+        .collect();
+    if candidates.is_empty() && !auto_select {
+        let track = p
+            .tracks(sheet_id)
+            .id_of_slot(crate::model::TrackSlot::MAIN)?;
+        return Some((
+            0,
+            EditPoint {
+                at: 0,
+                side: EditSide::Both,
+                track,
+            },
+        ));
+    }
+    candidates
+        .into_iter()
+        .min_by_key(|&(at, _)| ((at - now).abs(), at))
+}
+
+pub fn linked_edits(p: &Project, sheet_id: &SheetId, found: &[EditPoint]) -> Vec<EditPoint> {
+    let mut out = found.to_vec();
+    for e in found {
+        let Some(t) = p.tracks(sheet_id).by_id(e.track) else {
+            continue;
+        };
+        for c in (t.clips.within(e.at - 1, e.at + 1).iter())
+            .filter(|c| c.start == e.at || c.end() == e.at)
+        {
+            let head = c.start == e.at;
+            for id in p.tied(sheet_id, c.id) {
+                let (Some(x), Some(track)) = (
+                    p.clip(sheet_id, id),
+                    crate::lookup::tracks::track_of_clip(p, sheet_id, id),
+                ) else {
+                    continue;
+                };
+                let at = if head { x.start } else { x.end() };
+                let s = EditPoint {
+                    at,
+                    side: EditSide::Both,
+                    track,
+                };
+                if !out.iter().any(|y| y.track == s.track && y.at == s.at) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
+    p.find_clip(sheet_id, clip).is_some_and(|(ti, ci)| {
+        let tracks = p.tracks(sheet_id);
+        let start = tracks.at(ti).clips.at(ci).start;
+        tracks.at(ti).is_main()
+            || tracks
+                .by_slot(crate::model::TrackSlot::MAIN)
+                .and_then(|v1| v1.clips.last())
+                .is_none_or(|x| x.end() <= start)
+    })
+}

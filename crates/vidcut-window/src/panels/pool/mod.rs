@@ -198,26 +198,6 @@ fn can_expand(p: &Project, id: MediaId) -> bool {
     p.clip_mattes(id).next().is_some() || p.media(id).is_some_and(|m| m.info.audio.len() > 1)
 }
 
-fn media_usage(p: &Project, sheet_id: &SheetId) -> std::collections::HashMap<MediaId, usize> {
-    let mut counts = std::collections::HashMap::new();
-    let mut seen_links: std::collections::HashSet<(u32, MediaId)> =
-        std::collections::HashSet::new();
-    for track in p.tracks(sheet_id) {
-        for clip in track.every_clip() {
-            let Some(media) = clip.media() else {
-                continue;
-            };
-            if let Some(link) = clip.link
-                && !seen_links.insert((link, media))
-            {
-                continue;
-            }
-            *counts.entry(media).or_insert(0) += 1;
-        }
-    }
-    counts
-}
-
 impl BinsUi {
     fn usage_map(
         &mut self,
@@ -231,7 +211,9 @@ impl BinsUi {
         {
             return Arc::clone(counts);
         }
-        let counts = Arc::new(media_usage(project, sheet_id));
+        let counts = Arc::new(vidcut_project::lookup::tracks::media_usage(
+            project, sheet_id,
+        ));
         self.usage = Some((project.clone(), tl_id, Arc::clone(&counts)));
         counts
     }
@@ -3610,7 +3592,7 @@ mod tests {
             }))
             .unwrap(),
         );
-        let usage = media_usage(&p, &p.open_sheet());
+        let usage = vidcut_project::lookup::tracks::media_usage(&p, &p.open_sheet());
         assert_eq!(usage.get(&m1), Some(&2));
         assert_eq!(usage.get(&m2), None);
     }
