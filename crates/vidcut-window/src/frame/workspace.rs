@@ -5375,11 +5375,10 @@ impl Workspace {
     }
 
     pub(crate) fn ducking_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
         let playhead = self.drawn_playhead();
         let at = self.glided_playhead(playhead);
         for req in self.sound.ducking_windows(
-            project.as_deref(),
+            self.snap.project(),
             &self.live,
             (playhead, at),
             sheet_id,
@@ -5398,9 +5397,8 @@ impl Workspace {
     }
 
     pub(crate) fn track_dynamics_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
         let out = self.sound.track_dynamics_window(
-            project.as_deref(),
+            self.snap.project(),
             &self.live,
             self.snap.timeline.playing,
             sheet_id,
@@ -5426,8 +5424,7 @@ impl Workspace {
     }
 
     pub(crate) fn plugin_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
-        let commits = self.sound.plugin_window(project.as_deref(), sheet_id, ctx);
+        let commits = self.sound.plugin_window(self.snap.project(), sheet_id, ctx);
         let answers: Vec<_> = commits
             .into_iter()
             .map(|req| self.send_request_answered(req))
