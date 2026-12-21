@@ -1,7 +1,7 @@
 pub(crate) mod bus_assign;
 pub(crate) mod bus_format;
 pub(crate) mod bus_sends;
-pub(crate) mod compressor;
+mod compressor;
 pub(crate) mod ducking;
 pub(crate) mod equalizer;
 pub(crate) mod inserts;
@@ -10,7 +10,7 @@ pub(crate) mod mixer;
 pub(crate) mod plugin_window;
 pub(crate) mod recording;
 pub(crate) mod track_dynamics;
-pub(crate) mod track_equalizer;
+mod track_equalizer;
 mod track_leveler;
 pub(crate) mod track_pan;
 pub(crate) mod vca_assign;
