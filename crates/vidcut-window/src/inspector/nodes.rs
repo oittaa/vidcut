@@ -982,12 +982,9 @@ fn clip_image_rows(
         if field.lost_focus() && text != now {
             own.push(node_set(slot, |c| c.image_file = Some(text.into())));
         }
-        if ui.button("Browse").clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .set_title("Choose Image or Clip")
-                .pick_file()
-        {
-            own.push(node_set(slot, |c| c.image_file = Some(path)));
+        if ui.button("Browse").clicked() {
+            let picked = crate::export::Picked::file(ui.ctx(), "Choose Image or Clip");
+            own.push(Act::PickClipImage(s.element, picked));
         }
     });
     if reset(ui, set) {

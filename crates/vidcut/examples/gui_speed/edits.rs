@@ -1,7 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -20,7 +19,6 @@ pub struct Open {
     pub live: Bridge,
     news: Receiver<()>,
     store: Store,
-    session: JoinHandle<()>,
 }
 
 impl Open {
@@ -40,17 +38,12 @@ impl Open {
         });
         let start = live::for_window(Some(project.to_path_buf()));
         let started = start(card, wake, Arc::new(super::NoWindow));
-        let (live, session) = (started.engine, started.session);
+        let live = started.engine;
         while live.snapshot().project().is_none() {
             news.recv_timeout(super::PATIENCE)?;
         }
         let store = Store::open(project).map_err(|e| anyhow!(e.message))?;
-        Ok(Self {
-            live,
-            news,
-            store,
-            session,
-        })
+        Ok(Self { live, news, store })
     }
 
     fn rev(&self) -> u64 {
@@ -82,8 +75,7 @@ impl Open {
     }
 
     pub fn close(self) {
-        self.live.shutdown();
-        let _ = self.session.join();
+        self.live.finish_session();
     }
 }
 

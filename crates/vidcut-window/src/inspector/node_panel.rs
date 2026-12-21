@@ -1825,7 +1825,40 @@ impl Workspace {
                         ..GuiNodes::default()
                     })));
                 }
+                Act::PickClipImage(element, picked) => {
+                    self.inspector
+                        .picking_clip_images
+                        .push(super::controls::PickingClipImage {
+                            clip: clip.id,
+                            node: stored.name.clone(),
+                            element,
+                            frame: self.page_at(sheet_id),
+                            picked,
+                        });
+                }
                 _ => {}
+            }
+        }
+    }
+
+    pub(crate) fn clip_image_picks_tick(&mut self) {
+        for item in std::mem::take(&mut self.inspector.picking_clip_images) {
+            match item.picked.take() {
+                None => self.inspector.picking_clip_images.push(item),
+                Some(None) => {}
+                Some(Some(path)) => {
+                    let mut change = NodeChange {
+                        element: Some(item.element),
+                        ..NodeChange::default()
+                    };
+                    change.image_file = Some(path);
+                    self.send_request(Request::Picture(PictureCommand::CompSet {
+                        clip: ClipRef::Id(item.clip),
+                        node: item.node,
+                        frame: Some(item.frame),
+                        change: Box::new(change),
+                    }));
+                }
             }
         }
     }

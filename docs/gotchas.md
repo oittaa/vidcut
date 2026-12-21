@@ -358,7 +358,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - The `fopen` of the C runtime opens files as inheritable. x264's two-pass statistics files are among them.
   - While another process holds these files, x264 cannot rename them (`failed to rename`, then `can't open stats file`).
   - std's `Command` always starts a process in this way.
-  - Thus Show in Folder asks the shell instead (`vidcut-window/src/file_manager.rs`).
+  - Thus Show in Folder asks the shell instead (`vidcut-engine/src/file_manager.rs`).
   - Also, a test that starts a process can break the two-pass export of another test in the same binary.
 - **macOS's `poll` reports a hang-up only for what it is asked for**.
   - Linux always reports `POLLHUP` and `POLLERR`.

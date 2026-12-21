@@ -52,7 +52,7 @@ impl Workspace {
 
     pub(crate) fn open_lut_folder(&mut self) {
         match crate::bridge::ask().ensure_lut_folder() {
-            Ok(folder) => crate::file_manager::show(&folder),
+            Ok(folder) => self.live.reveal_file(folder),
             Err(e) => self.say(e.message),
         }
     }

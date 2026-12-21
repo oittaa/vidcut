@@ -6,6 +6,7 @@ pub(crate) mod cache_store;
 pub(crate) mod caches;
 pub mod env;
 pub(crate) mod export;
+pub(crate) mod file_manager;
 pub mod ipc;
 pub mod live;
 pub(crate) mod look;

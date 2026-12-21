@@ -116,6 +116,9 @@ pub(in crate::live) fn need_job(
 pub(super) fn reply(reply: Option<Reply>, result: Result<Response>) {
     if let Some(r) = reply {
         let _ = r.tx.send(ReplyEvent::Done(Box::new(result)));
+        if let Some(wake) = r.wake {
+            wake();
+        }
     }
 }
 

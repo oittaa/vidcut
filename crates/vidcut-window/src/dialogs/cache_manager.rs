@@ -290,7 +290,7 @@ impl Workspace {
                         m.rows.iter().map(|r| r.folder.clone()).collect();
                     m.checked.retain(|f| folders.contains(f));
                     m.current =
-                        open_project.map(|p| vidcut_system::dirs::canonical(&p).unwrap_or(p));
+                        open_project.map(|p| crate::bridge::ask().canonical(&p).unwrap_or(p));
                 }
                 Err(e) => m.error = Some(e.message),
             }

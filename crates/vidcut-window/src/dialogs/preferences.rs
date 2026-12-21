@@ -58,6 +58,7 @@ pub(super) struct PreferencesUi {
     importing: Option<Picked>,
     choosing_folder: Option<(Folder, Picked)>,
     adding_lut_folder: Option<Picked>,
+    reveal: Vec<PathBuf>,
     lut_folder: Option<PathBuf>,
     adding_plugin_folder: Option<Picked>,
     plugin_folder: Option<PathBuf>,
@@ -746,6 +747,9 @@ impl Workspace {
         if !ui_state.open {
             return;
         }
+        for path in ui_state.reveal.drain(..) {
+            self.live.reveal_file(path);
+        }
         if let Some(answer) = ui_state.ask.as_ref().and_then(Ask::take) {
             ui_state.ask = None;
             match answer {
@@ -906,7 +910,9 @@ impl Workspace {
                     ui.add(egui::Label::new(RichText::new(e).color(theme::colors().error)).wrap());
                     ui.horizontal(|ui| {
                         if ui.button("Show in Folder").clicked() {
-                            crate::file_manager::show(&crate::bridge::ask().preferences_path());
+                            ui_state
+                                .reveal
+                                .push(crate::bridge::ask().preferences_path());
                         }
                         reset = ui
                             .add_enabled(
@@ -1180,9 +1186,10 @@ fn general(
                     .clicked()
                 {
                     let dialogs = dialogs.clone();
-                    ui_state.importing = Some(Picked::ask(ui.ctx(), move || {
-                        dialogs.pick_file("Import Theme", &std::path::PathBuf::new(), &["toml"])
-                    }));
+                    ui_state.importing = Some(Picked::ask(
+                        ui.ctx(),
+                        dialogs.pick_file("Import Theme", &std::path::PathBuf::new(), &["toml"]),
+                    ));
                 }
             });
             if pick != chosen {
@@ -1200,7 +1207,7 @@ fn general(
             label(ui, "Preferences File");
             ui.horizontal(|ui| {
                 if ui.button("Show in Folder").clicked() {
-                    crate::file_manager::show(Path::new(path));
+                    ui_state.reveal.push(PathBuf::from(path));
                 }
             });
             ui.end_row();
@@ -1265,9 +1272,10 @@ fn lut_folders_row(
             let add = !busy && ui_state.adding_lut_folder.is_none();
             if ui.add_enabled(add, egui::Button::new("Add…")).clicked() {
                 let dialogs = dialogs.clone();
-                ui_state.adding_lut_folder = Some(Picked::ask(ui.ctx(), move || {
-                    dialogs.pick_folder("Add a LUT Folder", &PathBuf::new())
-                }));
+                ui_state.adding_lut_folder = Some(Picked::ask(
+                    ui.ctx(),
+                    dialogs.pick_folder("Add a LUT Folder", &PathBuf::new()),
+                ));
             }
             let chosen = ui_state.lut_folder.clone().filter(|f| folders.contains(f));
             let remove = !busy && chosen.is_some();
@@ -2094,9 +2102,10 @@ fn audio_plugins(
                     let add = !busy && ui_state.adding_plugin_folder.is_none();
                     if ui.add_enabled(add, egui::Button::new("Add…")).clicked() {
                         let dialogs = dialogs.clone();
-                        ui_state.adding_plugin_folder = Some(Picked::ask(ui.ctx(), move || {
-                            dialogs.pick_folder("Add Plugin Folder", &PathBuf::new())
-                        }));
+                        ui_state.adding_plugin_folder = Some(Picked::ask(
+                            ui.ctx(),
+                            dialogs.pick_folder("Add Plugin Folder", &PathBuf::new()),
+                        ));
                     }
                     let chosen = ui_state
                         .plugin_folder
@@ -2400,7 +2409,7 @@ fn sound(
     });
 }
 
-fn folder_row(ui: &mut egui::Ui, name: &str, held: &Value, what: &str) {
+fn folder_row(ui: &mut egui::Ui, name: &str, held: &Value, what: &str, reveal: &mut Vec<PathBuf>) {
     label(ui, name);
     ui.horizontal(|ui| {
         ui.label(dim(format!(
@@ -2408,7 +2417,7 @@ fn folder_row(ui: &mut egui::Ui, name: &str, held: &Value, what: &str) {
             held["mb"], held["files"]
         )));
         if ui.button("Show in Folder").clicked() {
-            crate::file_manager::show(Path::new(held["path"].as_str().unwrap_or_default()));
+            reveal.push(PathBuf::from(held["path"].as_str().unwrap_or_default()));
         }
     });
     ui.end_row();
@@ -2429,9 +2438,21 @@ fn cache(
         "Kept here, so it isn't made, downloaded or paid for again",
         |ui| {
             grid(ui, "preferences-cache", |ui| {
-                folder_row(ui, "Speech Models", &held["models"], "files");
-                folder_row(ui, "Paid Replies", &held["replies"], "replies");
-                folder_row(ui, "Other Files", held, "files");
+                folder_row(
+                    ui,
+                    "Speech Models",
+                    &held["models"],
+                    "files",
+                    &mut ui_state.reveal,
+                );
+                folder_row(
+                    ui,
+                    "Paid Replies",
+                    &held["replies"],
+                    "replies",
+                    &mut ui_state.reveal,
+                );
+                folder_row(ui, "Other Files", held, "files", &mut ui_state.reveal);
                 let fixed = saved["limit"] == "gb";
                 let named = label(ui, "Size Limit");
                 ui.horizontal(|ui| {
@@ -3020,7 +3041,7 @@ fn folder(
             } else {
                 folders.project.map(Path::to_path_buf).unwrap_or_default()
             };
-            let picked = Picked::ask(ui.ctx(), move || dialogs.pick_folder(title, &start));
+            let picked = Picked::ask(ui.ctx(), dialogs.pick_folder(title, &start));
             ui_state.choosing_folder = Some((which, picked));
         }
         if !saved.is_empty() && ui.add_enabled(!busy, egui::Button::new("Reset")).clicked() {

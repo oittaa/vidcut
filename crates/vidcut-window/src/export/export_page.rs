@@ -382,10 +382,10 @@ impl Workspace {
                     }
                     if ui.button("Import Preset…").clicked() {
                         let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
-                        d.preset_io =
-                            Some(PresetTransfer::PickImport(Picked::ask(&ctx, move || {
-                                dialogs.pick_file("Import Preset", &folder, &["toml"])
-                            })));
+                        d.preset_io = Some(PresetTransfer::PickImport(Picked::ask(
+                            &ctx,
+                            dialogs.pick_file("Import Preset", &folder, &["toml"]),
+                        )));
                         ui.close();
                     }
                     if ui.button("Export Preset…").clicked() {
@@ -393,9 +393,10 @@ impl Workspace {
                         let file = format!("{}.toml", d.preset);
                         let name = d.preset.clone();
                         d.preset_io = Some(PresetTransfer::PickExport(
-                            Picked::ask(&ctx, move || {
-                                dialogs.save_file("Export Preset", &folder, &file, &["toml"])
-                            }),
+                            Picked::ask(
+                                &ctx,
+                                dialogs.save_file("Export Preset", &folder, &file, &["toml"]),
+                            ),
                             name,
                         ));
                         ui.close();
@@ -634,9 +635,10 @@ impl Workspace {
             });
         if browse {
             let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
-            d.picking = Some(Picked::ask(&ctx, move || {
-                dialogs.pick_folder("Render Location", &folder)
-            }));
+            d.picking = Some(Picked::ask(
+                &ctx,
+                dialogs.pick_folder("Render Location", &folder),
+            ));
         }
         if single_asked {
             self.export.filter_prompt = Some(FilterPrompt::SingleClip);
@@ -1317,7 +1319,7 @@ impl Workspace {
                             match (&live, &j.status) {
                                 (Some(k), _) => {
                                     let can_rewind = self.can_rewind_job(k);
-                                    export::job_view(ui, k, can_rewind, |request| {
+                                    export::job_view(ui, k, can_rewind, &self.live, |request| {
                                         self.send_request(request)
                                     });
                                 }
@@ -1467,7 +1469,7 @@ impl Workspace {
                     self.reveal_target(&path, is_dir);
                 }
                 if let Some((path, is_dir)) = other_show {
-                    crate::export::show_location(&path, is_dir);
+                    crate::export::show_location(&self.live, &path, is_dir);
                 }
             });
         if let Some((i, keys)) = picked {
@@ -1495,7 +1497,7 @@ impl Workspace {
             Some((job, QueueAction::Show)) => {
                 if let Some(j) = queue.iter().find(|j| j.id == job) {
                     let (path, is_dir) = self.queue_job_target(j);
-                    crate::export::show_location(&path, is_dir);
+                    crate::export::show_location(&self.live, &path, is_dir);
                 }
             }
             Some((job, QueueAction::ClearStatus)) => {

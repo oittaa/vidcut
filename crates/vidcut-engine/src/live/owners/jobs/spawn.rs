@@ -5,16 +5,33 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use vidcut_base::{Error, Result};
-use vidcut_bridge::{JobId, JobKind, PreviewAt, ProgressReport, ReplyEvent};
+use vidcut_bridge::{Engine, JobId, JobKind, PreviewAt, ProgressReport, ReplyEvent};
 use vidcut_commands::{Answer, GuiScreenshotAnswer, Response, WindowAnswer};
 use vidcut_media::control::RenderControl;
 use vidcut_project::Project;
 use vidcut_system::threads::Work;
 
-use super::{CreatedProject, JobOutcome, JobWork};
+use super::{CreatedProject, JobOutcome, JobWork, WindowWork};
 use crate::env::{AvEnv, Handed};
 use crate::live::helpers::{cancelled, job_notes, need_part};
 use crate::live::{FailedJob, JobUpdate, LocalPieces, Msg, WipeRequest};
+
+pub(in crate::live) fn drop_sync_sound(sound: Box<dyn vidcut_bridge::SyncSound>) {
+    let _ =
+        vidcut_system::threads::closing("vidcut-sync-clips-close", Work::Interactive, move || {
+            drop(sound)
+        });
+}
+
+pub(in crate::live) fn quit_after(engine: crate::live::Handle, patience: Duration) {
+    let _ = vidcut_system::threads::spawn("vidcut-quit", Work::Interactive, move || {
+        std::thread::sleep(patience);
+        vidcut_log::warn!("the window didn't close; quitting without it");
+        engine.shutdown_and_wait(Duration::from_secs(5));
+        vidcut_system::threads::join_closing();
+        vidcut_system::threads::exit_now(0);
+    });
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start_work(
@@ -50,6 +67,21 @@ pub(super) fn start_work(
         JobWork::Ducking { .. } => ("vidcut-measure".to_string(), Work::Job),
         JobWork::Colors(_) => ("vidcut-colors".to_string(), Work::Job),
         JobWork::HistoryCompact(_) => ("vidcut-history".to_string(), Work::Job),
+        JobWork::WindowWork(w) => (
+            match w {
+                WindowWork::ReadFolder { .. } | WindowWork::ScanDropped { .. } => "vidcut-import",
+                WindowWork::OtioFile { .. } => "vidcut-otio",
+                WindowWork::StillPicture { .. } => "vidcut-still",
+                WindowWork::TitlePicture { .. } => "vidcut-title-thumbs",
+                WindowWork::RevealFile(_) => "vidcut-show-in-folder",
+                WindowWork::OpenFile(_) => "vidcut-open-file",
+            }
+            .to_string(),
+            match w {
+                WindowWork::StillPicture { .. } => Work::Job,
+                _ => Work::Interactive,
+            },
+        ),
         JobWork::HistoryPreview(_) => ("vidcut-preview".to_string(), Work::Interactive),
         JobWork::Thumbnails { .. } | JobWork::Waveforms { .. } => {
             ("vidcut-worker".to_string(), Work::Job)
@@ -578,6 +610,75 @@ fn run_work(
                 let _ = store.compact();
             });
             JobOutcome::HistoryCompact
+        }
+        JobWork::WindowWork(work) => {
+            match work {
+                WindowWork::ReadFolder { path, tx, wake } => {
+                    let runs = pieces.record("media", || {
+                        vidcut_media::files::read_folder(&path)
+                            .map(|f| f.runs())
+                            .unwrap_or_default()
+                    });
+                    let _ = tx.send(runs);
+                    wake();
+                }
+                WindowWork::ScanDropped { paths, tx, wake } => {
+                    let scan = pieces.record("media", || {
+                        let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) =
+                            paths.into_iter().partition(|p| p.is_dir());
+                        let folders = dirs
+                            .into_iter()
+                            .map(|path| {
+                                let runs = vidcut_media::files::read_folder(&path)
+                                    .map(|f| f.runs())
+                                    .unwrap_or_default();
+                                (path, runs)
+                            })
+                            .collect();
+                        vidcut_bridge::DroppedScan { files, folders }
+                    });
+                    let _ = tx.send(scan);
+                    wake();
+                }
+                WindowWork::OtioFile { path, tx, wake } => {
+                    let info = pieces.record("interop", || vidcut_bridge::ask().otio_file(&path));
+                    let _ = tx.send(info);
+                    wake();
+                }
+                WindowWork::StillPicture {
+                    path,
+                    height,
+                    tx,
+                    wake,
+                } => {
+                    let image = pieces.record("media", || {
+                        vidcut_bridge::ask().still_picture(&path, height)
+                    });
+                    let _ = tx.send(image);
+                    wake();
+                }
+                WindowWork::TitlePicture {
+                    fonts,
+                    title,
+                    size,
+                    timeline,
+                    tx,
+                    wake,
+                } => {
+                    let sprite = pieces.record("render", || {
+                        vidcut_bridge::ask().title_picture(&fonts, &title, size, timeline)
+                    });
+                    let _ = tx.send(sprite);
+                    wake();
+                }
+                WindowWork::RevealFile(path) => {
+                    pieces.record("window", || crate::file_manager::show_now(&path));
+                }
+                WindowWork::OpenFile(path) => {
+                    pieces.record("window", || crate::file_manager::open_now(&path));
+                }
+            }
+            JobOutcome::WindowWork
         }
         JobWork::HistoryPreview(work) => {
             let crate::live::HistoryPreviewWork {

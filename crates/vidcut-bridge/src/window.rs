@@ -1,4 +1,6 @@
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use vidcut_base::{Error, Result};
@@ -494,6 +496,52 @@ impl Answer {
         let _ = tx.send(ReplyEvent::Done(Box::new(result)));
         Self(rx)
     }
+}
+
+#[derive(Debug)]
+pub struct Asked {
+    rx: Receiver<ReplyEvent>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Asked {
+    pub fn new(rx: Receiver<ReplyEvent>, cancel: Arc<AtomicBool>) -> Self {
+        Self { rx, cancel }
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn take(&self) -> Option<Result<Response>> {
+        loop {
+            match self.rx.try_recv() {
+                Ok(ReplyEvent::Done(r)) => return Some(*r),
+                Ok(ReplyEvent::Progress(_)) => {}
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    return Some(Err(Error::no_instance("the vidcut GUI is shutting down")));
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Pending<T>(pub Receiver<T>);
+
+impl<T> Pending<T> {
+    pub fn take(&self) -> Option<T> {
+        self.0.try_recv().ok()
+    }
+}
+
+pub type FolderRuns = Vec<(PathBuf, vidcut_project::model::ImageSequence)>;
+
+#[derive(Debug, Default)]
+pub struct DroppedScan {
+    pub files: Vec<PathBuf>,
+    pub folders: Vec<(PathBuf, FolderRuns)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

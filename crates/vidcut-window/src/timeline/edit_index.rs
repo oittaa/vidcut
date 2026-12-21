@@ -893,9 +893,10 @@ impl Workspace {
         let folder = (self.desk.folders.get(Kind::Exports))
             .or_else(|| self.project_folder())
             .unwrap_or_else(|| PathBuf::from("."));
-        self.timeline.index.saving = Some(Picked::ask(ctx, move || {
-            dialogs.save_file("Export Edit Index", &folder, &file, &["csv", "txt"])
-        }));
+        self.timeline.index.saving = Some(Picked::ask(
+            ctx,
+            dialogs.save_file("Export Edit Index", &folder, &file, &["csv", "txt"]),
+        ));
     }
 
     fn index_export_done(&mut self, sheet_id: &SheetId) {
@@ -938,9 +939,10 @@ impl Workspace {
         let folder = (self.desk.folders.get(Kind::Exports))
             .or_else(|| self.project_folder())
             .unwrap_or_else(|| PathBuf::from("."));
-        self.timeline.index.saving_pdf = Some(Picked::ask(ctx, move || {
-            dialogs.save_file("Export Markers Report", &folder, &file, &["pdf"])
-        }));
+        self.timeline.index.saving_pdf = Some(Picked::ask(
+            ctx,
+            dialogs.save_file("Export Markers Report", &folder, &file, &["pdf"]),
+        ));
     }
 
     fn marker_pdf_done(&mut self) {

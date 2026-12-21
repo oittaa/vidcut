@@ -86,6 +86,10 @@ impl System for Answers {
         vidcut_storage::settings::ensure_luts_dir()
     }
 
+    fn canonical(&self, path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+        vidcut_system::dirs::canonical(path)
+    }
+
     fn key_set(&self, name: &str) -> Result<KeySet> {
         vidcut_storage::settings::key_sets::find(&vidcut_storage::settings::key_sets::dir(), name)
     }

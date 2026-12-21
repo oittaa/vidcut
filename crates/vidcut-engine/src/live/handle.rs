@@ -19,9 +19,14 @@ use super::*;
 pub struct Handle {
     pub(super) tx: Sender<Msg>,
     shared: Arc<Mutex<Arc<Snapshot>>>,
+    session: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
 
 impl Handle {
+    pub(super) fn attach_session(&self, session: std::thread::JoinHandle<()>) {
+        *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
+    }
+
     fn send_from(&self, envelope: Envelope, drag: bool, reply: Option<Reply>) {
         let _ = self.tx.send(Msg::Request {
             envelope: Box::new(envelope),
@@ -54,6 +59,7 @@ impl Engine for Handle {
                     tx,
                     cancel: cancel.clone(),
                     notice: false,
+                    wake: None,
                 }),
             })
             .map_err(|_| Error::no_instance("the vidcut GUI is shutting down"))?;
@@ -91,9 +97,154 @@ impl Engine for Handle {
             tx,
             cancel: Arc::new(AtomicBool::new(false)),
             notice: true,
+            wake: None,
         };
         self.send_from(command, false, Some(reply));
         Answer(rx)
+    }
+
+    fn ask(&self, command: Envelope, wake: vidcut_bridge::Wake) -> vidcut_bridge::Asked {
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let reply = Reply {
+            tx,
+            cancel: cancel.clone(),
+            notice: false,
+            wake: Some(wake),
+        };
+        self.send_from(command, false, Some(reply));
+        vidcut_bridge::Asked::new(rx, cancel)
+    }
+
+    fn read_folder_bg(
+        &self,
+        path: PathBuf,
+        wake: vidcut_bridge::Wake,
+    ) -> vidcut_bridge::Pending<vidcut_bridge::FolderRuns> {
+        let (tx, rx) = channel();
+        let _ = self
+            .tx
+            .send(Msg::WindowTask(owners::jobs::WindowWork::ReadFolder {
+                path,
+                tx,
+                wake,
+            }));
+        vidcut_bridge::Pending(rx)
+    }
+
+    fn scan_dropped(
+        &self,
+        paths: Vec<PathBuf>,
+        wake: vidcut_bridge::Wake,
+    ) -> vidcut_bridge::Pending<vidcut_bridge::DroppedScan> {
+        let (tx, rx) = channel();
+        let _ = self
+            .tx
+            .send(Msg::WindowTask(owners::jobs::WindowWork::ScanDropped {
+                paths,
+                tx,
+                wake,
+            }));
+        vidcut_bridge::Pending(rx)
+    }
+
+    fn otio_file_bg(
+        &self,
+        path: PathBuf,
+        wake: vidcut_bridge::Wake,
+    ) -> vidcut_bridge::Pending<Result<vidcut_bridge::OtioFile>> {
+        let (tx, rx) = channel();
+        let _ = self
+            .tx
+            .send(Msg::WindowTask(owners::jobs::WindowWork::OtioFile {
+                path,
+                tx,
+                wake,
+            }));
+        vidcut_bridge::Pending(rx)
+    }
+
+    fn still_picture_bg(
+        &self,
+        path: PathBuf,
+        height: u32,
+        wake: vidcut_bridge::Wake,
+    ) -> vidcut_bridge::Pending<Option<vidcut_project::image::Image>> {
+        let (tx, rx) = channel();
+        let _ = self
+            .tx
+            .send(Msg::WindowTask(owners::jobs::WindowWork::StillPicture {
+                path,
+                height,
+                tx,
+                wake,
+            }));
+        vidcut_bridge::Pending(rx)
+    }
+
+    fn title_picture_bg(
+        &self,
+        fonts: vidcut_bridge::Fonts,
+        title: vidcut_project::model::Title,
+        size: (u32, u32),
+        timeline: u32,
+        wake: vidcut_bridge::Wake,
+    ) -> vidcut_bridge::Pending<Option<vidcut_project::letters::Sprite>> {
+        let (tx, rx) = channel();
+        let _ = self
+            .tx
+            .send(Msg::WindowTask(owners::jobs::WindowWork::TitlePicture {
+                fonts,
+                title: Box::new(title),
+                size,
+                timeline,
+                tx,
+                wake,
+            }));
+        vidcut_bridge::Pending(rx)
+    }
+
+    fn reveal_file(&self, path: PathBuf) {
+        let _ = self
+            .tx
+            .send(Msg::WindowTask(owners::jobs::WindowWork::RevealFile(path)));
+    }
+
+    fn open_file(&self, path: PathBuf) {
+        let _ = self
+            .tx
+            .send(Msg::WindowTask(owners::jobs::WindowWork::OpenFile(path)));
+    }
+
+    fn release_sync_sound(&self, sound: Box<dyn vidcut_bridge::SyncSound>) {
+        let _ = self.tx.send(Msg::DropSyncSound(sound));
+    }
+
+    fn quit_after(&self, patience: Duration) {
+        owners::jobs::spawn::quit_after(self.clone(), patience);
+    }
+
+    fn exit_within(&self, patience: Duration) {
+        vidcut_system::threads::end_within(patience);
+    }
+
+    fn finish_session(&self) {
+        vidcut_system::threads::ending("the session");
+        let started = Instant::now();
+        self.shutdown();
+        if let Some(t) = self
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = t.join();
+        }
+        vidcut_log::debug!(
+            "the session ended in {:.0} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        vidcut_system::threads::ending("the window and its app");
     }
 
     fn preview(&self, preview: vidcut_bridge::Preview) {
@@ -225,7 +376,14 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         live.run(&thread_shared);
     })
     .expect("spawning the session thread");
-    (Handle { tx, shared }, thread)
+    (
+        Handle {
+            tx,
+            shared,
+            session: Arc::new(Mutex::new(None)),
+        },
+        thread,
+    )
 }
 
 pub(super) fn timeline_marks(

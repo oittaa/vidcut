@@ -403,7 +403,7 @@ impl Workspace {
             start = steps.done.saturating_sub(MENU / 2);
         }
         let end = (start + MENU).min(n);
-        let now = vidcut_system::time::now_ms();
+        let now = crate::now_ms();
         let mut go = None;
         for i in (start..end).rev() {
             let s = &steps.line[i];
@@ -675,7 +675,7 @@ impl Workspace {
                 area = area.vertical_scroll_offset((top + ROW - seen).max(0.0));
             }
         }
-        let now = vidcut_system::time::now_ms();
+        let now = crate::now_ms();
         let mut acts = Vec::new();
         let out = area.show_rows(ui, ROW, rows.len(), |ui, range| {
             for k in range {

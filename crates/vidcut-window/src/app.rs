@@ -55,18 +55,8 @@ impl bridge::Renderer for Port {
 
     fn quit(&self) {
         self.push(UiTask::Quit);
-        if let Some(session) = self.session.get().cloned() {
-            let _ = vidcut_system::threads::spawn(
-                "vidcut-quit",
-                vidcut_system::threads::Work::Interactive,
-                move || {
-                    std::thread::sleep(QUIT_PATIENCE);
-                    vidcut_log::warn!("the window didn't close; quitting without it");
-                    session.shutdown_and_wait(Duration::from_secs(5));
-                    vidcut_system::threads::join_closing();
-                    vidcut_system::threads::exit_now(0);
-                },
-            );
+        if let Some(session) = self.session.get() {
+            session.quit_after(QUIT_PATIENCE);
         }
     }
 
@@ -104,7 +94,6 @@ pub(crate) struct App {
     ws: Workspace,
     port: Arc<Port>,
     viewer: Viewer,
-    session: Option<std::thread::JoinHandle<()>>,
     window: super::window::Window,
 }
 
@@ -168,7 +157,6 @@ impl App {
             ws,
             port,
             viewer,
-            session: Some(started.session),
             window,
         })
     }
@@ -270,11 +258,9 @@ impl eframe::App for App {
             .then(|| self.viewer.engine.stats())
             .flatten()
             .map(|s| match timeline {
-                Some(p) => s.with_cache(
-                    p.settings.render_cache,
-                    &snap.render_cache,
-                    vidcut_system::time::now_ms(),
-                ),
+                Some(p) => {
+                    s.with_cache(p.settings.render_cache, &snap.render_cache, crate::now_ms())
+                }
                 None => s,
             });
         if stats.is_some() {
@@ -297,18 +283,8 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.window.flush();
         self.ws.flush();
-        vidcut_system::threads::end_within(EXIT_PATIENCE);
-        vidcut_system::threads::ending("the session");
+        self.ws.live.exit_within(EXIT_PATIENCE);
         self.viewer.engine.gate(true);
-        let started = std::time::Instant::now();
-        self.ws.live.shutdown();
-        if let Some(t) = self.session.take() {
-            let _ = t.join();
-        }
-        vidcut_log::debug!(
-            "the session ended in {:.0} ms",
-            started.elapsed().as_secs_f64() * 1000.0
-        );
-        vidcut_system::threads::ending("the window and its app");
+        self.ws.live.finish_session();
     }
 }

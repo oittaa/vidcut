@@ -430,16 +430,16 @@ impl Workspace {
             ),
             Want::Export(name) => {
                 let file = format!("{} Keys.txt", name.replace(['/', '\\'], "-"));
-                let picked = Picked::ask(ctx, move || {
-                    dialogs.save_file("Export Key Set", &folder, &file, &["txt"])
-                });
+                let picked = Picked::ask(
+                    ctx,
+                    dialogs.save_file("Export Key Set", &folder, &file, &["txt"]),
+                );
                 s.exporting = Some((name, picked));
                 return;
             }
             Want::Import => {
-                let picked = Picked::ask(ctx, move || {
-                    dialogs.pick_file("Import Key Set", &folder, &["txt"])
-                });
+                let picked =
+                    Picked::ask(ctx, dialogs.pick_file("Import Key Set", &folder, &["txt"]));
                 s.importing = Some(picked);
                 return;
             }

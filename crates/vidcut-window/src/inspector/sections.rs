@@ -717,7 +717,8 @@ impl Workspace {
             | Act::NodeSet(..)
             | Act::NodeActive
             | Act::ViewOn(_)
-            | Act::Element(_) => {}
+            | Act::Element(_)
+            | Act::PickClipImage(..) => {}
             Act::Denoise(on) => {
                 let clips = OneOrMany::Many(sounds.iter().map(|s| ClipRef::Id(s.id)).collect());
                 let mut cmd = ClipSet::new(clips);

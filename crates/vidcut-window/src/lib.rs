@@ -7,7 +7,6 @@ mod desk;
 mod dialog;
 mod dialogs;
 mod export;
-mod file_manager;
 mod folders;
 mod inspector;
 mod kept;
@@ -35,6 +34,12 @@ use vidcut_base::{Error, ErrorCode, Result};
 
 pub type Wrap =
     Box<dyn FnOnce(Box<dyn eframe::App>, bridge::Bridge) -> Box<dyn eframe::App> + 'static>;
+
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
 
 pub fn run(start: bridge::Start, wrap: Wrap) -> Result<()> {
     use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
@@ -92,12 +97,6 @@ pub fn run(start: bridge::Start, wrap: Wrap) -> Result<()> {
                 .map_err(Into::into)
         }),
     );
-    vidcut_system::threads::ending("the closing threads");
-    vidcut_system::threads::join_closing();
-    vidcut_system::threads::ending("the process's exit");
-    if ran.is_ok() {
-        vidcut_system::threads::exit_now(0);
-    }
     ran.map_err(|e| {
         #[cfg(all(unix, not(target_os = "macos")))]
         let hint = " (is a Wayland or X11 display available?)";

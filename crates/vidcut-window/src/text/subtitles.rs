@@ -2082,13 +2082,14 @@ impl Workspace {
             .get(Kind::Media)
             .or_else(|| self.project_folder())
             .unwrap_or_else(|| PathBuf::from("."));
-        self.text.files = Some(Files::PickImport(Picked::ask(ctx, move || {
+        self.text.files = Some(Files::PickImport(Picked::ask(
+            ctx,
             dialogs.pick_file(
                 "Import Subtitle",
                 &folder,
                 vidcut_project::folder::SUBTITLE_TYPES,
-            )
-        })));
+            ),
+        )));
     }
 
     pub(crate) fn export_subtitle(
@@ -2125,9 +2126,10 @@ impl Workspace {
             .or_else(|| self.project_folder())
             .unwrap_or_else(|| PathBuf::from("."));
         self.text.files = Some(Files::PickExport(
-            Picked::ask(ctx, move || {
-                dialogs.save_file("Export Subtitle", &folder, &file, &["srt", "vtt"])
-            }),
+            Picked::ask(
+                ctx,
+                dialogs.save_file("Export Subtitle", &folder, &file, &["srt", "vtt"]),
+            ),
             id,
         ));
     }
