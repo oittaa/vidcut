@@ -587,7 +587,9 @@ impl super::TimelineView {
                 ui.close();
             }
             let mc_out = self.clip_angle_menu(sheet_id, ui, &c, &env.multicam);
-            out.send_many(mc_out.send);
+            for req in mc_out.send {
+                out.send_one(req);
+            }
         }
         let able = env
             .project
@@ -719,7 +721,9 @@ impl super::TimelineView {
             let on = crate::controls::isolation::Isolate::Clips(sounding.clone());
             let label = bindings.named("Voice Isolation", Action::VoiceIsolation);
             let (toggled, send) = (slots.isolation)(ui, on, heard, &label);
-            out.send_many(send);
+            for req in send {
+                out.send_one(req);
+            }
             if toggled {
                 ui.close();
             }
@@ -769,7 +773,9 @@ impl super::TimelineView {
                 .filter_map(|c| c.media())
                 .collect()
         });
-        out.send_many((slots.alpha_mode)(ui, &media));
+        for req in (slots.alpha_mode)(ui, &media) {
+            out.send_one(req);
+        }
         out.send
             .extend(self.render_cache_menu(env, sheet_id, ui, &clips).send);
         out.send.extend(self.cached_effects_menu(ui, &c).send);
