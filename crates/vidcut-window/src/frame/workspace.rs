@@ -6980,9 +6980,9 @@ impl Workspace {
         if let Some(id) = out.open_timeline_source {
             self.open_timeline_with_source_viewer(id);
         }
-        if let Some((id, name, len, press)) = out.drag_compound {
+        if let Some((compound, name, len, press)) = out.drag_compound {
             self.timeline
-                .start_compound_drag((id, true), &name, len, press);
+                .start_compound_drag(compound, &name, len, press);
         }
         if let Some((path, press)) = out.drag_bin {
             self.timeline.start_bin_drag(&path, press);
