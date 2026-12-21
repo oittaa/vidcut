@@ -764,10 +764,6 @@ panels/timeline/attributes.rs upward
 panels/timeline/automation.rs cross:sound
 panels/timeline/automation.rs impl_workspace
 panels/timeline/automation.rs upward
-panels/timeline/batch_fades.rs impl_workspace
-panels/timeline/batch_fades.rs upward
-panels/timeline/clipboard.rs impl_workspace
-panels/timeline/clipboard.rs upward
 panels/timeline/cues.rs cross:text
 panels/timeline/cues.rs impl_workspace
 panels/timeline/cues.rs upward
@@ -784,7 +780,6 @@ panels/timeline/edits.rs upward
 panels/timeline/fades.rs cross:library
 panels/timeline/fades.rs impl_workspace
 panels/timeline/fades.rs upward
-panels/timeline/flags.rs impl_workspace
 panels/timeline/flags.rs upward
 panels/timeline/gesture.rs cross:library
 panels/timeline/headers.rs cross:pool
@@ -802,8 +797,6 @@ panels/timeline/mod.rs upward
 panels/timeline/multicam.rs cross:pool
 panels/timeline/multicam.rs impl_workspace
 panels/timeline/multicam.rs upward
-panels/timeline/normalize.rs impl_workspace
-panels/timeline/normalize.rs upward
 panels/timeline/paint.rs cross:library
 panels/timeline/paint.rs upward
 panels/timeline/pane.rs cross:pool
@@ -812,8 +805,6 @@ panels/timeline/pane.rs upward
 panels/timeline/retime.rs cross:text
 panels/timeline/retime.rs impl_workspace
 panels/timeline/retime.rs upward
-panels/timeline/retime_process.rs impl_workspace
-panels/timeline/retime_process.rs upward
 panels/timeline/scrollbar.rs impl_workspace
 panels/timeline/scrollbar.rs upward
 panels/timeline/stacked.rs impl_workspace

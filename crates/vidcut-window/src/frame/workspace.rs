@@ -5676,6 +5676,160 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    pub(crate) fn batch_fades_window(&mut self, ctx: &egui::Context) {
+        if let Some(text) = self.timeline.batch_fades_window(&self.live, ctx) {
+            self.say(text);
+        }
+    }
+
+    pub(crate) fn normalize_window(&mut self, ctx: &egui::Context) {
+        if let Some(text) = self
+            .timeline
+            .normalize_window(self.desk.asked, &self.live, ctx)
+        {
+            self.say(text);
+        }
+    }
+
+    pub(crate) fn set_retime(
+        &mut self,
+        sheet_id: &SheetId,
+        clips: &[ClipId],
+        retime: vidcut_project::model::ClipRetime,
+    ) {
+        self.send_asking_request(
+            sheet_id,
+            crate::panels::timeline::retime_process::retime_request(clips, retime),
+        );
+    }
+
+    fn in_out_range(&self) -> Option<(i64, i64)> {
+        crate::panels::timeline::clipboard::in_out_range(
+            self.snap.prioritize_in_out_paste,
+            self.desk.page,
+            self.project(),
+        )
+    }
+
+    pub(crate) fn clip_selection(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        how: crate::panels::timeline::clipboard::Clipping,
+    ) {
+        let env = crate::panels::timeline::clipboard::ClipboardEnv {
+            project: self.project(),
+            sheet_id,
+            page: self.desk.page,
+            prioritize_in_out: self.snap.prioritize_in_out_paste,
+            source_focused: self.source_timeline_focused(),
+            empty_tab: self.active_tab_empty(),
+            ranges: &self.snap.selection.ranges,
+            clips: &self.snap.selection.clips,
+            cues: &self.snap.selection.cues,
+        };
+        let (send, copy_source) =
+            crate::panels::timeline::clipboard::clip_selection(&env, ctx, how);
+        if copy_source {
+            let _ = self.copy_source_timeline_selection(ctx);
+        }
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn paste_clips(&mut self, insert: bool) {
+        let req = crate::panels::timeline::clipboard::paste_request(
+            self.active_tab_empty(),
+            self.snap.clipboard,
+            self.desk.page,
+            insert,
+            self.layering(),
+            self.in_out_range(),
+        );
+        if let Some(req) = req {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn clipboard_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let env = crate::panels::timeline::clipboard::ClipboardMenuEnv {
+            has_project: self.snap.project.is_some(),
+            page: self.desk.page,
+            source_focused: self.source_timeline_focused(),
+            empty_tab: self.active_tab_empty(),
+            has_selection: !self.snap.selection.clips.is_empty()
+                || !self.snap.selection.cues.is_empty()
+                || !self.snap.selection.ranges.is_empty(),
+            has_source_selection: self.timeline.stacked().has_source_selection(),
+            in_out: self.in_out_range().is_some(),
+            clipboard: self.snap.clipboard,
+            bindings: &self.snap.bindings,
+        };
+        match crate::panels::timeline::clipboard::clipboard_menu(&env, ui) {
+            Some(crate::panels::timeline::clipboard::ClipboardMenuAct::Clip(how)) => {
+                self.clip_selection(sheet_id, ui.ctx(), how);
+            }
+            Some(crate::panels::timeline::clipboard::ClipboardMenuAct::Paste(insert)) => {
+                self.paste_clips(insert);
+            }
+            None => {}
+        }
+    }
+
+    fn flag_env<'a>(
+        &'a self,
+        sheet_id: &'a SheetId,
+    ) -> crate::panels::timeline::flags::FlagEnv<'a> {
+        crate::panels::timeline::flags::FlagEnv {
+            project: self.project(),
+            sheet_id,
+            viewer: self.snap.viewer,
+            source_media: self.snap.source_media,
+            selected_clips: &self.snap.selection.clips,
+        }
+    }
+
+    pub(crate) fn flag_tool(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> egui::Response {
+        let env = crate::panels::timeline::flags::FlagEnv {
+            project: self.snap.project(),
+            sheet_id,
+            viewer: self.snap.viewer,
+            source_media: None,
+            selected_clips: &self.snap.selection.clips,
+        };
+        let (resp, send) = self.timeline.flag_tool(&env, &self.snap.bindings, ui);
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+        resp
+    }
+
+    pub(crate) fn flag_keys(&self, sheet_id: &SheetId, fired: &crate::frame::shortcuts::Fired) {
+        let env = self.flag_env(sheet_id);
+        for req in self.timeline.flag_keys(&env, fired) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn add_flag_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let env = self.flag_env(sheet_id);
+        if let Some(req) = self.timeline.add_flag_menu(&env, &self.snap.bindings, ui) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn select_by_flag_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) {
+        if let Some(req) = crate::panels::timeline::flags::select_by_flag_menu(ui, p, sheet_id) {
+            self.send_request(req);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

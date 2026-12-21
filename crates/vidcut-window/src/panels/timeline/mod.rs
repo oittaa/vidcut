@@ -3,7 +3,7 @@ mod attributes;
 mod batch_fades;
 pub(crate) mod clipboard;
 pub(crate) mod edit_index;
-mod flags;
+pub(crate) mod flags;
 mod multicam;
 mod normalize;
 mod retime;
