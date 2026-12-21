@@ -5,15 +5,13 @@ use eframe::egui::{
 use vidcut_commands::{
     OfflineCompare, Page, Request, TimelineCommand, TimelineRef, TimelineSet, ViewerMode,
 };
-use vidcut_project::model::SheetId;
 use vidcut_project::model::{MediaId, Project, TimelineId, WipeParams, WipeStyle};
 
+use crate::bridge::OfflineRefState;
 use crate::bridge::{CellLook, OfflineFrame, WipeSource};
-use crate::bridge::{OfflineRefState, PlayerId};
 use crate::controls::number::{Number, slider};
 use crate::controls::theme;
 use crate::controls::theme::fit;
-use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct OfflineRefUi {
@@ -88,94 +86,97 @@ pub(super) fn offline_wipe_size(timeline: (u32, u32), want: [i32; 2]) -> (u32, u
 
 pub(super) type WipeTarget = (WipeSource, WipeParams);
 
-impl Workspace {
-    pub(super) fn offline_on(&self, mode: ViewerMode) -> bool {
-        self.desk.page == Page::Edit
-            && self.two_viewers()
-            && mode.is_source()
-            && self.pages.edit().offline
-    }
+pub(super) struct OfflineViewEnv<'a> {
+    pub(super) project: Option<std::sync::Arc<Project>>,
+    pub(super) missing: &'a std::collections::HashSet<MediaId>,
+    pub(super) tl_pos: i64,
+    pub(super) tl_frames: i64,
+    pub(super) playing: bool,
+    pub(super) speed: f64,
+    pub(super) colors: vidcut_project::model::TimelineSpace,
+    pub(super) idle_blocked: bool,
+    pub(super) drawer: Option<&'a crate::controls::video::Drawer>,
+    pub(super) cells: &'a mut Option<crate::controls::video::Cells>,
+}
 
-    pub(super) fn offline_viewer_open(&self) -> bool {
-        self.desk.page == Page::Edit && self.two_viewers() && self.pages.edit().offline
-    }
+#[derive(Default)]
+pub(crate) struct OfflineOut {
+    pub(crate) send: Option<Request>,
+    pub(crate) send_drag: Option<Request>,
+    pub(crate) seek: Option<(i64, bool)>,
+    pub(crate) compare: Option<OfflineCompare>,
+}
 
-    pub(crate) fn set_offline_ref(
+pub(super) fn offline_on(page: Page, two_viewers: bool, mode: ViewerMode, offline: bool) -> bool {
+    page == Page::Edit && two_viewers && mode.is_source() && offline
+}
+
+impl crate::panels::viewer::ViewerUi {
+    pub(super) fn set_offline_ref(
         &mut self,
         compare: Option<OfflineCompare>,
         position: Option<f64>,
         invert: Option<bool>,
     ) {
         if let Some(c) = compare {
-            self.viewer.offline_ref.compare = c;
-            self.timeline.change_options(|o| o.offline_compare = c);
+            self.offline_ref.compare = c;
         }
         if let Some(p) = position {
-            self.viewer.offline_ref.position = p.clamp(0.0, 1.0);
+            self.offline_ref.position = p.clamp(0.0, 1.0);
         }
         if let Some(inv) = invert {
-            self.viewer.offline_ref.invert = inv;
+            self.offline_ref.invert = inv;
         }
     }
 
-    pub(super) fn viewer_wipe_targets(&self) -> (Option<WipeTarget>, Option<WipeTarget>) {
-        match self.desk.page {
-            Page::Color => (
-                self.wipe_target()
-                    .map(|(path, params)| (WipeSource::Still(path), params)),
-                None,
-            ),
-            Page::Edit => {
-                let (active, other) = route_edit_wipe(
-                    self.snap.viewer,
-                    self.two_viewers(),
-                    self.viewer.want,
-                    self.viewer.other_want,
-                );
-                (
-                    active.and_then(|w| self.offline_wipe_target(w)),
-                    other.and_then(|w| self.offline_wipe_target(w)),
-                )
-            }
-            _ => (None, None),
-        }
-    }
-
-    pub(super) fn offline_wipe_target(&self, want: [i32; 2]) -> Option<WipeTarget> {
-        if self.desk.page != Page::Edit {
+    pub(super) fn offline_wipe_target(
+        &self,
+        page: Page,
+        project: Option<&std::sync::Arc<Project>>,
+        tl_pos: i64,
+        missing: &std::collections::HashSet<MediaId>,
+        colors: vidcut_project::model::TimelineSpace,
+        want: [i32; 2],
+    ) -> Option<WipeTarget> {
+        if page != Page::Edit {
             return None;
         }
-        let params = self.viewer.offline_ref.wipe_params()?;
-        let p = self.project()?;
-        let (m, frame) = p.offline_ref_frame(self.snap.timeline.position)?;
-        if m.removed || self.snap.missing.contains(&m.id) {
+        let params = self.offline_ref.wipe_params()?;
+        let p = project?;
+        let (m, frame) = p.offline_ref_frame(tl_pos)?;
+        if m.removed || missing.contains(&m.id) {
             return None;
         }
         let size = offline_wipe_size((p.width(), p.height()), want);
         let reference = OfflineFrame {
-            project: self.project_shared()?,
+            project: std::sync::Arc::clone(p),
             media: m.id,
             frame,
             size,
-            colors: self.timeline_colors(),
+            colors,
         };
         Some((WipeSource::Frame(reference), params))
     }
 
-    pub(super) fn paint_offline_wipe_guide(&self, ui: &egui::Ui, picture: Rect) -> bool {
-        if self.desk.page != Page::Edit || self.offline_wipe_target(self.viewer.want).is_none() {
+    pub(super) fn paint_offline_wipe_guide(
+        &self,
+        ui: &egui::Ui,
+        picture: Rect,
+        has_target: bool,
+    ) -> bool {
+        if !has_target {
             return false;
         }
         let painter = ui.painter_at(picture);
         let line = Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 210));
-        match self.viewer.offline_ref.compare {
+        match self.offline_ref.compare {
             OfflineCompare::Wipe => {
-                let x = picture.left() + self.viewer.offline_ref.position as f32 * picture.width();
+                let x = picture.left() + self.offline_ref.position as f32 * picture.width();
                 painter.line_segment([pos2(x, picture.top()), pos2(x, picture.bottom())], line);
                 true
             }
             OfflineCompare::Mix => {
-                let pct = (self.viewer.offline_ref.position * 100.0).round() as i32;
+                let pct = (self.offline_ref.position * 100.0).round() as i32;
                 let text = format!("Mix {pct}%");
                 let pos = picture.left_top() + vec2(8.0, 8.0);
                 painter.text(
@@ -196,8 +197,9 @@ impl Workspace {
         ui: &egui::Ui,
         resp: &Response,
         picture: Rect,
+        has_target: bool,
     ) -> bool {
-        if !self.paint_offline_wipe_guide(ui, picture) {
+        if !self.paint_offline_wipe_guide(ui, picture, has_target) {
             return false;
         }
         let hover = ui.input(|i| i.pointer.hover_pos());
@@ -211,25 +213,18 @@ impl Workspace {
             return false;
         };
         let u = f64::from(((pos.x - picture.left()) / picture.width().max(1.0)).clamp(0.0, 1.0));
-        self.viewer.offline_ref.position = u;
+        self.offline_ref.position = u;
         true
     }
 
-    pub(super) fn offline_body(
-        &mut self,
-        sheet_id: &SheetId,
+    pub(super) fn offline_view(
+        &self,
         ui: &mut egui::Ui,
         area: Rect,
-        id: PlayerId,
         idle: bool,
-    ) {
-        self.offline_view(ui, area, idle);
-        ui.add_space(4.0);
-        self.offline_controls_row(ui);
-        self.transport(sheet_id, ui, id, None);
-    }
-
-    pub(super) fn offline_view(&mut self, ui: &mut egui::Ui, area: Rect, idle: bool) {
+        env: OfflineViewEnv<'_>,
+    ) -> OfflineOut {
+        let mut out = OfflineOut::default();
         let sense = match idle {
             true => Sense::hover(),
             false => Sense::click_and_drag(),
@@ -237,8 +232,8 @@ impl Workspace {
         let resp = ui.allocate_rect(area, sense);
         let painter = ui.painter_at(area);
         painter.rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
-        let Some(p) = self.shown_project() else {
-            return;
+        let Some(p) = env.project else {
+            return out;
         };
         let Some(r) = p.offline_ref().cloned() else {
             painter.text(
@@ -248,11 +243,10 @@ impl Workspace {
                 FontId::proportional(14.0),
                 theme::colors().text_dim,
             );
-            return;
+            return out;
         };
-        let tl_pos = self.snap.timeline.position;
-        let Some((m, frame)) = p.offline_ref_frame(tl_pos) else {
-            return;
+        let Some((m, frame)) = p.offline_ref_frame(env.tl_pos) else {
+            return out;
         };
         let aspect = p.width() as f32 / p.height().max(1) as f32;
         let ppp = ui.ctx().pixels_per_point();
@@ -260,7 +254,7 @@ impl Workspace {
             use eframe::emath::GuiRounding;
             fit(area.shrink(2.0), aspect).round_to_pixels(ppp)
         };
-        let missing = m.removed || self.snap.missing.contains(&m.id);
+        let missing = m.removed || env.missing.contains(&m.id);
         if missing {
             painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
             painter.text(
@@ -270,27 +264,26 @@ impl Workspace {
                 FontId::proportional(16.0),
                 Color32::WHITE,
             );
-            return;
+            return out;
         }
-        let speed = match self.snap.timeline.playing {
-            true => self.snap.timeline.speed,
+        let speed = match env.playing {
+            true => env.speed,
             false => 0.0,
         };
         let pixels = [
             (picture.width() * ppp).round().max(2.0) as u32,
             (picture.height() * ppp).round().max(2.0) as u32,
         ];
-        let texture = if idle && (self.trim_editor_edit().is_some() || self.viewer.two_up.is_some())
-        {
+        let texture = if idle && env.idle_blocked {
             None
         } else {
             let look = CellLook {
-                colors: self.timeline_colors(),
+                colors: env.colors,
                 pixels,
                 speed,
             };
-            self.desk.drawer.as_ref().and_then(|drawer| {
-                let cells = drawer.cells(&mut self.desk.cells, ui.ctx());
+            env.drawer.and_then(|drawer| {
+                let cells = drawer.cells(env.cells, ui.ctx());
                 cells.engine.keep(1);
                 let shown = cells.engine.reference(0, &p, (m, frame), look);
                 cells.texture(0, &shown)
@@ -321,13 +314,13 @@ impl Workspace {
         painter.rect_filled(tag, CornerRadius::same(3), Color32::from_black_alpha(150));
         painter.galley(tag.min + vec2(4.0, 2.0), galley, Color32::WHITE);
         if idle {
-            return;
+            return out;
         }
         let key = ui.scope_id().with("offline-ref-drag");
         if resp.drag_started()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
-            ui.data_mut(|d| d.insert_temp(key, (press.x, r.offset, tl_pos)));
+            ui.data_mut(|d| d.insert_temp(key, (press.x, r.offset, env.tl_pos)));
         }
         if resp.dragged_by(egui::PointerButton::Primary)
             && let Some(pos) = resp.interact_pointer_pos()
@@ -336,14 +329,14 @@ impl Workspace {
         {
             let delta = ((pos.x - start_x) / 4.0).round() as i64;
             if r.offset_locked {
-                let to = (start_tl + delta).clamp(0, self.snap.timeline.frames.max(0));
-                if to != tl_pos {
-                    self.seek(PlayerId::Timeline, to, true);
+                let to = (start_tl + delta).clamp(0, env.tl_frames.max(0));
+                if to != env.tl_pos {
+                    out.seek = Some((to, true));
                 }
             } else {
                 let next = start_off + delta;
                 if next != r.offset {
-                    self.send_request_drag(Request::Timeline(TimelineCommand::TimelineSet(
+                    out.send_drag = Some(Request::Timeline(TimelineCommand::TimelineSet(
                         TimelineSet {
                             offline_offset: Some(next),
                             ..Default::default()
@@ -355,14 +348,20 @@ impl Workspace {
         if resp.drag_stopped() {
             ui.data_mut(|d| d.remove::<(f32, i64, i64)>(key));
         }
+        out
     }
 
-    pub(super) fn offline_controls_row(&mut self, ui: &mut egui::Ui) {
-        let linked = self.project().and_then(|p| p.offline_ref().cloned());
+    pub(super) fn offline_controls_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: Option<&Project>,
+    ) -> OfflineOut {
+        let mut out = OfflineOut::default();
+        let linked = project.and_then(|p| p.offline_ref().cloned());
         ui.horizontal(|ui| {
             ui.menu_button("Link", |ui| {
-                if let Some(id) = self.project().and_then(Project::open_id) {
-                    self.link_offline_items(ui, id);
+                if let Some(id) = project.and_then(Project::open_id) {
+                    out.send = link_offline_items(ui, project, id);
                 }
             })
             .response
@@ -377,7 +376,7 @@ impl Workspace {
                     )
                     .on_hover_text("Offline Offset");
                 if drag.changed() && !r.offset_locked {
-                    self.send_request_drag(Request::Timeline(TimelineCommand::TimelineSet(
+                    out.send_drag = Some(Request::Timeline(TimelineCommand::TimelineSet(
                         TimelineSet {
                             offline_offset: Some(off),
                             ..Default::default()
@@ -393,7 +392,7 @@ impl Workspace {
                     .on_hover_text("Lock Offset")
                     .clicked()
                 {
-                    self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                    out.send = Some(Request::Timeline(TimelineCommand::TimelineSet(
                         TimelineSet {
                             offline_offset_locked: Some(!r.offset_locked),
                             ..Default::default()
@@ -405,7 +404,7 @@ impl Workspace {
                     .on_hover_text("Reset Offset")
                     .clicked()
                 {
-                    self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                    out.send = Some(Request::Timeline(TimelineCommand::TimelineSet(
                         TimelineSet {
                             offline_offset: Some(0),
                             ..Default::default()
@@ -413,7 +412,7 @@ impl Workspace {
                     )));
                 }
                 ui.separator();
-                let mut mode = self.viewer.offline_ref.compare;
+                let mut mode = self.offline_ref.compare;
                 egui::ComboBox::from_id_salt("offline-compare")
                     .selected_text(mode.label())
                     .width(82.0)
@@ -422,51 +421,59 @@ impl Workspace {
                             ui.selectable_value(&mut mode, m, m.label());
                         }
                     });
-                if mode != self.viewer.offline_ref.compare {
-                    self.set_offline_ref(Some(mode), None, None);
+                if mode != self.offline_ref.compare {
+                    self.offline_ref.compare = mode;
+                    out.compare = Some(mode);
                 }
                 if matches!(mode, OfflineCompare::Wipe | OfflineCompare::Mix) {
-                    let mut pct = self.viewer.offline_ref.position * 100.0;
+                    let mut pct = self.offline_ref.position * 100.0;
                     let slider = slider(&mut pct, 0.0..=100.0)
                         .show_value(false)
                         .trailing_fill(true);
                     if ui.add_sized(vec2(72.0, 18.0), slider).changed() {
-                        self.viewer.offline_ref.position = (pct / 100.0).clamp(0.0, 1.0);
+                        self.offline_ref.position = (pct / 100.0).clamp(0.0, 1.0);
                     }
                     if ui
-                        .selectable_label(self.viewer.offline_ref.invert, "Swap")
+                        .selectable_label(self.offline_ref.invert, "Swap")
                         .on_hover_text("Swap Sides")
                         .clicked()
                     {
-                        self.viewer.offline_ref.invert = !self.viewer.offline_ref.invert;
+                        self.offline_ref.invert = !self.offline_ref.invert;
                     }
                 }
             }
         });
+        out
     }
 
-    pub(crate) fn offline_ref_menu(&mut self, ui: &mut egui::Ui) {
-        let linked = self.project().and_then(|p| p.offline_ref().cloned());
-        let open_id = self.project().and_then(Project::open_id);
-        let mut mode = self.viewer.offline_ref.compare;
+    pub(crate) fn offline_ref_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: Option<&Project>,
+    ) -> OfflineOut {
+        let mut out = OfflineOut::default();
+        let linked = project.and_then(|p| p.offline_ref().cloned());
+        let open_id = project.and_then(Project::open_id);
+        let mut mode = self.offline_ref.compare;
         for m in OfflineCompare::ALL {
             if ui.radio_value(&mut mode, m, m.label()).clicked() {
                 ui.close();
             }
         }
-        if mode != self.viewer.offline_ref.compare {
-            self.set_offline_ref(Some(mode), None, None);
+        if mode != self.offline_ref.compare {
+            self.offline_ref.compare = mode;
+            out.compare = Some(mode);
         }
         if let Some(r) = linked {
             ui.separator();
-            let mut inv = self.viewer.offline_ref.invert;
+            let mut inv = self.offline_ref.invert;
             if ui.checkbox(&mut inv, "Swap Sides").clicked() {
-                self.viewer.offline_ref.invert = inv;
+                self.offline_ref.invert = inv;
                 ui.close();
             }
             let mut locked = r.offset_locked;
             if ui.checkbox(&mut locked, "Lock Offset").clicked() {
-                self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                out.send = Some(Request::Timeline(TimelineCommand::TimelineSet(
                     TimelineSet {
                         offline_offset_locked: Some(locked),
                         ..Default::default()
@@ -481,7 +488,7 @@ impl Workspace {
                 )
                 .clicked()
             {
-                self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                out.send = Some(Request::Timeline(TimelineCommand::TimelineSet(
                     TimelineSet {
                         offline_offset: Some(0),
                         ..Default::default()
@@ -493,58 +500,72 @@ impl Workspace {
         if let Some(id) = open_id {
             ui.separator();
             ui.menu_button("Link Offline Reference", |ui| {
-                self.link_offline_items(ui, id);
+                out.send = link_offline_items(ui, project, id);
             });
         }
+        out
     }
+}
 
-    pub(crate) fn link_offline_menu_for(&mut self, ui: &mut egui::Ui, timeline_id: TimelineId) {
-        ui.menu_button("Link Offline Reference", |ui| {
-            self.link_offline_items(ui, timeline_id);
-        });
+pub(crate) fn link_offline_menu_for(
+    ui: &mut egui::Ui,
+    project: Option<&Project>,
+    timeline_id: TimelineId,
+) -> Option<Request> {
+    let mut send = None;
+    ui.menu_button("Link Offline Reference", |ui| {
+        send = link_offline_items(ui, project, timeline_id);
+    });
+    send
+}
+
+fn link_offline_items(
+    ui: &mut egui::Ui,
+    project: Option<&Project>,
+    timeline_id: TimelineId,
+) -> Option<Request> {
+    let p = project?;
+    let current = p
+        .find_timeline(timeline_id)
+        .and_then(|t| t.offline_ref.as_ref())
+        .map(|r| r.media);
+    let choices: Vec<(MediaId, String)> = eligible_offline_media(p)
+        .into_iter()
+        .map(|m| (m.id, m.name.clone()))
+        .collect();
+    if ui.selectable_label(current.is_none(), "None").clicked() {
+        ui.close();
+        if current.is_some() {
+            return Some(Request::Timeline(TimelineCommand::TimelineSet(
+                TimelineSet {
+                    timeline: Some(TimelineRef::Id(timeline_id)),
+                    offline_ref: Some(None),
+                    ..Default::default()
+                },
+            )));
+        }
+        return None;
     }
-
-    fn link_offline_items(&mut self, ui: &mut egui::Ui, timeline_id: TimelineId) {
-        let Some(p) = self.project() else { return };
-        let current = p
-            .find_timeline(timeline_id)
-            .and_then(|t| t.offline_ref.as_ref())
-            .map(|r| r.media);
-        let choices: Vec<(MediaId, String)> = eligible_offline_media(p)
-            .into_iter()
-            .map(|m| (m.id, m.name.clone()))
-            .collect();
-        if ui.selectable_label(current.is_none(), "None").clicked() {
-            if current.is_some() {
-                self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
-                    TimelineSet {
-                        timeline: Some(TimelineRef::Id(timeline_id)),
-                        offline_ref: Some(None),
-                        ..Default::default()
-                    },
-                )));
-            }
+    if choices.is_empty() {
+        ui.label(RichText::new("No video clips").color(theme::colors().text_dim));
+        return None;
+    }
+    ui.separator();
+    let mut send = None;
+    for (id, name) in choices {
+        let on = current == Some(id);
+        if ui.selectable_label(on, name).clicked() {
+            send = Some(Request::Timeline(TimelineCommand::TimelineSet(
+                TimelineSet {
+                    timeline: Some(TimelineRef::Id(timeline_id)),
+                    offline_ref: Some(Some(id)),
+                    ..Default::default()
+                },
+            )));
             ui.close();
         }
-        if choices.is_empty() {
-            ui.label(RichText::new("No video clips").color(theme::colors().text_dim));
-            return;
-        }
-        ui.separator();
-        for (id, name) in choices {
-            let on = current == Some(id);
-            if ui.selectable_label(on, name).clicked() {
-                self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
-                    TimelineSet {
-                        timeline: Some(TimelineRef::Id(timeline_id)),
-                        offline_ref: Some(Some(id)),
-                        ..Default::default()
-                    },
-                )));
-                ui.close();
-            }
-        }
     }
+    send
 }
 
 impl crate::panels::viewer::ViewerUi {

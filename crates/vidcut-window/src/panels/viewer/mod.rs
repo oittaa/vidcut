@@ -753,7 +753,9 @@ impl Workspace {
             ui.allocate_rect(area, Sense::hover());
             self.paint_picture(sheet_id, ui, area, picture, self.viewer.other_picture);
             if mode == ViewerMode::Timeline {
-                self.paint_offline_wipe_guide(ui, picture);
+                let has_target = self.offline_wipe_target(self.viewer.want).is_some();
+                self.viewer
+                    .paint_offline_wipe_guide(ui, picture, has_target);
             }
             ui.add_space(4.0);
             match mode.is_source() {
@@ -924,7 +926,12 @@ impl Workspace {
             && !self.mask_controls(sheet_id, ui, &area_resp, picture)
             && !self.qualifier_controls(sheet_id, ui, &area_resp, picture)
             && !self.wipe_controls(ui, &area_resp, picture)
-            && !self.offline_wipe_controls(ui, &area_resp, picture)
+            && !self.viewer.offline_wipe_controls(
+                ui,
+                &area_resp,
+                picture,
+                self.offline_wipe_target(self.viewer.want).is_some(),
+            )
             && !self.viewer.reframe_controls(ui, &area_resp, picture)
             && !self.picture_controls(sheet_id, ui, &area_resp, picture)
             && !self.effect_controls(sheet_id, ui, &area_resp, picture)
@@ -1030,6 +1037,200 @@ impl Workspace {
         self.transport(sheet_id, ui, id, None);
     }
 
+    fn audio_track_on(&self, mode: ViewerMode) -> bool {
+        audio_track::audio_track_on(
+            self.desk.page,
+            self.two_viewers(),
+            mode,
+            self.pages.edit().audio_track,
+        )
+    }
+
+    fn offline_on(&self, mode: ViewerMode) -> bool {
+        offline_ref::offline_on(
+            self.desk.page,
+            self.two_viewers(),
+            mode,
+            self.pages.edit().offline,
+        )
+    }
+
+    fn offline_viewer_open(&self) -> bool {
+        self.desk.page == Page::Edit && self.two_viewers() && self.pages.edit().offline
+    }
+
+    pub(crate) fn set_offline_ref(
+        &mut self,
+        compare: Option<vidcut_commands::OfflineCompare>,
+        position: Option<f64>,
+        invert: Option<bool>,
+    ) {
+        self.viewer.set_offline_ref(compare, position, invert);
+        if let Some(c) = compare {
+            self.timeline.change_options(|o| o.offline_compare = c);
+        }
+    }
+
+    fn apply_offline_out(&mut self, out: offline_ref::OfflineOut) {
+        if let Some(c) = out.compare {
+            self.timeline.change_options(|o| o.offline_compare = c);
+        }
+        if let Some((to, drag)) = out.seek {
+            self.seek(PlayerId::Timeline, to, drag);
+        }
+        if let Some(req) = out.send_drag {
+            self.send_request_drag(req);
+        }
+        if let Some(req) = out.send {
+            self.send_request(req);
+        }
+    }
+
+    fn offline_wipe_target(&self, want: [i32; 2]) -> Option<offline_ref::WipeTarget> {
+        let project = self.project_shared();
+        self.viewer.offline_wipe_target(
+            self.desk.page,
+            project.as_ref(),
+            self.snap.timeline.position,
+            &self.snap.missing,
+            self.timeline_colors(),
+            want,
+        )
+    }
+
+    fn viewer_wipe_targets(
+        &self,
+    ) -> (
+        Option<offline_ref::WipeTarget>,
+        Option<offline_ref::WipeTarget>,
+    ) {
+        match self.desk.page {
+            Page::Color => (
+                self.wipe_target()
+                    .map(|(path, params)| (crate::bridge::WipeSource::Still(path), params)),
+                None,
+            ),
+            Page::Edit => {
+                let (active, other) = offline_ref::route_edit_wipe(
+                    self.snap.viewer,
+                    self.two_viewers(),
+                    self.viewer.want,
+                    self.viewer.other_want,
+                );
+                (
+                    active.and_then(|w| self.offline_wipe_target(w)),
+                    other.and_then(|w| self.offline_wipe_target(w)),
+                )
+            }
+            _ => (None, None),
+        }
+    }
+
+    fn offline_body(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        area: Rect,
+        id: PlayerId,
+        idle: bool,
+    ) {
+        let env = offline_ref::OfflineViewEnv {
+            project: self.shown_project(),
+            missing: &self.snap.missing,
+            tl_pos: self.snap.timeline.position,
+            tl_frames: self.snap.timeline.frames,
+            playing: self.snap.timeline.playing,
+            speed: self.snap.timeline.speed,
+            colors: self.timeline_colors(),
+            idle_blocked: self.trim_editor_edit().is_some() || self.viewer.two_up.is_some(),
+            drawer: self.desk.drawer.as_ref(),
+            cells: &mut self.desk.cells,
+        };
+        let out = self.viewer.offline_view(ui, area, idle, env);
+        self.apply_offline_out(out);
+        ui.add_space(4.0);
+        let project = self.project_shared();
+        let out = self.viewer.offline_controls_row(ui, project.as_deref());
+        self.apply_offline_out(out);
+        self.transport(sheet_id, ui, id, None);
+    }
+
+    pub(crate) fn offline_ref_menu(&mut self, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let out = self.viewer.offline_ref_menu(ui, project.as_deref());
+        self.apply_offline_out(out);
+    }
+
+    pub(crate) fn link_offline_menu_for(
+        &mut self,
+        ui: &mut egui::Ui,
+        timeline_id: vidcut_project::model::TimelineId,
+    ) {
+        let project = self.project_shared();
+        if let Some(req) = offline_ref::link_offline_menu_for(ui, project.as_deref(), timeline_id) {
+            self.send_request(req);
+        }
+    }
+
+    fn effect_controls(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: Rect,
+    ) -> bool {
+        let p = self.project_shared();
+        let at = self.snap.player(PlayerId::Timeline).position;
+        let wanted = self.picture_wanted(sheet_id);
+        let inspector = &self.inspector;
+        let shown_fn = |id: vidcut_project::model::ClipId,
+                        stored: &vidcut_project::model::Picture| {
+            wanted
+                .iter()
+                .find(|(w, _)| *w == id)
+                .map_or_else(|| stored.clone(), |(_, x)| x.clone())
+        };
+        let picked_fn =
+            |id: vidcut_project::model::ClipId, len: usize| inspector.effect_in_view(id, len);
+        let env = effect_overlay::EffectInteract {
+            project: p.as_deref(),
+            sheet_id,
+            selected: &self.snap.selection.clips,
+            at,
+            position: self.snap.timeline.position,
+            shown: &shown_fn,
+            picked: &picked_fn,
+        };
+        let out = self.viewer.effect_interact(ui, resp, picture, env);
+        if let Some(req) = out.send {
+            self.send_request(req);
+        }
+        self.sync_picture_preview(sheet_id);
+        if let (Some(p), Some((clip_id, picked))) = (p.as_deref(), out.mark)
+            && let Some(clip) = p.clip(sheet_id, clip_id)
+        {
+            let stored = clip.picture.as_deref().cloned().unwrap_or_default();
+            let shown = self
+                .picture_wanted(sheet_id)
+                .into_iter()
+                .find(|(id, _)| *id == clip_id)
+                .map_or(stored, |(_, x)| x);
+            self.viewer.paint_effect_mark(
+                ui,
+                picture,
+                effect_overlay::EffectMark {
+                    project: p,
+                    sheet_id,
+                    clip,
+                    shown,
+                    picked,
+                    at,
+                },
+            );
+        }
+        out.busy
+    }
+
     fn audio_track_body(
         &mut self,
         sheet_id: &SheetId,
@@ -1038,7 +1239,32 @@ impl Workspace {
         id: PlayerId,
         idle: bool,
     ) {
-        self.audio_track_view(ui, area, idle);
+        let sound = self.snap.source_at().and_then(|(media, at)| {
+            let p = self.project()?;
+            let m = p.media(media)?;
+            Some(audio_track::AudioSound {
+                wave: self.snap.waveforms.get(&media)?.clone(),
+                origin: m.origin(),
+                rate: m.rate(p.settings.fps).as_f64().max(1.0),
+                frames: p.clip_frames(m).max(1),
+                at,
+                marks: self.marked_range(media),
+            })
+        });
+        let silent = self.snap.source_at().is_some_and(|(media, _)| {
+            self.project()
+                .and_then(|p| p.media(media))
+                .is_some_and(|m| m.info.audio.is_empty())
+        });
+        let env = audio_track::AudioTrackEnv {
+            sound,
+            silent,
+            style: self.timeline.options().waveform_style,
+            source_position: &|to| self.snap.source_position(to),
+        };
+        if let Some((place, dragged)) = self.viewer.audio_track_view(ui, area, idle, env) {
+            self.seek(PlayerId::Source, place, dragged);
+        }
         ui.add_space(4.0);
         self.source_scroll_row(sheet_id, ui);
         self.transport(sheet_id, ui, id, None);

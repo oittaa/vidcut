@@ -5430,6 +5430,12 @@ impl Workspace {
             .collect();
         self.sound.plugin_record_sent(answers);
     }
+
+    pub(crate) fn cancel_shuttle_ramp(&mut self) {
+        if let Some(req) = self.viewer.cancel_shuttle_ramp() {
+            self.send_request(req);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

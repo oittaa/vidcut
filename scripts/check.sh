@@ -844,19 +844,13 @@ panels/timeline/vca_tracks.rs impl_workspace
 panels/timeline/vca_tracks.rs upward
 panels/timeline/view.rs impl_workspace
 panels/timeline/view.rs upward
-panels/viewer/audio_track.rs impl_workspace
-panels/viewer/audio_track.rs upward
 panels/viewer/edit_viewers.rs cross:timeline
 panels/viewer/edit_viewers.rs impl_workspace
 panels/viewer/edit_viewers.rs upward
-panels/viewer/effect_overlay.rs impl_workspace
-panels/viewer/effect_overlay.rs upward
 panels/viewer/mod.rs cross:pool
 panels/viewer/mod.rs cross:timeline
 panels/viewer/mod.rs impl_workspace
 panels/viewer/mod.rs upward
-panels/viewer/offline_ref.rs impl_workspace
-panels/viewer/offline_ref.rs upward
 panels/viewer/onscreen.rs cross:inspector
 panels/viewer/onscreen.rs impl_workspace
 panels/viewer/onscreen.rs upward
@@ -866,7 +860,6 @@ panels/viewer/placing.rs upward
 panels/viewer/reframe.rs cross:inspector
 panels/viewer/reframe.rs impl_workspace
 panels/viewer/reframe.rs upward
-panels/viewer/shuttle.rs impl_workspace
 panels/viewer/shuttle.rs upward
 panels/viewer/trim_views.rs cross:timeline
 panels/viewer/trim_views.rs impl_workspace
