@@ -4997,10 +4997,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn media_name(&self, id: vidcut_project::model::MediaId) -> String {
-        crate::panels::pool::relink::media_name(self.project(), id)
-    }
-
     fn source_clip(&self) -> Option<vidcut_project::model::MediaId> {
         if self.snap.viewer != vidcut_commands::ViewerMode::SourceClip {
             return None;
@@ -6657,6 +6653,291 @@ impl Workspace {
         }
         if out.open_vca_assign {
             let _ = self.open_vca_assign();
+        }
+    }
+
+    pub(crate) fn sync_grid_on(&self) -> bool {
+        self.pool.sync_grid_on(self.desk.left, self.snap.viewer)
+    }
+
+    pub(crate) fn sync_tick(&mut self) {
+        let out = self.pool.sync_tick(
+            self.desk.left,
+            self.snap.timeline.position,
+            self.snap.timeline.frames,
+        );
+        if out.show_timeline {
+            self.show_timeline();
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn sync_overwrite(&mut self, ctx: &egui::Context) {
+        let flags = self.timeline.only_flags();
+        if let Some(msg) = self.pool.sync_overwrite(&self.live, &self.snap, flags, ctx) {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn sync_keys(&mut self, ctx: &egui::Context) {
+        if self.pool.sync_keys(self.desk.left, self.snap.viewer, ctx) {
+            self.show_timeline();
+        }
+    }
+
+    pub(crate) fn sync_numbers(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let out = self
+            .pool
+            .sync_numbers(self.desk.left, &self.snap, sheet_id, ctx);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn sync_close_button(&mut self, ui: &mut egui::Ui, picture: egui::Rect) {
+        if self
+            .pool
+            .sync_close_button(self.desk.left, self.snap.viewer, ui, picture)
+        {
+            self.show_timeline();
+        }
+    }
+
+    pub(crate) fn sync_grid(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: egui::Rect) {
+        let Some(p) = self.shown_project() else {
+            return;
+        };
+        match self.pool.sync_grid_plan(&p, &self.snap, sheet_id) {
+            crate::panels::pool::sync_bin::SyncGridPlan::Cells { rows, cells, speed } => {
+                let picked = self.camera_grid(ui, area, &p, &cells, speed, None);
+                let picked = picked.map(|i| cells[i].media);
+                if let Some(row) = picked.and_then(|m| rows.iter().find(|r| r.media == m)) {
+                    for req in self.pool.pick_sync_camera(self.snap.timeline.position, row) {
+                        self.send_request(req);
+                    }
+                }
+            }
+            crate::panels::pool::sync_bin::SyncGridPlan::Empty(why) => {
+                ui.allocate_rect(area, egui::Sense::hover());
+                ui.painter_at(area).text(
+                    area.center(),
+                    egui::Align2::CENTER_CENTER,
+                    why,
+                    egui::FontId::proportional(14.0),
+                    crate::controls::theme::colors().text_dim,
+                );
+                if let Some(cells) = &mut self.desk.cells {
+                    cells.engine.keep(0);
+                }
+            }
+        }
+        ui.add_space(4.0);
+        self.clip_edge_hint(sheet_id, ui);
+        self.transport(sheet_id, ui, PlayerId::Timeline, None);
+    }
+
+    pub(crate) fn sync_bin_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let env = crate::panels::pool::sync_bin::SyncBinEnv {
+            snap: &self.snap,
+            tiles: self.desk.tiles.as_deref(),
+            waveform_style: self.timeline.options().waveform_style,
+        };
+        let out = self.pool.sync_bin_body(sheet_id, ui, &env);
+        if self.snap.project().is_some() {
+            let top = ui.cursor().top();
+            ui.separator();
+            self.edit_buttons(sheet_id, ui);
+            let buttons = ui.cursor().top() - top;
+            self.pool.note_buttons_height(buttons, ui.ctx());
+        }
+        if let Some(to) = out.seek {
+            self.seek(PlayerId::Timeline, to, true);
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn open_new_timeline(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        self.pool
+            .open_new_timeline(project.as_deref(), &self.snap.pool.bin, sheet_id);
+    }
+
+    pub(crate) fn open_new_timeline_with(
+        &mut self,
+        sheet_id: &SheetId,
+        clips: Vec<vidcut_commands::TimelineSource>,
+    ) {
+        let project = self.project_shared();
+        self.pool
+            .open_new_timeline_with(project.as_deref(), &self.snap.pool.bin, sheet_id, clips);
+    }
+
+    pub(crate) fn selected_timeline_sources(
+        &self,
+        clicked: Option<crate::panels::pool::timelines::Clicked>,
+    ) -> Vec<vidcut_commands::TimelineSource> {
+        self.pool.selected_timeline_sources(
+            self.project(),
+            &self.snap.pool,
+            &self.snap.selection.media,
+            clicked,
+        )
+    }
+
+    pub(crate) fn pooled_timelines(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        bin: &str,
+    ) -> bool {
+        let env = crate::panels::pool::timelines::TimelinesEnv {
+            project: Some(p),
+            pool: &self.snap.pool,
+            selected_media: &self.snap.selection.media,
+            highlighted: self.timeline.stacked().highlighted_timeline,
+            stacked: self.stacked_active(),
+            active_tab: self.timeline.stacked().active_timeline(),
+        };
+        let mut offline_ops = Vec::new();
+        let (shown, out) = {
+            let mut offline_menu = |ui: &mut egui::Ui, id: vidcut_project::model::TimelineId| {
+                if let Some(req) =
+                    crate::panels::viewer::offline_ref::link_offline_menu_for(ui, Some(p), id)
+                {
+                    offline_ops.push(req);
+                }
+            };
+            self.pool
+                .pooled_timelines(ui, p, sheet_id, bin, &env, &mut offline_menu)
+        };
+        for req in offline_ops {
+            self.send_request(req);
+        }
+        if out.unhighlight {
+            self.timeline.unhighlight();
+        }
+        if let Some(id) = out.open_timeline {
+            self.open_timeline_from_ui(id);
+        }
+        if let Some(id) = out.open_timeline_source {
+            self.open_timeline_with_source_viewer(id);
+        }
+        if let Some((id, name, len, press)) = out.drag_compound {
+            self.timeline
+                .start_compound_drag((id, true), &name, len, press);
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+        shown
+    }
+
+    pub(crate) fn timeline_selection(&mut self, ui: &mut egui::Ui, lit: bool) -> egui::Response {
+        let stacked = self.stacked_active();
+        let active_tab = self.timeline.stacked().active_timeline();
+        let (resp, picked) = crate::panels::pool::timelines::timeline_selection_ui(
+            ui,
+            self.project(),
+            stacked,
+            active_tab,
+            lit,
+        );
+        if let Some(id) = picked {
+            self.open_timeline_from_ui(id);
+        }
+        resp
+    }
+
+    pub(crate) fn timeline_windows(&mut self, ctx: &egui::Context) {
+        let project = self.project_shared();
+        for req in self.pool.timeline_windows(project.as_deref(), ctx) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn open_sync_clips(&mut self, ctx: &egui::Context) {
+        let out = self.pool.open_sync_clips(&self.live, &self.snap, ctx);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn open_sync_group(&mut self, id: vidcut_project::model::SyncGroupId) {
+        let project = self.project_shared();
+        let out = self
+            .pool
+            .open_sync_group(&self.live, project.as_deref(), id);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn sync_clips_keys(&mut self, ctx: &egui::Context) {
+        if let Some(msg) =
+            self.pool
+                .sync_clips_keys(&self.snap, &self.live, self.desk.drawer.as_ref(), ctx)
+        {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn sync_clips_window(&mut self, ctx: &egui::Context) {
+        let sync_env = crate::panels::pool::sync_bin::SyncBinEnv {
+            snap: &self.snap,
+            tiles: self.desk.tiles.as_deref(),
+            waveform_style: self.timeline.options().waveform_style,
+        };
+        let env = crate::panels::pool::sync_clips::SyncClipsEnv {
+            live: &self.live,
+            snap: &self.snap,
+            main_window: self.desk.main_window,
+            drawer: self.desk.drawer.as_ref(),
+            sync_env: &sync_env,
+        };
+        let colors = self.timeline_colors();
+        let snap = &self.snap;
+        let drawer = self.desk.drawer.as_ref();
+        let cells = &mut self.desk.cells;
+        let mut camera_cells = |ui: &mut egui::Ui,
+                                pictures: &[egui::Rect],
+                                p: &Project,
+                                grid_cells: &[crate::controls::grid::GridCell],
+                                speed: f64| {
+            crate::panels::viewer::camera_cells_ui(
+                ui,
+                pictures,
+                p,
+                grid_cells,
+                speed,
+                colors,
+                &snap.missing,
+                drawer,
+                cells,
+            )
+        };
+        let out = self.pool.sync_clips_window(ctx, &env, &mut camera_cells);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
         }
     }
 }

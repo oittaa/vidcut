@@ -7,7 +7,7 @@ pub(crate) mod marks;
 pub(crate) mod relink;
 pub(crate) mod subclip;
 pub(crate) mod sync_bin;
-mod sync_clips;
+pub(crate) mod sync_clips;
 pub(crate) mod timelines;
 
 use crate::bridge;
@@ -3096,7 +3096,7 @@ impl Workspace {
         }
     }
 
-    fn edit_buttons(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+    pub(crate) fn edit_buttons(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let spare = ui.available_width() - EDIT_ICONS * (EDIT_ICON + EDIT_ICON_GAP);
             let spacing = ui.spacing_mut();

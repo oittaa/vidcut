@@ -717,11 +717,7 @@ panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
 panels/pool/mod.rs impl_workspace
 panels/pool/mod.rs upward
-panels/pool/sync_bin.rs impl_workspace
-panels/pool/sync_bin.rs upward
-panels/pool/sync_clips.rs impl_workspace
 panels/pool/sync_clips.rs upward
-panels/pool/timelines.rs impl_workspace
 panels/pool/timelines.rs upward
 panels/text/subtitles.rs cross:inspector
 panels/text/subtitles.rs impl_workspace

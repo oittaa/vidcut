@@ -19,7 +19,6 @@ use crate::controls::theme::ACTIVE_ANGLE;
 use crate::controls::theme::dim;
 use crate::controls::theme::fit;
 use crate::frame::shortcuts::{owner, take};
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::multicam::{
     SyncOpen, drop_clip, lock_lined_up, row_camera, row_file_at, ruler_start, settle, shift_clip,
 };
@@ -209,27 +208,52 @@ fn nudge_of(b: &Bindings, event: &egui::Event, fast: i64) -> i64 {
     }
 }
 
-impl Workspace {
-    pub(crate) fn open_sync_clips(&mut self, ctx: &egui::Context) {
-        let Some(p) = self.project_shared() else {
-            return;
+pub(crate) struct SyncClipsEnv<'a> {
+    pub(crate) live: &'a crate::bridge::Bridge,
+    pub(crate) snap: &'a crate::bridge::Snapshot,
+    pub(crate) main_window: Option<eframe::wgpu::rwh::RawWindowHandle>,
+    pub(crate) drawer: Option<&'a crate::controls::video::Drawer>,
+    pub(crate) sync_env: &'a crate::panels::pool::sync_bin::SyncBinEnv<'a>,
+}
+
+#[derive(Default)]
+pub(crate) struct SyncClipsOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) say: Option<String>,
+}
+
+type CameraCellsDraw<'a> =
+    dyn FnMut(&mut egui::Ui, &[Rect], &Project, &[GridCell], f64) -> Option<usize> + 'a;
+
+fn media_name_of(p: &Project, id: MediaId) -> String {
+    p.media(id).map_or_else(String::new, |m| m.name.clone())
+}
+
+impl crate::panels::pool::PoolUi {
+    pub(crate) fn open_sync_clips(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        snap: &crate::bridge::Snapshot,
+        ctx: &egui::Context,
+    ) -> SyncClipsOut {
+        let mut out = SyncClipsOut::default();
+        let Some(p) = snap.project() else {
+            return out;
         };
-        let bin = self.snap.pool.bin.clone();
-        let media: Vec<MediaId> = match ask().sync_clips_files(&p, &bin, &self.snap.selection.media)
-        {
+        let bin = snap.pool.bin.clone();
+        let media: Vec<MediaId> = match ask().sync_clips_files(p, &bin, &snap.selection.media) {
             Ok(SyncOpen::Files(files)) => files.iter().map(|m| m.id).collect(),
             Ok(SyncOpen::Group(g)) => {
                 let id = g.id;
-                self.open_sync_group(id);
-                return;
+                return self.open_sync_group(live, Some(p), id);
             }
             Err(e) => {
-                self.say(e.message);
-                return;
+                out.say = Some(e.message);
+                return out;
             }
         };
         let ask = Ask::send_request(
-            &self.live,
+            live,
             ctx,
             Request::Timeline(TimelineCommand::MulticamLayout {
                 media: OneOrMany::Many(media.clone()),
@@ -238,22 +262,32 @@ impl Workspace {
                 group: false,
             }),
         );
-        let ruler = ruler_start(&p, &media);
-        self.show_sync_clips(SyncClips {
-            bin,
-            files: media,
-            ruler,
-            waiting: Some((Waiting::Places, ask)),
-            ..SyncClips::default()
-        });
+        let ruler = ruler_start(p, &media);
+        out.send.extend(self.show_sync_clips(
+            live,
+            SyncClips {
+                bin,
+                files: media,
+                ruler,
+                waiting: Some((Waiting::Places, ask)),
+                ..SyncClips::default()
+            },
+        ));
+        out
     }
 
-    pub(super) fn open_sync_group(&mut self, id: SyncGroupId) {
-        let Some(p) = self.project_shared() else {
-            return;
+    pub(crate) fn open_sync_group(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        project: Option<&Project>,
+        id: SyncGroupId,
+    ) -> SyncClipsOut {
+        let mut out = SyncClipsOut::default();
+        let Some(p) = project else {
+            return out;
         };
         let Some(g) = p.group(id) else {
-            return;
+            return out;
         };
         let files: Vec<MediaId> = p
             .media
@@ -262,88 +296,96 @@ impl Workspace {
             .map(|m| m.id)
             .collect();
         let mut rows = g.rows.clone();
-        settle(&p, &mut rows);
-        let ruler = ruler_start(&p, &files);
-        self.show_sync_clips(SyncClips {
-            group: Some(g.id),
-            bin: g.bin.clone(),
-            files,
-            rows,
-            ruler,
-            ..SyncClips::default()
-        });
+        settle(p, &mut rows);
+        let ruler = ruler_start(p, &files);
+        out.send.extend(self.show_sync_clips(
+            live,
+            SyncClips {
+                group: Some(g.id),
+                bin: g.bin.clone(),
+                files,
+                rows,
+                ruler,
+                ..SyncClips::default()
+            },
+        ));
+        out
     }
 
-    fn show_sync_clips(&mut self, window: SyncClips) {
-        let solo = self.pool.sync_clips.solo;
-        self.pool.close_sync_clips(&self.live);
-        self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
-        self.pool.sync_clips = SyncClips {
+    fn show_sync_clips(&mut self, live: &crate::bridge::Bridge, window: SyncClips) -> Vec<Request> {
+        let solo = self.sync_clips.solo;
+        self.close_sync_clips(live);
+        self.sync_clips = SyncClips {
             open: true,
             solo,
             ..window
         };
+        vec![Request::Window(WindowCommand::PlayerPause { viewer: None })]
     }
 
-    pub(crate) fn sync_clips_keys(&mut self, ctx: &egui::Context) {
-        if !self.pool.sync_clips.open {
-            return;
+    pub(crate) fn sync_clips_keys(
+        &mut self,
+        snap: &crate::bridge::Snapshot,
+        live: &crate::bridge::Bridge,
+        drawer: Option<&crate::controls::video::Drawer>,
+        ctx: &egui::Context,
+    ) -> Option<String> {
+        if !self.sync_clips.open {
+            return None;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-            if self.pool.sync_clips.failed.is_empty() {
-                self.pool.close_sync_clips(&self.live);
+            if self.sync_clips.failed.is_empty() {
+                self.close_sync_clips(live);
             } else {
-                self.pool.sync_clips.failed.clear();
+                self.sync_clips.failed.clear();
             }
-            return;
+            return None;
         }
-        let bindings = self.snap.bindings.clone();
-        let fast = self.fast_nudge();
+        let bindings = snap.bindings.clone();
+        let fast = i64::from(snap.fast_nudge_frames.max(1));
         let nudge: i64 = ctx.input(|i| i.events.iter().map(|e| nudge_of(&bindings, e, fast)).sum());
         if nudge != 0
-            && let Some(p) = self.project_shared()
+            && let Some(p) = snap.project()
         {
-            self.pool.sync_clips.nudge(&p, nudge);
+            self.sync_clips.nudge(p, nudge);
         }
         if ctx.input_mut(|i| take(&bindings, i, Action::PlayOrStop)) {
-            if self.pool.sync_clips.playing {
-                self.pool.sync_clips.stop();
+            if self.sync_clips.playing {
+                self.sync_clips.stop();
             } else {
-                self.sync_clips_play();
+                return self.sync_clips_play(snap.project(), drawer);
             }
         }
+        None
     }
 
-    fn sync_clips_play(&mut self) {
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        if self.pool.sync_clips.sound.is_none() {
-            let Some(drawer) = &self.desk.drawer else {
-                return;
-            };
-            match drawer.viewer.sync_sound(&p, &self.pool.sync_clips.rows) {
+    fn sync_clips_play(
+        &mut self,
+        project: Option<&Project>,
+        drawer: Option<&crate::controls::video::Drawer>,
+    ) -> Option<String> {
+        let p = project?;
+        let mut say = None;
+        if self.sync_clips.sound.is_none() {
+            let drawer = drawer?;
+            match drawer.viewer.sync_sound(p, &self.sync_clips.rows) {
                 Ok((sound, warning)) => {
-                    self.pool.sync_clips.sound = Some(sound);
+                    self.sync_clips.sound = Some(sound);
                     if let Some(warning) = warning {
-                        self.say(warning);
+                        say = Some(warning);
                     }
                 }
                 Err(e) => {
-                    self.say(e.message);
-                    return;
+                    return Some(e.message);
                 }
             }
         }
-        let at = self.pool.sync_clips.at;
-        let Some(sound) = &self.pool.sync_clips.sound else {
-            return;
-        };
-        if let Err(e) = sound.set(&p, &self.pool.sync_clips.rows, Some(at)) {
-            self.say(e.message);
-            return;
+        let at = self.sync_clips.at;
+        let sound = self.sync_clips.sound.as_ref()?;
+        if let Err(e) = sound.set(p, &self.sync_clips.rows, Some(at)) {
+            return Some(e.message);
         }
-        let s = &mut self.pool.sync_clips;
+        let s = &mut self.sync_clips;
         s.sounded = s.rows.clone();
         s.heard = None;
         s.hear();
@@ -351,24 +393,25 @@ impl Workspace {
             sound.play();
         }
         s.playing = true;
+        say
     }
 
-    fn sync_clips_follow(&mut self, ctx: &egui::Context, p: &Project) {
-        if !self.pool.sync_clips.playing {
+    fn sync_clips_follow(&mut self, ctx: &egui::Context, p: &Project, out: &mut SyncClipsOut) {
+        if !self.sync_clips.playing {
             return;
         }
-        if self.pool.sync_clips.rows != self.pool.sync_clips.sounded {
-            let sound = self.pool.sync_clips.sound.as_ref();
-            let moved = sound.map_or(Ok(()), |s| s.set(p, &self.pool.sync_clips.rows, None));
+        if self.sync_clips.rows != self.sync_clips.sounded {
+            let sound = self.sync_clips.sound.as_ref();
+            let moved = sound.map_or(Ok(()), |s| s.set(p, &self.sync_clips.rows, None));
             if let Err(e) = moved {
-                self.pool.sync_clips.stop();
-                self.say(e.message);
+                self.sync_clips.stop();
+                out.say = Some(e.message);
                 return;
             }
-            self.pool.sync_clips.sounded = self.pool.sync_clips.rows.clone();
-            self.pool.sync_clips.heard = None;
+            self.sync_clips.sounded = self.sync_clips.rows.clone();
+            self.sync_clips.heard = None;
         }
-        let s = &mut self.pool.sync_clips;
+        let s = &mut self.sync_clips;
         s.hear();
         let Some(status) = s.sound.as_ref().map(|sound| sound.state()) else {
             s.playing = false;
@@ -378,15 +421,19 @@ impl Workspace {
         s.playing = status.playing;
         if let Some(error) = status.error {
             s.stop();
-            self.say(error);
+            out.say = Some(error);
             return;
         }
         ctx.request_repaint();
     }
 
-    fn sync_clips_answer(&mut self) {
+    fn sync_clips_answer(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        project: Option<&Project>,
+        out: &mut SyncClipsOut,
+    ) {
         let Some((what, result)) = self
-            .pool
             .sync_clips
             .waiting
             .as_ref()
@@ -394,46 +441,46 @@ impl Workspace {
         else {
             return;
         };
-        self.pool.sync_clips.waiting = None;
+        self.sync_clips.waiting = None;
         let answer = match result {
             Ok(answer) => answer,
             Err(e) => {
                 if what == Waiting::Places {
-                    self.pool.close_sync_clips(&self.live);
+                    self.close_sync_clips(live);
                 }
-                self.say(e.message);
+                out.say = Some(e.message);
                 return;
             }
         };
         if what == Waiting::Save {
-            self.pool.close_sync_clips(&self.live);
+            self.close_sync_clips(live);
             return;
         }
-        let Some(p) = self.project_shared() else {
+        let Some(p) = project else {
             return;
         };
         let vidcut_commands::Answer::Timeline(vidcut_commands::TimelineAnswer::MulticamLayout(
             layout,
         )) = &answer.result
         else {
-            self.say("unexpected layout answer");
+            out.say = Some("unexpected layout answer".to_string());
             return;
         };
         let lock = what == Waiting::AutoSync;
-        self.pool.sync_clips.take_layout(&p, layout, lock);
+        self.sync_clips.take_layout(p, layout, lock);
         if lock {
-            self.pool.sync_clips.failed = layout
+            self.sync_clips.failed = layout
                 .unmatched
                 .iter()
-                .map(|&m| self.media_name(m))
+                .map(|&m| media_name_of(p, m))
                 .collect();
         }
     }
 
-    fn auto_sync(&mut self, ctx: &egui::Context) {
-        let s = &self.pool.sync_clips;
+    fn auto_sync(&mut self, live: &crate::bridge::Bridge, ctx: &egui::Context) {
+        let s = &self.sync_clips;
         let ask = Ask::send_request(
-            &self.live,
+            live,
             ctx,
             Request::Timeline(TimelineCommand::MulticamLayout {
                 media: OneOrMany::Many(s.files.clone()),
@@ -442,11 +489,11 @@ impl Workspace {
                 group: true,
             }),
         );
-        self.pool.sync_clips.waiting = Some((Waiting::AutoSync, ask));
+        self.sync_clips.waiting = Some((Waiting::AutoSync, ask));
     }
 
-    fn save_sync(&mut self, ctx: &egui::Context) {
-        let s = &self.pool.sync_clips;
+    fn save_sync(&mut self, live: &crate::bridge::Bridge, ctx: &egui::Context) {
+        let s = &self.sync_clips;
         let request = match s.group {
             Some(group) => Request::Timeline(TimelineCommand::MulticamSet {
                 group,
@@ -458,44 +505,56 @@ impl Workspace {
                 ..MulticamCreate::new(OneOrMany::Many(s.files.clone()))
             })),
         };
-        let ask = Ask::send_request(&self.live, ctx, request);
-        self.pool.sync_clips.waiting = Some((Waiting::Save, ask));
+        let ask = Ask::send_request(live, ctx, request);
+        self.sync_clips.waiting = Some((Waiting::Save, ask));
     }
 
-    pub(crate) fn sync_clips_window(&mut self, ctx: &egui::Context) {
-        self.sync_clips_answer();
-        if !self.pool.sync_clips.open {
-            return;
+    pub(crate) fn sync_clips_window(
+        &mut self,
+        ctx: &egui::Context,
+        env: &SyncClipsEnv<'_>,
+        camera_cells: &mut CameraCellsDraw<'_>,
+    ) -> SyncClipsOut {
+        let mut out = SyncClipsOut::default();
+        self.sync_clips_answer(env.live, env.snap.project(), &mut out);
+        if !self.sync_clips.open {
+            return out;
         }
-        let Some(p) = self.project_shared() else {
-            self.pool.close_sync_clips(&self.live);
-            return;
+        let Some(p) = env.snap.project() else {
+            self.close_sync_clips(env.live);
+            return out;
         };
-        self.sync_clips_follow(ctx, &p);
+        self.sync_clips_follow(ctx, p, &mut out);
         let mut open = true;
         let mut cancel = false;
-        let owner = self.desk.main_window;
-        let mut window = std::mem::take(&mut self.pool.sync_clips.window);
+        let owner = env.main_window;
+        let mut window = std::mem::take(&mut self.sync_clips.window);
         crate::frame::window::separate_window(ctx, &mut window, owner, &WINDOW, &mut open, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            self.sync_clips_pictures(ui, &p);
-            self.sync_clips_bar(ui, &p);
-            let least = RULER + self.pool.sync_clips.rows.len() as f32 * LEAST_ROW;
+            self.sync_clips_pictures(ui, p, camera_cells);
+            self.sync_clips_bar(ui, p, env, &mut out);
+            let least = RULER + self.sync_clips.rows.len() as f32 * LEAST_ROW;
             let height = (ui.available_height() - FOOTER).max(least);
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-            self.sync_clips_rows(ui, rect, &p);
-            cancel = self.sync_clips_footer(ui);
+            self.sync_clips_rows(ui, rect, p, env.sync_env);
+            cancel = self.sync_clips_footer(ui, env.live);
         });
-        self.pool.sync_clips.window = window;
+        self.sync_clips.window = window;
         if !open || cancel {
-            self.pool.close_sync_clips(&self.live);
-            return;
+            self.close_sync_clips(env.live);
+            return out;
         }
-        self.pool.sync_clips_failed(ctx);
+        self.sync_clips_failed(ctx);
+        out
     }
 
-    fn sync_clips_pictures(&mut self, ui: &mut egui::Ui, p: &Project) {
+    fn sync_clips_pictures(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        camera_cells: &mut CameraCellsDraw<'_>,
+    ) {
         let height = (ui.available_height() * 0.45).max(160.0);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let painter = ui.painter_at(rect);
@@ -509,7 +568,7 @@ impl Workspace {
             FontId::proportional(12.0),
             theme::colors().text_dim,
         );
-        let s = &self.pool.sync_clips;
+        let s = &self.sync_clips;
         let mut cells: Vec<GridCell> = (0..s.rows.len())
             .map(|i| GridCell {
                 active: i == s.viewed,
@@ -530,7 +589,7 @@ impl Workspace {
                 pos2((middle + rect.right()) / 2.0, title),
                 Align2::CENTER_TOP,
                 elide(
-                    &big.media.map_or_else(String::new, |m| self.media_name(m)),
+                    &big.media.map_or_else(String::new, |m| media_name_of(p, m)),
                     60,
                 ),
                 FontId::proportional(12.0),
@@ -540,9 +599,9 @@ impl Workspace {
             pictures.push(fit(right.shrink(6.0), aspect));
         }
         let speed = if s.playing { 1.0 } else { 0.0 };
-        let picked = self.camera_cells(ui, &pictures, p, &cells, speed);
+        let picked = camera_cells(ui, &pictures, p, &cells, speed);
         let picked = picked.and_then(|i| cells[i].media);
-        let s = &mut self.pool.sync_clips;
+        let s = &mut self.sync_clips;
         if let Some(i) = picked.and_then(|m| {
             s.rows
                 .iter()
@@ -552,9 +611,15 @@ impl Workspace {
         }
     }
 
-    fn sync_clips_bar(&mut self, ui: &mut egui::Ui, p: &Project) {
+    fn sync_clips_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        env: &SyncClipsEnv<'_>,
+        out: &mut SyncClipsOut,
+    ) {
         let ctx = ui.ctx().clone();
-        let waiting = self.pool.sync_clips.waiting.is_some();
+        let waiting = self.sync_clips.waiting.is_some();
         let mut play = false;
         ui.horizontal(|ui| {
             ui.label(dim("Sync By"));
@@ -566,10 +631,10 @@ impl Workspace {
                     (AngleSync::Out, "Out"),
                 ] {
                     if ui
-                        .selectable_label(self.pool.sync_clips.sync == mode, label)
+                        .selectable_label(self.sync_clips.sync == mode, label)
                         .clicked()
                     {
-                        self.pool.sync_clips.sync = mode;
+                        self.sync_clips.sync = mode;
                     }
                 }
             });
@@ -577,13 +642,13 @@ impl Workspace {
                 .add_enabled(!waiting, egui::Button::new("Auto Sync"))
                 .clicked()
             {
-                self.auto_sync(&ctx);
+                self.auto_sync(env.live, &ctx);
             }
             if waiting {
                 ui.spinner();
             }
             ui.add_space(24.0);
-            let s = &mut self.pool.sync_clips;
+            let s = &mut self.sync_clips;
             let locked = s.rows.get(s.selected).is_some_and(|r| r.locked);
             let lock = egui::Button::selectable(
                 locked,
@@ -614,19 +679,25 @@ impl Workspace {
                 }
             });
         });
-        if play {
-            self.sync_clips_play();
+        if play && let Some(msg) = self.sync_clips_play(Some(p), env.drawer) {
+            out.say = Some(msg);
         }
     }
 
-    fn sync_clips_rows(&mut self, ui: &mut egui::Ui, rect: Rect, p: &Project) {
-        let total = self.pool.sync_clips.frames(p);
+    fn sync_clips_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        p: &Project,
+        sync_env: &crate::panels::pool::sync_bin::SyncBinEnv<'_>,
+    ) {
+        let total = self.sync_clips.frames(p);
         let band = Rect::from_min_max(pos2(rect.left() + NUMBER + LOCK, rect.top()), rect.max);
         let per_frame = band.width() / (total as f32 * 1.1).max(1.0);
         let x = |frame: i64| band.left() + frame as f32 * per_frame;
         let ruler = Rect::from_min_size(band.min, vec2(band.width(), RULER));
         let painter = ui.painter_at(rect);
-        self.pool.sync_clips_ruler(&painter, ruler, per_frame, p);
+        self.sync_clips_ruler(&painter, ruler, per_frame, p);
         let scrub = ui.interact(
             ruler,
             ui.scope_id().with("sync-clips-ruler"),
@@ -635,19 +706,19 @@ impl Workspace {
         if (scrub.clicked() || scrub.dragged())
             && let Some(pos) = scrub.interact_pointer_pos()
         {
-            let s = &mut self.pool.sync_clips;
+            let s = &mut self.sync_clips;
             s.stop();
             s.at = (((pos.x - band.left()) / per_frame).round() as i64).clamp(0, total);
         }
-        let count = self.pool.sync_clips.rows.len().max(1);
+        let count = self.sync_clips.rows.len().max(1);
         let row_height = ((rect.height() - RULER) / count as f32).clamp(LEAST_ROW, MOST_ROW);
-        for i in 0..self.pool.sync_clips.rows.len() {
-            let row = self.pool.sync_clips.rows[i].clone();
+        for i in 0..self.sync_clips.rows.len() {
+            let row = self.sync_clips.rows[i].clone();
             let top = ruler.bottom() + i as f32 * row_height;
             let strip =
                 Rect::from_min_size(pos2(band.left(), top), vec2(band.width(), row_height - 2.0));
             painter.rect_filled(strip, CornerRadius::same(2), theme::colors().track);
-            let color = if i == self.pool.sync_clips.number {
+            let color = if i == self.sync_clips.number {
                 ACTIVE_ANGLE
             } else {
                 theme::colors().text
@@ -678,14 +749,14 @@ impl Workspace {
                 .interact(header, id.with(("sync-clips-header", i)), Sense::click())
                 .clicked()
             {
-                self.pool.sync_clips.number = i;
-                self.pool.sync_clips.selected = i;
+                self.sync_clips.number = i;
+                self.sync_clips.selected = i;
             }
             if ui
                 .interact(strip, id.with(("sync-clips-strip", i)), Sense::click())
                 .clicked()
             {
-                self.pool.sync_clips.pick_row(i);
+                self.sync_clips.pick_row(i);
             }
             let lane = Lane {
                 strip,
@@ -695,18 +766,25 @@ impl Workspace {
                 per_frame,
             };
             for clip in &row.clips {
-                self.sync_clips_clip(ui, &lane, p, clip);
+                self.sync_clips_clip(ui, &lane, p, clip, sync_env);
             }
         }
         let bottom = (ruler.bottom() + count as f32 * row_height).min(rect.bottom());
-        let line = x(self.pool.sync_clips.at);
+        let line = x(self.sync_clips.at);
         painter.line_segment(
             [pos2(line, band.top()), pos2(line, bottom)],
             Stroke::new(1.5, ACTIVE_ANGLE),
         );
     }
 
-    fn sync_clips_clip(&mut self, ui: &egui::Ui, lane: &Lane, p: &Project, clip: &GroupClip) {
+    fn sync_clips_clip(
+        &mut self,
+        ui: &egui::Ui,
+        lane: &Lane,
+        p: &Project,
+        clip: &GroupClip,
+        sync_env: &crate::panels::pool::sync_bin::SyncBinEnv<'_>,
+    ) {
         let frames = visible(p, clip);
         let film = Film {
             media: clip.media,
@@ -716,13 +794,13 @@ impl Workspace {
             x: lane.left + clip.at as f32 * lane.per_frame,
             per_frame: lane.per_frame,
         };
-        self.sync_film(ui, lane.strip, p, &film);
+        self.sync_film(ui, lane.strip, p, &film, sync_env);
         let span = Rect::from_min_max(
             pos2(film.x, lane.strip.top()),
             pos2(film.x + frames as f32 * lane.per_frame, lane.strip.bottom()),
         )
         .intersect(lane.strip);
-        let chosen = self.pool.sync_clips.clip == Some(clip.media);
+        let chosen = self.sync_clips.clip == Some(clip.media);
         let edge = if chosen {
             Stroke::new(1.5, ACTIVE_ANGLE)
         } else {
@@ -739,7 +817,7 @@ impl Workspace {
             ui.scope_id().with(("sync-clips-clip", clip.media)),
             Sense::click_and_drag(),
         );
-        let s = &mut self.pool.sync_clips;
+        let s = &mut self.sync_clips;
         if drag.clicked() || drag.drag_started() {
             s.selected = lane.row;
             s.clip = Some(clip.media);
@@ -774,14 +852,14 @@ impl Workspace {
         }
     }
 
-    fn sync_clips_footer(&mut self, ui: &mut egui::Ui) -> bool {
+    fn sync_clips_footer(&mut self, ui: &mut egui::Ui, live: &crate::bridge::Bridge) -> bool {
         let ctx = ui.ctx().clone();
-        let waiting = self.pool.sync_clips.waiting.is_some();
-        let playing = self.pool.sync_clips.playing;
+        let waiting = self.sync_clips.waiting.is_some();
+        let playing = self.sync_clips.playing;
         let mut cancel = false;
         dialog::footer(ui, |ui| {
             if dialog::main_button(ui, "Save Sync", !waiting && !playing) {
-                self.save_sync(&ctx);
+                self.save_sync(live, &ctx);
             }
             if ui
                 .add_enabled(!playing, egui::Button::new("Cancel"))
@@ -792,9 +870,7 @@ impl Workspace {
         });
         cancel
     }
-}
 
-impl crate::panels::pool::PoolUi {
     pub(super) fn close_sync_clips(&mut self, live: &crate::bridge::Bridge) {
         let s = &mut self.sync_clips;
         if let Some((_, ask)) = &s.waiting {
