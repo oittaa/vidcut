@@ -5,14 +5,13 @@ use vidcut_commands::{
     GradeNodeChange, GradeSet, OneOrMany, Page, Request,
 };
 use vidcut_project::grade::GradeLevel;
-use vidcut_project::grade_keys::{Dissolve, LAST_PROFILE};
+use vidcut_project::grade_keys::Dissolve;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, GradeKeyKind, GradeNode, InputSizing, Project, Timed};
 use vidcut_project::time::TimeSpec;
 
 use crate::controls::grade_target::{grade_keys_target, grade_targets};
 use crate::controls::keyframe::{KeyCmd, diamond, dot};
-use crate::controls::number::slider;
 use crate::controls::theme;
 use vidcut_project::lookup::grade::GradeOf;
 
@@ -321,7 +320,7 @@ fn tick_frames(fps: f64, ppf: f32) -> i64 {
     .max(1.0) as i64
 }
 
-fn curve(ui: &mut Ui, start: u8, end: u8) {
+pub(crate) fn dynamics_curve(ui: &mut Ui, start: u8, end: u8) {
     let (rect, _) = ui.allocate_exact_size(CURVE, Sense::hover());
     let painter = ui.painter_at(rect);
     let c = theme::colors();
@@ -505,7 +504,7 @@ impl GradeKeys {
     }
 
     pub(crate) fn panel(&mut self, ui: &mut Ui, view: &GradeKeysView<'_>) -> GradeKeysReply {
-        let mut reply = self.dynamics_window(ui.ctx(), view);
+        let mut reply = GradeKeysReply::default();
         let Some((of, g)) = &view.shown else {
             ui.strong("Keyframes");
             return reply;
@@ -917,45 +916,44 @@ impl GradeKeys {
         reply.push_batch(vec![req], None);
     }
 
-    fn dynamics_window(&mut self, ctx: &egui::Context, view: &GradeKeysView<'_>) -> GradeKeysReply {
+    pub(crate) fn dynamics_prompt(&self) -> Option<(u8, u8)> {
+        self.dynamics.as_ref().map(|d| (d.start, d.end))
+    }
+
+    pub(crate) fn set_dynamics(&mut self, start: u8, end: u8) {
+        if let Some(d) = &mut self.dynamics {
+            d.start = start;
+            d.end = end;
+        }
+    }
+
+    pub(crate) fn cancel_dynamics(&mut self) {
+        self.dynamics = None;
+    }
+
+    pub(crate) fn apply_dynamics(
+        &mut self,
+        view: &GradeKeysView<'_>,
+        start: u8,
+        end: u8,
+    ) -> GradeKeysReply {
         let mut reply = GradeKeysReply::default();
-        let Some(mut d) = self.dynamics.take() else {
+        let Some(d) = self.dynamics.take() else {
             return reply;
         };
-        let mut open = true;
-        let (mut ok, mut cancel) = (false, false);
-        crate::controls::dialog::window(ctx, "Dynamic Attributes", &mut open, |ui| {
-            crate::controls::dialog::form(ui, "dynamics-form", |ui| {
-                crate::controls::dialog::row(ui, "Start", |ui| {
-                    ui.add(slider(&mut d.start, 0..=LAST_PROFILE));
-                });
-                crate::controls::dialog::row(ui, "End", |ui| {
-                    ui.add(slider(&mut d.end, 0..=LAST_PROFILE));
-                });
-            });
-            curve(ui, d.start, d.end);
-            crate::controls::dialog::footer(ui, |ui| {
-                ok = crate::controls::dialog::main_button(ui, "OK", true);
-                cancel = ui.button("Cancel").clicked();
-            });
-        });
-        if ok {
-            let op = KeyOp::Set {
-                kind: None,
-                start: Some(d.start),
-                end: Some(d.end),
-            };
-            let shown = view.shown.as_ref().filter(|(of, _)| *of == d.of);
-            let span = view.project.and_then(|p| Span::of(p, view.sheet_id, &d.of));
-            if let (Some((of, g)), Some(span)) = (shown, span) {
-                let frames = [d.key.frame];
-                reply.push_batch(
-                    key_commands((of, g, span.sizing()), op, d.key.node, Some(&frames)),
-                    Some("Change Keyframes"),
-                );
-            }
-        } else if open && !cancel {
-            self.dynamics = Some(d);
+        let op = KeyOp::Set {
+            kind: None,
+            start: Some(start),
+            end: Some(end),
+        };
+        let shown = view.shown.as_ref().filter(|(of, _)| *of == d.of);
+        let span = view.project.and_then(|p| Span::of(p, view.sheet_id, &d.of));
+        if let (Some((of, g)), Some(span)) = (shown, span) {
+            let frames = [d.key.frame];
+            reply.push_batch(
+                key_commands((of, g, span.sizing()), op, d.key.node, Some(&frames)),
+                Some("Change Keyframes"),
+            );
         }
         reply
     }

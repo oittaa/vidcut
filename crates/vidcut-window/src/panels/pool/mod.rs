@@ -198,26 +198,6 @@ fn can_expand(p: &Project, id: MediaId) -> bool {
     p.clip_mattes(id).next().is_some() || p.media(id).is_some_and(|m| m.info.audio.len() > 1)
 }
 
-fn media_usage(p: &Project, sheet_id: &SheetId) -> std::collections::HashMap<MediaId, usize> {
-    let mut counts = std::collections::HashMap::new();
-    let mut seen_links: std::collections::HashSet<(u32, MediaId)> =
-        std::collections::HashSet::new();
-    for track in p.tracks(sheet_id) {
-        for clip in track.every_clip() {
-            let Some(media) = clip.media() else {
-                continue;
-            };
-            if let Some(link) = clip.link
-                && !seen_links.insert((link, media))
-            {
-                continue;
-            }
-            *counts.entry(media).or_insert(0) += 1;
-        }
-    }
-    counts
-}
-
 impl BinsUi {
     fn usage_map(
         &mut self,
@@ -231,7 +211,9 @@ impl BinsUi {
         {
             return Arc::clone(counts);
         }
-        let counts = Arc::new(media_usage(project, sheet_id));
+        let counts = Arc::new(vidcut_project::lookup::tracks::media_usage(
+            project, sheet_id,
+        ));
         self.usage = Some((project.clone(), tl_id, Arc::clone(&counts)));
         counts
     }
@@ -442,12 +424,7 @@ fn bin_drop_to(from: &str, onto: &str) -> Option<String> {
     }
 }
 
-fn new_bin(p: &Project, bin: &str) -> String {
-    (1..)
-        .map(|n| join(bin, &format!("Bin {n}")))
-        .find(|b| !p.bins.contains(b))
-        .unwrap_or_default()
-}
+use vidcut_project::lookup::tracks::new_bin;
 
 fn bin_list(p: &Project) -> Vec<(String, usize)> {
     std::iter::once((String::new(), 0))
@@ -629,9 +606,7 @@ fn font_template(m: &Media) -> Option<crate::controls::title::Template> {
     })
 }
 
-fn subtitle_frames(p: &Project, m: &Media) -> i64 {
-    ((m.info.duration - m.info.start_time).max(0.0) * p.fps().as_f64()).round() as i64
-}
+use vidcut_project::lookup::tracks::subtitle_frames;
 
 fn marks(
     painter: &egui::Painter,
@@ -3610,7 +3585,7 @@ mod tests {
             }))
             .unwrap(),
         );
-        let usage = media_usage(&p, &p.open_sheet());
+        let usage = vidcut_project::lookup::tracks::media_usage(&p, &p.open_sheet());
         assert_eq!(usage.get(&m1), Some(&2));
         assert_eq!(usage.get(&m2), None);
     }

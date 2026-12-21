@@ -30,3 +30,9 @@ pub fn is_timeline_file(path: &Path) -> bool {
             .any(|x| e.eq_ignore_ascii_case(x))
     })
 }
+
+pub fn length_frames(p: &Project, id: TimelineId) -> i64 {
+    p.timeline_contents()
+        .find(|(t, _)| t.id == id)
+        .map_or(0, |(_, s)| s.end())
+}

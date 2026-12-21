@@ -62,10 +62,10 @@ impl Workspace {
             _ => {}
         }
 
-        self.color.graded = None;
-        self.color.window_name = None;
+        *self.color.graded_mut() = None;
+        *self.color.window_name_mut() = None;
         if self.desk.page != page {
-            self.color.mask.page_changed();
+            self.color.mask_mut().page_changed();
         }
         self.keep_page_clips(self.desk.page, page);
         self.desk.page = page;
@@ -88,15 +88,15 @@ impl Workspace {
             kept.retain(|k| *k != n);
             kept.push(n);
         }
-        self.color.loose = !active && !kept.is_empty();
-        self.color.nodes = kept;
-        self.color.path_pick = None;
-        self.color.seen = Some(clip.id);
+        *self.color.loose_mut() = !active && !kept.is_empty();
+        *self.color.nodes_mut() = kept;
+        *self.color.path_pick_mut() = None;
+        *self.color.seen_mut() = Some(clip.id);
         Ok(())
     }
 
     pub(crate) fn page_composition(&self, sheet_id: &SheetId, clip: &Clip) -> Composition {
-        if let Some(h) = self.color.held.as_ref().filter(|h| h.clip == clip.id) {
+        if let Some(h) = self.color.held().as_ref().filter(|h| h.clip == clip.id) {
             return h.composition.clone();
         }
         let mut c = stored_composition(clip);
@@ -110,11 +110,11 @@ impl Workspace {
         let Some((clip, comp)) = self.page_clip(sheet_id) else {
             return [None, None];
         };
-        let Some(viewed) = self.color.viewed.peek(&clip.id) else {
+        let Some(viewed) = self.color.viewed().peek(&clip.id) else {
             let out = comp.nodes.iter().find(|n| n.tool == Tool::MediaOut);
             return [None, out.map(|n| n.name.clone())];
         };
-        let waiting = !self.color.asked.is_empty();
+        let waiting = !self.color.asked().is_empty();
         viewed
             .clone()
             .map(|v| v.filter(|n| waiting || comp.node(n).is_some()))
@@ -125,7 +125,7 @@ impl Workspace {
         crate::bridge::ViewerState {
             left,
             right,
-            shown: self.color.shown,
+            shown: *self.color.shown(),
         }
     }
 
@@ -147,7 +147,7 @@ impl Workspace {
                         *v = (!n.is_empty()).then_some(n);
                     }
                 }
-                self.color.viewed.insert(clip.id, viewed);
+                self.color.viewed_mut().insert(clip.id, viewed);
             }
             None if names.iter().any(Option::is_some) => {
                 return Err("There is no clip at the playhead".into());
@@ -155,13 +155,13 @@ impl Workspace {
             None => {}
         }
         if let Some(shown) = shown {
-            self.color.shown = shown;
+            *self.color.shown_mut() = shown;
             let open = match shown {
                 Viewers::Both => [true, true],
                 Viewers::Left => [true, false],
                 Viewers::Right => [false, true],
             };
-            let active = &mut self.color.active_viewer;
+            let active = self.color.active_viewer_mut();
             *active = active.filter(|s| open[*s]);
         }
         Ok(())
@@ -209,7 +209,7 @@ impl Workspace {
     }
 
     fn empty_viewers(&mut self) {
-        let (left, right) = match self.color.active_viewer {
+        let (left, right) = match *self.color.active_viewer() {
             Some(0) => (Some(String::new()), None),
             Some(_) => (None, Some(String::new())),
             None => (Some(String::new()), Some(String::new())),
@@ -224,31 +224,31 @@ impl Workspace {
     fn settle_page(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let rev = self.project().map_or(0, |p| p.rev);
         let clip = self.effects_clip();
-        if clip != self.color.seen {
-            self.color.seen = clip;
+        if clip != *self.color.seen() {
+            *self.color.seen_mut() = clip;
             self.color.select(Vec::new());
-            self.color.graph.stop();
-            self.color.away = None;
-            self.color.replacing = None;
-            self.color.spot = None;
-            self.color.view = (0.0, 1.0);
+            self.color.graph_mut().stop();
+            *self.color.away_mut() = None;
+            *self.color.replacing_mut() = None;
+            *self.color.spot_mut() = None;
+            *self.color.view_mut() = (0.0, 1.0);
             self.leave_inspector(sheet_id);
         }
-        if let Some(id) = self.color.seen {
+        if let Some(id) = *self.color.seen() {
             let now = self.viewers_now(sheet_id);
-            if self.color.viewed.peek(&id) != Some(&now) {
-                self.color.viewed.insert(id, now);
+            if self.color.viewed().peek(&id) != Some(&now) {
+                self.color.viewed_mut().insert(id, now);
             }
         }
         self.sync_bounds(sheet_id);
-        if let Some((at, since)) = self.color.held.as_ref().and_then(|h| h.sent)
+        if let Some((at, since)) = self.color.held_mut().as_ref().and_then(|h| h.sent)
             && (at != rev || since.elapsed().as_secs_f64() > SETTLE)
         {
-            self.color.held = None;
+            *self.color.held_mut() = None;
         }
         let mut done = Vec::new();
         self.color
-            .asked
+            .asked_mut()
             .retain(|(answer, then)| match answer.take() {
                 Some(r) => {
                     done.push((r, then.clone()));
@@ -272,8 +272,8 @@ impl Workspace {
                 continue;
             };
             if let Then::Renamed(old) = &then
-                && let Some(id) = self.color.seen
-                && let Some(viewed) = self.color.viewed.get_mut(&id)
+                && let Some(id) = *self.color.seen()
+                && let Some(viewed) = self.color.viewed_mut().get_mut(&id)
             {
                 for v in viewed.iter_mut().filter(|v| v.as_ref() == Some(old)) {
                     *v = Some(node.clone());
@@ -282,7 +282,7 @@ impl Workspace {
             match then {
                 Then::Select => self.color.select(all.unwrap_or_else(|| vec![node])),
                 Then::Renamed(old) => {
-                    for n in &mut self.color.nodes {
+                    for n in self.color.nodes_mut() {
                         if *n == old {
                             *n = node.clone();
                         }
@@ -290,7 +290,7 @@ impl Workspace {
                 }
             }
         }
-        if !self.color.asked.is_empty() || self.color.held.is_some() {
+        if !self.color.asked_mut().is_empty() || self.color.held_mut().is_some() {
             ctx.request_repaint();
         }
     }
@@ -307,7 +307,7 @@ impl Workspace {
             tool,
             after: self.color.picked().map(Into::into),
         }));
-        self.color.asked.push((answer, Then::Select));
+        self.color.asked_mut().push((answer, Then::Select));
     }
 
     pub(crate) fn page_clip(&self, sheet_id: &SheetId) -> Option<(Clip, Composition)> {
@@ -362,7 +362,7 @@ impl Workspace {
         };
         let commands = self
             .color
-            .nodes
+            .nodes_mut()
             .iter()
             .filter_map(|n| comp.node(n))
             .filter(|n| !n.tool.is_media())
@@ -385,7 +385,7 @@ impl Workspace {
         let Some((clip, comp)) = self.page_clip(sheet_id) else {
             return;
         };
-        let picked: Vec<&Node> = (self.color.nodes.iter())
+        let picked: Vec<&Node> = (self.color.nodes_mut().iter())
             .filter_map(|n| comp.node(n))
             .collect();
         let on = picked.iter().any(|n| !n.locked);
@@ -411,11 +411,11 @@ impl Workspace {
         let Some(clip) = self.effects_clip() else {
             return;
         };
-        let queue = self.color.nodes.clone();
+        let queue = self.color.nodes().to_vec();
         let Some(first) = queue.first().cloned() else {
             return;
         };
-        self.color.renaming = Some(Renaming {
+        *self.color.renaming_mut() = Some(Renaming {
             clip,
             queue,
             name: first,
@@ -425,14 +425,14 @@ impl Workspace {
 
     pub(crate) fn open_select_tool(&mut self, sheet_id: &SheetId) {
         self.set_page(sheet_id, Page::Effects);
-        let s = &mut self.color.select_tool;
+        let s = self.color.select_tool_mut();
         s.open = true;
         s.focus = true;
         s.at = 0;
     }
 
     fn select_tool_window(&mut self, ctx: &egui::Context) {
-        let s = &mut self.color.select_tool;
+        let s = self.color.select_tool_mut();
         if !s.open {
             return;
         }
@@ -496,7 +496,7 @@ impl Workspace {
             });
         });
         if add.is_some() || cancel || !open {
-            self.color.select_tool.open = false;
+            self.color.select_tool_mut().open = false;
         }
         if let Some(tool) = add {
             self.add_node(tool);
@@ -504,7 +504,7 @@ impl Workspace {
     }
 
     fn rename_window(&mut self, ctx: &egui::Context) {
-        let Some(r) = &mut self.color.renaming else {
+        let Some(r) = self.color.renaming_mut() else {
             return;
         };
         let prompt = crate::controls::dialog::NamePrompt {
@@ -518,7 +518,7 @@ impl Workspace {
         else {
             return;
         };
-        let Some(r) = self.color.renaming.take() else {
+        let Some(r) = self.color.renaming_mut().take() else {
             return;
         };
         let mut queue = r.queue;
@@ -530,10 +530,10 @@ impl Workspace {
                 node: old.clone(),
                 to,
             }));
-            self.color.asked.push((answer, Then::Renamed(old)));
+            self.color.asked_mut().push((answer, Then::Renamed(old)));
         }
         if let Some(next) = queue.first().cloned() {
-            self.color.renaming = Some(Renaming {
+            *self.color.renaming_mut() = Some(Renaming {
                 clip: r.clip,
                 queue,
                 name: next,
@@ -549,7 +549,7 @@ impl Workspace {
         let copied: Vec<Node> = comp
             .nodes
             .iter()
-            .filter(|n| self.color.nodes.contains(&n.name))
+            .filter(|n| self.color.nodes_mut().contains(&n.name))
             .filter(|n| !n.tool.is_media())
             .cloned()
             .collect();
@@ -557,7 +557,7 @@ impl Workspace {
             return;
         }
         let names = copied.iter().map(|n| n.name.clone()).collect();
-        self.color.copied = copied;
+        *self.color.copied_mut() = copied;
         if cut {
             self.delete_nodes(sheet_id, names);
         }
@@ -565,7 +565,7 @@ impl Workspace {
 
     fn paste_node(&mut self) {
         let clip = self.effects_clip();
-        let spot = (self.color.spot.as_ref()).filter(|(c, _)| Some(*c) == clip);
+        let spot = (self.color.spot().as_ref()).filter(|(c, _)| Some(*c) == clip);
         let to = match (self.color.picked(), spot) {
             (Some(after), _) => PasteTarget::After(after.into()),
             (None, Some((_, at))) => PasteTarget::Place(*at),
@@ -575,7 +575,7 @@ impl Workspace {
     }
 
     fn paste_to(&mut self, to: PasteTarget) {
-        let copy = self.color.copied.clone();
+        let copy = self.color.copied_mut().clone();
         let Some(clip) = self.effects_clip().filter(|_| !copy.is_empty()) else {
             return;
         };
@@ -588,11 +588,11 @@ impl Workspace {
             PasteTarget::Default => {}
         }
         let answer = self.send_request_answered(Request::Picture(PictureCommand::CompPaste(paste)));
-        self.color.asked.push((answer, Then::Select));
+        self.color.asked_mut().push((answer, Then::Select));
     }
 
     fn replace_window(&mut self, ctx: &egui::Context) {
-        let Some((clip, name)) = self.color.replacing.clone() else {
+        let Some((clip, name)) = self.color.replacing_mut().clone() else {
             return;
         };
         let mut open = true;
@@ -610,7 +610,7 @@ impl Workspace {
         if !(apply || cancel || !open) {
             return;
         }
-        self.color.replacing = None;
+        *self.color.replacing_mut() = None;
         if apply && self.effects_clip() == Some(clip) {
             self.paste_to(PasteTarget::Replace(name));
         }
@@ -646,9 +646,12 @@ impl Workspace {
             MenuAct::Copy => self.copy_node(sheet_id, false),
             MenuAct::Paste => {
                 let clip = self.effects_clip();
-                self.color.replacing = clip.map(|c| (c, node));
+                *self.color.replacing_mut() = clip.map(|c| (c, node));
             }
-            MenuAct::Delete => self.delete_nodes(sheet_id, self.color.nodes.clone()),
+            MenuAct::Delete => {
+                let names = self.color.nodes().to_vec();
+                self.delete_nodes(sheet_id, names);
+            }
         }
     }
 
@@ -757,7 +760,7 @@ impl Workspace {
             ),
         );
         ui.allocate_rect(all, Sense::hover());
-        let sides: &[usize] = match self.color.shown {
+        let sides: &[usize] = match *self.color.shown() {
             Viewers::Both => &[0, 1],
             Viewers::Left => &[0],
             Viewers::Right => &[1],
@@ -773,7 +776,7 @@ impl Workspace {
             let shown = (p.as_deref(), clip.as_ref().map(Timed::view));
             self.one_viewer(sheet_id, ui, (side, r), shown, viewed[side].as_deref());
         }
-        self.color.viewer_rects = rects;
+        *self.color.viewer_rects_mut() = rects;
         if let Some(press) = ui.input(|i| {
             i.events.iter().find_map(|e| match e {
                 egui::Event::PointerButton {
@@ -783,7 +786,7 @@ impl Workspace {
             })
         }) && ui.ctx().layer_id_at(press) == Some(ui.layer_id())
         {
-            self.color.active_viewer = self.color.viewer_at(press);
+            *self.color.active_viewer_mut() = self.color.viewer_at(press);
         }
         ui.add_space(4.0);
         self.time_ruler(sheet_id, ui, p.as_deref(), clip.as_ref().map(Timed::view));
@@ -804,7 +807,7 @@ impl Workspace {
         let area = Rect::from_min_max(pos2(r.min.x, bar.max.y), r.max);
         let painter = ui.painter_at(r);
         painter.rect_filled(bar, CornerRadius::ZERO, colors.panel);
-        if self.color.active_viewer == Some(side) {
+        if *self.color.active_viewer() == Some(side) {
             let top = Rect::from_min_size(bar.min, vec2(bar.width(), 2.0));
             painter.rect_filled(top, CornerRadius::ZERO, ACTIVE_VIEWER);
         }
@@ -827,7 +830,7 @@ impl Workspace {
             text.galley(left, strong, colors.text);
             text.galley(after, faint, colors.text_dim);
         }
-        let one = self.color.shown != Viewers::Both;
+        let one = *self.color.shown() != Viewers::Both;
         let (icon, tip) = match one {
             true => (
                 egui_phosphor::regular::SQUARE_SPLIT_HORIZONTAL,
@@ -893,10 +896,10 @@ impl Workspace {
         let p = self.shown_project()?;
         let stored = c.picture.as_ref().and_then(|x| x.composition.as_ref());
         if stored.unwrap_or(&Composition::plain()) == comp {
-            self.color.alone[side] = None;
+            self.color.alone_mut()[side] = None;
             return Some(p);
         }
-        if let Some(a) = &self.color.alone[side]
+        if let Some(a) = &self.color.alone_mut()[side]
             && a.rev == p.rev
             && a.clip == c.id
             && a.wanted == *comp
@@ -909,7 +912,7 @@ impl Workspace {
             x.picture.get_or_insert_with(Default::default).composition = Some(comp.clone());
         }
         let project = Arc::new(q);
-        self.color.alone[side] = Some(Alone {
+        self.color.alone_mut()[side] = Some(Alone {
             rev: p.rev,
             clip: c.id,
             wanted: comp.clone(),
@@ -931,7 +934,7 @@ impl Workspace {
         let (Some(shown), Some(drawer)) = (self.alone(&c, &comp, side), &self.desk.drawer) else {
             return;
         };
-        let cells = drawer.cells(&mut self.color.cells, ui.ctx());
+        let cells = drawer.cells(self.color.cells_mut(), ui.ctx());
         let Some(size) = cells.engine.node_size(side, &shown, sheet_id, (c.id, node)) else {
             return;
         };
@@ -946,7 +949,7 @@ impl Workspace {
             speed: self.page_speed(),
         };
         let at = self.page_at(sheet_id) - Frames::of(p, c).first;
-        let texture = (self.color.cells.as_mut()).and_then(|cells| {
+        let texture = (self.color.cells_mut().as_mut()).and_then(|cells| {
             let frame = cells.engine.node(side, at, look);
             cells.texture(side, &frame)
         });
@@ -982,10 +985,10 @@ impl Workspace {
         (clip, comp): (Timed<&Clip>, &Composition),
     ) {
         let rev = self.project().map_or(0, |p| p.rev);
-        if let Some((at, since)) = self.color.boxed.as_ref().and_then(|b| b.sent)
+        if let Some((at, since)) = self.color.boxed_mut().as_ref().and_then(|b| b.sent)
             && (at != rev || since.elapsed().as_secs_f64() > SETTLE)
         {
-            self.color.boxed = None;
+            *self.color.boxed_mut() = None;
         }
         let at = self.page_at(sheet_id);
         let frame = self
@@ -1005,8 +1008,8 @@ impl Workspace {
         let mut handles: Vec<(String, usize, Rect, Area)> = Vec::new();
         let mut searches: Vec<(String, usize, Rect, Area, [f64; 2])> = Vec::new();
         let mut offsets: Vec<(String, usize, Pos2, Area, [f64; 2])> = Vec::new();
-        let moving = self.color.move_offsets;
-        for name in &self.color.nodes {
+        let moving = *self.color.move_offsets();
+        for name in self.color.nodes() {
             let Some(t) = comp.node(name).and_then(|n| n.tool.tracker()) else {
                 continue;
             };
@@ -1024,7 +1027,7 @@ impl Workspace {
             }
             for (k, pattern) in t.patterns.iter().enumerate() {
                 let pattern = &pattern.adopted(at as f64);
-                let held = (self.color.boxed.as_ref())
+                let held = (self.color.boxed().as_ref())
                     .filter(|b| b.clip == clip.id && b.node == *name && b.pattern == k);
                 let own = pattern.leads();
                 let tracked = pattern.tracked_at(frame);
@@ -1124,7 +1127,7 @@ impl Workspace {
             }
         }
         if resp.drag_started_by(PointerButton::Primary)
-            && self.color.held.is_none()
+            && self.color.held_mut().is_none()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
             let open = |name: &String| !comp.node(name).is_some_and(|n| n.locked);
@@ -1175,7 +1178,7 @@ impl Workspace {
                     area.center[0] - area.size[0] / 2.0,
                     area.center[1] - area.size[1] / 2.0,
                 ];
-                self.color.boxed = Some(Boxed {
+                *self.color.boxed_mut() = Some(Boxed {
                     clip: clip.id,
                     node: name.clone(),
                     pattern: k,
@@ -1192,7 +1195,7 @@ impl Workspace {
         }
         let Some(b) = self
             .color
-            .boxed
+            .boxed_mut()
             .as_mut()
             .filter(|b| b.sent.is_none() && b.clip == clip.id)
         else {
@@ -1268,13 +1271,13 @@ impl Workspace {
         let pointer = ui.input(|i| i.pointer.press_origin().or(i.pointer.hover_pos()));
         let turning = self
             .color
-            .held
+            .held_mut()
             .as_ref()
             .filter(|x| x.sent.is_none() && x.clip == clip.id && x.grip.turns())
             .map(|x| x.node.clone());
         let mut shown = Vec::new();
         let sampled = comp.sampled(source, frame, (w, h));
-        for name in &self.color.nodes {
+        for name in self.color.nodes() {
             let Some(node) = sampled.node(name) else {
                 continue;
             };
@@ -1306,7 +1309,7 @@ impl Workspace {
                         .into_iter()
                         .map(|(g, s)| (g, screen(s)))
                         .collect();
-                    let held = (self.color.held.as_ref())
+                    let held = (self.color.held().as_ref())
                         .filter(|x| x.sent.is_none() && x.clip == clip.id && x.node == *name)
                         .map(|x| x.grip);
                     let lit = match held {
@@ -1386,7 +1389,11 @@ impl Workspace {
             _ => [0.0; 2],
         };
         if resp.drag_started_by(PointerButton::Primary)
-            && self.color.boxed.as_ref().is_none_or(|b| b.sent.is_some())
+            && self
+                .color
+                .boxed_mut()
+                .as_ref()
+                .is_none_or(|b| b.sent.is_some())
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
             let near = shown
@@ -1402,7 +1409,7 @@ impl Workspace {
                 .filter(|(_, _, d)| *d <= GRIP)
                 .min_by(|a, b| a.2.total_cmp(&b.2));
             if let Some((s, grip, _)) = near {
-                self.color.held = Some(Held {
+                *self.color.held_mut() = Some(Held {
                     clip: clip.id,
                     node: s.name.clone(),
                     grip,
@@ -1417,7 +1424,7 @@ impl Workspace {
         }
         let Some(name) = self
             .color
-            .held
+            .held_mut()
             .as_ref()
             .filter(|x| x.sent.is_none() && x.clip == clip.id)
             .map(|x| x.node.clone())
@@ -1425,11 +1432,11 @@ impl Workspace {
             return;
         };
         let Some(s) = shown.iter().find(|s| s.name == name) else {
-            self.color.held = None;
+            *self.color.held_mut() = None;
             return;
         };
         let rev = self.project().map_or(0, |p| p.rev);
-        let Some(held) = self.color.held.as_mut() else {
+        let Some(held) = self.color.held_mut().as_mut() else {
             return;
         };
         if resp.dragged()
@@ -1526,7 +1533,7 @@ impl Workspace {
             .node(&name)
             .is_some_and(|n| pinned(n, held.grip))
         {
-            self.color.held = None;
+            *self.color.held_mut() = None;
             return;
         }
         let change = held
@@ -1545,8 +1552,8 @@ impl Workspace {
     }
 
     pub(crate) fn page_at(&self, sheet_id: &SheetId) -> i64 {
-        match &self.color.away {
-            Some(a) if self.color.seen.as_ref() == Some(&a.clip) => a.at.floor() as i64,
+        match self.color.away() {
+            Some(a) if self.color.seen().as_ref() == Some(&a.clip) => a.at.floor() as i64,
             _ => self
                 .page_frames(sheet_id)
                 .map_or(0, |(_, _, f)| self.played_frame(&f)),
@@ -1571,7 +1578,7 @@ impl Workspace {
     }
 
     fn page_speed(&self) -> f64 {
-        if let Some(r) = self.color.away.as_ref().and_then(|a| a.run) {
+        if let Some(r) = self.color.away().as_ref().and_then(|a| a.run) {
             return r.speed;
         }
         let p = self.snap.player(PlayerId::Timeline);
@@ -1627,11 +1634,15 @@ impl Workspace {
     }
 
     fn page_go(&mut self, c: &Clip, f: &Frames, n: i64, fast: bool) {
-        let away = self.color.away.as_ref().is_some_and(|a| a.clip == c.id);
+        let away = self
+            .color
+            .away_mut()
+            .as_ref()
+            .is_some_and(|a| a.clip == c.id);
         if f.inside(n) {
             let t = f.time(n);
             let held = f.at(t) != n;
-            self.color.away = (away || held).then(|| Away {
+            *self.color.away_mut() = (away || held).then(|| Away {
                 clip: c.id,
                 at: n as f64,
                 run: None,
@@ -1646,7 +1657,7 @@ impl Workspace {
                 viewer: Some(ViewerMode::Timeline),
             }));
         }
-        self.color.away = Some(Away {
+        *self.color.away_mut() = Some(Away {
             clip: c.id,
             at: n as f64,
             run: None,
@@ -1661,7 +1672,7 @@ impl Workspace {
         if speed == 0.0 {
             let rate = self.page_rate(f);
             let mut stopped = None;
-            if let Some(a) = self.color.away.as_mut()
+            if let Some(a) = self.color.away_mut().as_mut()
                 && let Some(r) = a.run.take()
             {
                 a.at = match (paced, r.speed > 0.0) {
@@ -1693,7 +1704,7 @@ impl Workspace {
                 (_, true) if speed > 0.0 => f.mark_in,
                 _ => at,
             } as f64;
-            self.color.away = Some(Away {
+            *self.color.away_mut() = Some(Away {
                 clip: c.id,
                 at: from,
                 run: Some(Run {
@@ -1705,7 +1716,7 @@ impl Workspace {
                 on: None,
             });
         } else if (head && speed > 0.0) || (tail && speed < 0.0) {
-            self.color.away = Some(Away {
+            *self.color.away_mut() = Some(Away {
                 clip: c.id,
                 at: at as f64,
                 run: Some(Run {
@@ -1721,7 +1732,7 @@ impl Workspace {
         } else if tail {
             self.hand_off(c, f, f.mark_in, speed);
         } else {
-            self.color.away = None;
+            *self.color.away_mut() = None;
             self.send_request(Request::Window(WindowCommand::PlayerPlay {
                 speed: Some(speed),
                 viewer: Some(ViewerMode::Timeline),
@@ -1732,7 +1743,7 @@ impl Workspace {
 
     fn hand_off(&mut self, c: &Clip, f: &Frames, n: i64, speed: f64) {
         let t = f.time(n);
-        self.color.away = Some(Away {
+        *self.color.away_mut() = Some(Away {
             clip: c.id,
             at: n as f64,
             run: None,
@@ -1751,21 +1762,21 @@ impl Workspace {
         let f = Frames::of(p, c);
         let rate = self.page_rate(&f);
         let player = self.snap.player(PlayerId::Timeline).clone();
-        let Some(a) = self.color.away.as_mut() else {
+        let Some(a) = self.color.away_mut().as_mut() else {
             if player.playing && f.clock.rates.is_some() {
                 ctx.request_repaint();
             }
             return;
         };
         if a.clip != c.id {
-            self.color.away = None;
+            *self.color.away_mut() = None;
             return;
         }
         if let Some(since) = a.landing {
             let landed = a.on == Some(player.position);
             let exact = a.on.is_some_and(|t| f.at(t) == a.at as i64);
             if player.playing || (landed && exact) || since.elapsed().as_secs_f64() > SETTLE {
-                self.color.away = None;
+                *self.color.away_mut() = None;
             } else if landed {
                 a.landing = None;
             } else {
@@ -1775,7 +1786,7 @@ impl Workspace {
         }
         let Some(r) = a.run else {
             if a.on.is_some_and(|t| t != player.position) || player.playing {
-                self.color.away = None;
+                *self.color.away_mut() = None;
             }
             return;
         };
@@ -1825,10 +1836,10 @@ impl Workspace {
                 let comp = stored_composition(&c);
                 ((c.start, c.end()), (comp.loop_play, comp.ping_pong))
             });
-        if want == self.color.bounds {
+        if want == *self.color.bounds_mut() {
             return;
         }
-        self.color.bounds = want;
+        *self.color.bounds_mut() = want;
         let command = match want {
             Some(((from, to), (looping, ping_pong))) => WindowCommand::PlayerBounds {
                 from: Some(from),
@@ -1865,7 +1876,7 @@ impl Workspace {
         let f = Frames::of(p, clip);
         let (first, last) = (f.first, f.last);
         let whole = (last + 1 - first).max(1) as f64;
-        let (v0, v1) = self.color.view;
+        let (v0, v1) = *self.color.view_mut();
         let a = first as f64 + v0 * whole;
         let span = ((v1 - v0) * whole).max(1.0);
         let width = f64::from(rect.width().max(1.0));
@@ -1942,7 +1953,7 @@ impl Workspace {
         }
         if resp.dragged_by(PointerButton::Middle) {
             let by = f64::from(resp.drag_delta().x) / width * (v1 - v0);
-            self.color.view = slid((v0, v1), -by);
+            *self.color.view_mut() = slid((v0, v1), -by);
         } else if (resp.clicked()
             || (resp.dragged_by(PointerButton::Primary)
                 && (resp.drag_started() || resp.drag_delta().x != 0.0)))
@@ -2015,15 +2026,15 @@ impl Workspace {
                     }));
                 }
                 let tracker = |n: &String| comp.node(n).is_some_and(|n| n.tool.tracker().is_some());
-                if self.color.nodes.iter().any(tracker) {
-                    let on = self.color.move_offsets;
+                if self.color.nodes_mut().iter().any(tracker) {
+                    let on = *self.color.move_offsets();
                     let glyph = big(egui_phosphor::regular::ARROWS_OUT_CARDINAL);
                     if ui
                         .selectable_label(on, glyph)
                         .on_hover_text("Move Offsets")
                         .clicked()
                     {
-                        self.color.move_offsets = !on;
+                        *self.color.move_offsets_mut() = !on;
                     }
                     self.path_tools(sheet_id, ui, &c);
                 }
@@ -2061,7 +2072,7 @@ impl Workspace {
 
     fn node_editor(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         if !self.tracks_running().is_empty() {
-            self.color.graph.calm();
+            self.color.graph_mut().calm();
             ui.disable();
         }
         let p = self.project_shared();
@@ -2077,22 +2088,23 @@ impl Workspace {
         let comp = self.page_composition(sheet_id, &clip);
         let viewed = self.viewers_now(sheet_id);
         let keys = view_keys(&self.snap.bindings);
-        let one_copied = self.color.copied.len() == 1;
-        let can_paste = !self.color.copied.is_empty();
+        let one_copied = self.color.copied_mut().len() == 1;
+        let can_paste = !self.color.copied_mut().is_empty();
         let mut menu: Option<(MenuAct, String)> = None;
         let mut paste_here = false;
+        let (view, selected, loose, viewers) = self.color.graph_split_mut();
         let graph = Graph {
             salt: egui::IdSalt::new(("effects-node", clip.id)),
             tiles: comp.nodes.iter().map(|n| tile(n, &viewed)).collect(),
             wires: joins(&comp),
-            selected: &self.color.nodes,
-            current: self.color.nodes.last().filter(|_| !self.color.loose),
+            selected,
+            current: selected.last().filter(|_| !loose),
             active: theme::colors().accent,
-            viewers: self.color.viewer_rects,
+            viewers,
         };
         let done = node_editor::show(
             ui,
-            &mut self.color.graph,
+            view,
             &graph,
             |ui, name| {
                 let Some(n) = comp.node(name) else {
@@ -2137,7 +2149,7 @@ impl Workspace {
         if let Some((inside, off)) = done.band {
             let kept = (self.color.picked()).filter(|n| !inside.iter().any(|i| i == n));
             let active = off && kept.is_some();
-            let mut nodes = self.color.nodes.clone();
+            let mut nodes = self.color.nodes().to_vec();
             if off {
                 nodes.retain(|n| !inside.contains(n));
             } else {
@@ -2150,9 +2162,9 @@ impl Workspace {
             })));
         }
         if let Some(at) = done.spot {
-            self.color.spot = Some((clip.id, at));
+            *self.color.spot_mut() = Some((clip.id, at));
         }
-        if paste_here && let Some((_, at)) = self.color.spot {
+        if paste_here && let Some((_, at)) = *self.color.spot_mut() {
             self.paste_to(PasteTarget::Place(at));
         }
         let commands = done
@@ -2197,13 +2209,13 @@ impl Workspace {
         };
         match done.picked {
             Some((name, Pick::Active)) => {
-                let mut nodes = self.color.nodes.clone();
+                let mut nodes = self.color.nodes().to_vec();
                 nodes.retain(|n| *n != name);
                 nodes.push(name);
                 self.send_request(send_nodes(nodes));
             }
             Some((name, Pick::Toggle)) => {
-                let mut nodes = self.color.nodes.clone();
+                let mut nodes = self.color.nodes().to_vec();
                 match nodes.iter().position(|n| *n == name) {
                     Some(i) => {
                         nodes.remove(i);
@@ -2218,7 +2230,7 @@ impl Workspace {
                     let off = join_command(clip.id, (&to, which(s)), None);
                     self.send_requests(vec![off], Some("Join Nodes".into()));
                 }
-                None if !self.color.nodes.is_empty() => {
+                None if !self.color.nodes_mut().is_empty() => {
                     self.send_request(Request::Window(WindowCommand::GuiNodes(Default::default())));
                 }
                 None => {}
@@ -2234,18 +2246,18 @@ impl Workspace {
         wide: Option<bool>,
     ) {
         match (zoom, self.desk.page) {
-            (Some(z), Page::Effects) => self.color.graph.ask(z),
-            (Some(z), _) => self.color.grade_view.ask(z),
+            (Some(z), Page::Effects) => self.color.graph_mut().ask(z),
+            (Some(z), _) => self.color.grade_view_mut().ask(z),
             (None, _) => {}
         }
-        self.color.grade_list = list.unwrap_or(self.color.grade_list);
-        self.color.grade_wide = wide.unwrap_or(self.color.grade_wide);
+        *self.color.grade_list_mut() = list.unwrap_or(*self.color.grade_list_mut());
+        *self.color.grade_wide_mut() = wide.unwrap_or(*self.color.grade_wide_mut());
     }
 
     pub(crate) fn node_zoom(&self) -> f64 {
         f64::from(match self.desk.page {
-            Page::Effects => self.color.graph.zoom(),
-            _ => self.color.grade_view.zoom(),
+            Page::Effects => self.color.graph().zoom(),
+            _ => self.color.grade_view().zoom(),
         })
     }
 
@@ -2275,7 +2287,8 @@ impl Workspace {
         if (fired.struck(Action::Delete) || fired.struck(Action::DeleteSelected))
             && !self.delete_path_points(sheet_id)
         {
-            self.delete_nodes(sheet_id, self.color.nodes.clone());
+            let names = self.color.nodes().to_vec();
+            self.delete_nodes(sheet_id, names);
         }
         if fired.struck(Action::Copy) {
             self.copy_node(sheet_id, false);
@@ -2325,7 +2338,9 @@ impl Workspace {
             self.node_key_step(sheet_id, 1);
         }
         if mine.pressed(Action::NodeOriginalSize) {
-            self.color.graph.ask(vidcut_commands::NodeZoom::Original);
+            self.color
+                .graph_mut()
+                .ask(vidcut_commands::NodeZoom::Original);
         }
         if self.picked_path().is_some() {
             for (action, tool) in [
@@ -2333,7 +2348,7 @@ impl Workspace {
                 (Action::ModifyOnly, PathTool::ModifyOnly),
             ] {
                 if mine.pressed(action) {
-                    self.color.path_tool = tool;
+                    *self.color.path_tool_mut() = tool;
                 }
             }
         }

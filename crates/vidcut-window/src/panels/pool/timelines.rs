@@ -80,11 +80,7 @@ impl TimelinesUi {
     }
 }
 
-fn length_frames(p: &Project, id: TimelineId) -> i64 {
-    p.timeline_contents()
-        .find(|(t, _)| t.id == id)
-        .map_or(0, |(_, s)| s.end())
-}
+use vidcut_project::lookup::timelines::length_frames;
 
 fn length(p: &Project, id: TimelineId) -> String {
     let Some((t, s)) = p.timeline_contents().find(|(t, _)| t.id == id) else {

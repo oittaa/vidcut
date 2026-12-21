@@ -375,31 +375,7 @@ fn frame_of(s: &Settings) -> [f64; 2] {
     [f64::from(s.width), f64::from(s.height)]
 }
 
-fn people(p: &Project, sheet_id: &SheetId) -> Vec<(String, String)> {
-    let mut keys: Vec<&String> = p
-        .subtitles(sheet_id)
-        .iter()
-        .flat_map(|t| t.cues.iter().filter_map(|c| c.speaker.as_ref()))
-        .chain(p.speakers.names.keys())
-        .chain(p.speakers.colors.keys())
-        .collect();
-    keys.sort();
-    keys.dedup();
-    let mut out: Vec<(String, String)> = keys
-        .into_iter()
-        .map(|k| (k.clone(), p.speakers.name(k)))
-        .collect();
-    out.sort_by(|a, b| a.1.cmp(&b.1));
-    out
-}
-
-fn beside(p: &Project, sheet_id: &SheetId, cue: CueId, by: isize) -> Option<(CueId, i64)> {
-    let (t, c) = p.find_cue(sheet_id, cue)?;
-    let near = p.subtitles(sheet_id)[t]
-        .cues
-        .get(c.checked_add_signed(by)?)?;
-    Some((near.id, near.start))
-}
+use vidcut_project::lookup::subtitles::{beside, people};
 
 fn edge_field(
     ui: &mut egui::Ui,

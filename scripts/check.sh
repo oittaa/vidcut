@@ -639,9 +639,9 @@ panels/keyframe_editor/model.rs:Editor
 panels/sound/mod.rs:SoundUi
 panels/export/mod.rs:ExportUi
 pages/mod.rs:PagesUi
+pages/effects_page.rs:EffectsPage
 frame/dialogs/mod.rs:DialogsUi
 PANELS
-# pages/effects_page.rs:EffectsPage is temporarily pub(crate) during step 26 while color panels decouple
 )
 if [[ -n "$open_values" ]]; then
   echo "a panel's value is open to the others:" >&2
@@ -675,12 +675,12 @@ if [[ -n "$win_root_err" ]]; then
   printf '%s\n' "$win_root_err" | sed 's/^/  /' >&2
   exit 1
 fi
-cat > "$tmp_check/step26_allow" <<'STEP26_ALLOW'
-STEP26_ALLOW
 win_layer_err=$(
-  py=$(command -v python3 || command -v python); "$py" - "$tmp_check/step26_allow" <<'PY'
-import re, sys
+  py=$(command -v python3 || command -v python); "$py" - <<'PY'
+import re
 from pathlib import Path
+
+root = Path("crates/vidcut-window/src")
 
 def strip_cfg_test(s: str) -> str:
     out = []
@@ -741,8 +741,6 @@ def strip_cfg_test(s: str) -> str:
         i = j
     return "".join(out)
 
-allow = {l.strip() for l in Path(sys.argv[1]).read_text().splitlines() if l.strip()}
-root = Path("crates/vidcut-window/src")
 found = set()
 for f in sorted(root.rglob("*.rs")):
     rel = f.relative_to(root).as_posix()
@@ -764,12 +762,8 @@ for f in sorted(root.rglob("*.rs")):
     elif layer == "pages":
         if re.search(r"crate::frame::", text):
             found.add(f"{rel} upward")
-extra = sorted(found - allow)
-stale = sorted(allow - found)
-for e in extra:
-    print(f"new violation: {e}")
-for s in stale:
-    print(f"stale allowlist entry (remove it): {s}")
+for e in sorted(found):
+    print(f"layer violation: {e}")
 PY
 )
 if [[ -n "$win_layer_err" ]]; then

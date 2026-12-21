@@ -550,36 +550,7 @@ fn marked(p: &Project, sheet_id: &SheetId) -> Option<(i64, i64)> {
     }
 }
 
-fn heard_files(
-    p: &Project,
-    sheet_id: &SheetId,
-    heard: &[TrackId],
-    (a, b): (i64, i64),
-    skip: &HashSet<MediaId>,
-) -> Vec<MediaId> {
-    let mut out: Vec<MediaId> = Vec::new();
-    for t in p.tracks(sheet_id).iter().filter(|t| heard.contains(&t.id)) {
-        for (layer, at, from, to) in vidcut_project::layers::showing(t) {
-            let c = t.row(layer).expect("a layer of the track").at(at);
-            let Some(sound) = &c.audio else {
-                continue;
-            };
-            if let Some(media) = c.media()
-                && c.enabled
-                && !sound.muted
-                && !c.is_block()
-                && p.pooled(media).is_some()
-                && to > a
-                && from < b
-                && !skip.contains(&media)
-                && !out.contains(&media)
-            {
-                out.push(media);
-            }
-        }
-    }
-    out
-}
+use vidcut_project::lookup::tracks::heard_files;
 
 fn asked_of(s: &Settings) -> vidcut_project::transcript::Asked {
     vidcut_project::transcript::Asked {

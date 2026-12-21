@@ -1755,61 +1755,7 @@ fn vca_menu(
     }
 }
 
-fn strip_current_vca(p: &Project, sheet_id: &SheetId, strip: &MixerStrip) -> Option<VcaId> {
-    match strip {
-        MixerStrip::Track(id) => p.tracks(sheet_id).by_id(*id).and_then(|t| t.vca),
-        MixerStrip::Bus(id) => p.bus(*id).and_then(|b| b.vca),
-        MixerStrip::Vca(id) => p.vca(*id).and_then(|v| v.vca),
-    }
-}
-
-pub(super) fn vca_assign_targets(
-    p: &Project,
-    sheet_id: &SheetId,
-    clicked: &MixerStrip,
-    selected: &[MixerStrip],
-    target: Option<VcaId>,
-    alt: bool,
-    ctrl_alt: bool,
-) -> Vec<MixerStrip> {
-    let mut candidates: Vec<MixerStrip> = if ctrl_alt {
-        let mut all: Vec<MixerStrip> = p
-            .tracks(sheet_id)
-            .iter()
-            .filter(|t| t.has_sound())
-            .map(|t| MixerStrip::Track(t.id))
-            .collect();
-        all.extend(p.buses().iter().map(|b| MixerStrip::Bus(b.id)));
-        if clicked.vca().is_some() && !all.contains(clicked) {
-            all.push(*clicked);
-        }
-        all
-    } else if alt {
-        if selected.is_empty() {
-            vec![*clicked]
-        } else {
-            selected.to_vec()
-        }
-    } else {
-        vec![*clicked]
-    };
-    candidates.retain(|id| strip_current_vca(p, sheet_id, id) != target);
-    let mut sim = p.clone();
-    let mut out = Vec::new();
-    for id in candidates {
-        if !can_assign_vca_strip(&sim, &id, target) {
-            continue;
-        }
-        if let Some(vca_id) = id.vca()
-            && let Some(tl) = sim.timeline_mut()
-            && let Some(v) = tl.vcas.iter_mut().find(|v| v.id == vca_id)
-        {
-            v.vca = target;
-        }
-        out.push(id);
-    }
-    out
-}
+pub(super) use vidcut_project::lookup::buses::vca_assign_targets;
 
 pub(super) fn vca_assign_command(targets: &[MixerStrip], target: Option<VcaId>) -> Option<Request> {
     match targets {

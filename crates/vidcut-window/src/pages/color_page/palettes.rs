@@ -21,12 +21,12 @@ pub(crate) fn graded_is_stale(
 
 impl crate::pages::effects_page::EffectsPage {
     pub(crate) fn held_grade(&self, of: &GradeOf, n: u32) -> Option<&Grade> {
-        (self.graded.as_ref())
+        (self.graded().as_ref())
             .filter(|h| h.of == *of && h.node == n)
             .map(|h| &h.grade)
     }
 
     pub(crate) fn grade_unsent(&self) -> bool {
-        (self.graded.as_ref()).is_some_and(|h| h.sent.is_none())
+        (self.graded().as_ref()).is_some_and(|h| h.sent.is_none())
     }
 }

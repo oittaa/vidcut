@@ -165,34 +165,8 @@ pub(super) fn hit(t: &SubtitleTrack, scale: &Scale, row: Rect, pos: Pos2) -> Opt
     None
 }
 
-fn unlocked(p: &Project, sheet_id: &SheetId, cues: &[CueId]) -> Vec<CueId> {
-    cues.iter()
-        .copied()
-        .filter(|&q| {
-            p.find_cue(sheet_id, q)
-                .is_some_and(|(t, _)| !p.subtitles(sheet_id)[t].locked)
-        })
-        .collect()
-}
-
-fn unlocked_clips(
-    p: &Project,
-    sheet_id: &SheetId,
-    clips: &[ClipId],
-    at: Option<i64>,
-) -> Vec<ClipId> {
-    clips
-        .iter()
-        .copied()
-        .filter(|&id| {
-            p.find_clip(sheet_id, id).is_some_and(|(t, c)| {
-                let clip = p.tracks(sheet_id).at(t).clips.at(c);
-                !p.tracks(sheet_id).at(t).locked
-                    && at.is_none_or(|at| clip.start < at && at < clip.end())
-            })
-        })
-        .collect()
-}
+use vidcut_project::lookup::subtitles::unlocked;
+use vidcut_project::lookup::tracks::unlocked_clips;
 
 pub(super) fn one_line(text: &str) -> String {
     vidcut_project::subtitles::plain(text)

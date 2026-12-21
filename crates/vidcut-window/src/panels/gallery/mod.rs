@@ -26,7 +26,6 @@ use vidcut_project::time::TimeSpec;
 use crate::bridge;
 use crate::bridge::CellLook;
 use crate::controls::ask::{Picked, PickedFiles};
-use crate::controls::dialog;
 use crate::controls::drag::DraggedStills;
 use crate::controls::grid::grid_pictures;
 use crate::controls::theme::{self, dim};
@@ -63,14 +62,14 @@ struct Labeling {
     fresh: bool,
 }
 
-struct ExportStills {
+pub(crate) struct ExportStills {
     stills: Vec<StillId>,
     album: Option<AlbumId>,
-    folder: String,
-    prefix: String,
-    format: StillFormat,
-    with_display_lut: bool,
-    picking_folder: Option<Picked>,
+    pub(crate) folder: String,
+    pub(crate) prefix: String,
+    pub(crate) format: StillFormat,
+    pub(crate) with_display_lut: bool,
+    pub(crate) picking_folder: Option<Picked>,
 }
 
 #[derive(Clone)]
@@ -633,10 +632,6 @@ impl Gallery {
             });
         });
         out.send.extend(self.gallery_import_tick());
-        if let Some(req) = self.remove_album_window(ui.ctx(), p, env.snap.powergrades) {
-            out.send.push(req);
-        }
-        out.send.extend(self.export_stills_window(ui.ctx(), p));
         self.gallery_act(env, act, &mut out);
         out
     }
@@ -950,111 +945,43 @@ impl Gallery {
             });
     }
 
-    fn remove_album_window(
-        &mut self,
-        ctx: &egui::Context,
-        p: &Project,
-        pg: &PowerGrades,
-    ) -> Option<Request> {
-        let id = self.removing.take()?;
-        let album = p.album(id).or_else(|| pg.album(id))?;
-        let name = album.name.clone();
-        let (mut open, mut delete, mut cancel) = (true, false, false);
-        dialog::window(ctx, "Remove Album", &mut open, |ui| {
-            ui.label(format!("Delete {name} and its stills?"));
-            dialog::footer(ui, |ui| {
-                delete = dialog::main_button(ui, "Delete", true);
-                cancel = ui.button("Cancel").clicked();
-            });
-        });
-        if delete {
-            return Some(Request::Color(ColorCommand::GalleryAlbumRemove {
-                album: id,
-            }));
-        } else if open && !cancel {
-            self.removing = Some(id);
-        }
-        None
+    pub(crate) fn remove_album_prompt(&mut self, p: &Project, pg: &PowerGrades) -> Option<String> {
+        let id = self.removing?;
+        let Some(album) = p.album(id).or_else(|| pg.album(id)) else {
+            self.removing = None;
+            return None;
+        };
+        Some(album.name.clone())
     }
 
-    fn export_stills_window(&mut self, ctx: &egui::Context, p: &Project) -> Vec<Request> {
-        let mut send = Vec::new();
-        let Some(mut dlg) = self.exporting.take() else {
-            return send;
-        };
-        let title = match dlg.with_display_lut {
-            true => "Export With Display LUT",
-            false => "Export Stills",
-        };
-        let (mut open, mut export, mut cancel) = (true, false, false);
-        let mut use_labels = p.settings.use_labels_on_still_export;
-        let mut labels_changed = false;
-        dialog::window(ctx, title, &mut open, |ui| {
-            dialog::form(ui, "export-stills-form", |ui| {
-                dialog::row(ui, "Folder", |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut dlg.folder).desired_width(210.0));
-                    if let Some(picked) = &dlg.picking_folder
-                        && let Some(got) = picked.take()
-                    {
-                        dlg.picking_folder = None;
-                        if let Some(dir) = got {
-                            dlg.folder = dir.to_string_lossy().into_owned();
-                        }
-                    }
-                    if ui.button("Browse").clicked() {
-                        dlg.picking_folder = Some(Picked::folder(ui.ctx(), "Export Folder"));
-                    }
-                });
-                dialog::row(ui, "Format", |ui| {
-                    dialog::pick(
-                        ui,
-                        "still-export-format",
-                        &mut dlg.format,
-                        StillFormat::ALL,
-                        |fmt| fmt.label(),
-                    );
-                });
-                dialog::row(ui, "Prefix", |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut dlg.prefix).desired_width(210.0));
-                });
-                dialog::row(ui, "Labels", |ui| {
-                    labels_changed = ui
-                        .checkbox(&mut use_labels, "Use Labels on Still Export")
-                        .clicked();
-                });
-            });
-            if dlg.with_display_lut && p.settings.viewer_lut_file().is_none() {
-                dialog::note(ui, "No Display LUT Selected");
-            }
-            let ready = !dlg.folder.trim().is_empty();
-            dialog::footer(ui, |ui| {
-                export = dialog::main_button(ui, "Export", ready);
-                cancel = ui.button("Cancel").clicked();
-            });
-        });
-        if labels_changed {
-            send.push(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
-                use_labels_on_still_export: Some(use_labels),
-                ..Default::default()
-            })));
+    pub(crate) fn answer_remove_album(&mut self, delete: bool) -> Option<Request> {
+        let id = self.removing.take()?;
+        delete.then_some(Request::Color(ColorCommand::GalleryAlbumRemove {
+            album: id,
+        }))
+    }
+
+    pub(crate) fn export_stills_mut(&mut self) -> Option<&mut ExportStills> {
+        self.exporting.as_mut()
+    }
+
+    pub(crate) fn finish_export_stills(&mut self, export: bool) -> Option<Request> {
+        let dlg = self.exporting.take()?;
+        if !export {
+            return None;
         }
-        if export {
-            let mut cmd = GalleryExport::new(PathBuf::from(dlg.folder.trim()));
-            cmd.format = Some(dlg.format);
-            cmd.with_display_lut = dlg.with_display_lut;
-            if !dlg.stills.is_empty() {
-                cmd.stills = Some(OneOrMany::Many(dlg.stills));
-            } else {
-                cmd.album = dlg.album;
-            }
-            if !dlg.prefix.trim().is_empty() {
-                cmd.prefix = Some(dlg.prefix.trim().to_owned());
-            }
-            send.push(Request::Color(ColorCommand::GalleryExport(cmd)));
-        } else if open && !cancel {
-            self.exporting = Some(dlg);
+        let mut cmd = GalleryExport::new(PathBuf::from(dlg.folder.trim()));
+        cmd.format = Some(dlg.format);
+        cmd.with_display_lut = dlg.with_display_lut;
+        if !dlg.stills.is_empty() {
+            cmd.stills = Some(OneOrMany::Many(dlg.stills));
+        } else {
+            cmd.album = dlg.album;
         }
-        send
+        if !dlg.prefix.trim().is_empty() {
+            cmd.prefix = Some(dlg.prefix.trim().to_owned());
+        }
+        Some(Request::Color(ColorCommand::GalleryExport(cmd)))
     }
 
     pub(crate) fn queue_import(

@@ -28,6 +28,42 @@ pub fn find_in(places: &HashMap<CueId, (usize, usize)>, id: CueId) -> Result<(us
     at.ok_or_else(|| Error::not_found(format!("no cue {id}")))
 }
 
+pub fn unlocked(p: &Project, sheet_id: &SheetId, cues: &[CueId]) -> Vec<CueId> {
+    cues.iter()
+        .copied()
+        .filter(|&q| {
+            p.find_cue(sheet_id, q)
+                .is_some_and(|(t, _)| !p.subtitles(sheet_id)[t].locked)
+        })
+        .collect()
+}
+
+pub fn people(p: &Project, sheet_id: &SheetId) -> Vec<(String, String)> {
+    let mut keys: Vec<&String> = p
+        .subtitles(sheet_id)
+        .iter()
+        .flat_map(|t| t.cues.iter().filter_map(|c| c.speaker.as_ref()))
+        .chain(p.speakers.names.keys())
+        .chain(p.speakers.colors.keys())
+        .collect();
+    keys.sort();
+    keys.dedup();
+    let mut out: Vec<(String, String)> = keys
+        .into_iter()
+        .map(|k| (k.clone(), p.speakers.name(k)))
+        .collect();
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
+}
+
+pub fn beside(p: &Project, sheet_id: &SheetId, cue: CueId, by: isize) -> Option<(CueId, i64)> {
+    let (t, c) = p.find_cue(sheet_id, cue)?;
+    let near = p.subtitles(sheet_id)[t]
+        .cues
+        .get(c.checked_add_signed(by)?)?;
+    Some((near.id, near.start))
+}
+
 fn fraction(value: f64, low: f64, high: f64, closed: bool) -> bool {
     value.is_finite() && value >= low && (if closed { value <= high } else { value < high })
 }

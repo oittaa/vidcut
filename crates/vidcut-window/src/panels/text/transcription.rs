@@ -378,26 +378,6 @@ fn differences(
         .collect()
 }
 
-fn holes(p: &Project, sheet_id: &SheetId) -> Vec<(i64, i64)> {
-    let mut spans: Vec<(i64, i64)> = p
-        .tracks(sheet_id)
-        .every_clip()
-        .map(|c| (c.start, c.end()))
-        .collect();
-    spans.sort_unstable();
-    let mut out = Vec::new();
-    let mut reach: Option<i64> = None;
-    for (a, b) in spans {
-        if let Some(r) = reach
-            && a > r
-        {
-            out.push((r, a));
-        }
-        reach = Some(reach.map_or(b, |r| r.max(b)));
-    }
-    out
-}
-
 fn parse(
     entries: &[vidcut_commands::AnalyzeWordsTarget],
     pause: i64,
@@ -887,7 +867,7 @@ impl super::TextUi {
         {
             let (bounds, gaps) = match &asked.shown {
                 Shown::Media(m) => (p.media(*m).map(|m| (0, p.clip_frames(m))), Vec::new()),
-                Shown::Timeline => (None, holes(&p, sheet_id)),
+                Shown::Timeline => (None, vidcut_project::lookup::tracks::holes(&p, sheet_id)),
             };
             if let Ok(r) = &answer
                 && let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::AnalyzeWords(
@@ -1578,7 +1558,7 @@ impl super::TextUi {
             }
             t.footer = (ui.cursor().top() - footer_top).ceil();
             over = ui.ui_contains_pointer() && !separate;
-            Self::filler_words_window(ctx, live, t, &p.settings.fillers, &preferred, out);
+            Self::filler_words_window(ui.ctx(), live, t, &p.settings.fillers, &preferred, out);
             if let Some(req) = crate::controls::subclip::subclip_window(
                 ctx,
                 "Create Subclip",
