@@ -6,10 +6,8 @@ use eframe::egui::{
 use vidcut_commands::{Page, ViewerMode};
 use vidcut_project::waveform::Waveform;
 
-use crate::bridge::PlayerId;
 use crate::controls::theme;
 use crate::controls::waveform::wave_columns;
-use crate::frame::workspace::Workspace;
 
 pub(super) const SPANS: [(f64, &str); 7] = [
     (0.5, "0.5 s"),
@@ -25,13 +23,13 @@ const OVERVIEW: f32 = 36.0;
 const GAP: f32 = 4.0;
 const LANE_GAP: f32 = 2.0;
 
-struct Sound {
-    wave: Arc<Waveform>,
-    origin: f64,
-    rate: f64,
-    frames: i64,
-    at: i64,
-    marks: (i64, i64),
+pub(super) struct Sound {
+    pub(super) wave: Arc<Waveform>,
+    pub(super) origin: f64,
+    pub(super) rate: f64,
+    pub(super) frames: i64,
+    pub(super) at: i64,
+    pub(super) marks: (i64, i64),
 }
 
 impl Sound {
@@ -51,38 +49,30 @@ impl Sound {
     }
 }
 
-impl Workspace {
-    pub(super) fn audio_track_on(&self, mode: ViewerMode) -> bool {
-        self.desk.page == Page::Edit
-            && self.two_viewers()
-            && mode.is_source()
-            && self.pages.edit().audio_track
-    }
+pub(super) struct AudioTrackEnv<'a> {
+    pub(super) sound: Option<Sound>,
+    pub(super) silent: bool,
+    pub(super) style: vidcut_commands::WaveformStyle,
+    pub(super) source_position: &'a dyn Fn(i64) -> i64,
+}
 
-    fn open_sound(&self) -> Option<Sound> {
-        let (media, at) = self.snap.source_at()?;
-        let p = self.project()?;
-        let m = p.media(media)?;
-        Some(Sound {
-            wave: self.snap.waveforms.get(&media)?.clone(),
-            origin: m.origin(),
-            rate: m.rate(p.settings.fps).as_f64().max(1.0),
-            frames: p.clip_frames(m).max(1),
-            at,
-            marks: self.marked_range(media),
-        })
-    }
+pub(super) fn audio_track_on(
+    page: Page,
+    two_viewers: bool,
+    mode: ViewerMode,
+    audio_track: bool,
+) -> bool {
+    page == Page::Edit && two_viewers && mode.is_source() && audio_track
+}
 
-    fn open_silent(&self) -> bool {
-        let Some((media, _)) = self.snap.source_at() else {
-            return false;
-        };
-        self.project()
-            .and_then(|p| p.media(media))
-            .is_some_and(|m| m.info.audio.is_empty())
-    }
-
-    pub(super) fn audio_track_view(&mut self, ui: &mut egui::Ui, area: Rect, idle: bool) {
+impl crate::panels::viewer::ViewerUi {
+    pub(super) fn audio_track_view(
+        &self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        idle: bool,
+        env: AudioTrackEnv<'_>,
+    ) -> Option<(i64, bool)> {
         let sense = match idle {
             true => Sense::hover(),
             false => Sense::click_and_drag(),
@@ -90,9 +80,9 @@ impl Workspace {
         let resp = ui.allocate_rect(area, sense);
         let painter = ui.painter_at(area);
         painter.rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
-        let Some(s) = self.open_sound() else {
-            if !self.open_silent() {
-                return;
+        let Some(s) = env.sound else {
+            if !env.silent {
+                return None;
             }
             painter.text(
                 area.center(),
@@ -101,26 +91,23 @@ impl Workspace {
                 FontId::proportional(14.0),
                 theme::colors().text_dim,
             );
-            return;
+            return None;
         };
         let overview = Rect::from_min_max(area.min, pos2(area.right(), area.top() + OVERVIEW));
         let main = Rect::from_min_max(pos2(area.left(), overview.bottom() + GAP), area.max);
-        let span = self.viewer.audio_zoom() * s.rate;
+        let span = self.audio_zoom() * s.rate;
         let start = s.at as f64 - span / 2.0;
         let whole = |x: f32| {
             f64::from(x - overview.left()) / f64::from(overview.width().max(1.0)) * s.frames as f64
         };
         let near =
             |x: f32| start + f64::from(x - main.left()) / f64::from(main.width().max(1.0)) * span;
-        let style = self.timeline.options().waveform_style;
-        paint_overview(&painter, overview, &s, (start, start + span), style);
-        paint_lanes(&painter, main, &s, (start, span), style);
+        paint_overview(&painter, overview, &s, (start, start + span), env.style);
+        paint_lanes(&painter, main, &s, (start, span), env.style);
         if idle {
-            return;
+            return None;
         }
-        let Some(q) = resp.interact_pointer_pos() else {
-            return;
-        };
+        let q = resp.interact_pointer_pos()?;
         let key = ui.scope_id().with("audio-track-press");
         if resp.drag_started() {
             let press = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
@@ -135,13 +122,11 @@ impl Workspace {
             (_, true, Some((x, at, false))) => Some(at as f64 - f64::from(q.x - x) / width * span),
             _ => None,
         };
-        if let Some(to) = to {
-            let to = (to.round() as i64).clamp(0, s.frames - 1);
-            if to != s.at {
-                let place = self.snap.source_position(to);
-                self.seek(PlayerId::Source, place, resp.dragged());
-            }
+        let to = (to?.round() as i64).clamp(0, s.frames - 1);
+        if to != s.at {
+            return Some(((env.source_position)(to), resp.dragged()));
         }
+        None
     }
 }
 

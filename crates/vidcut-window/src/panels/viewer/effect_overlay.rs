@@ -12,7 +12,6 @@ use vidcut_project::time::TimeSpec;
 
 use crate::bridge::ask;
 use crate::controls::kept::landing;
-use crate::frame::workspace::Workspace;
 use crate::panels::viewer::placing::{Overlay, overlay_button, topmost};
 use vidcut_project::lookup::picture::has_picture;
 
@@ -120,15 +119,43 @@ fn moved(h: &Held, d: Vec2, scale: Vec2) -> Option<Picture> {
     Some(now)
 }
 
-impl Workspace {
-    pub(super) fn effect_wanted(&self, sheet_id: &SheetId) -> Option<(ClipId, Picture)> {
-        let g = &self.viewer.picture_grab.effect;
+pub(super) struct EffectInteract<'a> {
+    pub(super) project: Option<&'a Project>,
+    pub(super) sheet_id: &'a SheetId,
+    pub(super) selected: &'a [ClipId],
+    pub(super) at: i64,
+    pub(super) position: i64,
+    pub(super) shown: &'a dyn Fn(ClipId, &Picture) -> Picture,
+    pub(super) picked: &'a dyn Fn(ClipId, usize) -> Option<usize>,
+}
+
+pub(super) struct EffectInteractOut {
+    pub(super) busy: bool,
+    pub(super) send: Option<Request>,
+    pub(super) mark: Option<(ClipId, Option<usize>)>,
+}
+
+pub(super) struct EffectMark<'a> {
+    pub(super) project: &'a Project,
+    pub(super) sheet_id: &'a SheetId,
+    pub(super) clip: Timed<&'a Clip>,
+    pub(super) shown: Picture,
+    pub(super) picked: Option<usize>,
+    pub(super) at: i64,
+}
+
+impl crate::panels::viewer::ViewerUi {
+    pub(super) fn effect_wanted(
+        &self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+    ) -> Option<(ClipId, Picture)> {
+        let g = &self.picture_grab.effect;
         if let Some(h) = &g.held {
             return Some((h.clip, h.now.clone()));
         }
         let (clip, to, since, from) = g.landing.as_ref()?;
-        let stored = self
-            .project()?
+        let stored = project?
             .clip(sheet_id, *clip)?
             .picture
             .clone()
@@ -137,30 +164,28 @@ impl Workspace {
         Some((*clip, landed.clone()))
     }
 
-    pub(super) fn settle_effect_landing(&mut self, sheet_id: &SheetId) {
-        if self.effect_wanted(sheet_id).is_none() {
-            self.viewer.picture_grab.effect.landing = None;
+    pub(super) fn settle_effect_landing(&mut self, project: Option<&Project>, sheet_id: &SheetId) {
+        if self.effect_wanted(project, sheet_id).is_none() {
+            self.picture_grab.effect.landing = None;
         }
     }
 
-    fn land_effect(&mut self, h: Held) {
-        let Some(e) = h.now.effects.get(h.effect).filter(|_| h.now != h.start) else {
-            return;
-        };
+    fn land_effect(&mut self, h: Held, position: i64) -> Option<Request> {
+        let e = h.now.effects.get(h.effect).filter(|_| h.now != h.start)?;
         let point = e.point_at(h.value, h.frame as f64).to_vec();
         let mut values = KindChange::default();
         match h.value {
             EffectValue::Position => values.position = Some(point),
             EffectValue::Center => values.center = Some(point),
-            _ => return,
+            _ => return None,
         }
         let at = h
             .start
             .effects
             .get(h.effect)
             .is_some_and(Effect::has_keys)
-            .then_some(TimeSpec::Frames(self.snap.timeline.position));
-        self.send_request(Request::Picture(PictureCommand::EffectsSet {
+            .then_some(TimeSpec::Frames(position));
+        let req = Request::Picture(PictureCommand::EffectsSet {
             clip: ClipRef::Id(h.clip),
             effect: h.effect,
             at,
@@ -168,45 +193,45 @@ impl Workspace {
                 values,
                 ..Default::default()
             }),
-        }));
-        self.viewer.picture_grab.effect.landing = Some((h.clip, h.now, Instant::now(), h.start));
+        });
+        self.picture_grab.effect.landing = Some((h.clip, h.now, Instant::now(), h.start));
+        Some(req)
     }
 
-    pub(super) fn effect_controls(
+    pub(super) fn effect_interact(
         &mut self,
-        sheet_id: &SheetId,
         ui: &egui::Ui,
         resp: &egui::Response,
         picture: Rect,
-    ) -> bool {
-        let p = self.project_shared();
-        let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        let found = p
-            .as_deref()
-            .and_then(|p| Some((p, inspected(p, sheet_id, &self.snap.selection.clips, at)?)));
+        env: EffectInteract<'_>,
+    ) -> EffectInteractOut {
+        let found = env
+            .project
+            .and_then(|p| Some((p, inspected(p, env.sheet_id, env.selected, env.at)?)));
         let sized = picture.width() > 0.0 && picture.height() > 0.0;
-        let (Some((p, c)), true, true) = (found, sized, self.viewer.effects_overlay_shown()) else {
-            self.viewer.picture_grab.effect.held = None;
-            return false;
+        let (Some((p, c)), true, true) = (found, sized, self.effects_overlay_shown()) else {
+            self.picture_grab.effect.held = None;
+            return EffectInteractOut {
+                busy: false,
+                send: None,
+                mark: None,
+            };
         };
         let (w, h) = (f64::from(p.width()), f64::from(p.height()));
         let scale = vec2(picture.width() / w as f32, picture.height() / h as f32);
         let screen = |[x, y]: [f64; 2]| picture.min + vec2(x as f32 * scale.x, y as f32 * scale.y);
-        let frame = c.content_at(at);
+        let frame = c.content_at(env.at);
         let stored = c.picture.as_deref().cloned().unwrap_or_default();
-        let shown_of = |ws: &Self| {
-            ws.picture_wanted(sheet_id)
-                .into_iter()
-                .find(|(id, _)| *id == c.id)
-                .map_or_else(|| stored.clone(), |(_, x)| x)
-        };
-        let shown = shown_of(self);
-        let picked = self.inspector.effect_in_view(c.id, shown.effects.len());
-        let on = ask().effect_frame(p, sheet_id, c, shown.clone(), at);
-        let mark = picked.and_then(|k| Some((k, spot(&on, shown.effects.get(k)?, frame, screen)?)));
+        let shown = (env.shown)(c.id, &stored);
+        let picked = (env.picked)(c.id, shown.effects.len());
+        let on = ask().effect_frame(p, env.sheet_id, c, shown, env.at);
+        let mark = picked.and_then(|k| {
+            let shown = (env.shown)(c.id, &stored);
+            Some((k, spot(&on, shown.effects.get(k)?, frame, screen)?))
+        });
         let near = |q: Pos2| mark.filter(|(_, s)| (q - s.at).abs().max_elem() <= reach(s));
         let pointer = ui.input(|i| i.pointer.hover_pos());
-        let g = &mut self.viewer.picture_grab.effect;
+        let g = &mut self.picture_grab.effect;
         if resp.drag_started()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
             && let Some((effect, s)) = near(press)
@@ -220,7 +245,7 @@ impl Workspace {
                 on,
                 frame,
                 start: stored.clone(),
-                now: stored.clone(),
+                now: stored,
             });
         }
         if resp.dragged()
@@ -234,19 +259,46 @@ impl Workspace {
         if busy {
             ui.ctx().set_cursor_icon(CursorIcon::Move);
         }
+        let mut send = None;
         if resp.drag_stopped()
             && let Some(h) = g.held.take()
         {
             busy = true;
-            self.land_effect(h);
+            send = self.land_effect(h, env.position);
         }
-        self.sync_picture_preview(sheet_id);
-        let shown = shown_of(self);
-        let on = ask().effect_frame(p, sheet_id, c, shown.clone(), at);
-        if let Some(s) = picked.and_then(|k| spot(&on, shown.effects.get(k)?, frame, screen)) {
+        EffectInteractOut {
+            busy,
+            send,
+            mark: Some((c.id, picked)),
+        }
+    }
+
+    pub(super) fn paint_effect_mark(&self, ui: &egui::Ui, picture: Rect, env: EffectMark<'_>) {
+        let Some(picked) = env.picked else {
+            return;
+        };
+        let (w, h) = (
+            f64::from(env.project.width()),
+            f64::from(env.project.height()),
+        );
+        let scale = vec2(picture.width() / w as f32, picture.height() / h as f32);
+        let screen = |[x, y]: [f64; 2]| picture.min + vec2(x as f32 * scale.x, y as f32 * scale.y);
+        let frame = env.clip.content_at(env.at);
+        let on = ask().effect_frame(
+            env.project,
+            env.sheet_id,
+            env.clip,
+            env.shown.clone(),
+            env.at,
+        );
+        if let Some(s) = env
+            .shown
+            .effects
+            .get(picked)
+            .and_then(|e| spot(&on, e, frame, screen))
+        {
             asterisk(&ui.painter_at(picture), &s);
         }
-        busy
     }
 }
 

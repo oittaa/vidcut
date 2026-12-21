@@ -193,19 +193,21 @@ impl Shuttle {
     }
 }
 
-impl crate::frame::workspace::Workspace {
-    pub(crate) fn cancel_shuttle_ramp(&mut self) {
-        if let Some(prior) = self.viewer.shuttle.cancel_ramp() {
-            let cmd = match prior == 0.0 {
-                true => WindowCommand::PlayerPause { viewer: None },
-                false => WindowCommand::PlayerPlay {
-                    speed: Some(prior),
-                    viewer: None,
-                    smooth: true,
-                },
-            };
-            self.send_request(Request::Window(cmd));
-        }
+fn cancel_ramp_request(prior: f64) -> Request {
+    let cmd = match prior == 0.0 {
+        true => WindowCommand::PlayerPause { viewer: None },
+        false => WindowCommand::PlayerPlay {
+            speed: Some(prior),
+            viewer: None,
+            smooth: true,
+        },
+    };
+    Request::Window(cmd)
+}
+
+impl crate::panels::viewer::ViewerUi {
+    pub(crate) fn cancel_shuttle_ramp(&mut self) -> Option<Request> {
+        self.shuttle.cancel_ramp().map(cancel_ramp_request)
     }
 }
 

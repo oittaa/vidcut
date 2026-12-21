@@ -720,7 +720,7 @@ impl Workspace {
         if let Some(moved) = self.path_wanted(sheet_id) {
             return vec![self.with_group(sheet_id, moved)];
         }
-        if let Some(moved) = self.effect_wanted(sheet_id) {
+        if let Some(moved) = self.viewer.effect_wanted(self.project(), sheet_id) {
             return vec![self.with_group(sheet_id, moved)];
         }
         let wanted = match self.grab_wanted(sheet_id) {
@@ -767,7 +767,9 @@ impl Workspace {
         if self.path_wanted(sheet_id).is_none() {
             self.viewer.picture_grab.path_landing = None;
         }
-        self.settle_effect_landing(sheet_id);
+        let project = self.project_shared();
+        self.viewer
+            .settle_effect_landing(project.as_deref(), sheet_id);
         self.settle_inspector(sheet_id);
         let mut shown = self.picture_wanted(sheet_id);
         if !shown.is_empty()
