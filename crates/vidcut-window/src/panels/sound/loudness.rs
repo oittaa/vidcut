@@ -209,15 +209,16 @@ pub(crate) fn loudness_meter(
 }
 
 fn loudness_buttons(ui: &mut egui::Ui, reading: &Reading) -> Option<Request> {
+    let mut send = None;
     if ui.button(button_text(reading)).clicked() {
         let running = !reading.running;
-        return Some(Request::Sound(SoundCommand::LoudnessSet {
+        send = Some(Request::Sound(SoundCommand::LoudnessSet {
             running: Some(running),
             absolute: None,
         }));
     }
     if ui.button("Reset").clicked() {
-        return Some(Request::Sound(SoundCommand::LoudnessReset {}));
+        send = Some(Request::Sound(SoundCommand::LoudnessReset {}));
     }
-    None
+    send
 }

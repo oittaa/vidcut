@@ -5146,14 +5146,13 @@ impl Workspace {
     }
 
     pub(crate) fn follow_pass(&mut self, sheet_id: &SheetId) {
-        let project = self.project_shared();
         let owner = self.snap.project.as_ref().map(|s| {
             let p = &s.project;
             let timeline = p.timeline().map(|t| t.id);
-            (s.path.clone(), timeline, p.compound_path.clone())
+            (s.path.as_path(), timeline, p.compound_path.as_slice())
         });
         let env = crate::panels::sound::recording::PassEnv {
-            project: project.as_deref(),
+            project: self.snap.project(),
             owner,
             sheet_id,
             playing: self.snap.timeline.playing,
@@ -5217,10 +5216,9 @@ impl Workspace {
     }
 
     pub(crate) fn track_equalizer_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
         if let Some(req) = self
             .sound
-            .track_equalizer_window(project.as_deref(), sheet_id, ctx)
+            .track_equalizer_window(self.snap.project(), sheet_id, ctx)
         {
             self.send_request(req);
         }
