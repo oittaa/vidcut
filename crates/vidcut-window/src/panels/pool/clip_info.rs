@@ -244,7 +244,7 @@ fn stream_rows(s: &StreamDetails) -> Vec<(String, String)> {
 }
 
 fn sections(
-    project: Option<&vidcut_project::model::Project>,
+    p: &vidcut_project::model::Project,
     transcribed: &std::collections::HashSet<MediaId>,
     m: &Media,
     read: Option<&MediaDetails>,
@@ -376,7 +376,7 @@ fn sections(
         if v.alpha {
             rows.push(("Alpha Mode".into(), m.alpha_mode.title().into()));
         }
-        if let Some(p) = project.filter(|_| !m.upscale.is_off()) {
+        if !m.upscale.is_off() {
             rows.push((
                 "Upscale".into(),
                 crate::controls::upscale::described(vidcut_project::model::upscale_of(
@@ -403,7 +403,7 @@ fn sections(
     if let Some(px) = &m.proxy {
         vidcut.push(("Proxy".to_string(), format!("{}×{}", px.width, px.height)));
     }
-    if app_transcribed(transcribed, m.id) {
+    if transcribed.contains(&m.id) {
         vidcut.push(("Transcript".into(), "its words are kept with it".into()));
     }
     if let Some(f) = &m.fingerprint {
@@ -527,7 +527,7 @@ impl crate::panels::pool::PoolUi {
                 _ => None,
             };
             let details = read.and_then(|r| r.as_ref().ok());
-            let all = sections(Some(p), transcribed, m, details);
+            let all = sections(p, transcribed, m, details);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&m.name).strong());
                 if ui.button("Copy").clicked() {
@@ -576,13 +576,11 @@ impl crate::panels::pool::PoolUi {
         }
         send
     }
-}
 
-fn app_transcribed(transcribed: &std::collections::HashSet<MediaId>, id: MediaId) -> bool {
-    transcribed.contains(&id)
-}
+    pub(crate) fn clip_info_open(&self) -> bool {
+        self.clip_info.open
+    }
 
-impl crate::panels::pool::PoolUi {
     pub(crate) fn open_clip_info(&mut self, media: Option<MediaId>) {
         self.clip_info.media = media;
         self.clip_info.open = true;
