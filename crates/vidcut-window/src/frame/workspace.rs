@@ -161,7 +161,7 @@ impl Workspace {
     fn cues_env<'a>(
         &'a self,
         project: Option<&'a Project>,
-        subtitle_looks: &'a [vidcut_settings::looks::Look],
+        subtitle_looks: &'a dyn Fn() -> Vec<vidcut_settings::looks::Look>,
     ) -> crate::panels::timeline::cues::CuesEnv<'a> {
         crate::panels::timeline::cues::CuesEnv {
             project,
@@ -172,7 +172,7 @@ impl Workspace {
     }
 
     pub(crate) fn delete_selected(&self, sheet_id: &SheetId, lift: bool, across: bool) {
-        let env = self.cues_env(self.project(), &[]);
+        let env = self.cues_env(self.project(), &Vec::new);
         let out = crate::panels::timeline::TimelineView::delete_selected_out(
             &env, sheet_id, lift, across,
         );
@@ -200,7 +200,7 @@ impl Workspace {
     }
 
     pub(crate) fn split_at_playhead(&self, sheet_id: &SheetId) {
-        let env = self.cues_env(self.project(), &[]);
+        let env = self.cues_env(self.project(), &Vec::new);
         let out = crate::panels::timeline::TimelineView::split_at_playhead_out(&env, sheet_id);
         for (reqs, label) in out.send {
             self.send_requests(reqs, label);
@@ -225,11 +225,7 @@ impl Workspace {
         }
     }
 
-    fn apply_tools_out(
-        &mut self,
-        sheet_id: &SheetId,
-        out: crate::panels::timeline::tools::ToolsOut,
-    ) {
+    fn apply_tools_out(&mut self, out: crate::panels::timeline::tools::ToolsOut) {
         for (reqs, label) in out.send {
             if reqs.len() == 1 && label.is_none() {
                 if let Some(r) = reqs.into_iter().next() {
@@ -244,15 +240,6 @@ impl Workspace {
         }
         if out.show_timeline {
             self.show_timeline();
-        }
-        if let Some(by) = out.nudge_edits {
-            self.nudge_edits(sheet_id, by);
-        }
-        if let Some(side) = out.set_edit_side {
-            let _ = self.set_edit_side(side);
-        }
-        if let Some(q) = out.trim_sent {
-            self.trim_sent(q);
         }
     }
 
@@ -397,16 +384,16 @@ impl Workspace {
         for req in out.send_asking {
             self.send_asking_request(sheet_id, req);
         }
+        for (to, fast) in out.seek {
+            self.seek(PlayerId::Timeline, to, fast);
+        }
         if out.show_timeline {
             self.show_timeline();
-        }
-        if out.dynamic_stop {
-            self.dynamic_stop(sheet_id);
         }
         if out.toggle_dynamic {
             self.toggle_dynamic(sheet_id);
         }
-        if let Some(dir) = out.step_keys {
+        for dir in out.step_keys {
             self.step_keys(sheet_id, dir);
         }
         for (change, auto_select, label) in out.set_tracks {
@@ -416,12 +403,9 @@ impl Workspace {
                 self.set_tracks(&change, |s, on| s.locked = Some(on), label);
             }
         }
-        if let Some(q) = out.trim_sent {
-            self.trim_sent(q);
-        }
         if let Some(keys) = out.silence_keys {
             let out = self.call_tools(|tl, env| tl.silence_keys(env, keys));
-            self.apply_tools_out(sheet_id, out);
+            self.apply_tools_out(out);
         }
         if let Some(cmp) = out.compare_offline {
             self.viewer.compare_offline(cmp);
@@ -470,6 +454,7 @@ impl Workspace {
             project,
             shown,
             snap: &self.snap,
+            live: &self.live,
             page: self.desk.page,
             dropped,
             frame_digits,
@@ -565,6 +550,7 @@ impl Workspace {
             project: self.project(),
             shown: None,
             snap: &self.snap,
+            live: &self.live,
             page: self.desk.page,
             dropped: 0,
             frame_digits: 2,
@@ -586,17 +572,10 @@ impl Workspace {
         side: crate::panels::timeline::Side,
         by: i64,
     ) {
+        let project = self.project_shared();
         let shown = self.shown_project();
-        let out = self.call_dialogs(None, shown.as_deref(), |tl, env| {
+        let out = self.call_dialogs(project.as_deref(), shown.as_deref(), |tl, env| {
             tl.nudge_edit(env, sheet_id, side, by)
-        });
-        self.apply_dialogs_out(sheet_id, out);
-    }
-
-    pub(crate) fn nudge_edits(&mut self, sheet_id: &SheetId, by: i64) {
-        let shown = self.shown_project();
-        let out = self.call_dialogs(None, shown.as_deref(), |tl, env| {
-            tl.nudge_edits(env, sheet_id, by)
         });
         self.apply_dialogs_out(sheet_id, out);
     }
@@ -674,6 +653,7 @@ impl Workspace {
             project: self.project(),
             shown: None,
             snap: &self.snap,
+            live: &self.live,
             page: self.desk.page,
             dropped: 0,
             frame_digits: 2,
@@ -687,8 +667,9 @@ impl Workspace {
     }
 
     pub(crate) fn trim_editor_request(&mut self, sheet_id: &SheetId, r: crate::bridge::TrimEditor) {
+        let project = self.project_shared();
         let shown = self.shown_project();
-        let out = self.call_dialogs(None, shown.as_deref(), |tl, env| {
+        let out = self.call_dialogs(project.as_deref(), shown.as_deref(), |tl, env| {
             tl.trim_editor_request(env, sheet_id, r)
         });
         self.apply_dialogs_out(sheet_id, out);
@@ -711,8 +692,9 @@ impl Workspace {
         &mut self,
         side: crate::panels::timeline::Side,
     ) -> Result<(), String> {
+        let project = self.project_shared();
         let shown = self.shown_project();
-        self.call_dialogs(None, shown.as_deref(), |tl, env| {
+        self.call_dialogs(project.as_deref(), shown.as_deref(), |tl, env| {
             tl.set_edit_side(env, side)
         })
     }
@@ -738,6 +720,7 @@ impl Workspace {
             project: self.project(),
             shown: None,
             snap: &self.snap,
+            live: &self.live,
             page: self.desk.page,
             dropped: 0,
             frame_digits: 2,
@@ -750,7 +733,7 @@ impl Workspace {
     }
 
     fn headers_env<'a>(
-        &'a mut self,
+        &'a self,
         project: Option<&'a Project>,
         sheet_id: &SheetId,
     ) -> crate::panels::timeline::headers::HeadersEnv<'a> {
@@ -769,9 +752,7 @@ impl Workspace {
             selected_strip_clips,
             current_strip_clip,
             meter_width: self.viewer_meter_width(),
-            subtitle_looks: self
-                .inspector
-                .looks(vidcut_settings::looks::LookKind::Subtitles),
+            subtitle_looks: &Vec::new,
         }
     }
 
@@ -820,10 +801,14 @@ impl Workspace {
         {
             self.add_title(ctx);
         }
-        if out.add_subtitle
-            && let Some(ctx) = ctx
-        {
-            self.add_subtitle(sheet_id, ctx, None);
+        if let (Some(track), Some(ctx)) = (out.add_subtitle, ctx) {
+            self.add_subtitle(sheet_id, ctx, track);
+        }
+        if let (Some(track), Some(ctx)) = (out.export_subtitle, ctx) {
+            self.export_subtitle(sheet_id, ctx, Some(track));
+        }
+        if let Some(track) = out.time_words {
+            self.time_words(sheet_id, track);
         }
         if out.open_speed_dialog {
             self.open_speed_dialog(sheet_id);
@@ -869,7 +854,7 @@ impl Workspace {
             selected_strip_clips,
             current_strip_clip,
             meter_width: self.viewer_meter_width(),
-            subtitle_looks: &[],
+            subtitle_looks: &Vec::new,
         };
         let project_folder = self.project_folder();
         let export_env = crate::panels::export::ExportEnv {
@@ -1024,10 +1009,14 @@ impl Workspace {
         sheet_id: &SheetId,
     ) {
         let mut timeline = std::mem::take(&mut self.timeline);
-        let subtitle_looks = self
-            .inspector
-            .looks(vidcut_settings::looks::LookKind::Subtitles)
-            .to_vec();
+        let meter_width = self.viewer_meter_width();
+        let inspector = std::cell::RefCell::new(&mut self.inspector);
+        let subtitle_looks = || {
+            inspector
+                .borrow_mut()
+                .looks(vidcut_settings::looks::LookKind::Subtitles)
+                .to_vec()
+        };
         let env = crate::panels::timeline::headers::HeadersEnv {
             project: Some(p),
             snap: &self.snap,
@@ -1039,7 +1028,7 @@ impl Workspace {
                 .then_some(self.snap.pool.bin.as_str()),
             selected_strip_clips: Vec::new(),
             current_strip_clip: None,
-            meter_width: self.viewer_meter_width(),
+            meter_width,
             subtitle_looks: &subtitle_looks,
         };
         let mut send_reqs = Vec::new();
@@ -1079,7 +1068,7 @@ impl Workspace {
             selected_strip_clips: Vec::new(),
             current_strip_clip: None,
             meter_width: self.sound.viewer_meter_width(Some(p)),
-            subtitle_looks: &[],
+            subtitle_looks: &Vec::new,
         };
         let mut timeline = std::mem::take(&mut self.timeline);
         let mut solo_reqs = Vec::new();
@@ -1291,10 +1280,6 @@ impl Workspace {
             }
             r
         };
-        let subtitle_looks = self
-            .inspector
-            .looks(vidcut_settings::looks::LookKind::Subtitles)
-            .to_vec();
         let stacked_active = self.stacked_active();
         let preview_mark = self
             .project()
@@ -1303,9 +1288,10 @@ impl Workspace {
             project,
             shown,
             snap: &self.snap,
+            live: &self.live,
             page: self.desk.page,
             keys,
-            subtitle_looks: &subtitle_looks,
+            subtitle_looks: &Vec::new,
             grade_key_times,
             has_source_timeline: self.snap.loaded_source_timeline().is_some(),
             stacked_active,
@@ -1400,9 +1386,10 @@ impl Workspace {
             project: self.snap.project(),
             shown: None,
             snap: &self.snap,
+            live: &self.live,
             page,
             keys,
-            subtitle_looks: &[],
+            subtitle_looks: &Vec::new,
             grade_key_times: None,
             has_source_timeline: self.snap.loaded_source_timeline().is_some(),
             stacked_active: self.stacked_active(),
@@ -1492,9 +1479,10 @@ impl Workspace {
             project: Some(p.as_ref()),
             shown: Some(p.as_ref()),
             snap: &self.snap,
+            live: &self.live,
             page,
             keys,
-            subtitle_looks: &[],
+            subtitle_looks: &Vec::new,
             grade_key_times: None,
             has_source_timeline: self.snap.loaded_source_timeline().is_some(),
             stacked_active,
@@ -1564,20 +1552,23 @@ impl Workspace {
             pool_syncing: self.pool.syncing(),
             bindings: &self.snap.bindings,
         };
-        let subtitle_looks = self
-            .inspector
-            .looks(vidcut_settings::looks::LookKind::Subtitles)
-            .to_vec();
         let splits_marks = self.splits_marks();
         let stacked_active = self.stacked_active();
         let preview_mark = self
             .project()
             .and_then(|p| self.preview_mark(p, &p.open_sheet()));
+        let inspector = std::cell::RefCell::new(&mut self.inspector);
+        let subtitle_looks = || {
+            inspector
+                .borrow_mut()
+                .looks(vidcut_settings::looks::LookKind::Subtitles)
+                .to_vec()
+        };
         let mut isolation = |ui: &mut egui::Ui,
                              on: crate::controls::isolation::Isolate,
                              amount: Option<f64>,
                              label: &str| {
-            self.inspector.isolation_mut().controls(
+            inspector.borrow_mut().isolation_mut().controls(
                 project.as_deref(),
                 sheet_id,
                 ui,
@@ -1672,6 +1663,7 @@ impl Workspace {
             project: Some(p),
             shown: Some(p),
             snap: &self.snap,
+            live: &self.live,
             page,
             keys: Default::default(),
             subtitle_looks: &subtitle_looks,
@@ -1765,11 +1757,6 @@ impl Workspace {
     pub(crate) fn shown_project(&mut self) -> Option<Arc<Project>> {
         let project = self.project_shared();
         self.timeline.shown_project(project)
-    }
-
-    pub(crate) fn trim_sent(&mut self, trimmed: Project) {
-        let project = self.project_shared();
-        self.timeline.trim_sent(project.as_deref(), trimmed);
     }
 
     pub(crate) fn trim_ripple(&self) -> crate::panels::timeline::edits::Ripple {
@@ -1884,10 +1871,6 @@ impl Workspace {
             _ => None,
         };
         let dynamic_stopped = self.dynamic_stopped(sheet_id).is_some();
-        let subtitle_looks = self
-            .inspector
-            .looks(vidcut_settings::looks::LookKind::Subtitles)
-            .to_vec();
         let two_viewers = self.two_viewers();
         let pool_syncing = self.pool.syncing();
         let typing: Vec<(vidcut_project::model::CueId, String)> = self
@@ -1921,7 +1904,6 @@ impl Workspace {
                 hovered_media,
                 typing: &typing_refs,
                 dynamic_stopped,
-                subtitle_looks: &subtitle_looks,
                 two_viewers,
                 pool_syncing,
                 preview_mark,
@@ -2014,7 +1996,6 @@ impl Workspace {
                 hovered_media,
                 typing: &[],
                 dynamic_stopped,
-                subtitle_looks: &subtitle_looks,
                 two_viewers,
                 pool_syncing,
                 preview_mark: self.preview_mark(&frame.p, sheet_id),
@@ -2072,7 +2053,6 @@ impl Workspace {
                 hovered_media,
                 typing: &[],
                 dynamic_stopped,
-                subtitle_looks: &subtitle_looks,
                 two_viewers,
                 pool_syncing,
                 preview_mark: None,
@@ -2112,7 +2092,7 @@ impl Workspace {
             drawn_playhead: 0,
         };
         let out = self.timeline.silence_window(&env, sheet_id, ctx);
-        self.apply_tools_out(sheet_id, out);
+        self.apply_tools_out(out);
     }
 
     pub(crate) fn dynamic_way(
@@ -2172,7 +2152,7 @@ impl Workspace {
             tl.toggle_dynamic(env, sheet_id, &mut out);
             out
         });
-        self.apply_tools_out(sheet_id, out);
+        self.apply_tools_out(out);
     }
 
     pub(crate) fn dynamic_trim_request(
@@ -2182,7 +2162,7 @@ impl Workspace {
         now: f64,
     ) {
         let out = self.call_tools(|tl, env| tl.dynamic_trim_request(env, sheet_id, r, now));
-        self.apply_tools_out(sheet_id, out);
+        self.apply_tools_out(out);
     }
 
     pub(crate) fn trim_drawn(&self, p: &Project, sheet_id: &SheetId) -> Option<(Project, i64)> {
@@ -2200,22 +2180,13 @@ impl Workspace {
         self.timeline.dynamic_stopped(&env, sheet_id)
     }
 
-    pub(crate) fn dynamic_stop(&mut self, sheet_id: &SheetId) {
-        let out = self.call_tools(|tl, env| {
-            let mut out = crate::panels::timeline::tools::ToolsOut::default();
-            tl.dynamic_stop(env, sheet_id, &mut out);
-            out
-        });
-        self.apply_tools_out(sheet_id, out);
-    }
-
     pub(crate) fn dynamic_commit(&mut self, sheet_id: &SheetId) {
         let out = self.call_tools(|tl, env| {
             let mut out = crate::panels::timeline::tools::ToolsOut::default();
             tl.dynamic_commit(env, sheet_id, &mut out);
             out
         });
-        self.apply_tools_out(sheet_id, out);
+        self.apply_tools_out(out);
     }
 
     pub(crate) fn dynamic_jkl(
@@ -2225,7 +2196,7 @@ impl Workspace {
         now: f64,
     ) {
         let out = self.call_tools(|tl, env| tl.dynamic_jkl(env, sheet_id, jkl, now));
-        self.apply_tools_out(sheet_id, out);
+        self.apply_tools_out(out);
     }
 
     pub(crate) fn dynamic_keys(
@@ -2238,12 +2209,12 @@ impl Workspace {
             play_or_stop: fired.pressed(Action::PlayOrStop),
         };
         let out = self.call_tools(|tl, env| tl.dynamic_keys(env, sheet_id, keys));
-        self.apply_tools_out(sheet_id, out);
+        self.apply_tools_out(out);
     }
 
     pub(crate) fn dynamic_tick(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let out = self.call_tools(|tl, env| tl.dynamic_tick(env, sheet_id, ctx));
-        self.apply_tools_out(sheet_id, out);
+        self.apply_tools_out(out);
     }
 
     pub(crate) fn trim_ripple_across(&self) -> bool {

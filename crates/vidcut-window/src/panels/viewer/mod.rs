@@ -340,7 +340,6 @@ pub(crate) struct ViewerEnv<'a> {
     pub(crate) skim_held: bool,
     pub(crate) dynamic_stopped: Option<String>,
     pub(crate) preview_mark: Option<(MediaId, Implied)>,
-    pub(crate) crossing_span: Option<(i64, i64)>,
     pub(crate) viewer_span: Option<(i64, i64)>,
 }
 
@@ -353,6 +352,18 @@ impl ViewerEnv<'_> {
 
     fn tape_order(&self) -> Vec<MediaId> {
         self.snap.tape.iter().map(|e| e.media).collect()
+    }
+
+    fn crossing_span(&self) -> Option<(i64, i64)> {
+        let p = self.project?;
+        if p.tape_marks.order != self.tape_order() {
+            return None;
+        }
+        vidcut_project::tape::crossing_span(
+            &self.snap.tape,
+            p.tape_marks.mark_in,
+            p.tape_marks.mark_out,
+        )
     }
 
     fn src_tc(&self, frame: i64) -> String {
@@ -406,7 +417,7 @@ impl ViewerUi {
         }
     }
 
-    pub(crate) fn viewer_marks_request(env: &ViewerEnv<'_>, mut params: ViewerMarksSet) -> Request {
+    fn viewer_marks_request(env: &ViewerEnv<'_>, mut params: ViewerMarksSet) -> Request {
         if env.snap.open_timeline_clip().is_some() && !env.linked_selection {
             params.alone = true;
         }
@@ -521,8 +532,11 @@ impl ViewerUi {
         out
     }
 
-    pub(crate) fn multi_numbers(env: &ViewerEnv<'_>, ctx: &egui::Context) -> Option<Request> {
-        if env.snap.viewer != ViewerMode::MultiSource {
+    pub(crate) fn multi_numbers(
+        snap: &crate::bridge::Snapshot,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        if snap.viewer != ViewerMode::MultiSource {
             return None;
         }
         let number = ctx.input_mut(|i| {
@@ -530,9 +544,9 @@ impl ViewerUi {
                 .iter()
                 .position(|k| i.consume_key(egui::Modifiers::NONE, *k))
         });
-        let at = env.snap.source.position;
+        let at = snap.source.position;
         let media = number
-            .and_then(|n| env.snap.source_grid.cameras.get(n))
+            .and_then(|n| snap.source_grid.cameras.get(n))
             .and_then(|c| c.file_at(at))
             .map(|f| f.media)?;
         Some(Request::Window(WindowCommand::ViewerSet(ViewerSet {
@@ -660,7 +674,7 @@ impl ViewerUi {
             }
         }
         let span = match env.snap.viewer {
-            ViewerMode::SourceTape => env.crossing_span,
+            ViewerMode::SourceTape => env.crossing_span(),
             _ => env.viewer_span,
         };
         let shown = env.snap.source_at().map(|(m, _)| m);
@@ -1108,7 +1122,7 @@ impl ViewerUi {
             }
         };
         if env.snap.viewer == ViewerMode::SourceTape
-            && let Some((inn, out_f)) = env.crossing_span
+            && let Some((inn, out_f)) = env.crossing_span()
         {
             let tape_end = env
                 .snap

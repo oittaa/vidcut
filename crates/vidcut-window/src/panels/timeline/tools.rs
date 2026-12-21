@@ -664,9 +664,6 @@ pub(crate) struct ToolsOut {
     pub(crate) send: Vec<(Vec<Request>, Option<String>)>,
     pub(crate) seek: Vec<(i64, bool)>,
     pub(crate) show_timeline: bool,
-    pub(crate) nudge_edits: Option<i64>,
-    pub(crate) set_edit_side: Option<Side>,
-    pub(crate) trim_sent: Option<Project>,
 }
 
 pub(crate) struct DynamicKeys {
@@ -1074,7 +1071,8 @@ impl crate::panels::timeline::TimelineView {
 
     fn dynamic_edge(&mut self, env: &ToolsEnv<'_>, sheet_id: &SheetId) {
         let position = env.snap.timeline.position;
-        let end = match (self.dynamic_target(env, sheet_id), env.shown.clone()) {
+        let shown = self.latest_shown(env.project, env.shown.as_ref());
+        let end = match (self.dynamic_target(env, sheet_id), shown) {
             (Some(DynamicTarget::Clips(ids)), Some(p)) => first_clip(&p, sheet_id, &ids)
                 .is_some_and(|c| nearer_end(position, c.start, c.end())),
             _ => false,
@@ -1108,7 +1106,8 @@ impl crate::panels::timeline::TimelineView {
         if let Some(side) = r.side
             && self.lead_edit().is_some()
         {
-            out.set_edit_side = Some(side.into());
+            let shown = self.latest_shown(env.project, env.shown.as_ref());
+            let _ = self.set_edit_side_on(shown.as_deref(), side.into());
         }
         if self.dynamic.is_none() {
             return out;
@@ -1202,7 +1201,7 @@ impl crate::panels::timeline::TimelineView {
             DynamicTarget::Edits(all) => all.last().map(|e| e.at),
             DynamicTarget::Clips(ids) => {
                 let end = self.dynamic_end_edge();
-                let p = env.shown.clone()?;
+                let p = self.latest_shown(env.project, env.shown.as_ref())?;
                 first_clip(&p, sheet_id, &ids).map(|c| if end { c.end() } else { c.start })
             }
         }
@@ -1252,9 +1251,10 @@ impl crate::panels::timeline::TimelineView {
     }
 
     fn dynamic_sound(&mut self, env: &ToolsEnv<'_>, sheet_id: &SheetId, speed: f64) {
+        let shown = self.latest_shown(env.project, env.shown.as_ref());
         let (Some(target), Some(p), Some(d)) = (
             self.dynamic_target(env, sheet_id),
-            env.shown.clone(),
+            shown,
             self.dynamic.as_ref(),
         ) else {
             return;
@@ -1298,10 +1298,10 @@ impl crate::panels::timeline::TimelineView {
             ));
         }
         self.dynamic_hush(env);
-        let trimmed = env
-            .shown
-            .clone()
-            .and_then(|p| self.dynamic_drawn(env, &p, sheet_id))
+        let current_shown = self.latest_shown(env.project, env.shown.as_ref());
+        let trimmed = current_shown
+            .as_deref()
+            .and_then(|p| self.dynamic_drawn(env, p, sheet_id))
             .map(|(q, _)| q);
         let Some(d) = &mut self.dynamic else {
             return;
@@ -1312,13 +1312,26 @@ impl crate::panels::timeline::TimelineView {
             return;
         }
         d.stopped = None;
+        let rev = env.project.map_or(0, |p| p.rev);
         if let Some(DynamicTarget::Clips(_)) = self.dynamic_target(env, sheet_id)
             && let Some(q) = trimmed
         {
-            out.trim_sent = Some(q);
+            self.record_trim_sent(rev, q);
         }
         match self.dynamic_target(env, sheet_id) {
-            Some(DynamicTarget::Edits(_)) => out.nudge_edits = Some(by),
+            Some(DynamicTarget::Edits(_)) => {
+                let all = self.selected_edits();
+                if let Some(r) = self.trim_edits_sync(
+                    current_shown.as_deref(),
+                    rev,
+                    env.page,
+                    sheet_id,
+                    &all,
+                    by,
+                ) {
+                    out.send.push((vec![r], None));
+                }
+            }
             Some(DynamicTarget::Clips(ids)) => {
                 let by = match self.options.dynamic_mode {
                     DynamicMode::Slip => -by,
@@ -1462,8 +1475,9 @@ impl crate::panels::timeline::TimelineView {
         let position = env.snap.timeline.position;
         let mut ended = None;
         let mode = self.dynamic_way(env);
+        let current_shown = self.latest_shown(env.project, env.shown.as_ref());
         if let Some((speed, t0, base)) = self.dynamic.as_ref().and_then(|d| d.run)
-            && let (Some(target), Some(p)) = (self.dynamic_target(env, sheet_id), env.shown.clone())
+            && let (Some(target), Some(p)) = (self.dynamic_target(env, sheet_id), current_shown)
             && let Some(d) = &mut self.dynamic
         {
             let tried =
@@ -1519,18 +1533,7 @@ impl crate::panels::timeline::TimelineView {
         }
         out
     }
-}
 
-fn next_step_in(speed: f64, fps: f64, elapsed: f64) -> Option<f64> {
-    let rate = speed.abs() * fps;
-    if rate <= 0.0 {
-        return None;
-    }
-    let done = rate * elapsed.max(0.0);
-    Some(((done + 0.5).floor() + 0.5 - done) / rate)
-}
-
-impl crate::panels::timeline::TimelineView {
     pub(super) fn open_silence(&mut self, clips: Vec<ClipId>) {
         if clips.is_empty() {
             return;
@@ -1791,6 +1794,15 @@ impl crate::panels::timeline::TimelineView {
     fn dynamic_end_edge(&self) -> bool {
         self.dynamic.as_ref().is_some_and(|d| d.end_edge)
     }
+}
+
+fn next_step_in(speed: f64, fps: f64, elapsed: f64) -> Option<f64> {
+    let rate = speed.abs() * fps;
+    if rate <= 0.0 {
+        return None;
+    }
+    let done = rate * elapsed.max(0.0);
+    Some(((done + 0.5).floor() + 0.5 - done) / rate)
 }
 
 #[cfg(test)]

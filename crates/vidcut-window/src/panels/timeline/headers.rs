@@ -37,7 +37,7 @@ pub(crate) struct HeadersEnv<'a> {
     pub(crate) selected_strip_clips: Vec<ClipId>,
     pub(crate) current_strip_clip: Option<&'a vidcut_project::model::Clip>,
     pub(crate) meter_width: f32,
-    pub(crate) subtitle_looks: &'a [vidcut_settings::looks::Look],
+    pub(crate) subtitle_looks: &'a dyn Fn() -> Vec<vidcut_settings::looks::Look>,
 }
 
 impl HeadersEnv<'_> {
@@ -65,7 +65,9 @@ pub(crate) struct HeadersOut {
     pub(crate) split_at_playhead: bool,
     pub(crate) trim_start_end: Option<vidcut_project::model::Edge>,
     pub(crate) add_title: bool,
-    pub(crate) add_subtitle: bool,
+    pub(crate) add_subtitle: Option<Option<vidcut_project::model::SubtitleTrackId>>,
+    pub(crate) export_subtitle: Option<vidcut_project::model::SubtitleTrackId>,
+    pub(crate) time_words: Option<vidcut_project::model::SubtitleTrackId>,
     pub(crate) open_speed_dialog: bool,
     pub(crate) edit_function: Option<&'static str>,
     pub(crate) replace_clip: bool,
@@ -81,6 +83,24 @@ impl HeadersOut {
 
     fn send_many(&mut self, reqs: Vec<Request>, label: Option<String>) {
         self.send.push((reqs, label));
+    }
+
+    fn absorb_cues(&mut self, p: &Project, sheet_id: &SheetId, cout: super::cues::CuesOut) {
+        self.send.extend(cout.send);
+        if cout.add_subtitle.is_some() {
+            self.add_subtitle = cout.add_subtitle;
+        }
+        if cout.export_subtitle.is_some() {
+            self.export_subtitle = cout.export_subtitle;
+        }
+        if cout.time_words.is_some() {
+            self.time_words = cout.time_words;
+        }
+        if let Some((ti, id)) = cout.open_track_dialog
+            && let Some(t) = p.subtitle_by_id(sheet_id, id)
+        {
+            self.open_track_dialog = Some((ti, t.clone()));
+        }
     }
 }
 
@@ -117,7 +137,15 @@ fn merge_headers_out(dst: &mut HeadersOut, src: HeadersOut) {
         dst.trim_start_end = src.trim_start_end;
     }
     dst.add_title |= src.add_title;
-    dst.add_subtitle |= src.add_subtitle;
+    if src.add_subtitle.is_some() {
+        dst.add_subtitle = src.add_subtitle;
+    }
+    if src.export_subtitle.is_some() {
+        dst.export_subtitle = src.export_subtitle;
+    }
+    if src.time_words.is_some() {
+        dst.time_words = src.time_words;
+    }
     dst.open_speed_dialog |= src.open_speed_dialog;
     if src.edit_function.is_some() {
         dst.edit_function = src.edit_function;
@@ -1043,7 +1071,7 @@ impl crate::panels::timeline::TimelineView {
             ui.close();
         }
         if ui.button("Add Subtitle").clicked() {
-            out.add_subtitle = true;
+            out.add_subtitle = Some(None);
             ui.close();
         }
         let shown = lookup::subtitles::shown(p, sheet_id)
@@ -1349,7 +1377,7 @@ impl crate::panels::timeline::TimelineView {
                         subtitle_looks: env.subtitle_looks,
                     };
                     let cout = self.subtitle_header(&cenv, ui, rect, ti, p, sheet_id);
-                    out.send.extend(cout.send);
+                    out.absorb_cues(p, sheet_id, cout);
                     let parts = geometry::header_parts(rect);
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                     child.set_clip_rect(rect.intersect(child.clip_rect()));
