@@ -1259,7 +1259,7 @@ pub(super) fn trim_pointer(painter: &Painter, at: Pos2, kind: TrimPointer) {
     }
 }
 
-pub(super) fn marks(
+pub(crate) fn marks(
     painter: &Painter,
     rows: &Rows,
     scale: &Scale,

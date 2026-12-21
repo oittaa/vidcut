@@ -1,11 +1,6 @@
 use super::geometry::{Hit, Rows, Scale, Snap, hit_rows};
 use super::gesture::{Ctx, Drag, Gesture, HELD_FRAME, LeastStart, Preview, swipe};
 use crate::bridge;
-use crate::bridge::PlayerId;
-use crate::controls::new_compound::NewCompound;
-use crate::controls::subclip::NewSubclip;
-use crate::frame::shortcuts::Fired;
-use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Key, Pos2, Rect, vec2};
 use std::sync::Arc;
@@ -22,7 +17,6 @@ use vidcut_project::model::{
 };
 use vidcut_project::sound_sets::SoundFadeSet;
 use vidcut_project::time::TimeSpec;
-use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{
     WHEEL_ZOOM_POINTS, ZOOM, audio_edge, blade_at, gap_grab, hit_edit, repaint_in,
@@ -32,9 +26,217 @@ use super::{ActiveDrag, Layout, SectionSpeed, drag_moved_with, edits, geometry, 
 use vidcut_project::lookup;
 use vidcut_project::model::Edge;
 
-impl Workspace {
-    pub(super) fn ctx_for<'a>(
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DragKeys {
+    pub(crate) snapping: bool,
+    pub(crate) flip_ripple: bool,
+}
+
+pub(crate) struct DragEnv<'a> {
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) shown: Option<&'a Project>,
+    pub(crate) snap: &'a bridge::Snapshot,
+    pub(crate) live: &'a bridge::Bridge,
+    pub(crate) page: Page,
+    pub(crate) layout_locked: bool,
+    pub(crate) keys: DragKeys,
+    pub(crate) subtitle_looks: &'a dyn Fn() -> Vec<vidcut_settings::looks::Look>,
+    pub(crate) grade_key_times: Option<&'a [i64]>,
+    pub(crate) has_source_timeline: bool,
+    pub(crate) stacked_active: bool,
+    pub(crate) playheads: &'a std::collections::HashMap<vidcut_project::model::SheetKey, i64>,
+    pub(crate) preview_mark: Option<(
+        vidcut_project::model::MediaId,
+        vidcut_project::lookup::implied::Implied,
+    )>,
+    pub(crate) linked_request: &'a dyn Fn(Request) -> Request,
+}
+
+#[derive(Default)]
+pub(crate) struct DragOut {
+    pub(crate) send: Vec<(Vec<Request>, Option<String>)>,
+    pub(crate) send_drag: Vec<Request>,
+    pub(crate) send_asking: Vec<Request>,
+    pub(crate) seek: Vec<(i64, bool)>,
+    pub(crate) show_timeline: bool,
+    pub(crate) open_inspector: bool,
+    pub(crate) open_title: Option<ClipId>,
+    pub(crate) open_edit_subclip: Option<vidcut_project::model::MediaId>,
+    pub(crate) open_speed_dialog: bool,
+    pub(crate) open_paste_attributes: Option<Vec<ClipId>>,
+    pub(crate) ask_compound: Option<Vec<ClipId>>,
+    pub(crate) ask_compound_marks: bool,
+    pub(crate) ask_compound_pool: bool,
+    pub(crate) ask_subclip: Option<(vidcut_project::model::MediaId, (i64, i64))>,
+    pub(crate) show_tool: Option<crate::controls::picture::Overlay>,
+    pub(crate) clip_selection: Option<super::clipboard::Clipping>,
+    pub(crate) say: Vec<String>,
+    pub(crate) overlay_drop: Option<(usize, crate::controls::edit_source::OverlayDrag)>,
+    pub(crate) split_at_playhead: bool,
+    pub(crate) delete_key: bool,
+    pub(crate) open_cue: Option<vidcut_project::model::CueId>,
+    pub(crate) add_subtitle: Option<Option<vidcut_project::model::SubtitleTrackId>>,
+    pub(crate) export_subtitle: Option<Option<vidcut_project::model::SubtitleTrackId>>,
+    pub(crate) time_words: Option<vidcut_project::model::SubtitleTrackId>,
+    pub(crate) open_track_dialog: Option<(usize, vidcut_project::model::SubtitleTrackId)>,
+    pub(crate) cross_pane_drop: Option<super::stacked::StackedOut>,
+}
+
+impl DragOut {
+    fn send_one(&mut self, req: Request) {
+        self.send.push((vec![req], None));
+    }
+
+    fn send_many(&mut self, reqs: Vec<Request>, label: Option<String>) {
+        self.send.push((reqs, label));
+    }
+
+    fn absorb_cues(&mut self, cout: super::cues::CuesOut) {
+        self.send.extend(cout.send);
+        if let Some(s) = cout.seek {
+            self.seek.push(s);
+        }
+        self.show_timeline |= cout.show_timeline;
+        if cout.open_cue.is_some() {
+            self.open_cue = cout.open_cue;
+        }
+        self.split_at_playhead |= cout.split_at_playhead;
+        self.delete_key |= cout.delete_key;
+        if cout.add_subtitle.is_some() {
+            self.add_subtitle = cout.add_subtitle;
+        }
+        if let Some(tid) = cout.export_subtitle {
+            self.export_subtitle = Some(Some(tid));
+        }
+        if cout.time_words.is_some() {
+            self.time_words = cout.time_words;
+        }
+        if cout.open_track_dialog.is_some() {
+            self.open_track_dialog = cout.open_track_dialog;
+        }
+    }
+
+    fn absorb_dialogs(&mut self, dout: super::dialogs::DialogsOut) {
+        for r in dout.send {
+            self.send_one(r);
+        }
+        self.send_asking.extend(dout.send_asking);
+        self.show_timeline |= dout.show_timeline;
+    }
+
+    fn absorb_menus(&mut self, mout: super::menus::MenusOut) {
+        self.send.extend(mout.send);
+        self.say.extend(mout.say);
+        if mout.clip_selection.is_some() {
+            self.clip_selection = mout.clip_selection;
+        }
+        if mout.open_title.is_some() {
+            self.open_title = mout.open_title;
+        }
+        if mout.open_edit_subclip.is_some() {
+            self.open_edit_subclip = mout.open_edit_subclip;
+        }
+        self.open_speed_dialog |= mout.open_speed_dialog;
+        if mout.open_paste_attributes.is_some() {
+            self.open_paste_attributes = mout.open_paste_attributes;
+        }
+        if mout.ask_compound.is_some() {
+            self.ask_compound = mout.ask_compound;
+        }
+        if mout.show_tool.is_some() {
+            self.show_tool = mout.show_tool;
+        }
+    }
+}
+
+pub(crate) struct DragUi<'a> {
+    pub(crate) hit_bin_rename: &'a dyn Fn(&str, Pos2) -> Option<String>,
+    pub(crate) hit_bin_target: &'a dyn Fn(Pos2) -> Option<String>,
+    pub(crate) hit_over_bins: &'a dyn Fn(Pos2) -> bool,
+    pub(crate) hit_over_source: &'a dyn Fn(Pos2) -> bool,
+    pub(crate) hit_overlay_item:
+        &'a dyn Fn(Pos2, crate::controls::edit_source::OverlayDrag) -> Option<usize>,
+    pub(crate) mark_split_menu: &'a mut dyn FnMut(&mut egui::Ui, i64),
+    pub(crate) clip_menu_ui: &'a mut super::menus::ClipMenuUi<'a>,
+    pub(crate) multicam_env: &'a super::multicam::MulticamEnv<'a>,
+}
+
+impl crate::panels::timeline::TimelineView {
+    fn cues_env_from<'a>(&self, env: &'a DragEnv<'a>) -> super::cues::CuesEnv<'a> {
+        super::cues::CuesEnv {
+            project: env.project,
+            snap: env.snap,
+            drawn_playhead: self.drawn_playhead(env.snap.timeline.position),
+            subtitle_looks: env.subtitle_looks,
+        }
+    }
+
+    fn dialogs_env_from<'a>(&self, env: &'a DragEnv<'a>) -> super::dialogs::DialogsEnv<'a> {
+        let dropped = env.project.map_or(0, |p| {
+            if p.counts_drop_frame() {
+                p.fps().dropped_per_minute()
+            } else {
+                0
+            }
+        });
+        let frame_digits = env
+            .project
+            .map_or(
+                vidcut_project::time::Rational::new(30, 1).expect("valid"),
+                |p| p.fps(),
+            )
+            .frame_digits();
+        super::dialogs::DialogsEnv {
+            project: env.project,
+            shown: env.shown,
+            snap: env.snap,
+            live: env.live,
+            page: env.page,
+            dropped,
+            frame_digits,
+            asked: false,
+            has_source_timeline: env.has_source_timeline,
+            offline_compare: vidcut_commands::OfflineCompare::Off,
+            linked_request: env.linked_request,
+        }
+    }
+
+    fn menus_env_from<'a>(
+        &self,
+        env: &'a DragEnv<'a>,
+        multicam: &'a super::multicam::MulticamEnv<'a>,
+    ) -> super::menus::MenusEnv<'a> {
+        super::menus::MenusEnv {
+            project: env.project,
+            snap: env.snap,
+            page: env.page,
+            fps: env.project.map_or(
+                vidcut_project::time::Rational::new(30, 1).expect("valid"),
+                |p| p.fps(),
+            ),
+            bin_drag_label: None,
+            multicam: super::multicam::MulticamEnv {
+                project: multicam.project,
+                has_project: multicam.has_project,
+                selected_clips: multicam.selected_clips,
+                timeline_pos: multicam.timeline_pos,
+                timeline_playing: multicam.timeline_playing,
+                timeline_speed: multicam.timeline_speed,
+                angle_tracks: multicam.angle_tracks,
+                multicam: multicam.multicam,
+                viewer_mode: multicam.viewer_mode,
+                two_viewers: multicam.two_viewers,
+                multicam_grid: multicam.multicam_grid,
+                multicam_page: multicam.multicam_page,
+                pool_syncing: multicam.pool_syncing,
+                bindings: multicam.bindings,
+            },
+        }
+    }
+
+    fn ctx_for<'a>(
         &'a self,
+        env: &'a DragEnv<'a>,
         p: &'a Project,
         upper: bool,
         layout: &'a Layout,
@@ -48,28 +250,35 @@ impl Workspace {
                 layout.lower_scale
             },
             rows: if upper { &layout.upper } else { &layout.lower },
-            snap: snap.filter(|_| self.timeline.snapping()),
-            safe_edit: self.timeline.options.safe_edit,
-            alone: !self.linked_selection(),
-            edit_page: self.desk.page == Page::Edit,
-            ripple: self.trim_ripple(),
-            selected: (&self.snap.selection.clips, &self.snap.selection.cues),
+            snap: snap.filter(|_| self.snapping()),
+            safe_edit: self.options.safe_edit,
+            alone: !self.linked_selection(env.page),
+            edit_page: env.page == Page::Edit,
+            ripple: (match (env.page == Page::Edit).then_some(self.tool) {
+                None => edits::Ripple::Setting,
+                Some(EditTool::Trim) => edits::Ripple::Across,
+                Some(_) => edits::Ripple::Off,
+            }),
+            selected: (&env.snap.selection.clips, &env.snap.selection.cues),
         }
     }
 
-    pub(super) fn start_drag(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_drag(
         &mut self,
+        env: &DragEnv<'_>,
         ui: &egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
         upper: bool,
         layout: &Layout,
-    ) {
+    ) -> DragOut {
+        let mut out = DragOut::default();
         let Some(press) = ui.input(|i| i.pointer.press_origin()) else {
-            return;
+            return out;
         };
         if !upper && press.x < layout.lower_ruler.left() {
-            return;
+            return out;
         }
         let mods = ui.input(|i| i.modifiers);
         let (ruler, rows, scale) = if upper {
@@ -77,29 +286,34 @@ impl Workspace {
         } else {
             (layout.lower_ruler, &layout.lower, layout.lower_scale)
         };
-        let fixed = !upper && self.timeline.options.fixed_playhead;
-        let playhead = self.drawn_playhead();
+        let fixed = !upper && self.options.fixed_playhead;
+        let playhead = self.drawn_playhead(env.snap.timeline.position);
         let (track, what) = hit_rows(p, sheet_id, rows, &scale, press);
         let gesture = if ruler.expand2(vec2(0.0, 2.0)).contains(press) || track.is_none() && !upper
         {
-            mark_grab(
+            mark_grab(p, sheet_id, ruler, &scale, press, env.preview_mark.as_ref()).unwrap_or(
+                Gesture::Scrub {
+                    drag_content: fixed,
+                    from: playhead as f64,
+                },
+            )
+        } else if let Some(g) = {
+            let (g, cout) = self.cue_gesture(
+                &self.cues_env_from(env),
                 p,
                 sheet_id,
-                ruler,
+                rows,
                 &scale,
                 press,
-                self.preview_mark(p, sheet_id).as_ref(),
-            )
-            .unwrap_or(Gesture::Scrub {
-                drag_content: fixed,
-                from: playhead as f64,
-            })
-        } else if let Some(g) =
-            self.cue_gesture(p, sheet_id, rows, &scale, press, upper, mods.command)
-        {
+                upper,
+                mods.command,
+            );
+            out.absorb_cues(cout);
+            g
+        } {
             g
         } else if let Some(g) = self
-            .elastic_on(p, sheet_id, rows, &scale, press, upper)
+            .elastic_on(env.page, p, sheet_id, rows, &scale, press, upper)
             .and_then(|(clip, on)| match on {
                 geometry::OnElastic::Key(at) => Some(Gesture::Elastic {
                     clip,
@@ -124,7 +338,8 @@ impl Workspace {
                 t.kind == TrackKind::Audio || bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
             Some((tid, at, end, x.clone(), sound))
         }) {
-            self.select_transition(track, at);
+            let dout = self.select_transition(&self.dialogs_env_from(env), track, at);
+            out.absorb_dialogs(dout);
             Gesture::Fade {
                 track,
                 at,
@@ -133,50 +348,54 @@ impl Workspace {
                 after: x.after,
                 sound,
             }
-        } else if let Some((clip, on)) = self.fade_on(p, sheet_id, rows, &scale, press, upper) {
+        } else if let Some((clip, on)) =
+            self.fade_on(env.page, p, sheet_id, rows, &scale, press, upper)
+        {
             match on {
                 geometry::OnFade::Length(falling) => Gesture::FadeLength { clip, falling },
                 geometry::OnFade::Curve(falling) => Gesture::FadeCurve { clip, falling },
             }
         } else if let Some((clip, band, on)) = rows
             .at(press.y)
-            .filter(|_| self.volume_shown())
+            .filter(|_| env.page != Page::Cut)
             .and_then(|r| {
                 let t = p.tracks(sheet_id).by_id(r.track.track()?)?;
-                geometry::volume_target(t, &scale, &r.rect, press, &self.timeline.keys)
+                geometry::volume_target(t, &scale, &r.rect, press, &self.keys)
             })
         {
             match on {
                 geometry::OnVolume::Line if mods.alt => Gesture::NewKey { clip, across: None },
                 geometry::OnVolume::Line => {
-                    self.volume_gesture(p, sheet_id, clip, band, press, scale.frame(press.x))
+                    self.volume_gesture(env, p, sheet_id, clip, band, press, scale.frame(press.x))
                 }
-                geometry::OnVolume::Key(frame) => {
-                    self.timeline.key_gesture(p, sheet_id, clip, frame)
-                }
+                geometry::OnVolume::Key(frame) => self.key_gesture(p, sheet_id, clip, frame),
                 geometry::OnVolume::Handle(frame, out) => Gesture::KeyHandle { clip, frame, out },
             }
-        } else if let Some(g) = self.edits_gesture(p, sheet_id, &what, mods.command) {
+        } else if let Some(g) = self.edits_gesture(env, p, sheet_id, &what, mods.command) {
             g
         } else {
             let track = track
                 .and_then(super::RowTrack::track)
                 .or_else(|| p.tracks(sheet_id).id_of_slot(TrackSlot::MAIN));
-            let tool = self.edit_tool();
-            let ripple = match self.trim_ripple() {
+            let tool = (env.page == Page::Edit).then_some(self.tool);
+            let ripple = match match (env.page == Page::Edit).then_some(self.tool) {
+                None => edits::Ripple::Setting,
+                Some(EditTool::Trim) => edits::Ripple::Across,
+                Some(_) => edits::Ripple::Off,
+            } {
                 edits::Ripple::Setting if mods.alt && p.settings.ripple_on => edits::Ripple::Off,
                 r => r,
             };
-            let hit = self.tool_hit(rows, press, what);
+            let hit = self.tool_hit_on(env.page, rows, press, what);
             let open = matches!(hit, Hit::Empty | Hit::AudioEdit { .. });
             let gap = (tool == Some(EditTool::Trim) && !upper && open)
                 .then(|| gap_grab(p, sheet_id, rows, &scale, press))
                 .flatten();
             if let Some(g) = gap {
-                self.start_gesture(g, press, upper);
-                return;
+                self.start_gesture(g, press, upper, &mut out);
+                return out;
             }
-            if self.desk.page == Page::Edit
+            if env.page == Page::Edit
                 && mods.command
                 && mods.alt
                 && !upper
@@ -189,10 +408,11 @@ impl Workspace {
                     },
                     press,
                     upper,
+                    &mut out,
                 );
-                return;
+                return out;
             }
-            if let Some((_, acted)) = &mut self.timeline.rate_stretch_hold {
+            if let Some((_, acted)) = &mut self.rate_stretch_hold {
                 let stretch = match hit {
                     Hit::Edge(clip, edge) => p
                         .clip(sheet_id, clip)
@@ -218,8 +438,9 @@ impl Workspace {
                         },
                         press,
                         upper,
+                        &mut out,
                     );
-                    return;
+                    return out;
                 }
             }
             match hit {
@@ -236,8 +457,8 @@ impl Workspace {
                     outgoing,
                 },
                 Hit::Slip(clip) => Gesture::Slip {
-                    clips: if self.snap.selection.clips.contains(&clip) {
-                        self.snap.selection.clips.to_vec()
+                    clips: if env.snap.selection.clips.contains(&clip) {
+                        env.snap.selection.clips.to_vec()
                     } else {
                         vec![clip]
                     },
@@ -247,18 +468,18 @@ impl Workspace {
                     clip,
                     edge,
                 },
-                Hit::Clip(_) if tool == Some(EditTool::Blade) => return,
+                Hit::Clip(_) if tool == Some(EditTool::Blade) => return out,
                 Hit::Clip(clip) if tool == Some(EditTool::Trim) => {
-                    let clips = if self.snap.selection.clips.contains(&clip) {
-                        if !self.snap.selection.ranges.is_empty() {
-                            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                    let clips = if env.snap.selection.clips.contains(&clip) {
+                        if !env.snap.selection.ranges.is_empty() {
+                            out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                                 SelectionSet {
                                     ranges: Some(Vec::new()),
                                     ..SelectionSet::default()
                                 },
                             )));
                         }
-                        self.snap.selection.clips.to_vec()
+                        env.snap.selection.clips.to_vec()
                     } else {
                         vec![clip]
                     };
@@ -267,25 +488,25 @@ impl Workspace {
                             p,
                             sheet_id,
                             &clips,
-                            !self.linked_selection(),
+                            !self.linked_selection(env.page),
                         ),
                         clip,
                         clips,
                     }
                 }
                 Hit::Clip(id) => {
-                    let mut clips = if self.snap.selection.clips.contains(&id) {
-                        if !self.snap.selection.ranges.is_empty() {
-                            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                    let mut clips = if env.snap.selection.clips.contains(&id) {
+                        if !env.snap.selection.ranges.is_empty() {
+                            out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                                 SelectionSet {
                                     ranges: Some(Vec::new()),
                                     ..SelectionSet::default()
                                 },
                             )));
                         }
-                        self.snap.selection.clips.to_vec()
+                        env.snap.selection.clips.to_vec()
                     } else {
-                        self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                        out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                             SelectionSet {
                                 clips: Some(OneOrMany::One(ClipRef::Id(id))),
                                 cues: Some(OneOrMany::Many(Vec::new())),
@@ -303,13 +524,13 @@ impl Workspace {
                         .filter_map(|&c| p.any_clip(sheet_id, c))
                         .map(|c| c.duration)
                         .sum();
-                    let gap = self.desk.page == Page::Edit;
-                    let least = match self.linked_selection() {
+                    let gap = env.page == Page::Edit;
+                    let least = match self.linked_selection(env.page) {
                         true => LeastStart::of(p, sheet_id, &clips, start, gap),
                         false => LeastStart::default(),
                     };
                     let Some(from) = track.or_else(|| track_of_clip(p, sheet_id, id)) else {
-                        return;
+                        return out;
                     };
                     Gesture::Move {
                         clips,
@@ -330,20 +551,23 @@ impl Workspace {
                 },
             }
         };
-        self.start_gesture(gesture, press, upper);
+        self.start_gesture(gesture, press, upper, &mut out);
+        out
     }
 
-    pub(super) fn start_gesture(&mut self, gesture: Gesture, press: Pos2, upper: bool) {
+    fn start_gesture(&mut self, gesture: Gesture, press: Pos2, upper: bool, out: &mut DragOut) {
         vidcut_log::debug!("gesture {gesture:?}");
-        self.show_timeline();
-        self.timeline.snap_flipped = false;
-        self.timeline.ripple_flipped = false;
-        self.timeline.scrub_sent = None;
-        self.timeline.drag = Some(ActiveDrag::new(Drag::new(gesture, press), upper));
+        out.show_timeline = true;
+        self.snap_flipped = false;
+        self.ripple_flipped = false;
+        self.scrub_sent = None;
+        self.drag = Some(ActiveDrag::new(Drag::new(gesture, press), upper));
     }
 
-    pub(super) fn volume_gesture(
+    #[allow(clippy::too_many_arguments)]
+    fn volume_gesture(
         &self,
+        env: &DragEnv<'_>,
         p: &Project,
         sheet_id: &SheetId,
         clip: ClipId,
@@ -357,8 +581,8 @@ impl Workspace {
                     && p.tracks(sheet_id).at(ti).clips[ci].audio.is_some()
             })
         };
-        let clips = if self.snap.selection.clips.contains(&clip) {
-            self.snap
+        let clips = if env.snap.selection.clips.contains(&clip) {
+            env.snap
                 .selection
                 .clips
                 .iter()
@@ -382,8 +606,10 @@ impl Workspace {
         }
     }
 
-    pub(super) fn elastic_on(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn elastic_on(
         &self,
+        page: Page,
         p: &Project,
         sheet_id: &SheetId,
         rows: &Rows,
@@ -391,16 +617,20 @@ impl Workspace {
         pos: Pos2,
         upper: bool,
     ) -> Option<(ClipId, geometry::OnElastic)> {
-        if upper || self.desk.page != Page::Audio {
+        if upper || page != Page::Audio {
             return None;
         }
         let r = rows.at(pos.y)?;
         let t = p.tracks(sheet_id).by_id(r.track.track()?)?;
-        geometry::elastic_target(t, scale, &r.rect, pos, self.timeline.elastic_clip(p))
+        geometry::elastic_target(t, scale, &r.rect, pos, self.elastic_clip(p))
     }
 
-    pub(crate) fn show_elastic(&mut self, clip: Option<ClipId>) -> Result<(), String> {
-        let p = self.project().ok_or("Open a project first")?;
+    pub(crate) fn show_elastic(
+        &mut self,
+        project: Option<&Project>,
+        clip: Option<ClipId>,
+    ) -> Result<(), String> {
+        let p = project.ok_or("Open a project first")?;
         if let Some(id) = clip {
             let c = p
                 .clip(&p.open_sheet(), id)
@@ -409,14 +639,12 @@ impl Workspace {
                 return Err(format!("{id} has Elastic Wave off"));
             }
         }
-        self.timeline.elastic_view = p.open_id().zip(clip);
+        self.elastic_view = p.open_id().zip(clip);
         Ok(())
     }
 
-    pub(super) fn clear_timing_dialog(&mut self, ctx: &egui::Context) {
-        let Some(clips) = self.timeline.clear_timing.clone() else {
-            return;
-        };
+    pub(crate) fn clear_timing_dialog(&mut self, ctx: &egui::Context) -> Option<Request> {
+        let clips = self.clear_timing.clone()?;
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::unique("clear-timing-points")).show(ctx, |ui| {
             ui.set_width(crate::controls::dialog::WIDTH);
@@ -434,17 +662,20 @@ impl Workspace {
             answer = Some(false);
         }
         if let Some(clear) = answer {
-            self.timeline.clear_timing = None;
+            self.clear_timing = None;
             if clear {
-                self.send_request(Request::Edit(EditCommand::SpeedClear {
+                return Some(Request::Edit(EditCommand::SpeedClear {
                     clips: OneOrMany::Many(clips.into_iter().map(ClipRef::Id).collect()),
                 }));
             }
         }
+        None
     }
 
-    pub(super) fn fade_on(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fade_on(
         &self,
+        page: Page,
         p: &Project,
         sheet_id: &SheetId,
         rows: &Rows,
@@ -452,7 +683,7 @@ impl Workspace {
         pos: Pos2,
         upper: bool,
     ) -> Option<(ClipId, geometry::OnFade)> {
-        if upper || !self.fades_shown() {
+        if upper || !matches!(page, Page::Audio | Page::Edit) {
             return None;
         }
         let r = rows.at(pos.y)?;
@@ -460,26 +691,27 @@ impl Workspace {
         geometry::fade_target(t, scale, &r.rect, pos)
     }
 
-    pub(super) fn edits_gesture(
+    fn edits_gesture(
         &mut self,
+        env: &DragEnv<'_>,
         p: &Project,
         sheet_id: &SheetId,
         what: &Hit,
         command: bool,
     ) -> Option<Gesture> {
         let hit = hit_edit(p, sheet_id, what)?;
-        let edits = self.timeline.selected_edits();
+        let edits = self.selected_edits();
         if edits.len() < 2 {
             return None;
         }
         let Some(lead) = edits.iter().find(|e| e.same(&hit)).copied() else {
-            self.timeline.set_edit(None);
+            self.set_edit(None);
             return None;
         };
-        let alone = !self.linked_selection();
+        let alone = !self.linked_selection(env.page);
         let plan = edits::Plan::new(p, sheet_id, &edits, lead, alone);
         let clips = plan.map_or_else(|_| Vec::new(), |x| x.clips(p, sheet_id));
-        let each = command && self.edit_tool() == Some(EditTool::Trim);
+        let each = command && (env.page == Page::Edit).then_some(self.tool) == Some(EditTool::Trim);
         Some(Gesture::Edits {
             edits,
             lead,
@@ -488,36 +720,47 @@ impl Workspace {
         })
     }
 
-    pub(crate) fn run_empty_pane_drag(&mut self, ui: &egui::Ui) {
-        let _ = self.run_non_timeline_drag(ui, true);
+    pub(crate) fn run_empty_pane_drag(
+        &mut self,
+        env: &DragEnv<'_>,
+        ui: &egui::Ui,
+        slots: &DragUi<'_>,
+    ) -> DragOut {
+        let mut out = DragOut::default();
+        let _ = self.run_non_timeline_drag(env, ui, slots, true, &mut out);
+        out
     }
 
-    pub(super) fn run_non_timeline_drag(&mut self, ui: &egui::Ui, clear_on_release: bool) -> bool {
-        let Some(mut d) = self.timeline.drag.take() else {
+    fn run_non_timeline_drag(
+        &mut self,
+        env: &DragEnv<'_>,
+        ui: &egui::Ui,
+        slots: &DragUi<'_>,
+        clear_on_release: bool,
+        out: &mut DragOut,
+    ) -> bool {
+        let Some(mut d) = self.drag.take() else {
             return true;
         };
         let fresh = std::mem::take(&mut d.just_started);
-        let bindings = self.snap.bindings.clone();
-        let (pos, released, n, flip_ripple, escape) = ui.input(|i| {
-            let fired = Fired::of(&bindings, i);
+        let (n, flip_ripple) = (env.keys.snapping, env.keys.flip_ripple);
+        let (pos, released, escape) = ui.input(|i| {
             (
                 i.pointer.latest_pos(),
                 i.pointer.any_released(),
-                fired.struck(Action::Snapping),
-                fired.struck(Action::TrimTool),
                 i.key_pressed(Key::Escape),
             )
         });
         if escape {
-            self.timeline.snap_flipped = false;
-            self.timeline.ripple_flipped = false;
-            if let Some(f) = self.timeline.scrub_sent.take() {
-                self.seek(PlayerId::Timeline, f, false);
+            self.snap_flipped = false;
+            self.ripple_flipped = false;
+            if let Some(f) = self.scrub_sent.take() {
+                out.seek.push((f, false));
             }
             return true;
         }
         if !fresh && n {
-            self.timeline.snap_flipped = !self.timeline.snap_flipped;
+            self.snap_flipped = !self.snap_flipped;
         }
         if !fresh
             && flip_ripple
@@ -526,57 +769,57 @@ impl Workspace {
                 Gesture::Trim { .. } | Gesture::RateStretch { .. }
             )
         {
-            self.timeline.ripple_flipped = !self.timeline.ripple_flipped;
+            self.ripple_flipped = !self.ripple_flipped;
         }
         let Some(pos) = pos else {
             if clear_on_release && released {
-                self.timeline.snap_flipped = false;
-                self.timeline.ripple_flipped = false;
+                self.snap_flipped = false;
+                self.ripple_flipped = false;
             } else {
-                self.timeline.drag = Some(d);
+                self.drag = Some(d);
             }
             return true;
         };
         if let Gesture::Bin { path } = &d.drag.gesture {
             let path = path.clone();
             if released {
-                if let Some(to) = self.pool.bin_rename_to(&path, pos) {
-                    self.send_request(Request::Media(MediaCommand::BinsRename { path, to }));
+                if let Some(to) = (slots.hit_bin_rename)(&path, pos) {
+                    out.send_one(Request::Media(MediaCommand::BinsRename { path, to }));
                 }
-                self.timeline.snap_flipped = false;
-                self.timeline.ripple_flipped = false;
+                self.snap_flipped = false;
+                self.ripple_flipped = false;
             } else {
-                self.timeline.drag = Some(d);
+                self.drag = Some(d);
                 repaint_in(ui.ctx(), HELD_FRAME);
             }
             return true;
         }
         if released
             && let Gesture::Media { media, .. } | Gesture::Subtitles { media, .. } = &d.drag.gesture
-            && let Some(bin) = self.pool.bin_target_at(pos)
+            && let Some(bin) = (slots.hit_bin_target)(pos)
         {
-            let ids = if self.snap.selection.media.contains(media) {
-                self.snap.selection.media.clone()
+            let ids = if env.snap.selection.media.contains(media) {
+                env.snap.selection.media.clone()
             } else {
                 vec![*media]
             };
-            self.send_request(Request::Media(MediaCommand::MediaMove {
+            out.send_one(Request::Media(MediaCommand::MediaMove {
                 media: OneOrMany::Many(ids.into_iter().map(PoolItemId::Media).collect()),
                 bin,
             }));
-            self.timeline.snap_flipped = false;
+            self.snap_flipped = false;
             return true;
         }
         if released
             && d.drag.from_source_clip
-            && self.pool.over_bins(pos)
+            && (slots.hit_over_bins)(pos)
             && let Gesture::Media { media, range, .. } = &d.drag.gesture
         {
-            self.pool.ask_subclip(NewSubclip::new(*media, *range));
-            self.timeline.snap_flipped = false;
+            out.ask_subclip = Some((*media, *range));
+            self.snap_flipped = false;
             return true;
         }
-        if released && !d.drag.from_source_clip && self.viewer.over_source(pos) {
+        if released && !d.drag.from_source_clip && (slots.hit_over_source)(pos) {
             let load = match &d.drag.gesture {
                 Gesture::Compound {
                     compound,
@@ -601,57 +844,61 @@ impl Workspace {
                 _ => None,
             };
             if let Some(params) = load {
-                self.send_request(Request::Window(WindowCommand::ViewerLoad(params)));
-                self.timeline.snap_flipped = false;
+                out.send_one(Request::Window(WindowCommand::ViewerLoad(params)));
+                self.snap_flipped = false;
                 return true;
             }
         }
         if clear_on_release {
             if released {
-                self.timeline.snap_flipped = false;
+                self.snap_flipped = false;
             } else {
-                self.timeline.drag = Some(d);
+                self.drag = Some(d);
                 repaint_in(ui.ctx(), HELD_FRAME);
             }
             return true;
         }
-        self.timeline.drag = Some(d);
+        self.drag = Some(d);
         false
     }
 
-    pub(super) fn run_drag(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_drag(
         &mut self,
+        env: &DragEnv<'_>,
         sheet_id: &SheetId,
         ui: &egui::Ui,
         p: &Arc<Project>,
         layout: &Layout,
         now: Instant,
-    ) {
-        if self.run_non_timeline_drag(ui, false) {
-            return;
+        slots: &DragUi<'_>,
+    ) -> DragOut {
+        let mut out = DragOut::default();
+        if self.run_non_timeline_drag(env, ui, slots, false, &mut out) {
+            return out;
         }
-        let Some(mut d) = self.timeline.drag.take() else {
-            return;
+        let Some(mut d) = self.drag.take() else {
+            return out;
         };
         let (pos, released) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_released()));
         let Some(pos) = pos else {
-            self.timeline.drag = Some(d);
-            return;
+            self.drag = Some(d);
+            return out;
         };
         if released
             && let Some(src) =
                 crate::panels::timeline::gesture::overlay_drag(&d.drag.gesture).map(|o| o.source())
-            && let Some(clip) = self.timeline.take_drop(pos)
+            && let Some(clip) = self.take_drop(pos)
         {
-            self.send_request(Request::Edit(EditCommand::TakeAdd(TakeAdd {
+            out.send_one(Request::Edit(EditCommand::TakeAdd(TakeAdd {
                 media: src.media,
                 compound: src.compound,
                 timeline: src.timeline,
                 range: src.range,
                 ..TakeAdd::new(ClipRef::Id(clip))
             })));
-            self.timeline.snap_flipped = false;
-            return;
+            self.snap_flipped = false;
+            return out;
         }
         if let Gesture::Move {
             clips,
@@ -661,36 +908,44 @@ impl Workspace {
             len,
             ..
         } = &d.drag.gesture
-            && self.cross_pane_drop_from_active(
-                p,
-                sheet_id,
-                clips,
-                *from,
-                ((*grab - *start as f64).max(0.0), *len),
-                (pos, released),
-            )
+            && {
+                let (hit, s_out) = self.cross_pane_drop_from_active(
+                    p,
+                    sheet_id,
+                    clips,
+                    *from,
+                    ((*grab - *start as f64).max(0.0), *len),
+                    (pos, released),
+                    env.stacked_active,
+                    env.playheads,
+                );
+                if hit {
+                    out.cross_pane_drop = Some(s_out);
+                }
+                hit
+            }
         {
             if released {
-                self.timeline.snap_flipped = false;
-                return;
+                self.snap_flipped = false;
+                return out;
             }
             d.preview = Preview::default();
-            self.timeline.drag = Some(d);
+            self.drag = Some(d);
             repaint_in(ui.ctx(), HELD_FRAME);
-            return;
+            return out;
         }
         if let Some(drag) = crate::panels::timeline::gesture::overlay_drag(&d.drag.gesture)
-            && let Some(item) = self.overlay_item(pos, drag)
+            && let Some(item) = (slots.hit_overlay_item)(pos, drag)
         {
             if released {
-                self.overlay_drop(sheet_id, item, drag);
-                self.timeline.snap_flipped = false;
-                return;
+                out.overlay_drop = Some((item, drag));
+                self.snap_flipped = false;
+                return out;
             }
             d.preview = Preview::default();
-            self.timeline.drag = Some(d);
+            self.drag = Some(d);
             repaint_in(ui.ctx(), HELD_FRAME);
-            return;
+            return out;
         }
         if matches!(
             d.drag.gesture,
@@ -709,16 +964,16 @@ impl Workspace {
             d.upper = layout.upper.area.expand(8.0).contains(pos);
         }
         let scrubbing = matches!(d.drag.gesture, Gesture::Scrub { .. });
-        let fixed = !d.upper && self.timeline.options.fixed_playhead;
-        d.snap.playhead = (!fixed && !scrubbing).then_some(self.snap.timeline.position);
+        let fixed = !d.upper && self.options.fixed_playhead;
+        d.snap.playhead = (!fixed && !scrubbing).then_some(env.snap.timeline.position);
         d.drag.fine = ui.input(|i| i.modifiers.shift);
         d.drag.keys = ui.input(|i| i.modifiers);
-        d.drag.ripple_flipped = self.timeline.ripple_flipped;
+        d.drag.ripple_flipped = self.ripple_flipped;
         d.drag
             .selected_ranges
-            .clone_from(&self.snap.selection.ranges);
+            .clone_from(&env.snap.selection.ranges);
         let (preview, request) = {
-            let ctx = self.ctx_for(p, d.upper, layout, Some(&d.snap));
+            let ctx = self.ctx_for(env, p, d.upper, layout, Some(&d.snap));
             let preview = d.drag.update(sheet_id, pos, now, &ctx);
             let request = if released {
                 d.drag.finish(sheet_id, pos, now, &ctx)
@@ -729,10 +984,10 @@ impl Workspace {
         };
         d.preview = preview;
         if let Some(f) = d.preview.seek
-            && self.timeline.scrub_sent != Some(f)
+            && self.scrub_sent != Some(f)
         {
-            self.timeline.scrub_sent = Some(f);
-            self.seek(PlayerId::Timeline, f, !released);
+            self.scrub_sent = Some(f);
+            out.seek.push((f, !released));
         }
         if released {
             if let Some(r) = request {
@@ -740,50 +995,53 @@ impl Workspace {
                     Request::Edit(EditCommand::EditDissolve(p))
                         if matches!(p.transition, PictureTransition::SmoothCut { .. }) =>
                     {
-                        self.send_asking_request(sheet_id, r);
+                        out.send_asking.push(r);
                     }
                     Request::Edit(EditCommand::EditTransition(p))
                         if matches!(p.transition, Some(PictureTransition::SmoothCut { .. })) =>
                     {
-                        self.send_asking_request(sheet_id, r);
+                        out.send_asking.push(r);
                     }
-                    _ => self.send_request_drag(r),
+                    _ => out.send_drag.push(r),
                 }
                 if (d.preview.gains.is_some()
                     || d.preview.fades.is_some()
                     || !d.preview.trims.is_empty())
-                    && let Some(q) =
-                        drag_moved_with(sheet_id, &mut self.timeline.drag_cache, p, &d.preview)
+                    && let Some(q) = drag_moved_with(sheet_id, &mut self.drag_cache, p, &d.preview)
                 {
-                    self.trim_sent_shared(q);
+                    self.trim_sent_shared(env.project, q);
                 }
-                self.timeline.drag_cache = None;
+                self.drag_cache = None;
                 if let Some(g) = d.preview.gains.as_ref().filter(|g| !g.picked.is_empty()) {
-                    self.timeline.keys.clone_from(&g.picked);
+                    self.keys.clone_from(&g.picked);
                 }
             }
-            if scrubbing && let Some(f) = self.timeline.scrub_sent.take() {
-                self.seek(PlayerId::Timeline, f, false);
+            if scrubbing && let Some(f) = self.scrub_sent.take() {
+                out.seek.push((f, false));
             }
             if matches!(d.drag.gesture, Gesture::Edits { .. }) {
-                self.timeline.set_edit(None);
+                self.set_edit(None);
             }
             if let (Some(found), Gesture::Marquee { additive, .. }) =
                 (d.preview.edits.clone(), &d.drag.gesture)
             {
-                self.marquee_edits(sheet_id, found, *additive);
+                let dout =
+                    self.marquee_edits(&self.dialogs_env_from(env), sheet_id, found, *additive);
+                out.absorb_dialogs(dout);
             }
-            self.timeline.snap_flipped = false;
-            self.timeline.ripple_flipped = false;
-            return;
+            self.snap_flipped = false;
+            self.ripple_flipped = false;
+            return out;
         }
-        self.timeline.drag = Some(d);
+        self.drag = Some(d);
         repaint_in(ui.ctx(), HELD_FRAME);
+        out
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn wheel(
+    pub(crate) fn wheel(
         &mut self,
+        env: &DragEnv<'_>,
         ui: &egui::Ui,
         resp: &egui::Response,
         p: &Project,
@@ -791,12 +1049,22 @@ impl Workspace {
         upper: bool,
         layout: &Layout,
         now: Instant,
-    ) {
-        if !resp.hovered() || self.timeline.drag.is_some() {
-            return;
+    ) -> Option<(i64, bool)> {
+        if !resp.hovered() || self.drag.is_some() {
+            return None;
         }
-        if !upper && self.height_wheel(ui, p, sheet_id, layout) {
-            return;
+        if !upper
+            && self.height_wheel(
+                ui,
+                p,
+                super::view::shown_key(p),
+                sheet_id,
+                layout,
+                env.page == Page::Edit,
+                env.layout_locked,
+            )
+        {
+            return None;
         }
         let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
         let (zoom, mut scroll, alt, command) = ui.input(|i| {
@@ -828,64 +1096,63 @@ impl Workspace {
             false => zoom,
         };
         if !upper && zoom != 1.0 {
-            let o = &mut self.timeline.options;
+            let o = &mut self.options;
             o.ppf = (o.ppf * f64::from(zoom)).clamp(*ZOOM.start(), *ZOOM.end());
-            self.timeline.zoomed = Some(now);
-            return;
+            self.zoomed = Some(now);
+            return None;
         }
         if scroll.x == 0.0 {
-            return;
+            return None;
         }
-        if !upper && !self.timeline.options.fixed_playhead {
-            self.timeline.scroll =
-                (self.timeline.scroll - f64::from(scroll.x) / layout.lower_scale.ppf).max(0.0);
-            return;
+        if !upper && !self.options.fixed_playhead {
+            self.scroll = (self.scroll - f64::from(scroll.x) / layout.lower_scale.ppf).max(0.0);
+            return None;
         }
         let ppf = if upper {
             layout.upper_scale.ppf
         } else {
             layout.lower_scale.ppf
         };
-        let from = self
-            .timeline
-            .swipe
-            .map_or(self.drawn_playhead() as f64, |(f, _)| f);
+        let from = self.swipe.map_or(
+            self.drawn_playhead(env.snap.timeline.position) as f64,
+            |(f, _)| f,
+        );
         let to = swipe(from, scroll.x, ppf, !upper, p.end(sheet_id));
-        if to.round() != from.round() {
-            self.seek(PlayerId::Timeline, to.round() as i64, true);
-        }
-        self.timeline.swipe = Some((to, now));
+        self.swipe = Some((to, now));
+        (to.round() != from.round()).then_some((to.round() as i64, true))
     }
 
-    pub(super) fn end_swipe(&mut self, ctx: &egui::Context, now: Instant) {
+    pub(crate) fn end_swipe(&mut self, ctx: &egui::Context, now: Instant) -> Option<(i64, bool)> {
         const QUIET: Duration = Duration::from_millis(300);
-        let Some((frame, last)) = self.timeline.swipe else {
-            return;
-        };
+        let (frame, last) = self.swipe?;
         if now.duration_since(last) < QUIET {
             ctx.request_repaint_after(QUIET);
-            return;
+            return None;
         }
-        self.timeline.swipe = None;
-        self.seek(PlayerId::Timeline, frame.round() as i64, false);
+        self.swipe = None;
+        Some((frame.round() as i64, false))
     }
 
-    pub(super) fn clicks(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn clicks(
         &mut self,
+        env: &DragEnv<'_>,
         ui: &mut egui::Ui,
         resp: &egui::Response,
         p: &Project,
         sheet_id: &SheetId,
         upper: bool,
         layout: &Layout,
-    ) {
+        slots: &mut DragUi<'_>,
+    ) -> DragOut {
+        let mut out = DragOut::default();
         let (ruler, rows, scale) = if upper {
             (layout.upper_ruler, &layout.upper, layout.upper_scale)
         } else {
             (layout.lower_ruler, &layout.lower, layout.lower_scale)
         };
-        let keys = self.timeline.keys.clone();
-        let volume = self.volume_shown();
+        let keys = self.keys.clone();
+        let volume = env.page != Page::Cut;
         let on_volume = |pos: Pos2| {
             rows.at(pos.y).filter(|_| volume).and_then(|r| {
                 let t = p.tracks(sheet_id).by_id(r.track.track()?)?;
@@ -900,44 +1167,56 @@ impl Workspace {
                 _ => None,
             });
         if resp.secondary_clicked() {
-            self.timeline.ruler_menu = None;
-            self.timeline.range_menu = None;
-            self.timeline.elastic_key = resp
+            self.ruler_menu = None;
+            self.range_menu = None;
+            self.elastic_key = resp
                 .interact_pointer_pos()
-                .and_then(|pos| self.elastic_on(p, sheet_id, rows, &scale, pos, upper))
+                .and_then(|pos| self.elastic_on(env.page, p, sheet_id, rows, &scale, pos, upper))
                 .and_then(|(clip, on)| match on {
                     geometry::OnElastic::Key(at) => Some((clip, at)),
                     _ => None,
                 });
         }
         if resp.secondary_clicked()
-            && self.timeline.elastic_key.is_none()
+            && self.elastic_key.is_none()
             && let Some((clip, f)) = key_hit
         {
-            if !self.timeline.keys.contains(&(clip, f)) {
-                self.timeline.keys = vec![(clip, f)];
+            if !self.keys.contains(&(clip, f)) {
+                self.keys = vec![(clip, f)];
             }
-            self.timeline.key_menu = Some((upper, clip, f));
-            self.timeline.clip_menu = None;
-            self.timeline.transition_menu = None;
-            self.timeline.cue_menu = None;
+            self.key_menu = Some((upper, clip, f));
+            self.clip_menu = None;
+            self.transition_menu = None;
+            self.cue_menu = None;
         } else if resp.secondary_clicked()
             && let Some(pos) = resp.interact_pointer_pos()
             && ruler.expand2(vec2(0.0, 2.0)).contains(pos)
         {
             let marked =
                 p.marks(sheet_id).mark_in.is_some() || p.marks(sheet_id).mark_out.is_some();
-            self.timeline.ruler_menu = marked.then_some(upper);
-            self.timeline.key_menu = None;
-            self.timeline.clip_menu = None;
-            self.timeline.transition_menu = None;
-            self.timeline.cue_menu = None;
+            self.ruler_menu = marked.then_some(upper);
+            self.key_menu = None;
+            self.clip_menu = None;
+            self.transition_menu = None;
+            self.cue_menu = None;
         } else if resp.secondary_clicked()
             && let Some(pos) = resp.interact_pointer_pos()
-            && !self.cue_secondary(p, sheet_id, rows, &scale, pos, upper)
+            && !{
+                let (hit, cout) = self.cue_secondary(
+                    &self.cues_env_from(env),
+                    p,
+                    sheet_id,
+                    rows,
+                    &scale,
+                    pos,
+                    upper,
+                );
+                out.absorb_cues(cout);
+                hit
+            }
         {
-            self.timeline.key_menu = None;
-            self.timeline.cue_menu = None;
+            self.key_menu = None;
+            self.cue_menu = None;
             let faded = rows.at(pos.y).and_then(|r| {
                 let tid = r.track.track()?;
                 let at = geometry::transition_at(
@@ -950,19 +1229,20 @@ impl Workspace {
                 Some((tid, at))
             });
             if let Some((track, at)) = faded {
-                self.select_transition(track, at);
-                self.timeline.transition_menu = Some(upper);
-                self.timeline.clip_menu = None;
+                let dout = self.select_transition(&self.dialogs_env_from(env), track, at);
+                out.absorb_dialogs(dout);
+                self.transition_menu = Some(upper);
+                self.clip_menu = None;
             } else {
-                self.timeline.transition_menu = None;
+                self.transition_menu = None;
                 let id = match hit_rows(p, sheet_id, rows, &scale, pos).1 {
                     Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) => Some(id),
                     _ => None,
                 };
                 if let Some(id) = id
-                    && !self.snap.selection.clips.contains(&id)
+                    && !env.snap.selection.clips.contains(&id)
                 {
-                    self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                    out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                         SelectionSet {
                             clips: Some(OneOrMany::One(ClipRef::Id(id))),
                             cues: Some(OneOrMany::Many(Vec::new())),
@@ -970,91 +1250,123 @@ impl Workspace {
                         },
                     )));
                 }
-                self.timeline.clip_menu = id.map(|id| (upper, id));
-                if self.timeline.clip_menu.is_none() && !self.snap.selection.ranges.is_empty() {
-                    self.timeline.range_menu = Some(upper);
+                self.clip_menu = id.map(|id| (upper, id));
+                if self.clip_menu.is_none() && !env.snap.selection.ranges.is_empty() {
+                    self.range_menu = Some(upper);
                 }
             }
         }
-        if self.timeline.range_menu == Some(upper)
+        if self.range_menu == Some(upper)
             && resp
-                .context_menu(|ui| self.range_menu(sheet_id, ui))
+                .context_menu(|ui| {
+                    let mout = self.range_menu(&self.menus_env_from(env, slots.multicam_env), ui);
+                    out.absorb_menus(mout);
+                })
                 .is_none()
         {
-            self.timeline.range_menu = None;
+            self.range_menu = None;
         }
-        if self.timeline.ruler_menu == Some(upper)
-            && resp.context_menu(|ui| self.ruler_menu(ui)).is_none()
-        {
-            self.timeline.ruler_menu = None;
-        }
-        if self.timeline.transition_menu == Some(upper)
+        if self.ruler_menu == Some(upper)
             && resp
-                .context_menu(|ui| self.transition_menu(sheet_id, ui))
+                .context_menu(|ui| self.ruler_menu(env, ui, slots, &mut out))
                 .is_none()
         {
-            self.timeline.transition_menu = None;
+            self.ruler_menu = None;
         }
-        if let Some((on_upper, clip, f)) = self.timeline.key_menu
+        if self.transition_menu == Some(upper)
+            && resp
+                .context_menu(|ui| {
+                    if let Some(req) = self.transition_menu(env.project, sheet_id, ui) {
+                        out.send_one(req);
+                    }
+                })
+                .is_none()
+        {
+            self.transition_menu = None;
+        }
+        if let Some((on_upper, clip, f)) = self.key_menu
             && on_upper == upper
             && resp
-                .context_menu(|ui| self.key_menu(ui, p, sheet_id, clip, f))
+                .context_menu(|ui| self.key_menu(env, ui, p, sheet_id, clip, f, &mut out))
                 .is_none()
         {
-            self.timeline.key_menu = None;
+            self.key_menu = None;
         }
-        if let Some((on_upper, id)) = self.timeline.clip_menu
+        if let Some((on_upper, id)) = self.clip_menu
             && on_upper == upper
         {
-            let shown = p
-                .clip(sheet_id, id)
-                .map(Timed::cloned)
-                .and_then(|c| resp.context_menu(|ui| self.clip_menu(sheet_id, ui, c.view())));
+            let shown = p.clip(sheet_id, id).map(Timed::cloned).and_then(|c| {
+                resp.context_menu(|ui| {
+                    let mout = self.clip_menu(
+                        &self.menus_env_from(env, slots.multicam_env),
+                        sheet_id,
+                        ui,
+                        c.view(),
+                        slots.clip_menu_ui,
+                    );
+                    out.absorb_menus(mout);
+                })
+            });
             if shown.is_none() {
-                self.timeline.clip_menu = None;
+                self.clip_menu = None;
             }
         }
-        self.cue_menus(resp, p, sheet_id, upper);
+        let cout = self.cue_menus(&self.cues_env_from(env), resp, p, sheet_id, upper);
+        out.absorb_cues(cout);
         let Some(pos) = resp.interact_pointer_pos() else {
-            return;
+            return out;
         };
         let mods = ui.input(|i| i.modifiers);
         let on_ruler = ruler.expand2(vec2(0.0, 2.0)).contains(pos);
-        if !on_ruler && self.cue_click(resp, p, sheet_id, (rows, &scale), pos, upper, mods) {
-            return;
+        if !on_ruler {
+            let (hit, cout) = self.cue_click(
+                &self.cues_env_from(env),
+                resp,
+                p,
+                sheet_id,
+                (rows, &scale),
+                pos,
+                upper,
+                mods,
+            );
+            out.absorb_cues(cout);
+            if hit {
+                return out;
+            }
         }
         if !on_ruler
             && resp.clicked()
-            && self.timeline.options.speed_keyframes
+            && self.options.speed_keyframes
             && let Some((clip, l)) = geometry::speed_label_at(p, sheet_id, rows, &scale, pos)
                 .filter(|(_, l)| l.speed > 0.0)
         {
-            self.timeline.section_list = Some(SectionSpeed {
+            self.section_list = Some(SectionSpeed {
                 clip,
                 at: l.at,
                 percent: l.speed * 100.0,
                 anchor: l.rect,
             });
-            return;
+            return out;
         }
         if !on_ruler
             && resp.clicked()
-            && let Some((clip, on)) = self.elastic_on(p, sheet_id, rows, &scale, pos, upper)
+            && let Some((clip, on)) =
+                self.elastic_on(env.page, p, sheet_id, rows, &scale, pos, upper)
         {
             match on {
                 geometry::OnElastic::Close => {
-                    self.timeline.elastic_view = None;
-                    return;
+                    self.elastic_view = None;
+                    return out;
                 }
                 geometry::OnElastic::Clip(at) if mods.command => {
-                    self.send_request(Request::Picture(PictureCommand::KeyframesAdd(
+                    out.send_one(Request::Picture(PictureCommand::KeyframesAdd(
                         KeyframesAdd {
                             param: KeyParam::Speed,
                             at: Some(TimeSpec::Frames(at)),
                             ..KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))))
                         },
                     )));
-                    return;
+                    return out;
                 }
                 _ => {}
             }
@@ -1076,7 +1388,7 @@ impl Workspace {
             });
         if resp.double_clicked() || resp.triple_clicked() {
             let fade = self
-                .fade_on(p, sheet_id, rows, &scale, pos, upper)
+                .fade_on(env.page, p, sheet_id, rows, &scale, pos, upper)
                 .filter(|_| !on_ruler);
             if let Some((clip, on)) = fade {
                 let (falling, set) = match on {
@@ -1107,7 +1419,7 @@ impl Workspace {
                     } else {
                         clip_set.fade_in = Some(set);
                     }
-                    self.send_request(Request::Edit(EditCommand::ClipSet(clip_set)));
+                    out.send_one(Request::Edit(EditCommand::ClipSet(clip_set)));
                 }
             } else if on_ruler {
                 if let Some(k) = p
@@ -1115,22 +1427,24 @@ impl Workspace {
                     .iter()
                     .find(|k| (scale.xf(k.at) - pos.x).abs() <= 5.0)
                 {
-                    self.timeline.open_marker(k.id, p, sheet_id);
+                    self.open_marker(k.id, p, sheet_id);
                 }
             } else if let Some((track, at)) = faded {
-                self.select_transition(track, at);
-                self.open_inspector();
+                let dout = self.select_transition(&self.dialogs_env_from(env), track, at);
+                out.absorb_dialogs(dout);
+                out.open_inspector = true;
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && p.clip(sheet_id, id).is_some_and(|c| c.title().is_some())
             {
-                self.open_title(sheet_id, id);
+                out.open_title = Some(id);
             } else if let Hit::Roll { outgoing, .. } | Hit::Edge(outgoing, Edge::Tail) = what
                 && let Some(c) = p.clip(sheet_id, outgoing)
                 && let Some(track) = track_of_clip(p, sheet_id, outgoing)
             {
-                self.open_trim_editor(c.end(), track);
+                let dout = self.open_trim_editor(c.end(), track);
+                out.absorb_dialogs(dout);
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
-                && self.desk.page == Page::Edit
+                && env.page == Page::Edit
                 && let Some(c) = p
                     .clip(sheet_id, id)
                     .filter(|c| c.takes.is_some() && c.speed.is_none())
@@ -1138,20 +1452,22 @@ impl Workspace {
                 && on_badge(&c, &row.rect, pos, scale.xf(c.start))
             {
                 let c = c.clip.clone();
-                self.open_takes(&c);
+                if let Some(req) = self.open_takes(&c) {
+                    out.send_one(req);
+                }
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
-                && self.desk.page == Page::Edit
+                && env.page == Page::Edit
                 && ui.input(|i| i.modifiers.alt)
                 && p.clip(sheet_id, id)
                     .is_some_and(|c| c.compound().is_some() || !c.is_generator())
             {
-                self.send_request(Request::Window(WindowCommand::ViewerMatchFrame {
+                out.send_one(Request::Window(WindowCommand::ViewerMatchFrame {
                     clip: Some(ClipRef::Id(id)),
                     viewer: None,
                     inner: false,
                 }));
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
-                && self.desk.page == Page::Edit
+                && env.page == Page::Edit
                 && p.clip(sheet_id, id).is_some_and(|c| {
                     !c.is_generator()
                         && c.title().is_none()
@@ -1162,62 +1478,79 @@ impl Workspace {
                                 && c.media().is_some_and(|m| p.pooled(m).is_some())))
                 })
             {
-                self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                out.send_one(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
                     clip: Some(ClipRef::Id(id)),
                     ..ViewerLoad::default()
                 })));
             }
-            return;
+            return out;
         }
         if resp.clicked() {
-            self.show_timeline();
+            out.show_timeline = true;
             if on_ruler {
                 let f = scale.under(pos.x).clamp(0, p.end(sheet_id));
-                if upper || !self.timeline.options.fixed_playhead {
-                    self.seek(PlayerId::Timeline, f, false);
+                if upper || !self.options.fixed_playhead {
+                    out.seek.push((f, false));
                 }
-                return;
+                return out;
             }
-            self.timeline.transition = None;
+            self.transition = None;
             if let Some((track, at)) = faded {
-                self.select_transition(track, at);
-                return;
+                let dout = self.select_transition(&self.dialogs_env_from(env), track, at);
+                out.absorb_dialogs(dout);
+                return out;
             }
             match on_volume(pos) {
                 Some((clip, geometry::OnVolume::Line)) if mods.alt => {
-                    self.add_key(p, sheet_id, clip, scale.under(pos.x));
-                    return;
+                    self.add_key(p, sheet_id, clip, scale.under(pos.x), &mut out);
+                    return out;
                 }
                 Some((clip, geometry::OnVolume::Key(f))) => {
-                    self.timeline.click_key(p, sheet_id, clip, f, mods);
-                    return;
+                    self.click_key(p, sheet_id, clip, f, mods);
+                    return out;
                 }
-                Some((_, geometry::OnVolume::Handle(..))) => return,
-                _ => self.timeline.keys.clear(),
+                Some((_, geometry::OnVolume::Handle(..))) => return out,
+                _ => self.keys.clear(),
             }
-            if self.edit_tool() == Some(EditTool::Blade)
+            if (env.page == Page::Edit).then_some(self.tool) == Some(EditTool::Blade)
                 && let Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) = what
             {
-                if let Some(at) = blade_at(p, sheet_id, id, &scale, pos.x, self.blade_snap()) {
-                    self.send_request(Request::Edit(EditCommand::EditSplit {
+                if let Some(at) = blade_at(
+                    p,
+                    sheet_id,
+                    id,
+                    &scale,
+                    pos.x,
+                    self.snapping().then_some(env.snap.timeline.position),
+                ) {
+                    out.send_one(Request::Edit(EditCommand::EditSplit {
                         at: OneOrMany::One(TimeSpec::Frames(at)),
                         clips: vec![ClipRef::Id(id)],
                         alone: false,
                     }));
-                    if let Some(hold) = &mut self.timeline.tool_hold {
+                    if let Some(hold) = &mut self.tool_hold {
                         hold.acted = true;
                     }
                 }
-                return;
+                return out;
             }
             match what {
-                Hit::Clip(id) | Hit::Slip(id) => self.click_clip(id, mods, p, sheet_id),
+                Hit::Clip(id) | Hit::Slip(id) => {
+                    let mout = self.click_clip(
+                        &self.menus_env_from(env, slots.multicam_env),
+                        id,
+                        mods,
+                        p,
+                        sheet_id,
+                    );
+                    out.absorb_menus(mout);
+                }
                 Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } => {
                     if let Some(e) = hit_edit(p, sheet_id, &what) {
-                        if !self.snap.selection.clips.is_empty()
-                            || !self.snap.selection.ranges.is_empty()
+                        if !env.snap.selection.clips.is_empty()
+                            || !env.snap.selection.ranges.is_empty()
                         {
-                            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                            out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                                 SelectionSet {
                                     clips: Some(OneOrMany::Many(Vec::new())),
                                     ranges: Some(Vec::new()),
@@ -1225,20 +1558,20 @@ impl Workspace {
                                 },
                             )));
                         }
-                        let held = self.timeline.selected_edits();
+                        let held = self.selected_edits();
                         let kept =
                             !mods.shift && held.iter().any(|x| x.same(&e) && x.side == e.side);
                         if mods.command {
-                            self.timeline.toggle_edit(e);
+                            self.toggle_edit(e);
                         } else if !kept {
-                            self.timeline.set_edit(Some(e));
+                            self.set_edit(Some(e));
                         }
                     }
                 }
                 Hit::Empty => {
                     if !mods.command {
-                        self.timeline.set_edit(None);
-                        self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                        self.set_edit(None);
+                        out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                             SelectionSet {
                                 clips: Some(OneOrMany::Many(Vec::new())),
                                 cues: Some(OneOrMany::Many(Vec::new())),
@@ -1247,47 +1580,58 @@ impl Workspace {
                             },
                         )));
                         if !upper {
-                            self.timeline.gap = self.gap_under(p, sheet_id, rows, &scale, pos);
+                            self.gap = Self::gap_under(env.page, p, sheet_id, rows, &scale, pos);
                         }
                     }
                     if upper {
-                        self.seek(
-                            PlayerId::Timeline,
-                            scale.under(pos.x).clamp(0, p.end(sheet_id)),
-                            false,
-                        );
+                        out.seek
+                            .push((scale.under(pos.x).clamp(0, p.end(sheet_id)), false));
                     }
                 }
             }
         }
+        out
     }
 
-    pub(super) fn add_key(&mut self, p: &Project, sheet_id: &SheetId, clip: ClipId, at: i64) {
+    fn add_key(
+        &mut self,
+        p: &Project,
+        sheet_id: &SheetId,
+        clip: ClipId,
+        at: i64,
+        out: &mut DragOut,
+    ) {
         let Some(c) = p.clip(sheet_id, clip).filter(|c| c.sounds_at(at)) else {
             return;
         };
-        self.send_request(Request::Picture(PictureCommand::KeyframesAdd(
+        out.send_one(Request::Picture(PictureCommand::KeyframesAdd(
             KeyframesAdd {
                 at: Some(TimeSpec::Frames(at)),
                 ..KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))))
             },
         )));
-        self.timeline.keys = vec![(clip, c.content_at(at))];
+        self.keys = vec![(clip, c.content_at(at))];
     }
 
-    pub(super) fn line_keys(&self, p: &Project, sheet_id: &SheetId) -> Option<(ClipId, Vec<i64>)> {
-        let &(last, _) = self.timeline.keys.last()?;
-        self.chosen_keys(p, sheet_id)
+    fn line_keys(&self, page: Page, p: &Project, sheet_id: &SheetId) -> Option<(ClipId, Vec<i64>)> {
+        let &(last, _) = self.keys.last()?;
+        self.chosen_keys(page, p, sheet_id)
             .into_iter()
             .find(|(id, _)| *id == last)
     }
 
-    pub(crate) fn copy_line_keys(&mut self, sheet_id: &SheetId, cut: bool) -> bool {
-        let Some(p) = self.project_shared() else {
-            return false;
+    pub(crate) fn copy_line_keys(
+        &mut self,
+        env: &DragEnv<'_>,
+        sheet_id: &SheetId,
+        cut: bool,
+    ) -> (bool, DragOut) {
+        let mut out = DragOut::default();
+        let Some(p) = env.project else {
+            return (false, out);
         };
-        let Some((clip, frames)) = self.line_keys(&p, sheet_id) else {
-            return false;
+        let Some((clip, frames)) = self.line_keys(env.page, p, sheet_id) else {
+            return (false, out);
         };
         let clip_ref = HolderRef::Clip(ClipRef::Id(clip));
         let keys = Some(vec![KeyPicks {
@@ -1305,41 +1649,46 @@ impl Workspace {
                 keys,
             }
         };
-        self.send_request(Request::Picture(cmd));
+        out.send_one(Request::Picture(cmd));
         if cut {
-            self.timeline.keys.retain(|(id, _)| *id != clip);
+            self.keys.retain(|(id, _)| *id != clip);
         }
-        self.timeline.keys_copied = Some(clip);
-        true
+        self.keys_copied = Some(clip);
+        (true, out)
     }
 
-    pub(crate) fn paste_line_keys(&mut self, sheet_id: &SheetId) -> bool {
-        let Some(from) = self.timeline.keys_copied else {
-            return false;
+    pub(crate) fn paste_line_keys(
+        &mut self,
+        env: &DragEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> (bool, DragOut) {
+        let mut out = DragOut::default();
+        let Some(from) = self.keys_copied else {
+            return (false, out);
         };
-        if self.snap.key_clipboard == 0 || !self.volume_shown() {
-            return false;
+        if env.snap.key_clipboard == 0 || env.page == Page::Cut {
+            return (false, out);
         }
-        let Some(p) = self.project_shared() else {
-            return false;
+        let Some(p) = env.project else {
+            return (false, out);
         };
-        let clip = match self.line_keys(&p, sheet_id) {
+        let clip = match self.line_keys(env.page, p, sheet_id) {
             Some((clip, _)) => clip,
             None if p.clip(sheet_id, from).is_some() => from,
-            None => return false,
+            None => return (false, out),
         };
-        self.send_request(Request::Picture(PictureCommand::KeyframesPaste {
+        out.send_one(Request::Picture(PictureCommand::KeyframesPaste {
             clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))),
             at: None,
             keyframes: None,
             fps: None,
         }));
-        true
+        (true, out)
     }
 
-    pub(super) fn chosen_keys(&self, p: &Project, sheet_id: &SheetId) -> Vec<(ClipId, Vec<i64>)> {
+    fn chosen_keys(&self, page: Page, p: &Project, sheet_id: &SheetId) -> Vec<(ClipId, Vec<i64>)> {
         let mut out: Vec<(ClipId, Vec<i64>)> = Vec::new();
-        for &(id, f) in self.timeline.keys.iter().filter(|_| self.volume_shown()) {
+        for &(id, f) in self.keys.iter().filter(|_| page != Page::Cut) {
             let there = p
                 .clip(sheet_id, id)
                 .and_then(|c| c.clip.audio.as_ref())
@@ -1355,12 +1704,13 @@ impl Workspace {
         out
     }
 
-    pub(crate) fn delete_keys(&mut self, sheet_id: &SheetId) -> bool {
-        let Some(p) = self.project_shared() else {
-            return false;
+    pub(crate) fn delete_keys(&mut self, env: &DragEnv<'_>, sheet_id: &SheetId) -> (bool, DragOut) {
+        let mut out = DragOut::default();
+        let Some(p) = env.project else {
+            return (false, out);
         };
-        let chosen = self.chosen_keys(&p, sheet_id);
-        self.timeline.keys.clear();
+        let chosen = self.chosen_keys(env.page, p, sheet_id);
+        self.keys.clear();
         let commands: Vec<Request> = chosen
             .into_iter()
             .map(|(id, frames)| {
@@ -1373,33 +1723,40 @@ impl Workspace {
             })
             .collect();
         if commands.is_empty() {
-            return false;
+            return (false, out);
         }
-        self.send_requests(commands, None);
-        true
+        out.send_many(commands, None);
+        (true, out)
     }
 
-    pub(super) fn ruler_menu(&mut self, ui: &mut egui::Ui) {
-        self.mark_split_menu(ui, None, self.snap.timeline.position);
+    fn ruler_menu(
+        &self,
+        env: &DragEnv<'_>,
+        ui: &mut egui::Ui,
+        slots: &mut DragUi<'_>,
+        out: &mut DragOut,
+    ) {
+        (slots.mark_split_menu)(ui, env.snap.timeline.position);
         if ui.button("Convert In and Out to Compound Clip…").clicked() {
-            let (fps, drop) = self.new_compound_rate();
-            self.pool.ask_compound(NewCompound::of_marks(fps, drop));
+            out.ask_compound_marks = true;
             ui.close();
         }
         if ui.button("Create Compound Clip…").clicked() {
-            let (fps, drop) = self.new_compound_rate();
-            self.pool.ask_compound(NewCompound::in_pool(fps, drop));
+            out.ask_compound_pool = true;
             ui.close();
         }
     }
 
-    pub(super) fn key_menu(
+    #[allow(clippy::too_many_arguments)]
+    fn key_menu(
         &mut self,
+        env: &DragEnv<'_>,
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
         clip: ClipId,
         frame: i64,
+        out: &mut DragOut,
     ) {
         let Some(keys) = p
             .clip(sheet_id, clip)
@@ -1421,7 +1778,7 @@ impl Workspace {
             };
             if ui.selectable_label(current == Some(e), label).clicked() {
                 let commands = self
-                    .chosen_keys(p, sheet_id)
+                    .chosen_keys(env.page, p, sheet_id)
                     .into_iter()
                     .map(|(id, frames)| {
                         Request::Picture(PictureCommand::KeyframesSet(KeyframesSet {
@@ -1435,47 +1792,53 @@ impl Workspace {
                         }))
                     })
                     .collect();
-                self.send_requests(commands, None);
+                out.send_many(commands, None);
                 ui.close();
             }
         }
         ui.separator();
         if ui.button("Delete Keyframes").clicked() {
-            self.delete_keys(sheet_id);
+            let (_, dout) = self.delete_keys(env, sheet_id);
+            out.send.extend(dout.send);
             ui.close();
         }
     }
 
-    pub(crate) fn step_keys(&mut self, sheet_id: &SheetId, dir: i64) {
-        let Some(p) = self.shown_project() else {
-            return;
+    pub(crate) fn step_keys(
+        &self,
+        env: &DragEnv<'_>,
+        sheet_id: &SheetId,
+        dir: i64,
+    ) -> Option<(i64, bool)> {
+        let p = env.shown?;
+        let at = self.drawn_playhead(env.snap.timeline.position);
+        let owned;
+        let times: &[i64] = match env.grade_key_times {
+            Some(t) => t,
+            None => {
+                let mut t: Vec<i64> = (env.snap.selection.clips.iter())
+                    .filter(|_| env.page != Page::Cut)
+                    .filter_map(|&id| p.clip(sheet_id, id))
+                    .flat_map(|c| {
+                        let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
+                        keys.iter()
+                            .map(|k| c.key_time(k.frame).round() as i64)
+                            .filter(|t| (c.start..c.end()).contains(t))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                t.sort_unstable();
+                t.dedup();
+                owned = t;
+                &owned
+            }
         };
-        let at = self.drawn_playhead();
-        let times = self.grade_key_times(sheet_id).unwrap_or_else(|| {
-            let mut times: Vec<i64> = (self.snap.selection.clips.iter())
-                .filter(|_| self.volume_shown())
-                .filter_map(|&id| p.clip(sheet_id, id))
-                .flat_map(|c| {
-                    let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
-                    keys.iter()
-                        .map(|k| c.key_time(k.frame).round() as i64)
-                        .filter(|t| (c.start..c.end()).contains(t))
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            times.sort_unstable();
-            times.dedup();
-            times
-        });
         let to = if dir < 0 {
             times.iter().rev().find(|&&t| t < at)
         } else {
             times.iter().find(|&&t| t > at)
         };
-        if let Some(&to) = to {
-            self.show_timeline();
-            self.seek(PlayerId::Timeline, to, false);
-        }
+        to.map(|&to| (to, false))
     }
 }
 

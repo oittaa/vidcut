@@ -35,7 +35,7 @@ pub(super) fn upper_others(p: &Project, sheet_id: &SheetId) -> f32 {
     (p.tracks(sheet_id).len().saturating_sub(1) + p.subtitles(sheet_id).len()).min(6) as f32
 }
 
-pub(super) fn upper_height(p: &Project, sheet_id: &SheetId, one: bool) -> f32 {
+pub(crate) fn upper_height(p: &Project, sheet_id: &SheetId, one: bool) -> f32 {
     match one {
         true => 0.0,
         false => UPPER_RULER + UPPER_TRACK + UPPER_OTHER * upper_others(p, sheet_id) + 6.0,

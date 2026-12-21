@@ -39,7 +39,7 @@ impl Scale {
         self.x(frame as f64)
     }
 
-    pub(super) fn frame(&self, x: f32) -> f64 {
+    pub(crate) fn frame(&self, x: f32) -> f64 {
         (f64::from(x) - self.origin) / self.ppf
     }
 
@@ -432,7 +432,7 @@ pub(super) struct Heights<'a> {
 }
 
 impl Rows {
-    pub(super) fn places(&self) -> Vec<(RowTrack, [u32; 3])> {
+    pub(crate) fn places(&self) -> Vec<(RowTrack, [u32; 3])> {
         let place = |r: &TrackRect| [r.rect.top(), r.rect.bottom(), r.audio_top].map(f32::to_bits);
         (self.rows.iter())
             .map(|row| (row.track, place(&row.rect)))
@@ -763,7 +763,7 @@ impl Rows {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Hit {
+pub(crate) enum Hit {
     Clip(ClipId),
     Edge(ClipId, Edge),
     Roll { outgoing: ClipId, incoming: ClipId },
@@ -949,7 +949,7 @@ pub(super) fn elastic_close(strip: Rect) -> Rect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum OnElastic {
+pub(crate) enum OnElastic {
     Close,
     Key(i64),
     Edge(i64),
@@ -1189,7 +1189,7 @@ pub(super) fn volume_target(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum OnFade {
+pub(crate) enum OnFade {
     Length(bool),
     Curve(bool),
 }

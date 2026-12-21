@@ -1568,7 +1568,7 @@ impl crate::panels::timeline::TimelineView {
         }
     }
 
-    pub(super) fn stripe_press(
+    pub(crate) fn stripe_press(
         &mut self,
         ui: &egui::Ui,
         resp: &egui::Response,
@@ -1601,7 +1601,7 @@ impl crate::panels::timeline::TimelineView {
         false
     }
 
-    pub(super) fn stripe_drag(
+    pub(crate) fn stripe_drag(
         &mut self,
         ui: &egui::Ui,
         p: &Project,
@@ -1750,7 +1750,7 @@ impl crate::panels::timeline::TimelineView {
         }
     }
 
-    pub(super) fn boring_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn boring_window(&mut self, ctx: &egui::Context) {
         let Some((mut secs, mut frames)) = self.boring_dialog else {
             return;
         };

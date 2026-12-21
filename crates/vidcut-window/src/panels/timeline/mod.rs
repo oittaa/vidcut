@@ -16,16 +16,16 @@ pub(crate) mod board;
 pub(crate) mod cues;
 mod details;
 pub(crate) mod dialogs;
-mod drag;
+pub(crate) mod drag;
 mod edit_points;
 pub(crate) mod edits;
 pub(crate) mod fades;
 pub(crate) mod geometry;
 pub(crate) mod gesture;
-mod headers;
+pub(crate) mod headers;
 pub(crate) mod menus;
 pub(crate) mod paint;
-mod pane;
+pub(crate) mod pane;
 mod scrollbar;
 mod smart;
 pub(crate) mod stacked;
@@ -33,7 +33,7 @@ mod takes;
 mod tests;
 pub(crate) mod tools;
 pub(crate) mod view;
-mod widgets;
+pub(crate) mod widgets;
 
 use edit_points::{BORING_SECS, JUMP_FRAMES, SentTrim, ZOOM};
 pub(crate) use edit_points::{EditSel, Side};
@@ -325,6 +325,16 @@ impl Default for TimelineView {
 }
 
 impl TimelineView {
+    pub(crate) fn has_takes(&self) -> bool {
+        self.takes.is_some()
+    }
+
+    pub(crate) fn prune_elastic(&mut self, p: &Project) {
+        if self.elastic_view.is_some() && self.elastic_clip(p).is_none() {
+            self.elastic_view = None;
+        }
+    }
+
     pub(crate) fn switch_project(&mut self, project: Option<std::path::PathBuf>) {
         self.index.clear_project_state();
         self.automation.clear_project_state();
@@ -428,12 +438,12 @@ struct MarkerDialog {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Layout {
-    upper_ruler: Rect,
-    upper: Rows,
-    upper_scale: Scale,
-    lower_ruler: Rect,
-    lower: Rows,
-    lower_scale: Scale,
+    pub(crate) upper_ruler: Rect,
+    pub(crate) upper: Rows,
+    pub(crate) upper_scale: Scale,
+    pub(crate) lower_ruler: Rect,
+    pub(crate) lower: Rows,
+    pub(crate) lower_scale: Scale,
 }
 
 const UPPER_RULER: f32 = 24.0;
@@ -448,7 +458,7 @@ const LOWER_RULER: f32 = 30.0;
 const AUDIO_PAGE_ROW: f32 = 96.0;
 const TRAY_GAP: f32 = 4.0;
 const PATH_BAR: f32 = 24.0;
-const HEADER: f32 = 200.0;
+pub(crate) const HEADER: f32 = 200.0;
 const BOX_CONTROL: f32 = 18.0;
 const SWATCH: f32 = 20.0;
 const SWATCH_GAP: f32 = 4.0;
