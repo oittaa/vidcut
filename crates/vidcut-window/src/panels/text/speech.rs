@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use vidcut_project::model::SheetId;
 
 use eframe::egui;
@@ -509,59 +509,7 @@ struct Dialog {
     described: Option<(Vec<MediaId>, String)>,
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct Hear(HashMap<TrackId, bool>);
-
-impl Hear {
-    fn heard(&self, p: &Project, sheet_id: &SheetId) -> Vec<TrackId> {
-        let solo = p.any_solo(sheet_id);
-        p.tracks(sheet_id)
-            .iter()
-            .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
-            .filter(|t| self.0.get(&t.id).copied().unwrap_or(p.audible(*t, solo)))
-            .map(|t| t.id)
-            .collect()
-    }
-
-    pub(crate) fn ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &Project,
-        sheet_id: &SheetId,
-    ) -> Vec<TrackId> {
-        let solo = p.any_solo(sheet_id);
-        let mut heard = Vec::new();
-        ui.horizontal_wrapped(|ui| {
-            let sounding: Vec<_> = p
-                .tracks(sheet_id)
-                .iter()
-                .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
-                .collect();
-            if sounding.is_empty() {
-                ui.label(dim("No track has sound"));
-            }
-            for t in sounding {
-                let mut on = self.0.get(&t.id).copied().unwrap_or(p.audible(t, solo));
-                let label = match &t.name {
-                    Some(name) => format!("{} {name}", t.place()),
-                    None => t.place(),
-                };
-                let r = ui.checkbox(&mut on, label);
-                let r = match t.muted {
-                    true => r,
-                    false => r,
-                };
-                if r.changed() {
-                    self.0.insert(t.id, on);
-                }
-                if on {
-                    heard.push(t.id);
-                }
-            }
-        });
-        heard
-    }
-}
+pub(crate) use crate::controls::text::Hear;
 
 #[derive(Debug, Clone, Copy)]
 struct WordTimes {

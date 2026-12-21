@@ -628,11 +628,11 @@ fn font_card(painter: &egui::Painter, rect: Rect, m: &Media) {
     corner_badge(painter, rect, egui_phosphor::regular::TEXT_AA);
 }
 
-fn font_template(m: &Media) -> Option<crate::panels::library::title_browser::Template> {
+fn font_template(m: &Media) -> Option<crate::controls::title::Template> {
     let f = m.font.as_ref()?;
     let mut title = vidcut_project::model::Title::new("Title");
     title.style.font = Some(f.family.clone());
-    Some(crate::panels::library::title_browser::Template {
+    Some(crate::controls::title::Template {
         label: f.family.clone(),
         title,
         look: None,

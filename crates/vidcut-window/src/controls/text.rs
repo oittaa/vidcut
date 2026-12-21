@@ -189,3 +189,56 @@ pub(crate) fn anchor_buttons(
     }
     changed
 }
+
+#[derive(Debug, Default)]
+pub(crate) struct Hear(std::collections::HashMap<vidcut_project::model::TrackId, bool>);
+
+impl Hear {
+    pub(crate) fn heard(
+        &self,
+        p: &vidcut_project::model::Project,
+        sheet_id: &vidcut_project::model::SheetId,
+    ) -> Vec<vidcut_project::model::TrackId> {
+        let solo = p.any_solo(sheet_id);
+        p.tracks(sheet_id)
+            .iter()
+            .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
+            .filter(|t| self.0.get(&t.id).copied().unwrap_or(p.audible(*t, solo)))
+            .map(|t| t.id)
+            .collect()
+    }
+
+    pub(crate) fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &vidcut_project::model::Project,
+        sheet_id: &vidcut_project::model::SheetId,
+    ) -> Vec<vidcut_project::model::TrackId> {
+        let solo = p.any_solo(sheet_id);
+        let mut heard = Vec::new();
+        ui.horizontal_wrapped(|ui| {
+            let sounding: Vec<_> = p
+                .tracks(sheet_id)
+                .iter()
+                .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
+                .collect();
+            if sounding.is_empty() {
+                ui.label(crate::controls::theme::dim("No track has sound"));
+            }
+            for t in sounding {
+                let mut on = self.0.get(&t.id).copied().unwrap_or(p.audible(t, solo));
+                let label = match &t.name {
+                    Some(name) => format!("{} {name}", t.place()),
+                    None => t.place(),
+                };
+                if ui.checkbox(&mut on, label).changed() {
+                    self.0.insert(t.id, on);
+                }
+                if on {
+                    heard.push(t.id);
+                }
+            }
+        });
+        heard
+    }
+}

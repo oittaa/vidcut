@@ -10,12 +10,12 @@ use vidcut_project::sound_sets::{DialogueLevelerSet, TrackDynamicsSet, TrackEqua
 use super::mixer::fader_text;
 use super::recording::Recorded;
 use crate::controls::dialog;
+use crate::controls::isolation::Isolate;
 use crate::controls::number::{Number, slider};
 use crate::controls::section::{group, label as row_label, reset as reset_arrow, switched_group};
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::panels::inspector::isolation::Isolate;
 use vidcut_project::lookup;
 
 const WIDTH: f32 = 340.0;

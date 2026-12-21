@@ -598,9 +598,9 @@ impl Workspace {
         if let Some(&first) = sounding.first() {
             let heard = self
                 .project()
-                .and_then(|p| crate::panels::inspector::isolation::heard(p, sheet_id, first))
+                .and_then(|p| crate::controls::isolation::heard(p, sheet_id, first))
                 .flatten();
-            let on = crate::panels::inspector::isolation::Isolate::Clips(sounding.clone());
+            let on = crate::controls::isolation::Isolate::Clips(sounding.clone());
             let label = bindings.named("Voice Isolation", Action::VoiceIsolation);
             if self.isolation_controls(sheet_id, ui, on, heard, &label) {
                 ui.close();
@@ -1082,7 +1082,7 @@ impl crate::panels::timeline::TimelineView {
     pub(crate) fn start_title_drag(
         &mut self,
         p: &Project,
-        template: crate::panels::library::title_browser::Template,
+        template: crate::controls::title::Template,
         press: Pos2,
     ) {
         self.snap_flipped = false;

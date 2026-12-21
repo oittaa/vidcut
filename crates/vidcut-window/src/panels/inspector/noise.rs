@@ -8,9 +8,9 @@ use vidcut_project::noise_reduction::{
 use vidcut_project::sound_sets::NoiseReductionSet;
 
 use crate::controls::dialog;
+use crate::controls::inserts::{Applies, CopiedEffect};
 use crate::controls::number::Number;
 use crate::frame::workspace::Workspace;
-use crate::panels::sound::inserts::{Applies, CopiedEffect};
 
 #[derive(Debug, Clone)]
 pub(super) struct NoiseDialog {

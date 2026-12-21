@@ -703,13 +703,11 @@ panels/inspector/looks.rs upward
 panels/inspector/node_panel.rs impl_workspace
 panels/inspector/node_panel.rs upward
 panels/inspector/nodes.rs cross:text
-panels/inspector/noise.rs cross:sound
 panels/inspector/noise.rs impl_workspace
 panels/inspector/noise.rs upward
 panels/inspector/path_settings.rs cross:sound
 panels/inspector/path_settings.rs impl_workspace
 panels/inspector/path_settings.rs upward
-panels/inspector/reverb.rs cross:sound
 panels/inspector/reverb.rs impl_workspace
 panels/inspector/reverb.rs upward
 panels/inspector/sections.rs cross:pool
@@ -727,7 +725,6 @@ panels/inspector/titles.rs upward
 panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
-panels/pool/mod.rs cross:library
 panels/pool/mod.rs cross:timeline
 panels/pool/mod.rs impl_workspace
 panels/pool/mod.rs upward
@@ -742,10 +739,8 @@ panels/sound/equalizer.rs impl_workspace
 panels/sound/equalizer.rs upward
 panels/sound/inserts.rs impl_workspace
 panels/sound/inserts.rs upward
-panels/sound/mixer.rs cross:inspector
 panels/sound/mixer.rs impl_workspace
 panels/sound/mixer.rs upward
-panels/sound/track_leveler.rs cross:inspector
 panels/sound/track_leveler.rs impl_workspace
 panels/sound/track_leveler.rs upward
 panels/text/subtitles.rs cross:inspector
@@ -771,16 +766,12 @@ panels/timeline/drag.rs upward
 panels/timeline/edit_index.rs impl_workspace
 panels/timeline/edit_index.rs upward
 panels/timeline/edits.rs upward
-panels/timeline/fades.rs cross:library
 panels/timeline/fades.rs impl_workspace
 panels/timeline/fades.rs upward
 panels/timeline/flags.rs upward
-panels/timeline/gesture.rs cross:library
 panels/timeline/headers.rs cross:pool
 panels/timeline/headers.rs impl_workspace
 panels/timeline/headers.rs upward
-panels/timeline/menus.rs cross:inspector
-panels/timeline/menus.rs cross:library
 panels/timeline/menus.rs cross:pool
 panels/timeline/menus.rs cross:viewer
 panels/timeline/menus.rs impl_workspace
@@ -795,7 +786,6 @@ panels/timeline/paint.rs upward
 panels/timeline/pane.rs cross:pool
 panels/timeline/pane.rs impl_workspace
 panels/timeline/pane.rs upward
-panels/timeline/retime.rs cross:text
 panels/timeline/retime.rs impl_workspace
 panels/timeline/retime.rs upward
 panels/timeline/stacked.rs impl_workspace

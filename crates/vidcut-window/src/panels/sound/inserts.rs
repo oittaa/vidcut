@@ -1,18 +1,18 @@
 use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke, StrokeKind, UiBuilder, vec2};
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, PLUS, X};
 use vidcut_commands::{
-    BusSet, ClipRef, EditCommand, InsertAdd, InsertMove, InsertSet, OneOrMany, ProjectCommand,
-    Request, SoundCommand, TimelineCommand, TrackOrBusRef, TrackSet,
+    BusSet, EditCommand, InsertAdd, InsertMove, InsertSet, ProjectCommand, Request, SoundCommand,
+    TimelineCommand, TrackOrBusRef, TrackSet,
 };
 use vidcut_project::equalizer::track as equalizer;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    AudioPlugin, Bus, BusOrTrack, ClipId, EffectsOrder, Insert, InsertEffect, NoiseReduction,
-    Project, Reverb, Sidechain, Strip, TrackDynamics, TrackEqualizer, TrackView,
+    Bus, BusOrTrack, EffectsOrder, Insert, InsertEffect, Project, Sidechain, Strip, TrackDynamics,
+    TrackEqualizer, TrackView,
 };
 use vidcut_project::sound_sets::{
-    AudioPluginSet, CompressorSet, ExpanderSet, LimiterSet, NoiseReductionSet, ReverbSet,
-    SidechainSet, TrackDynamicsSet, TrackEqualizerSet,
+    AudioPluginSet, CompressorSet, ExpanderSet, LimiterSet, SidechainSet, TrackDynamicsSet,
+    TrackEqualizerSet,
 };
 
 use super::track_leveler::ON;
@@ -24,76 +24,7 @@ use vidcut_project::lookup::inserts::INSERTS_MOST;
 
 const EFFECTS: [InsertEffect; 2] = [InsertEffect::NoiseReduction, InsertEffect::Reverb];
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Applies {
-    Clips(Vec<ClipId>),
-    Insert {
-        track: BusOrTrack,
-        n: usize,
-        was: Vec<Insert>,
-    },
-}
-
-impl Applies {
-    pub(crate) fn noise_reduction(&self, set: NoiseReductionSet) -> Request {
-        self.apply_set(
-            set,
-            |c, set| c.noise_reduction = Some(Some(set)),
-            |i, set| i.noise_reduction = Some(set),
-        )
-    }
-
-    pub(crate) fn reverb(&self, set: ReverbSet) -> Request {
-        self.apply_set(
-            set,
-            |c, set| c.reverb = Some(Some(set)),
-            |i, set| i.reverb = Some(set),
-        )
-    }
-
-    fn apply_set<T>(
-        &self,
-        val: T,
-        for_clips: impl FnOnce(&mut vidcut_commands::ClipSet, T),
-        for_insert: impl FnOnce(&mut InsertSet, T),
-    ) -> Request {
-        match self {
-            Self::Clips(clips) => {
-                let mut cmd = vidcut_commands::ClipSet::new(OneOrMany::Many(
-                    clips.iter().copied().map(ClipRef::Id).collect(),
-                ));
-                for_clips(&mut cmd, val);
-                Request::Edit(EditCommand::ClipSet(cmd))
-            }
-            Self::Insert { track, n, .. } => {
-                let mut cmd = InsertSet::new(TrackOrBusRef::Id(*track), *n);
-                for_insert(&mut cmd, val);
-                Request::Edit(EditCommand::InsertSet(cmd))
-            }
-        }
-    }
-
-    pub(crate) fn gone(&self, sheet_id: &SheetId, p: Option<&Project>) -> bool {
-        let Self::Insert { track, n, was } = self else {
-            return false;
-        };
-        let Some(now) = p.and_then(|p| match track {
-            BusOrTrack::Track(id) => p.tracks(sheet_id).by_id(*id).map(|t| t.inserts.clone()),
-            BusOrTrack::Bus(id) => p.bus(*id).map(|b| b.inserts),
-        }) else {
-            return true;
-        };
-        let kinds = |l: &[Insert]| l.iter().map(Insert::effect).collect::<Vec<_>>();
-        kinds(&now) != kinds(was) || now.get(n - 1) != was.get(n - 1)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum CopiedEffect {
-    NoiseReduction(NoiseReduction),
-    Reverb(Reverb),
-    Plugin(AudioPlugin),
-}
+pub(crate) use crate::controls::inserts::{Applies, CopiedEffect};
 
 #[derive(Debug, Clone)]
 pub(super) enum Copied {
