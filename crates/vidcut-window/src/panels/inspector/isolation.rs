@@ -9,7 +9,6 @@ use vidcut_project::model::{ClipId, SheetId, TrackId};
 use vidcut_project::{Project, catalog};
 
 use crate::controls::number::Number;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,12 +51,17 @@ pub(super) struct IsolationUi {
     dragging: Option<(Isolate, f64)>,
 }
 
-impl Workspace {
-    pub(crate) fn isolate(&mut self, sheet_id: &SheetId, on: Isolate, change: Change) {
+impl crate::panels::inspector::Inspector {
+    pub(crate) fn isolate(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        on: Isolate,
+        change: Change,
+    ) -> Option<Request> {
         let on = match on {
             Isolate::Clips(clips) => {
-                let heard: Vec<ClipId> = self
-                    .project()
+                let heard: Vec<ClipId> = project
                     .map(|p| {
                         clips
                             .into_iter()
@@ -66,7 +70,7 @@ impl Workspace {
                     })
                     .unwrap_or_default();
                 if heard.is_empty() {
-                    return;
+                    return None;
                 }
                 Isolate::Clips(heard)
             }
@@ -76,62 +80,36 @@ impl Workspace {
         if lookup::isolation_runs(switch, amount)
             && !bridge::ask().missing(Model::Isolation).is_empty()
         {
-            self.inspector.isolation.asking = Some((on, change));
-            return;
+            self.isolation.asking = Some((on, change));
+            return None;
         }
-        self.send_isolation(&on, change, false);
-    }
-
-    fn send_isolation(&self, on: &Isolate, change: Change, download: bool) {
-        let (switch, amount) = change.fields();
-        match on {
-            Isolate::Clips(clips) => {
-                let mut cmd = ClipSet::new(OneOrMany::Many(
-                    clips.iter().copied().map(ClipRef::Id).collect(),
-                ));
-                cmd.voice_isolation_on = switch;
-                cmd.voice_isolation = amount;
-                cmd.download = download;
-                self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
-            }
-            Isolate::Track(track) => {
-                if !self
-                    .project()
-                    .is_some_and(|p| p.tracks(&p.open_sheet()).by_id(*track).is_some())
-                {
-                    return;
-                }
-                let mut cmd = TrackSet::new(AnyTrackRef::Id((*track).into()));
-                cmd.voice_isolation_on = switch;
-                cmd.voice_isolation = amount;
-                cmd.download = download;
-                self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
-            }
-        }
+        isolation_request(project, &on, change, false)
     }
 
     pub(crate) fn isolation_controls(
         &mut self,
+        project: Option<&Project>,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         on: Isolate,
         amount: Option<f64>,
         label: &str,
-    ) -> bool {
+    ) -> (bool, Vec<Request>) {
+        let mut send = Vec::new();
         let mut checked = amount.is_some();
         let toggled = ui.checkbox(&mut checked, label).clicked();
         if toggled {
-            self.isolate(sheet_id, on.clone(), Change::Switch(checked));
+            send.extend(self.isolate(project, sheet_id, on.clone(), Change::Switch(checked)));
         }
         if let Some(stored) = amount {
             if !bridge::ask().missing(Model::Isolation).is_empty() {
                 let size = catalog::size(DPDFNET_ONNX.bytes);
                 if ui.button(format!("Download Model ({size})")).clicked() {
-                    self.isolate(sheet_id, on, Change::Switch(true));
+                    send.extend(self.isolate(project, sheet_id, on, Change::Switch(true)));
                 }
-                return toggled;
+                return (toggled, send);
             }
-            let mut value = match &self.inspector.isolation.dragging {
+            let mut value = match &self.isolation.dragging {
                 Some((o, v)) if *o == on => *v,
                 _ => stored,
             };
@@ -144,27 +122,28 @@ impl Workspace {
                     .prefix("Amount "),
             );
             if r.changed() {
-                self.inspector.isolation.dragging = Some((on.clone(), value));
+                self.isolation.dragging = Some((on.clone(), value));
             }
             if (r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged()))
-                && let Some((o, v)) = self.inspector.isolation.dragging.take()
+                && let Some((o, v)) = self.isolation.dragging.take()
                 && v != stored
             {
-                self.isolate(sheet_id, o, Change::Amount(v));
+                send.extend(self.isolate(project, sheet_id, o, Change::Amount(v)));
             }
         }
-        toggled
+        (toggled, send)
     }
 
-    pub(crate) fn isolation_prompt(&mut self, ctx: &egui::Context) {
-        let Some((on, change)) = self.inspector.isolation.asking.clone() else {
-            return;
-        };
+    pub(crate) fn isolation_prompt(
+        &mut self,
+        project: Option<&Project>,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let (on, change) = self.isolation.asking.clone()?;
         let needs = bridge::ask().missing(Model::Isolation);
         if needs.is_empty() {
-            self.inspector.isolation.asking = None;
-            self.send_isolation(&on, change, false);
-            return;
+            self.isolation.asking = None;
+            return isolation_request(project, &on, change, false);
         }
         match crate::controls::ask::ask_download(
             ctx,
@@ -173,11 +152,44 @@ impl Workspace {
             "Download",
         ) {
             Some(true) => {
-                self.inspector.isolation.asking = None;
-                self.send_isolation(&on, change, true);
+                self.isolation.asking = None;
+                isolation_request(project, &on, change, true)
             }
-            Some(false) => self.inspector.isolation.asking = None,
-            None => {}
+            Some(false) => {
+                self.isolation.asking = None;
+                None
+            }
+            None => None,
+        }
+    }
+}
+
+fn isolation_request(
+    project: Option<&Project>,
+    on: &Isolate,
+    change: Change,
+    download: bool,
+) -> Option<Request> {
+    let (switch, amount) = change.fields();
+    match on {
+        Isolate::Clips(clips) => {
+            let mut cmd = ClipSet::new(OneOrMany::Many(
+                clips.iter().copied().map(ClipRef::Id).collect(),
+            ));
+            cmd.voice_isolation_on = switch;
+            cmd.voice_isolation = amount;
+            cmd.download = download;
+            Some(Request::Edit(EditCommand::ClipSet(cmd)))
+        }
+        Isolate::Track(track) => {
+            if !project.is_some_and(|p| p.tracks(&p.open_sheet()).by_id(*track).is_some()) {
+                return None;
+            }
+            let mut cmd = TrackSet::new(AnyTrackRef::Id((*track).into()));
+            cmd.voice_isolation_on = switch;
+            cmd.voice_isolation = amount;
+            cmd.download = download;
+            Some(Request::Timeline(TimelineCommand::TrackSet(cmd)))
         }
     }
 }
