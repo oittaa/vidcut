@@ -6,7 +6,6 @@ use vidcut_commands::{
 use crate::controls::ask::Ask;
 use crate::controls::dialog;
 use crate::controls::number::Number;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::normalize::{PEAKS, is_peak, rule, targets, unit};
 use vidcut_project::model::{ClipId, NormalizeMode};
 
@@ -114,27 +113,25 @@ fn level(
     );
 }
 
-impl Workspace {
-    pub(super) fn normalize_window(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.timeline.normalize.take() else {
-            return;
-        };
-        let asking = self.desk.asked;
+impl crate::panels::timeline::TimelineView {
+    pub(crate) fn normalize_window(
+        &mut self,
+        asking: bool,
+        live: &crate::bridge::Bridge,
+        ctx: &egui::Context,
+    ) -> Option<String> {
+        let mut d = self.normalize.take()?;
         if let Some(result) = d.asked.as_ref().and_then(Ask::take) {
             d.asked = None;
             match result {
                 Ok(r) => {
-                    self.timeline.normalize_last = Some(d.choice);
+                    self.normalize_last = Some(d.choice);
                     let (held, limited) = counts(&r.result);
-                    let text = match (held, limited) {
+                    return match (held, limited) {
                         (0, 0) => None,
                         (n, 0) => Some(format!("{n} of the clips stopped at the volume limit")),
                         (_, n) => Some(format!("{n} of the clips stopped at the peak limit")),
                     };
-                    if let Some(text) = text {
-                        self.desk.flash = Some((text, std::time::Instant::now()));
-                    }
-                    return;
                 }
                 Err(e) => d.error = Some(e.message),
             }
@@ -199,7 +196,7 @@ impl Workspace {
                     || (!measuring && !asking && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 if go {
                     d.error = None;
-                    d.asked = Some(Ask::send_request(&self.live, ctx, d.command()));
+                    d.asked = Some(Ask::send_request(live, ctx, d.command()));
                 }
                 if ui.button("Cancel").clicked() {
                     done = true;
@@ -210,9 +207,10 @@ impl Workspace {
             if let Some(a) = &d.asked {
                 a.stop();
             }
-            return;
+            return None;
         }
-        self.timeline.normalize = Some(d);
+        self.normalize = Some(d);
+        None
     }
 }
 

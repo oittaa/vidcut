@@ -1,11 +1,11 @@
 mod actions;
 mod attributes;
-mod batch_fades;
+pub(crate) mod batch_fades;
 pub(crate) mod clipboard;
 pub(crate) mod edit_index;
-mod flags;
+pub(crate) mod flags;
 mod multicam;
-mod normalize;
+pub(crate) mod normalize;
 mod retime;
 pub(crate) mod retime_process;
 pub(crate) mod trim_strips;

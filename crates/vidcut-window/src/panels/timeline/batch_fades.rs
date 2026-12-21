@@ -8,7 +8,6 @@ use crate::controls::ask::Ask;
 use crate::controls::dialog;
 use crate::controls::number::Number;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 
 const LINEAR: usize = 2;
 
@@ -163,20 +162,19 @@ fn told(answer: &Answer) -> Option<String> {
     (skipped > 0).then(|| format!("{skipped} ends kept: an existing fade or no room"))
 }
 
-impl Workspace {
-    pub(super) fn batch_fades_window(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.timeline.batch_fades.take() else {
-            return;
-        };
+impl crate::panels::timeline::TimelineView {
+    pub(crate) fn batch_fades_window(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        ctx: &egui::Context,
+    ) -> Option<String> {
+        let mut d = self.batch_fades.take()?;
         if let Some(result) = d.asked.as_ref().and_then(Ask::take) {
             d.asked = None;
             match result {
                 Ok(r) => {
-                    self.timeline.batch_last = Some(d.settings);
-                    if let Some(text) = told(&r.result) {
-                        self.desk.flash = Some((text, std::time::Instant::now()));
-                    }
-                    return;
+                    self.batch_last = Some(d.settings);
+                    return told(&r.result);
                 }
                 Err(e) => d.error = Some(e.message),
             }
@@ -218,7 +216,7 @@ impl Workspace {
                 if dialog::main_button(ui, "Apply", !busy && d.settings.any()) {
                     d.error = None;
                     let request = d.settings.command(&d.clips);
-                    d.asked = Some(Ask::send_request(&self.live, ctx, request));
+                    d.asked = Some(Ask::send_request(live, ctx, request));
                 }
                 if ui.button("Cancel").clicked() {
                     done = true;
@@ -228,10 +226,10 @@ impl Workspace {
                 }
             });
         });
-        if !open || done {
-            return;
+        if open && !done {
+            self.batch_fades = Some(d);
         }
-        self.timeline.batch_fades = Some(d);
+        None
     }
 }
 

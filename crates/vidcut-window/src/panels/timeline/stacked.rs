@@ -160,6 +160,10 @@ impl StackedTimelines {
             .and_then(StackedPane::selected)
     }
 
+    pub(crate) fn has_source_selection(&self) -> bool {
+        !self.source_selection.is_empty()
+    }
+
     pub(super) fn sync(
         &mut self,
         p: &Project,
@@ -813,7 +817,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub(super) fn copy_source_timeline_selection(&mut self, ctx: &egui::Context) -> bool {
+    pub(crate) fn copy_source_timeline_selection(&mut self, ctx: &egui::Context) -> bool {
         if !self.source_timeline_focused() || self.timeline.stacked.source_selection.is_empty() {
             return false;
         }
