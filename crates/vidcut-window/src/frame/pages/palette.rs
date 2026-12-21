@@ -654,7 +654,7 @@ impl Workspace {
     }
 
     fn recent_picks(&self, sheet_id: &SheetId) -> Vec<PaletteEntry> {
-        let recent = self.pages.palette().recent.clone();
+        let recent = &self.pages.palette().recent;
         (SubPicker::ALL.into_iter())
             .filter(|p| recent.iter().any(|key| key.starts_with(p.prefix())))
             .flat_map(|p| self.build_picker_entries(sheet_id, p))
