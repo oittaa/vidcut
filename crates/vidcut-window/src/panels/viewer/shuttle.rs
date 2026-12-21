@@ -2,10 +2,10 @@
 use eframe::egui;
 use vidcut_commands::{Request, WindowCommand};
 #[cfg(test)]
-use vidcut_settings::shortcuts::{Action, Bindings};
+use vidcut_settings::shortcuts::Bindings;
 
 #[cfg(test)]
-use crate::frame::shortcuts::{Fired, held};
+use crate::frame::shortcuts::{Fired, shuttle_keys};
 
 pub(crate) struct ShuttleKeys {
     pub(crate) pressed: Vec<f64>,
@@ -182,26 +182,7 @@ impl Shuttle {
 
     fn input(&mut self, b: &Bindings, input: &egui::InputState) -> Vec<Jkl> {
         let fired = Fired::of(b, input);
-        let pressed: Vec<f64> = fired
-            .iter()
-            .filter_map(|(action, repeat)| match (action, repeat) {
-                (Action::PlayForward, false) => Some(1.0),
-                (Action::PlayBackward, false) => Some(-1.0),
-                _ => None,
-            })
-            .collect();
-        self.input_with(
-            ShuttleKeys {
-                pressed,
-                stop: held(b, input, Action::Stop),
-                backward: held(b, input, Action::PlayBackward),
-                forward: held(b, input, Action::PlayForward),
-                now: input.time,
-            },
-            false,
-            0.0,
-            2.0,
-        )
+        self.input_with(shuttle_keys(&fired, b, input), false, 0.0, 2.0)
     }
 }
 
