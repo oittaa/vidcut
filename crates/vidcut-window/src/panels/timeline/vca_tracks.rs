@@ -10,7 +10,6 @@ use crate::controls::mixer::{fader_text, own_fader, shown_fader};
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::automation::Strip;
 
 pub(crate) const ROW_HEIGHT: f32 = 64.0;
@@ -25,17 +24,56 @@ pub(super) struct VcaTracksUi {
 
 use vidcut_project::lookup::buses::vca_member_count as member_count;
 
-impl Workspace {
-    pub(crate) fn vca_tracks_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let Some(p) = self.project_shared() else {
-            return;
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VcaRec {
+    pub(crate) value: Option<f64>,
+    pub(crate) trim: bool,
+    pub(crate) color: Option<Color32>,
+}
+
+type VcaPoints = (
+    Option<Vec<vidcut_project::automation::Point>>,
+    Option<Vec<vidcut_project::automation::Point>>,
+);
+
+type FaderDraw<'a> = dyn FnMut(&mut egui::Ui, Rect, &Vca, f64, Option<f64>) + 'a;
+type RecordEntry = ((egui::Id, TrackOrVca, Param), i64, Option<f64>);
+
+pub(crate) struct VcaEnv<'a> {
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) page: vidcut_commands::Page,
+    pub(crate) playhead: i64,
+    pub(crate) pass: Option<i64>,
+    pub(crate) recs: &'a [(Option<VcaRec>, Option<VcaRec>)],
+    pub(crate) rec_points: &'a [VcaPoints],
+    pub(crate) fader: &'a mut FaderDraw<'a>,
+}
+
+#[derive(Default)]
+pub(crate) struct VcaOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) open_vca_assign: bool,
+    pub(crate) record: Vec<RecordEntry>,
+    pub(crate) record_click: Vec<(TrackOrVca, Param, i64, f64)>,
+}
+
+impl crate::panels::timeline::TimelineView {
+    pub(crate) fn vca_tracks_panel(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        env: &mut VcaEnv<'_>,
+    ) -> VcaOut {
+        let mut out = VcaOut::default();
+        let Some(p) = env.project else {
+            return out;
         };
         if !p.compound_path.is_empty() || p.vcas().is_empty() {
-            return;
+            return out;
         }
         let c = theme::colors();
         let left = ui.max_rect().left();
-        let (header_w, scale) = match &self.timeline.layout {
+        let (header_w, scale) = match &self.layout {
             Some(layout) => (
                 (layout.lower.area.left() - left).clamp(120.0, 260.0),
                 Scale {
@@ -47,12 +85,12 @@ impl Workspace {
                 DEFAULT_HEADER,
                 Scale {
                     origin: f64::from(left + DEFAULT_HEADER),
-                    ppf: self.timeline.options.ppf,
+                    ppf: self.options.ppf,
                 },
             ),
         };
-        let playhead = self.landed_playhead() as f64;
-        let playhead_color = if self.timeline.dynamic.is_some() {
+        let playhead = env.playhead as f64;
+        let playhead_color = if self.dynamic.is_some() {
             Color32::from_rgb(240, 200, 40)
         } else {
             c.playhead
@@ -62,19 +100,44 @@ impl Workspace {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for v in p.vcas() {
+                for (idx, v) in p.vcas().iter().enumerate() {
                     let w = ui.available_width().max(header_w + 40.0);
                     let (row_rect, _) = ui.allocate_exact_size(vec2(w, ROW_HEIGHT), Sense::hover());
                     let split = (row_rect.left() + header_w).min(row_rect.right());
                     let header_rect =
                         Rect::from_min_max(row_rect.min, pos2(split, row_rect.bottom()));
                     let lane_rect = Rect::from_min_max(pos2(split, row_rect.top()), row_rect.max);
-                    self.vca_track_header(ui, &p, sheet_id, v, header_rect, playhead);
-                    self.vca_track_lane(ui, &p, v, lane_rect, scale, playhead, playhead_color);
+                    let rec_pair = env.recs.get(idx).copied().unwrap_or((None, None));
+                    let pts_pair = env.rec_points.get(idx);
+                    self.vca_track_header(
+                        ui,
+                        p,
+                        sheet_id,
+                        v,
+                        header_rect,
+                        playhead,
+                        rec_pair,
+                        env,
+                        &mut out,
+                    );
+                    self.vca_track_lane(
+                        ui,
+                        p,
+                        v,
+                        lane_rect,
+                        scale,
+                        playhead,
+                        playhead_color,
+                        pts_pair,
+                        env,
+                        &mut out,
+                    );
                 }
             });
+        out
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn vca_track_header(
         &mut self,
         ui: &mut egui::Ui,
@@ -83,6 +146,9 @@ impl Workspace {
         v: &Vca,
         rect: Rect,
         now: f64,
+        (rec_fader, rec_mute): (Option<VcaRec>, Option<VcaRec>),
+        env: &mut VcaEnv<'_>,
+        out: &mut VcaOut,
     ) {
         let id = TrackOrVca::Vca(v.id);
         let c = theme::colors();
@@ -99,13 +165,14 @@ impl Workspace {
             Sense::click(),
         );
         if header_resp.clicked() {
-            self.timeline.automation.unpick();
-            self.timeline.automation.focus = self.automation_row(&id).map(|param| (id, param));
+            let row = self.automation_row(Some(p), env.page, &id);
+            self.automation.unpick();
+            self.automation.focus = row.map(|param| (id, param));
         }
         header_resp.context_menu(|ui| {
-            self.timeline.automation.clear_item(ui, v.into());
+            self.automation.clear_item(ui, v.into());
             if ui.button("VCA Assign…").clicked() {
-                let _ = self.open_vca_assign();
+                out.open_vca_assign = true;
                 ui.close();
             }
         });
@@ -117,9 +184,7 @@ impl Workspace {
         };
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
-        let pass = self.pass_frame();
-        let rec_fader = self.recorded(p, v, Param::Fader);
-        let rec_mute = self.recorded(p, v, Param::Mute);
+        let pass = env.pass;
         let fader_above = match rec_fader.as_ref().is_some_and(|r| r.trim) {
             true => 0.0,
             false => above.volume_db,
@@ -170,7 +235,7 @@ impl Workspace {
             let own = r.value.or(fader_auto).unwrap_or(v.volume_db);
             let shown = shown_fader(own, fader_above);
             let mut value = ui.data(|d| d.get_temp::<f64>(grab)).unwrap_or(shown);
-            let look = r.color().or(fader_auto.map(|_| theme::AUTOMATION));
+            let look = r.color.or(fader_auto.map(|_| theme::AUTOMATION));
             let resp = ui
                 .scope(|ui| {
                     if let Some(color) = look {
@@ -199,14 +264,12 @@ impl Workspace {
                     d.insert_temp(grab, value);
                 }
             });
-            self.sound.record((grab, &id, Param::Fader), frame, held);
+            out.record.push(((grab, id, Param::Fader), frame, held));
             if held.is_none() && resp.changed() && value != shown {
-                self.sound.record_click(&id, Param::Fader, frame, own);
+                out.record_click.push((id, Param::Fader, frame, own));
             }
-        } else if let Some(own) = fader_auto {
-            self.automated_fader(ui, fader_rect, own, above.volume_db);
         } else {
-            self.vca_fader_field(ui, fader_rect, v, above.volume_db);
+            (env.fader)(ui, fader_rect, v, above.volume_db, fader_auto);
         }
 
         let s_text = RichText::new("S").small();
@@ -215,7 +278,7 @@ impl Workspace {
             false => egui::Button::selectable(false, s_text),
         };
         if ui.put(s_rect, s_btn).clicked() {
-            self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+            out.send.push(Request::Sound(SoundCommand::VcaSet(VcaSet {
                 solo: Some(!v.solo),
                 ..VcaSet::new(v.id)
             })));
@@ -224,7 +287,7 @@ impl Workspace {
         match (pass.zip(rec_mute.as_ref()), mute_auto) {
             (Some((frame, r)), _) => {
                 let on = r.value.or(mute_auto).map_or(v.muted, |m| m == 1.0);
-                let look = r.color().or(mute_auto.map(|_| theme::AUTOMATION));
+                let look = r.color.or(mute_auto.map(|_| theme::AUTOMATION));
                 let text = match look {
                     Some(color) => RichText::new("M").small().color(color),
                     None => RichText::new("M").small(),
@@ -234,7 +297,7 @@ impl Workspace {
                     .clicked()
                 {
                     let to = if on { 0.0 } else { 1.0 };
-                    self.sound.record_click(&id, Param::Mute, frame, to);
+                    out.record_click.push((id, Param::Mute, frame, to));
                 }
             }
             (None, Some(m)) => {
@@ -257,7 +320,7 @@ impl Workspace {
                     )
                     .clicked()
                 {
-                    self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                    out.send.push(Request::Sound(SoundCommand::VcaSet(VcaSet {
                         muted: Some(!v.muted),
                         ..VcaSet::new(v.id)
                     })));
@@ -269,10 +332,10 @@ impl Workspace {
         bot_ui.horizontal(|ui| {
             if p.automation_on() {
                 let width = (bot_row.width() - 48.0).max(70.0);
-                self.timeline.automation.row_menu(ui, v.into(), width);
+                self.automation.row_menu(ui, v.into(), width);
                 let arm = RichText::new("Arm").small();
                 if ui.selectable_label(v.automation_armed, arm).clicked() {
-                    self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                    out.send.push(Request::Sound(SoundCommand::VcaSet(VcaSet {
                         automation_armed: Some(!v.automation_armed),
                         ..VcaSet::new(v.id)
                     })));
@@ -301,6 +364,9 @@ impl Workspace {
         scale: Scale,
         playhead: f64,
         playhead_color: Color32,
+        pts_pair: Option<&VcaPoints>,
+        env: &VcaEnv<'_>,
+        out: &mut VcaOut,
     ) {
         let id = TrackOrVca::Vca(v.id);
         let c = theme::colors();
@@ -308,27 +374,33 @@ impl Workspace {
         painter.rect_filled(rect, 0.0, c.panel_dark);
         painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, c.line));
 
-        if let Some(param) = self.automation_row(&id) {
+        if let Some(param) = self.automation_row(Some(p), env.page, &id) {
             let lane = Lane::new(v.into(), param, rect, scale);
-            self.paint_vca_automation(&painter, p, v, &lane, rect);
+            let recorded = pts_pair.and_then(|(fader, mute)| match param {
+                Param::Fader => fader.clone(),
+                Param::Mute => mute.clone(),
+                Param::Pan => None,
+            });
+            self.paint_vca_automation(&painter, &lane, rect, recorded);
             let resp = ui.interact(
                 rect,
                 ui.scope_id().with(("vca-lane", v.id)),
                 Sense::click_and_drag(),
             );
-            let view = &mut self.timeline.automation;
-            resp.context_menu(|ui| view.clear_item(ui, v.into()));
+            resp.context_menu(|ui| self.automation.clear_item(ui, v.into()));
             if let Some(pos) = resp.hover_pos()
-                && let Some(icon) = view.hover_icon(ui, &lane, pos, || true)
+                && let Some(icon) = self.automation.hover_icon(ui, &lane, pos, || true)
             {
                 ui.ctx().set_cursor_icon(icon);
             }
-            self.lane_pointer(ui, &resp, p, &lane);
+            if let Some(req) = self.lane_pointer(ui, &resp, p, &lane) {
+                out.send.push(req);
+            }
         } else {
             let resp = ui.interact(rect, ui.scope_id().with(("vca-lane", v.id)), Sense::click());
             if resp.clicked() {
-                self.timeline.automation.unpick();
-                self.timeline.automation.focus = None;
+                self.automation.unpick();
+                self.automation.focus = None;
             }
         }
 
@@ -341,13 +413,11 @@ impl Workspace {
     fn paint_vca_automation(
         &self,
         painter: &egui::Painter,
-        p: &Project,
-        v: &Vca,
         lane: &Lane<'_>,
         rect: Rect,
+        recorded: Option<Vec<vidcut_project::automation::Point>>,
     ) {
-        let recorded = self.recording_points(p, v.into(), lane.param());
-        let (points, chosen) = (self.timeline.automation).paint_line(painter, lane, recorded, 90);
+        let (points, chosen) = self.automation.paint_line(painter, lane, recorded, 90);
         for k in &points {
             let at = lane.pos_of(k);
             if rect.x_range().contains(at.x) {
