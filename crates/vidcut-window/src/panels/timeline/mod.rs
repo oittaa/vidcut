@@ -11,8 +11,8 @@ pub(crate) mod retime_process;
 pub(crate) mod trim_strips;
 pub(crate) mod vca_tracks;
 
-mod automation;
-mod board;
+pub(crate) mod automation;
+pub(crate) mod board;
 mod cues;
 mod details;
 mod dialogs;

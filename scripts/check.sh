@@ -732,8 +732,6 @@ panels/text/transcription.rs impl_workspace
 panels/text/transcription.rs upward
 panels/timeline/actions.rs impl_workspace
 panels/timeline/actions.rs upward
-panels/timeline/automation.rs impl_workspace
-panels/timeline/automation.rs upward
 panels/timeline/cues.rs cross:text
 panels/timeline/cues.rs impl_workspace
 panels/timeline/cues.rs upward
