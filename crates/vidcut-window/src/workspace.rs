@@ -600,7 +600,7 @@ impl Workspace {
             || self.text.close(panel)
             || self.dialogs.close(panel)
             || self.viewer.close(panel)
-            || self.pool.close(panel)
+            || self.pool.close(panel, &self.live)
         {
             return;
         }

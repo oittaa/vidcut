@@ -758,6 +758,7 @@ pub(super) struct ProjectUi {
     raw_profile: Option<vidcut_project::camera_raw::RawFormat>,
     pub(super) found: Found,
     otio: Option<OpenOtio>,
+    picking: Option<(Option<NewFormat>, Picked)>,
 }
 
 fn file_name(path: &Path) -> String {
@@ -797,6 +798,48 @@ impl Workspace {
     }
 
     fn open_otio_window(&mut self, ctx: &egui::Context) {
+        if let Some((new, picked)) = self.dialogs.project.picking.take() {
+            match picked.take() {
+                None => self.dialogs.project.picking = Some((new, picked)),
+                Some(None) => {}
+                Some(Some(mut path)) => {
+                    use crate::folders::Kind;
+                    let folders = &self.desk.folders;
+                    if new.is_none() && vidcut_project::lookup::timelines::is_timeline_file(&path) {
+                        folders.remember(Kind::Projects, &path);
+                        let file = crate::dialogs::project::OtioFile::read(path);
+                        *self
+                            .dialogs
+                            .project
+                            .found
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = Some(file);
+                        ctx.request_repaint();
+                    } else {
+                        let open = if let Some(format) = new {
+                            let force = path.extension().is_some();
+                            if path.extension().is_none() {
+                                path.set_extension("vidcut");
+                            }
+                            let mut open = ProjectOpen::new(path.clone());
+                            open.create = true;
+                            open.force = force;
+                            open.fps = format.fps;
+                            open.width = format.width;
+                            open.height = format.height;
+                            open.drop_frame = format.drop_frame;
+                            open
+                        } else {
+                            ProjectOpen::new(path.clone())
+                        };
+                        folders.remember(Kind::Projects, &path);
+                        self.live.send(Envelope::new(Request::Project(
+                            ProjectCommand::ProjectOpen(open),
+                        )));
+                    }
+                }
+            }
+        }
         let found = self
             .dialogs
             .project
@@ -849,9 +892,10 @@ impl Workspace {
                         let dialogs = self.desk.pickers.clone();
                         let folder = f.target.parent().map(Path::to_path_buf).unwrap_or_default();
                         let name = file_name(&f.target);
-                        let picked = Picked::ask(ctx, move || {
-                            dialogs.save_file("Save the Project As", &folder, &name, &["vidcut"])
-                        });
+                        let picked = Picked::ask(
+                            ctx,
+                            dialogs.save_file("Save the Project As", &folder, &name, &["vidcut"]),
+                        );
                         Some(OpenOtio::SaveAs(f, picked))
                     }
                 }
@@ -1069,15 +1113,11 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn pick_project(&self, ctx: &egui::Context, new: Option<NewFormat>) {
+    pub(crate) fn pick_project(&mut self, ctx: &egui::Context, new: Option<NewFormat>) {
         use crate::folders::Kind;
-        let (live, dialogs, folders) = (
-            self.live.clone(),
-            self.desk.pickers.clone(),
-            self.desk.folders.clone(),
-        );
-        let (found, ctx) = (self.dialogs.project.found.clone(), ctx.clone());
-        let folder = folders
+        let folder = self
+            .desk
+            .folders
             .get(Kind::Projects)
             .or_else(|| self.project_folder())
             .or_else(|| {
@@ -1087,46 +1127,16 @@ impl Workspace {
                     .and_then(|p| p.parent().map(Path::to_path_buf))
             })
             .unwrap_or_default();
-        let _ = vidcut_system::threads::spawn(
-            "vidcut-project-dialog",
-            vidcut_system::threads::Work::Interactive,
-            move || {
-                let path = if new.is_some() {
-                    dialogs.save_file("New Project", &folder, "untitled.vidcut", &["vidcut"])
-                } else {
-                    dialogs.pick_file("Open Project", &folder, &["vidcut", "otio", "otioz"])
-                };
-                if let Some(path) = path.as_ref().filter(|p| {
-                    new.is_none() && vidcut_project::lookup::timelines::is_timeline_file(p)
-                }) {
-                    folders.remember(Kind::Projects, path);
-                    let file = crate::dialogs::project::OtioFile::read(path.clone());
-                    *found.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
-                    ctx.request_repaint();
-                } else if let Some(mut path) = path {
-                    let open = if let Some(format) = new {
-                        let force = path.extension().is_some();
-                        if path.extension().is_none() {
-                            path.set_extension("vidcut");
-                        }
-                        let mut open = ProjectOpen::new(path.clone());
-                        open.create = true;
-                        open.force = force;
-                        open.fps = format.fps;
-                        open.width = format.width;
-                        open.height = format.height;
-                        open.drop_frame = format.drop_frame;
-                        open
-                    } else {
-                        ProjectOpen::new(path.clone())
-                    };
-                    folders.remember(Kind::Projects, &path);
-                    live.send(Envelope::new(Request::Project(
-                        ProjectCommand::ProjectOpen(open),
-                    )));
-                }
-            },
-        );
+        let fut = if new.is_some() {
+            self.desk
+                .pickers
+                .save_file("New Project", &folder, "untitled.vidcut", &["vidcut"])
+        } else {
+            self.desk
+                .pickers
+                .pick_file("Open Project", &folder, &["vidcut", "otio", "otioz"])
+        };
+        self.dialogs.project.picking = Some((new, Picked::ask(ctx, fut)));
     }
 }
 

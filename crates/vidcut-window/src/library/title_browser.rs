@@ -1,7 +1,6 @@
 use crate::bridge::{FreeTitle, Preview};
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::bridge::{self, Fonts};
 use eframe::egui::{
@@ -14,7 +13,6 @@ use vidcut_project::letters::Sprite;
 use vidcut_project::model::{Clip, ClipId, Project, SheetKey, Title, TitleAlign, TitleKind};
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::looks::{Look, LookKind, Styled};
-use vidcut_system::threads::{self, Work};
 
 use super::look_tiles::{Tiles, Took};
 use crate::export::Ask;
@@ -268,69 +266,51 @@ struct Drawing {
     timeline: u32,
 }
 
-impl Drawing {
-    fn drawn(&self) -> ColorImage {
-        let sprite =
-            bridge::ask().title_picture(&self.fonts, &self.title, self.size, self.timeline);
-        let dy = match self.title.moves() {
-            true => scrolled(sprite.as_ref(), self.size.1, 0.5),
-            false => 0,
-        };
-        picture(sprite.as_ref(), self.size, dy)
-    }
-}
-
 struct Thumb {
     of: Drawing,
     texture: Option<TextureHandle>,
     used: u64,
 }
 
-struct Maker {
-    asks: Sender<((Option<SheetKey>, ClipId), Drawing)>,
-    made: Receiver<((Option<SheetKey>, ClipId), Drawing, ColorImage)>,
-}
-
-impl Maker {
-    fn start(ctx: egui::Context) -> Self {
-        let (asks, asked) = channel::<((Option<SheetKey>, ClipId), Drawing)>();
-        let (done, made) = channel();
-        let _ = threads::spawn("vidcut-title-thumbs", Work::Interactive, move || {
-            while let Ok(first) = asked.recv() {
-                let all = std::iter::once(first).chain(asked.try_iter());
-                let newest: HashMap<(Option<SheetKey>, ClipId), Drawing> = all.collect();
-                for (clip, of) in newest {
-                    let image = of.drawn();
-                    if done.send((clip, of, image)).is_err() {
-                        return;
-                    }
-                    ctx.request_repaint();
-                }
-            }
-        });
-        Self { asks, made }
-    }
-}
+type PendingTitle = (
+    (Option<SheetKey>, ClipId),
+    Drawing,
+    bridge::Pending<Option<vidcut_project::letters::Sprite>>,
+);
 
 #[derive(Default)]
 pub(crate) struct Thumbs {
     fonts: Fonts,
     kept: RefCell<Uncapped<(Option<SheetKey>, ClipId), Thumb>>,
-    maker: OnceCell<Maker>,
+    live: Option<bridge::Bridge>,
+    pending: RefCell<Option<PendingTitle>>,
 }
 
 impl Thumbs {
-    pub(crate) fn begin_frame(&mut self, ctx: &egui::Context) {
+    pub(crate) fn begin_frame(&mut self, ctx: &egui::Context, live: &bridge::Bridge) {
+        self.live = Some(live.clone());
         let kept = self.kept.get_mut();
         let fonts = shown_fonts(ctx);
         if self.fonts != fonts {
             kept.clear();
+            *self.pending.get_mut() = None;
             self.fonts = fonts;
         }
-        for (clip, of, image) in self.maker.get().iter().flat_map(|m| m.made.try_iter()) {
-            if let Some(thumb) = kept.get_mut(&clip).filter(|t| t.of == of) {
-                let texture = ctx.load_texture("title-thumb", image, TextureOptions::LINEAR);
-                thumb.texture = Some(texture);
+        if let Some((clip, of, pending)) = self.pending.get_mut().take() {
+            match pending.take() {
+                Some(sprite) => {
+                    let dy = match of.title.moves() {
+                        true => scrolled(sprite.as_ref(), of.size.1, 0.5),
+                        false => 0,
+                    };
+                    let image = picture(sprite.as_ref(), of.size, dy);
+                    if let Some(thumb) = kept.get_mut(&clip).filter(|t| t.of == of) {
+                        let texture =
+                            ctx.load_texture("title-thumb", image, TextureOptions::LINEAR);
+                        thumb.texture = Some(texture);
+                    }
+                }
+                None => *self.pending.get_mut() = Some((clip, of, pending)),
             }
         }
         let frame = ctx.cumulative_frame_nr();
@@ -362,15 +342,24 @@ impl Thumbs {
         });
         let (same, texture) = was.unwrap_or_default();
         let shown = texture.as_ref().map(TextureHandle::id);
-        if !same {
+        if !same
+            && self.pending.borrow().is_none()
+            && let Some(live) = &self.live
+        {
             let of = Drawing {
                 fonts: self.fonts.clone(),
                 title: title.clone(),
                 size,
                 timeline,
             };
-            let maker = self.maker.get_or_init(|| Maker::start(ctx.clone()));
-            let _ = maker.asks.send((key.clone(), of.clone()));
+            let pending = live.title_picture_bg(
+                of.fonts.clone(),
+                of.title.clone(),
+                of.size,
+                of.timeline,
+                crate::workspace::wake(ctx),
+            );
+            *self.pending.borrow_mut() = Some((key.clone(), of.clone(), pending));
             kept.insert(key, Thumb { of, texture, used });
         }
         shown

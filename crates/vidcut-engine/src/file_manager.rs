@@ -2,26 +2,8 @@ use std::path::Path;
 #[cfg(any(not(windows), test))]
 use std::path::PathBuf;
 
-pub(crate) fn show(path: &Path) {
-    let path = path.to_path_buf();
-    let _ = vidcut_system::threads::spawn(
-        "vidcut-show-in-folder",
-        vidcut_system::threads::Work::Interactive,
-        move || show_now(&path),
-    );
-}
-
-pub(crate) fn open(path: &Path) {
-    let path = path.to_path_buf();
-    let _ = vidcut_system::threads::spawn(
-        "vidcut-open-file",
-        vidcut_system::threads::Work::Interactive,
-        move || open_now(&path),
-    );
-}
-
 #[cfg(windows)]
-fn open_now(path: &Path) {
+pub(crate) fn open_now(path: &Path) {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::{null, null_mut};
 
@@ -48,7 +30,7 @@ fn open_now(path: &Path) {
 }
 
 #[cfg(not(windows))]
-fn open_now(path: &Path) {
+pub(crate) fn open_now(path: &Path) {
     #[cfg(target_os = "macos")]
     let opener = "open";
     #[cfg(not(target_os = "macos"))]
@@ -58,7 +40,7 @@ fn open_now(path: &Path) {
 }
 
 #[cfg(windows)]
-fn show_now(path: &Path) {
+pub(crate) fn show_now(path: &Path) {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::{null, null_mut};
 
@@ -109,7 +91,7 @@ fn show_now(path: &Path) {
 }
 
 #[cfg(not(windows))]
-fn show_now(path: &Path) {
+pub(crate) fn show_now(path: &Path) {
     use std::process::Command;
     let path = for_opener(path);
     let file = !path.is_dir();

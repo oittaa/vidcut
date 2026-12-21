@@ -340,6 +340,7 @@ pub trait System {
     fn preferences_path(&self) -> PathBuf;
     fn disk_free(&self, path: &Path) -> Option<u64>;
     fn ensure_lut_folder(&self) -> Result<PathBuf>;
+    fn canonical(&self, path: &Path) -> std::io::Result<PathBuf>;
     fn key_set(&self, name: &str) -> Result<KeySet>;
     fn dynamics_user_presets(&self) -> Vec<DynamicsUserPreset>;
     fn recent_projects(&self) -> Vec<PathBuf>;

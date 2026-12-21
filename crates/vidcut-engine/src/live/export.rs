@@ -739,6 +739,10 @@ impl Live {
                 self.jobs.finish_unlisted(id, &self.tx);
                 return false;
             }
+            JobOutcome::WindowWork => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                return false;
+            }
             JobOutcome::HistoryPreview {
                 at,
                 rev,

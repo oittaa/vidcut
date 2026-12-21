@@ -2,9 +2,7 @@ use crate::bridge::GuiState;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 use vidcut_project::model::SheetId;
-use vidcut_system::threads::Work;
 
 use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Pos2, Rect, Response,
@@ -42,7 +40,7 @@ const CELL_GAP: f32 = 8.0;
 const SLOT_GAP: f32 = 4.0;
 const ALBUMS_WIDTH: f32 = 132.0;
 
-type Loaded = ((PathBuf, u32), Option<Image>);
+type Loading = ((PathBuf, u32), bridge::Pending<Option<Image>>);
 
 type Texture = (egui::TextureId, egui::Vec2);
 
@@ -71,6 +69,7 @@ struct ExportStills {
     prefix: String,
     format: StillFormat,
     with_display_lut: bool,
+    picking_folder: Option<crate::export::Picked>,
 }
 
 #[derive(Clone)]
@@ -110,9 +109,8 @@ struct SplitEntry {
 pub(super) struct Gallery {
     kept: Lru<(PathBuf, u32), Option<egui::TextureHandle>, STILLS_KEPT>,
     split_cells: Lru<SplitKey, SplitEntry, SPLIT_CELLS_KEPT>,
-    loading: Option<(PathBuf, u32)>,
-    sender: Sender<Loaded>,
-    results: Receiver<Loaded>,
+    loading: Option<Loading>,
+    picking_import: Option<(bool, crate::export::PickedFiles)>,
     album: Option<AlbumId>,
     pub(super) albums: bool,
     pub(super) memories: bool,
@@ -136,13 +134,11 @@ pub(super) struct Gallery {
 
 impl Default for Gallery {
     fn default() -> Self {
-        let (sender, results) = channel();
         Self {
             kept: Lru::default(),
             split_cells: Lru::default(),
             loading: None,
-            sender,
-            results,
+            picking_import: None,
             album: None,
             albums: false,
             memories: false,
@@ -168,22 +164,25 @@ impl Default for Gallery {
 
 impl Gallery {
     pub(super) fn take_loaded(&mut self, ctx: &egui::Context) {
-        while let Ok((key, image)) = self.results.try_recv() {
-            let texture = image.map(|i| {
-                let size = [i.width as usize, i.height as usize];
-                let picture = ColorImage::from_rgba_unmultiplied(size, &i.rgba);
-                ctx.load_texture("gallery-still", picture, TextureOptions::LINEAR)
-            });
-            if self.loading.as_ref() == Some(&key) {
-                self.loading = None;
+        if let Some((key, pending)) = self.loading.take() {
+            match pending.take() {
+                Some(image) => {
+                    let texture = image.map(|i| {
+                        let size = [i.width as usize, i.height as usize];
+                        let picture = ColorImage::from_rgba_unmultiplied(size, &i.rgba);
+                        ctx.load_texture("gallery-still", picture, TextureOptions::LINEAR)
+                    });
+                    self.kept.insert(key, texture);
+                }
+                None => self.loading = Some((key, pending)),
             }
-            self.kept.insert(key, texture);
         }
     }
 
     pub(super) fn texture(
         &mut self,
         ctx: &egui::Context,
+        live: &bridge::Bridge,
         path: &Path,
         height: u32,
     ) -> Option<Texture> {
@@ -196,16 +195,9 @@ impl Gallery {
         if self.loading.is_some() {
             return None;
         }
-        self.loading = Some(key.clone());
-        let (path, sender, ctx) = (path.to_path_buf(), self.sender.clone(), ctx.clone());
-        let started = vidcut_system::threads::spawn("vidcut-still", Work::Job, move || {
-            let image = bridge::ask().still_picture(&path, bucket);
-            let _ = sender.send(((path, bucket), image));
-            ctx.request_repaint();
-        });
-        if started.is_err() {
-            self.loading = None;
-        }
+        let pending =
+            live.still_picture_bg(path.to_path_buf(), bucket, crate::workspace::wake(ctx));
+        self.loading = Some((key, pending));
         None
     }
 }
@@ -593,9 +585,23 @@ impl Workspace {
                 self.still_grid(ui, &p, sheet_id, shown, &mut act);
             });
         });
+        if let Some((with_output_lut, picked)) = self.color.gallery.picking_import.take() {
+            match picked.take() {
+                None => self.color.gallery.picking_import = Some((with_output_lut, picked)),
+                Some(files) if !files.is_empty() => {
+                    self.send_request(Request::Color(ColorCommand::GalleryImport {
+                        paths: OneOrMany::Many(files),
+                        album: self.shown_album(),
+                        with_output_lut,
+                        output_lut: None,
+                    }));
+                }
+                Some(_) => {}
+            }
+        }
         self.remove_album_window(ui.ctx(), &p);
         self.export_stills_window(ui.ctx(), &p);
-        self.gallery_act(sheet_id, act);
+        self.gallery_act(ui.ctx(), sheet_id, act);
     }
 
     fn album_list(
@@ -661,10 +667,12 @@ impl Workspace {
                 painter.rect_filled(rect, 2.0, Color32::BLACK);
                 if let Some(m) = memory
                     && ui.is_rect_visible(rect)
-                    && let Some((texture, size)) =
-                        self.color
-                            .gallery
-                            .texture(ui.ctx(), &dir.join(&m.picture), height)
+                    && let Some((texture, size)) = self.color.gallery.texture(
+                        ui.ctx(),
+                        &self.live,
+                        &dir.join(&m.picture),
+                        height,
+                    )
                 {
                     let shown = Rect::from_center_size(rect.center(), fit(size, SLOT));
                     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -789,7 +797,9 @@ impl Workspace {
                             let path = dir.join(&s.picture);
                             if ui.is_rect_visible(rect)
                                 && let Some((texture, size)) =
-                                    self.color.gallery.texture(ui.ctx(), &path, height)
+                                    self.color
+                                        .gallery
+                                        .texture(ui.ctx(), &self.live, &path, height)
                             {
                                 let shown =
                                     Rect::from_center_size(rect.center(), fit(size, PICTURE));
@@ -952,12 +962,17 @@ impl Workspace {
             dialog::form(ui, "export-stills-form", |ui| {
                 dialog::row(ui, "Folder", |ui| {
                     ui.add(egui::TextEdit::singleline(&mut dlg.folder).desired_width(210.0));
-                    if ui.button("Browse").clicked()
-                        && let Some(dir) = rfd::FileDialog::new()
-                            .set_title("Export Folder")
-                            .pick_folder()
+                    if let Some(picked) = &dlg.picking_folder
+                        && let Some(got) = picked.take()
                     {
-                        dlg.folder = dir.to_string_lossy().into_owned();
+                        dlg.picking_folder = None;
+                        if let Some(dir) = got {
+                            dlg.folder = dir.to_string_lossy().into_owned();
+                        }
+                    }
+                    if ui.button("Browse").clicked() {
+                        dlg.picking_folder =
+                            Some(crate::export::Picked::folder(ui.ctx(), "Export Folder"));
                     }
                 });
                 dialog::row(ui, "Format", |ui| {
@@ -1011,7 +1026,7 @@ impl Workspace {
         }
     }
 
-    fn gallery_act(&mut self, sheet_id: &SheetId, act: Option<Act>) {
+    fn gallery_act(&mut self, ctx: &egui::Context, sheet_id: &SheetId, act: Option<Act>) {
         match act {
             Some(Act::Pick(id, true)) => {
                 let mut stills = self.snap.selection.stills.clone();
@@ -1167,25 +1182,19 @@ impl Workspace {
             }
             Some(Act::StopLabel) => self.color.gallery.labeling = None,
             Some(Act::Import(with_output_lut)) => {
-                if let Some(files) = rfd::FileDialog::new()
-                    .set_title("Import Stills")
-                    .add_filter(
-                        "Gallery Stills",
-                        &[
-                            "drx", "dpx", "cin", "tif", "tiff", "jpg", "jpeg", "png", "ppm", "bmp",
-                            "xpm", "exr",
-                        ],
-                    )
-                    .pick_files()
-                    && !files.is_empty()
-                {
-                    self.send_request(Request::Color(ColorCommand::GalleryImport {
-                        paths: OneOrMany::Many(files),
-                        album: self.shown_album(),
-                        with_output_lut,
-                        output_lut: None,
-                    }));
-                }
+                let filters: [(&str, &[&str]); 1] = [(
+                    "Gallery Stills",
+                    &[
+                        "drx", "dpx", "cin", "tif", "tiff", "jpg", "jpeg", "png", "ppm", "bmp",
+                        "xpm", "exr",
+                    ],
+                )];
+                let fut = self
+                    .desk
+                    .pickers
+                    .pick_files("Import Stills", Path::new(""), &filters);
+                self.color.gallery.picking_import =
+                    Some((with_output_lut, crate::export::PickedFiles::ask(ctx, fut)));
             }
             Some(Act::Export(stills, album, with_display_lut)) => {
                 let folder = self
@@ -1202,6 +1211,7 @@ impl Workspace {
                     prefix: String::new(),
                     format: StillFormat::Dpx,
                     with_display_lut,
+                    picking_folder: None,
                 });
             }
             Some(Act::UseLabels(on)) => {
@@ -1519,7 +1529,7 @@ impl Workspace {
                 SplitSource::Still(path) => self
                     .color
                     .gallery
-                    .texture(ui.ctx(), path, pixels[1])
+                    .texture(ui.ctx(), &self.live, path, pixels[1])
                     .map(|(tex, _)| tex),
             };
             if let Some(tex) = texture {

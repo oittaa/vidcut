@@ -34,6 +34,7 @@ pub(crate) struct Reply {
     pub(super) tx: Sender<ReplyEvent>,
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) notice: bool,
+    pub(super) wake: Option<vidcut_bridge::Wake>,
 }
 
 pub(super) struct Answering {
@@ -240,5 +241,7 @@ pub(crate) enum Msg {
         pieces: Vec<vidcut_log::Piece>,
     },
     Preview(Box<Preview>),
+    WindowTask(super::owners::jobs::WindowWork),
+    DropSyncSound(Box<dyn vidcut_bridge::SyncSound>),
     Shutdown,
 }

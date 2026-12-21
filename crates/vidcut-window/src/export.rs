@@ -2,9 +2,11 @@ mod export_page;
 pub(crate) mod thumbnail_timeline;
 
 use crate::bridge::{GuiChange, GuiState};
+use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
 use vidcut_commands::GuiPanel;
 use vidcut_project::model::SheetId;
 
@@ -29,15 +31,12 @@ use super::folders::Kind;
 use super::theme;
 use super::workspace::{Workspace, dim, escape_cancels};
 use crate::bridge;
-use crate::bridge::{JobId, JobInfo, JobKind, JobState, Origin};
+use crate::bridge::{JobId, JobInfo, JobKind, JobState};
 use crate::export::export_page::{AddChoice, QueueStep};
 use crate::number::Number;
 
 #[derive(Debug)]
-pub(super) struct Ask {
-    slot: Arc<Mutex<Option<vidcut_base::Result<Response>>>>,
-    stop: Arc<AtomicBool>,
-}
+pub(super) struct Ask(bridge::Asked);
 
 impl Ask {
     pub(crate) fn send_request(
@@ -45,7 +44,7 @@ impl Ask {
         ctx: &egui::Context,
         request: vidcut_commands::Request,
     ) -> Self {
-        Self::send_envelope(live, ctx, Ok(Envelope::new(request)))
+        Self(live.ask(Envelope::new(request), crate::workspace::wake(ctx)))
     }
 
     pub(crate) fn send_request_dry(
@@ -55,39 +54,19 @@ impl Ask {
     ) -> Self {
         let mut envelope = Envelope::new(request);
         envelope.dry_run = true;
-        Self::send_envelope(live, ctx, Ok(envelope))
-    }
-
-    fn send_envelope(
-        live: &bridge::Bridge,
-        ctx: &egui::Context,
-        envelope: vidcut_base::Result<Envelope>,
-    ) -> Self {
-        let slot = Arc::new(Mutex::new(None));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (out, halt, live, ctx) = (slot.clone(), stop.clone(), live.clone(), ctx.clone());
-        let _ = vidcut_system::threads::spawn(
-            "vidcut-ask",
-            vidcut_system::threads::Work::Interactive,
-            move || {
-                let mut going = |_| !halt.load(Ordering::Relaxed);
-                let result = envelope
-                    .and_then(|e| live.call(e, Origin::Gui { drag: false }, None, &mut going));
-                *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
-                ctx.request_repaint();
-            },
-        );
-        Self { slot, stop }
+        Self(live.ask(envelope, crate::workspace::wake(ctx)))
     }
 
     pub(crate) fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.0.cancel();
     }
 
     pub(crate) fn take(&self) -> Option<vidcut_base::Result<Response>> {
-        self.slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+        self.0.take()
     }
 }
+
+pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 pub(crate) trait Dialogs: Send + Sync {
     fn save_file(
@@ -96,16 +75,21 @@ pub(crate) trait Dialogs: Send + Sync {
         folder: &Path,
         name: &str,
         extensions: &[&str],
-    ) -> Option<PathBuf>;
-    fn pick_file(&self, title: &str, folder: &Path, extensions: &[&str]) -> Option<PathBuf>;
-    fn pick_folder(&self, title: &str, folder: &Path) -> Option<PathBuf>;
+    ) -> BoxFuture<Option<PathBuf>>;
+    fn pick_file(
+        &self,
+        title: &str,
+        folder: &Path,
+        extensions: &[&str],
+    ) -> BoxFuture<Option<PathBuf>>;
+    fn pick_folder(&self, title: &str, folder: &Path) -> BoxFuture<Option<PathBuf>>;
     fn pick_files(
         &self,
         _title: &str,
         _folder: &Path,
         _filters: &[(&str, &[&str])],
-    ) -> Vec<PathBuf> {
-        Vec::new()
+    ) -> BoxFuture<Vec<PathBuf>> {
+        Box::pin(std::future::ready(Vec::new()))
     }
 }
 
@@ -118,68 +102,155 @@ impl Dialogs for RfdDialogs {
         folder: &Path,
         name: &str,
         extensions: &[&str],
-    ) -> Option<PathBuf> {
-        rfd::FileDialog::new()
+    ) -> BoxFuture<Option<PathBuf>> {
+        let fut = rfd::AsyncFileDialog::new()
             .set_title(title)
             .set_directory(folder)
             .set_file_name(name)
             .add_filter(extensions.join(", "), extensions)
-            .save_file()
+            .save_file();
+        Box::pin(async move { fut.await.map(|f| f.path().to_path_buf()) })
     }
 
-    fn pick_file(&self, title: &str, folder: &Path, extensions: &[&str]) -> Option<PathBuf> {
-        rfd::FileDialog::new()
+    fn pick_file(
+        &self,
+        title: &str,
+        folder: &Path,
+        extensions: &[&str],
+    ) -> BoxFuture<Option<PathBuf>> {
+        let fut = rfd::AsyncFileDialog::new()
             .set_title(title)
             .set_directory(folder)
             .add_filter(extensions.join(", "), extensions)
-            .pick_file()
+            .pick_file();
+        Box::pin(async move { fut.await.map(|f| f.path().to_path_buf()) })
     }
 
-    fn pick_folder(&self, title: &str, folder: &Path) -> Option<PathBuf> {
-        rfd::FileDialog::new()
+    fn pick_folder(&self, title: &str, folder: &Path) -> BoxFuture<Option<PathBuf>> {
+        let fut = rfd::AsyncFileDialog::new()
             .set_title(title)
             .set_directory(folder)
-            .pick_folder()
+            .pick_folder();
+        Box::pin(async move { fut.await.map(|f| f.path().to_path_buf()) })
     }
 
-    fn pick_files(&self, title: &str, folder: &Path, filters: &[(&str, &[&str])]) -> Vec<PathBuf> {
-        let mut dialog = rfd::FileDialog::new()
+    fn pick_files(
+        &self,
+        title: &str,
+        folder: &Path,
+        filters: &[(&str, &[&str])],
+    ) -> BoxFuture<Vec<PathBuf>> {
+        let mut dialog = rfd::AsyncFileDialog::new()
             .set_title(title)
             .set_directory(folder);
         for (name, extensions) in filters {
             dialog = dialog.add_filter(*name, extensions);
         }
-        dialog
-            .add_filter("all files", &["*"])
-            .pick_files()
-            .unwrap_or_default()
+        let fut = dialog.add_filter("all files", &["*"]).pick_files();
+        Box::pin(async move {
+            fut.await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        })
+    }
+}
+
+struct WakeCtx(egui::Context);
+
+impl Wake for WakeCtx {
+    fn wake(self: Arc<Self>) {
+        self.0.request_repaint();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.request_repaint();
+    }
+}
+
+struct PickSlot<T> {
+    fut: Option<BoxFuture<T>>,
+    wake: Arc<WakeCtx>,
+}
+
+impl<T> std::fmt::Debug for PickSlot<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PickSlot").finish_non_exhaustive()
     }
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Picked(Arc<Mutex<Option<Option<PathBuf>>>>);
+pub(super) struct Picked(Arc<Mutex<PickSlot<Option<PathBuf>>>>);
 
 impl Picked {
     pub(crate) fn ask(
         ctx: &egui::Context,
-        f: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+        fut: impl Future<Output = Option<PathBuf>> + Send + 'static,
     ) -> Self {
-        let slot = Arc::new(Mutex::new(None));
-        let (out, ctx) = (slot.clone(), ctx.clone());
-        let _ = vidcut_system::threads::spawn(
-            "vidcut-file-dialog",
-            vidcut_system::threads::Work::Interactive,
-            move || {
-                let path = f();
-                *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
-                ctx.request_repaint();
-            },
-        );
-        Self(slot)
+        Self(Arc::new(Mutex::new(PickSlot {
+            fut: Some(Box::pin(fut)),
+            wake: Arc::new(WakeCtx(ctx.clone())),
+        })))
+    }
+
+    pub(crate) fn file(ctx: &egui::Context, title: &str) -> Self {
+        let fut = rfd::AsyncFileDialog::new().set_title(title).pick_file();
+        Self::ask(
+            ctx,
+            async move { fut.await.map(|f| f.path().to_path_buf()) },
+        )
+    }
+
+    pub(crate) fn folder(ctx: &egui::Context, title: &str) -> Self {
+        let fut = rfd::AsyncFileDialog::new().set_title(title).pick_folder();
+        Self::ask(
+            ctx,
+            async move { fut.await.map(|f| f.path().to_path_buf()) },
+        )
     }
 
     pub(crate) fn take(&self) -> Option<Option<PathBuf>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let waker = Waker::from(slot.wake.clone());
+        let fut = slot.fut.as_mut()?;
+        let mut cx = Context::from_waker(&waker);
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(val) => {
+                slot.fut = None;
+                Some(val)
+            }
+            Poll::Pending => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PickedFiles(Arc<Mutex<PickSlot<Vec<PathBuf>>>>);
+
+impl PickedFiles {
+    pub(crate) fn ask(
+        ctx: &egui::Context,
+        fut: impl Future<Output = Vec<PathBuf>> + Send + 'static,
+    ) -> Self {
+        Self(Arc::new(Mutex::new(PickSlot {
+            fut: Some(Box::pin(fut)),
+            wake: Arc::new(WakeCtx(ctx.clone())),
+        })))
+    }
+
+    pub(crate) fn take(&self) -> Option<Vec<PathBuf>> {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let waker = Waker::from(slot.wake.clone());
+        let fut = slot.fut.as_mut()?;
+        let mut cx = Context::from_waker(&waker);
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(val) => {
+                slot.fut = None;
+                Some(val)
+            }
+            Poll::Pending => None,
+        }
     }
 }
 
@@ -385,9 +456,9 @@ impl MediaStorage {
     fn listed(&self, path: &Path) -> Option<&StorageEntry> {
         let same = self.entries.iter().find(|e| e.path == path);
         same.or_else(|| {
-            let file = vidcut_system::dirs::canonical(path).ok()?;
+            let file = bridge::ask().canonical(path).ok()?;
             (self.entries.iter())
-                .find(|e| vidcut_system::dirs::canonical(&e.path).is_ok_and(|p| p == file))
+                .find(|e| bridge::ask().canonical(&e.path).is_ok_and(|p| p == file))
         })
     }
 
@@ -837,12 +908,12 @@ fn foreign_job_target(
     bridge::ask().job_target(&params, (j.timeline, tl), None, None)
 }
 
-fn show_location(path: &Path, is_dir: bool) {
+fn show_location(live: &bridge::Bridge, path: &Path, is_dir: bool) {
     if is_dir && !path.is_dir() {
         let target = path.ancestors().find(|a| a.is_dir()).unwrap_or(path);
-        super::file_manager::show(target);
+        live.reveal_file(target.to_path_buf());
     } else {
-        super::file_manager::show(path);
+        live.reveal_file(path.to_path_buf());
     }
 }
 
@@ -1328,7 +1399,8 @@ impl Workspace {
                         list,
                     )) => {
                         let current = self.snap.project.as_ref().map(|p| {
-                            vidcut_system::dirs::canonical(&p.path)
+                            bridge::ask()
+                                .canonical(&p.path)
                                 .unwrap_or_else(|_| p.path.clone())
                         });
                         self.export.other_queues = list
@@ -1452,7 +1524,7 @@ impl Workspace {
                             ui.horizontal(|ui| {
                                 if let Some(first) = item.outputs.first() {
                                     if ui.small_button("Open Output").clicked() {
-                                        super::file_manager::open(first);
+                                        self.live.open_file(first.clone());
                                     }
                                     if ui.small_button("Reveal in Media Storage").clicked() {
                                         reveal = Some(first.clone());
@@ -1508,7 +1580,7 @@ impl Workspace {
                 }
                 if ui.button("Open File Location").clicked() {
                     let target = ms.selected.as_deref().unwrap_or(ms.folder.as_path());
-                    super::file_manager::show(target);
+                    self.live.reveal_file(target.to_path_buf());
                 }
                 ui.add(egui::Label::new(dim(ms.folder.display().to_string())).truncate());
             });
@@ -1540,7 +1612,7 @@ impl Workspace {
                                 }
                             }
                             if resp.double_clicked() && !e.is_dir {
-                                super::file_manager::open(&e.path);
+                                self.live.open_file(e.path.clone());
                             }
                         }
                     });
@@ -1564,7 +1636,7 @@ impl Workspace {
                     .clicked()
                     && let Some(p) = &ms.selected
                 {
-                    super::file_manager::open(p);
+                    self.live.open_file(p.clone());
                 }
                 if ui.button("Close").clicked() {
                     close = true;
@@ -1710,9 +1782,10 @@ impl Workspace {
                 .map_or("mp4", |p| p.settings.container.extension());
             let file = format!("{}.{ext}", self.project_stem());
             let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
-            let picking = Picked::ask(ctx, move || {
-                dialogs.save_file("Quick Export", &folder, &file, &[ext])
-            });
+            let picking = Picked::ask(
+                ctx,
+                dialogs.save_file("Quick Export", &folder, &file, &[ext]),
+            );
             q.error = None;
             let params = ExportParams {
                 preset: Some(name),
@@ -1814,9 +1887,10 @@ impl Workspace {
                     let ext = output.extension().map(|e| e.to_string_lossy().to_string());
                     let (file, ext) = (file.unwrap_or_default(), ext.unwrap_or_default());
                     let dialogs = self.desk.pickers.clone();
-                    s.rename = Some(Picked::ask(ctx, move || {
-                        dialogs.save_file("Rename", &folder, &file, &[ext.as_str()])
-                    }));
+                    s.rename = Some(Picked::ask(
+                        ctx,
+                        dialogs.save_file("Rename", &folder, &file, &[ext.as_str()]),
+                    ));
                 }
                 Some(AddChoice::Cancel) => return,
                 None => {}
@@ -2374,7 +2448,9 @@ impl Workspace {
                             ui.add(egui::Label::new(dim(n)).wrap());
                         }
                         let can_rewind = self.can_rewind_job(j);
-                        job_view(ui, j, can_rewind, |request| self.send_request(request));
+                        job_view(ui, j, can_rewind, &self.live, |request| {
+                            self.send_request(request)
+                        });
                         egui::CollapsingHeader::new("Details")
                             .id_salt(("job-details", &j.id))
                             .show(ui, |ui| job_details(ui, j, rate, project.as_deref()));
@@ -2389,9 +2465,10 @@ impl Workspace {
     pub(crate) fn import_timeline(&mut self, ctx: &egui::Context, flatten: bool) {
         self.export.flatten = flatten;
         let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
-        self.export.otio = Some(Otio::PickImport(Picked::ask(ctx, move || {
-            dialogs.pick_file("Import Timeline", &folder, &["otio", "otioz"])
-        })));
+        self.export.otio = Some(Otio::PickImport(Picked::ask(
+            ctx,
+            dialogs.pick_file("Import Timeline", &folder, &["otio", "otioz"]),
+        )));
     }
 
     pub(crate) fn export_timeline(&mut self, ctx: &egui::Context, bundle: bool) {
@@ -2412,9 +2489,7 @@ impl Workspace {
             "Export Timeline"
         };
         self.export.otio = Some(Otio::PickExport(
-            Picked::ask(ctx, move || {
-                dialogs.save_file(title, &folder, &file, &[ext])
-            }),
+            Picked::ask(ctx, dialogs.save_file(title, &folder, &file, &[ext])),
             ext,
         ));
     }
@@ -2564,9 +2639,10 @@ impl Workspace {
                     Some(true) => {
                         let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
                         Some(Otio::PickSearch {
-                            picked: Picked::ask(ctx, move || {
-                                dialogs.pick_folder("Where Is the Media?", &folder)
-                            }),
+                            picked: Picked::ask(
+                                ctx,
+                                dialogs.pick_folder("Where Is the Media?", &folder),
+                            ),
                             path,
                             mode,
                         })
@@ -2900,7 +2976,13 @@ fn bpp_from_bitrate(width: u32, height: u32, fps: f64, bitrate: u64) -> f64 {
     bitrate as f64 / (pixels * rate)
 }
 
-pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: impl Fn(Request)) {
+pub(super) fn job_view(
+    ui: &mut egui::Ui,
+    j: &JobInfo,
+    can_rewind: bool,
+    live: &bridge::Bridge,
+    send: impl Fn(Request),
+) {
     match j.state {
         JobState::Queued => {
             ui.label(dim("Waiting for the jobs before it"));
@@ -3014,10 +3096,10 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: i
                 if let Some(path) = job_paths(j) {
                     ui.label(dim(path.display().to_string()));
                     if ui.small_button("Open").clicked() {
-                        super::file_manager::open(path);
+                        live.open_file(path.to_path_buf());
                     }
                     if ui.small_button("Show in Folder").clicked() {
-                        super::file_manager::show(path);
+                        live.reveal_file(path.to_path_buf());
                     }
                 }
             });

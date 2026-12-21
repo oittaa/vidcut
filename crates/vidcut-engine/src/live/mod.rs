@@ -156,6 +156,7 @@ impl Live {
                 tx,
                 cancel: cancel.clone(),
                 notice: false,
+                wake: None,
             }),
         );
         let outcome = 'wait: loop {
@@ -493,6 +494,19 @@ impl Live {
                 outcome,
                 pieces,
             } => changed = self.job_finished(id, *outcome, pieces),
+            Msg::WindowTask(work) => {
+                self.jobs.start_background(
+                    JobKind::Command,
+                    "window",
+                    owners::jobs::JobWork::WindowWork(work),
+                    &self.tx,
+                );
+                changed = false;
+            }
+            Msg::DropSyncSound(sound) => {
+                owners::jobs::spawn::drop_sync_sound(sound);
+                changed = false;
+            }
             Msg::Shutdown => return false,
         }
         self.dirty |= changed;

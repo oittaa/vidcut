@@ -218,7 +218,7 @@ dep_err=$(
       may["vidcut-play"] = "base|log|system|project|plan|media|render"
       may["vidcut-export"] = "base|log|system|project|plan|media|render"
       may["vidcut-analysis"] = "base|log|system|project|plan|media|ai|render"
-      may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: step 26
+      may["vidcut-window"] = "base|log|project|settings|commands|bridge"
       may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play|export|analysis"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-export"] = no["vidcut-analysis"] = "eframe|egui|clap|toml|cpal"
@@ -646,6 +646,20 @@ PANELS
 if [[ -n "$open_values" ]]; then
   echo "a panel's value is open to the others:" >&2
   printf '%s\n' "$open_values" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "no std::thread or vidcut-system in vidcut-window"
+win_sys_err=$(
+  grep -E '^crates/vidcut-window/(Cargo\.toml|src/.*\.rs)$' "$tmp_check/all_files" \
+    | LC_ALL=C xargs awk '
+      /std::thread|vidcut_system|vidcut-system/ {
+        printf "%s:%d: %s\n", FILENAME, FNR, $0
+      }'
+)
+if [[ -n "$win_sys_err" ]]; then
+  echo "vidcut-window must not use std::thread or vidcut-system:" >&2
+  printf '%s\n' "$win_sys_err" | sed 's/^/  /' >&2
   exit 1
 fi
 

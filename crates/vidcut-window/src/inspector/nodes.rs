@@ -982,12 +982,19 @@ fn clip_image_rows(
         if field.lost_focus() && text != now {
             own.push(node_set(slot, |c| c.image_file = Some(text.into())));
         }
-        if ui.button("Browse").clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .set_title("Choose Image or Clip")
-                .pick_file()
+        let pick_id =
+            ui.make_persistent_id(("inspector-shading-clip-file-pick", slot, name, s.element));
+        if let Some(picked) = ui.data(|d| d.get_temp::<crate::export::Picked>(pick_id))
+            && let Some(got) = picked.take()
         {
-            own.push(node_set(slot, |c| c.image_file = Some(path)));
+            ui.data_mut(|d| d.remove::<crate::export::Picked>(pick_id));
+            if let Some(path) = got {
+                own.push(node_set(slot, |c| c.image_file = Some(path)));
+            }
+        }
+        if ui.button("Browse").clicked() {
+            let picked = crate::export::Picked::file(ui.ctx(), "Choose Image or Clip");
+            ui.data_mut(|d| d.insert_temp(pick_id, picked));
         }
     });
     if reset(ui, set) {

@@ -21,5 +21,12 @@ pub fn ready() {
 }
 
 pub fn window(project: Option<PathBuf>, wrap: vidcut_window::Wrap) -> Result<()> {
-    vidcut_window::run(vidcut_engine::live::for_window(project), wrap)
+    let ran = vidcut_window::run(vidcut_engine::live::for_window(project), wrap);
+    vidcut_system::threads::ending("the closing threads");
+    vidcut_system::threads::join_closing();
+    vidcut_system::threads::ending("the process's exit");
+    if ran.is_ok() {
+        vidcut_system::threads::exit_now(0);
+    }
+    ran
 }

@@ -30,6 +30,17 @@ pub(super) struct ImportUi {
     picks: Picks,
     dropped: Vec<PathBuf>,
     choice: Option<Choice>,
+    picking_folder: Option<(Option<String>, crate::export::Picked)>,
+    picking_files: Option<(Target, crate::export::PickedFiles)>,
+    reading_folder: Option<(
+        PathBuf,
+        Option<String>,
+        crate::bridge::Pending<crate::bridge::FolderRuns>,
+    )>,
+    scanning_drop: Option<(
+        Option<String>,
+        crate::bridge::Pending<crate::bridge::DroppedScan>,
+    )>,
 }
 
 impl ImportUi {
@@ -65,16 +76,6 @@ struct PickedFolder {
     path: PathBuf,
     bin: Option<String>,
     runs: Vec<(PathBuf, ImageSequence)>,
-}
-
-impl PickedFolder {
-    fn read(path: PathBuf, bin: Option<String>) -> Self {
-        let runs = vidcut_bridge::ask()
-            .read_folder(&path)
-            .map(|f| f.runs())
-            .unwrap_or_default();
-        Self { path, bin, runs }
-    }
 }
 
 fn push(picks: &Picks, ctx: Option<&egui::Context>, pick: Pick) {
@@ -196,61 +197,49 @@ impl Workspace {
         (bin, folder)
     }
 
-    pub(crate) fn import_folder(&self) {
+    pub(crate) fn import_folder(&mut self) {
         if self.project().is_none() {
             return;
         }
+        let Some(ctx) = self.pool.import.ctx.clone() else {
+            return;
+        };
         let (bin, folder) = self.import_from();
-        let (dialogs, picks, ctx) = (
-            self.desk.pickers.clone(),
-            self.pool.import.picks.clone(),
-            self.pool.import.ctx.clone(),
-        );
-        let _ = vidcut_system::threads::spawn(
-            "vidcut-import-dialog",
-            vidcut_system::threads::Work::Interactive,
-            move || {
-                let Some(path) = dialogs.pick_folder("Import Media Folder", &folder) else {
-                    return;
-                };
-                let folder = PickedFolder::read(path, bin);
-                push(&picks, ctx.as_ref(), Pick::Folder(folder));
-            },
-        );
+        let fut = self
+            .desk
+            .pickers
+            .pick_folder("Import Media Folder", &folder);
+        self.pool.import.picking_folder = Some((bin, crate::export::Picked::ask(&ctx, fut)));
     }
 
-    pub(crate) fn import_media(&self) {
+    pub(crate) fn import_media(&mut self) {
         if self.project().is_none() {
             return;
         }
+        let Some(ctx) = self.pool.import.ctx.clone() else {
+            return;
+        };
         let (bin, folder) = self.import_from();
-        let (dialogs, picks, ctx) = (
-            self.desk.pickers.clone(),
-            self.pool.import.picks.clone(),
-            self.pool.import.ctx.clone(),
-        );
-        let _ = vidcut_system::threads::spawn(
-            "vidcut-import-dialog",
-            vidcut_system::threads::Work::Interactive,
-            move || {
-                let filters = filters();
-                let filters: Vec<(&str, &[&str])> = filters
-                    .iter()
-                    .map(|(name, types)| (*name, types.as_slice()))
-                    .collect();
-                let files = dialogs.pick_files("Import Media", &folder, &filters);
-                if !files.is_empty() {
-                    let to = Target { bin, matte: None };
-                    push(&picks, ctx.as_ref(), Pick::Files(files, to));
-                }
-            },
-        );
+        let filters = filters();
+        let filters: Vec<(&str, &[&str])> = filters
+            .iter()
+            .map(|(name, types)| (*name, types.as_slice()))
+            .collect();
+        let fut = self
+            .desk
+            .pickers
+            .pick_files("Import Media", &folder, &filters);
+        let to = Target { bin, matte: None };
+        self.pool.import.picking_files = Some((to, crate::export::PickedFiles::ask(&ctx, fut)));
     }
 
-    pub(super) fn import_matte(&self, of: Option<MediaId>) {
+    pub(super) fn import_matte(&mut self, of: Option<MediaId>) {
         if self.project().is_none() {
             return;
         }
+        let Some(ctx) = self.pool.import.ctx.clone() else {
+            return;
+        };
         let (bin, folder) = self.import_from();
         let (title, bin) = match of {
             Some(_) => ("Add Clip Matte", None),
@@ -260,50 +249,22 @@ impl Workspace {
             bin,
             matte: Some(Matte { of }),
         };
-        let (dialogs, picks, ctx) = (
-            self.desk.pickers.clone(),
-            self.pool.import.picks.clone(),
-            self.pool.import.ctx.clone(),
-        );
-        let _ = vidcut_system::threads::spawn(
-            "vidcut-import-dialog",
-            vidcut_system::threads::Work::Interactive,
-            move || {
-                let types = [MEDIA_TYPES, IMAGE_TYPES].concat();
-                let filters: [(&str, &[&str]); 1] = [("video and images", &types)];
-                let files = dialogs.pick_files(title, &folder, &filters);
-                if !files.is_empty() {
-                    push(&picks, ctx.as_ref(), Pick::Files(files, to));
-                }
-            },
-        );
+        let types = [MEDIA_TYPES, IMAGE_TYPES].concat();
+        let filters: [(&str, &[&str]); 1] = [("video and images", &types)];
+        let fut = self.desk.pickers.pick_files(title, &folder, &filters);
+        self.pool.import.picking_files = Some((to, crate::export::PickedFiles::ask(&ctx, fut)));
     }
 
-    fn import_dropped(&self, paths: Vec<PathBuf>) {
+    fn import_dropped(&mut self, paths: Vec<PathBuf>) {
         if self.project().is_none() {
             return;
         }
+        let Some(ctx) = self.pool.import.ctx.clone() else {
+            return;
+        };
         let (bin, _) = self.import_from();
-        let (picks, ctx) = (self.pool.import.picks.clone(), self.pool.import.ctx.clone());
-        let _ = vidcut_system::threads::spawn(
-            "vidcut-import-drop",
-            vidcut_system::threads::Work::Interactive,
-            move || {
-                let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) =
-                    paths.into_iter().partition(|p| p.is_dir());
-                if !files.is_empty() {
-                    let to = Target {
-                        bin: bin.clone(),
-                        matte: None,
-                    };
-                    push(&picks, ctx.as_ref(), Pick::Files(files, to));
-                }
-                for path in folders {
-                    let folder = PickedFolder::read(path, bin.clone());
-                    push(&picks, ctx.as_ref(), Pick::Folder(folder));
-                }
-            },
-        );
+        let pending = self.live.scan_dropped(paths, crate::workspace::wake(&ctx));
+        self.pool.import.scanning_drop = Some((bin, pending));
     }
 
     pub(crate) fn take_dropped(&mut self, ctx: &egui::Context) {
@@ -412,6 +373,68 @@ impl Workspace {
     pub(crate) fn import_window(&mut self, ctx: &egui::Context) {
         self.pool.import.ctx = Some(ctx.clone());
         self.take_dropped(ctx);
+        if let Some((bin, picked)) = self.pool.import.picking_folder.take() {
+            match picked.take() {
+                None => self.pool.import.picking_folder = Some((bin, picked)),
+                Some(None) => {}
+                Some(Some(path)) => {
+                    let pending = self
+                        .live
+                        .read_folder_bg(path.clone(), crate::workspace::wake(ctx));
+                    self.pool.import.reading_folder = Some((path, bin, pending));
+                }
+            }
+        }
+        if let Some((to, picked)) = self.pool.import.picking_files.take() {
+            match picked.take() {
+                None => self.pool.import.picking_files = Some((to, picked)),
+                Some(files) if !files.is_empty() => {
+                    push(&self.pool.import.picks, Some(ctx), Pick::Files(files, to));
+                }
+                Some(_) => {}
+            }
+        }
+        if let Some((path, bin, pending)) = self.pool.import.reading_folder.take() {
+            match pending.take() {
+                None => self.pool.import.reading_folder = Some((path, bin, pending)),
+                Some(runs) => {
+                    push(
+                        &self.pool.import.picks,
+                        Some(ctx),
+                        Pick::Folder(PickedFolder { path, bin, runs }),
+                    );
+                }
+            }
+        }
+        if let Some((bin, pending)) = self.pool.import.scanning_drop.take() {
+            match pending.take() {
+                None => self.pool.import.scanning_drop = Some((bin, pending)),
+                Some(scan) => {
+                    if !scan.files.is_empty() {
+                        let to = Target {
+                            bin: bin.clone(),
+                            matte: None,
+                        };
+                        push(
+                            &self.pool.import.picks,
+                            Some(ctx),
+                            Pick::Files(scan.files, to),
+                        );
+                    }
+                    for (path, runs) in scan.folders {
+                        push(
+                            &self.pool.import.picks,
+                            Some(ctx),
+                            Pick::Folder(PickedFolder {
+                                path,
+                                bin: bin.clone(),
+                                runs,
+                            }),
+                        );
+                    }
+                }
+            }
+        }
         while self.pool.import.choice.is_none() {
             let pick = self
                 .pool

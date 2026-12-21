@@ -42,10 +42,10 @@ pub fn for_window(project: Option<PathBuf>) -> Start {
                 socket.display()
             );
         }
+        engine.attach_session(session);
         Started {
             engine: Arc::new(engine),
             viewer: Arc::new(viewer),
-            session,
         }
     })
 }

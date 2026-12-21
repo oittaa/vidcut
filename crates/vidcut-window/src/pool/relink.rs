@@ -32,15 +32,16 @@ struct Report {
 impl Workspace {
     pub(super) fn relink_missing(&mut self, ctx: &egui::Context) {
         let (dialogs, folder) = (self.desk.pickers.clone(), self.media_folder());
-        self.pool.relink.state = Some(State::Folder(Picked::ask(ctx, move || {
-            dialogs.pick_folder("Where Is the Media?", &folder)
-        })));
+        self.pool.relink.state = Some(State::Folder(Picked::ask(
+            ctx,
+            dialogs.pick_folder("Where Is the Media?", &folder),
+        )));
     }
 
     pub(super) fn relink_one(&mut self, ctx: &egui::Context, media: MediaId) {
         let (dialogs, folder) = (self.desk.pickers.clone(), self.media_folder());
         let types = import::media_types();
-        let picked = Picked::ask(ctx, move || dialogs.pick_file("Relink", &folder, &types));
+        let picked = Picked::ask(ctx, dialogs.pick_file("Relink", &folder, &types));
         self.pool.relink.state = Some(State::File(picked, media));
     }
 

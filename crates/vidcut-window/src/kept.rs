@@ -1,8 +1,8 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::thread::ThreadId;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use eframe::egui::accesskit::{Node, NodeId, TreeUpdate};
@@ -38,10 +38,12 @@ struct Panel {
     wake: f64,
 }
 
+thread_local! {
+    static QUIET: Cell<bool> = const { Cell::new(false) };
+}
+
 struct Asked {
     least: AtomicU64,
-    ours: AtomicBool,
-    thread: ThreadId,
 }
 
 #[derive(Default)]
@@ -231,12 +233,10 @@ impl Asked {
     fn on(ctx: &Context) -> Arc<Self> {
         let asked = Arc::new(Self {
             least: AtomicU64::new(NEVER),
-            ours: AtomicBool::new(false),
-            thread: std::thread::current().id(),
         });
         let seen = asked.clone();
         ctx.set_repaint_observer(move |info| {
-            if !seen.ours.load(Relaxed) || std::thread::current().id() != seen.thread {
+            if !QUIET.get() {
                 let delay = u64::try_from(info.delay.as_micros()).unwrap_or(NEVER);
                 seen.least.fetch_min(delay, Relaxed);
             }
@@ -249,9 +249,9 @@ impl Asked {
     }
 
     fn quietly(&self, ctx: &Context, wait: f64) {
-        self.ours.store(true, Relaxed);
+        let was = QUIET.replace(true);
         ctx.request_repaint_after(Duration::from_secs_f64(wait.max(0.0)));
-        self.ours.store(false, Relaxed);
+        QUIET.set(was);
     }
 }
 

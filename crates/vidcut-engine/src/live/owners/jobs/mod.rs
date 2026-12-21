@@ -57,6 +57,35 @@ pub(crate) struct CreatedProject {
     pub(in crate::live) warnings: Vec<String>,
 }
 
+pub(crate) enum WindowWork {
+    ReadFolder {
+        path: PathBuf,
+        tx: Sender<vidcut_bridge::FolderRuns>,
+        wake: vidcut_bridge::Wake,
+    },
+    ScanDropped {
+        paths: Vec<PathBuf>,
+        tx: Sender<vidcut_bridge::DroppedScan>,
+        wake: vidcut_bridge::Wake,
+    },
+    StillPicture {
+        path: PathBuf,
+        height: u32,
+        tx: Sender<Option<Image>>,
+        wake: vidcut_bridge::Wake,
+    },
+    TitlePicture {
+        fonts: vidcut_bridge::Fonts,
+        title: Box<vidcut_project::model::Title>,
+        size: (u32, u32),
+        timeline: u32,
+        tx: Sender<Option<vidcut_project::letters::Sprite>>,
+        wake: vidcut_bridge::Wake,
+    },
+    RevealFile(PathBuf),
+    OpenFile(PathBuf),
+}
+
 pub(in crate::live) enum JobWork {
     Export {
         project: Box<Project>,
@@ -166,6 +195,7 @@ pub(in crate::live) enum JobWork {
     },
     Colors(Arc<Project>),
     HistoryCompact(Arc<vidcut_storage::Store>),
+    WindowWork(WindowWork),
     HistoryPreview(Box<HistoryPreviewWork>),
     Thumbnails {
         media: Box<vidcut_project::model::Media>,
@@ -239,6 +269,7 @@ pub(crate) enum JobOutcome {
         colors: TimelineSpace,
     },
     HistoryCompact,
+    WindowWork,
     HistoryPreview {
         at: PreviewAt,
         rev: u64,
@@ -369,6 +400,7 @@ impl JobWork {
             Self::Projectless { .. } | Self::ProjectTask { .. } => "engine",
             Self::SaveDynamicsPreset { .. }
             | Self::HistoryCompact(_)
+            | Self::WindowWork(_)
             | Self::HistoryPreview(_)
             | Self::RenderIndex { .. } => "storage",
             Self::AwaitGui(_) | Self::Layout { .. } => "window",

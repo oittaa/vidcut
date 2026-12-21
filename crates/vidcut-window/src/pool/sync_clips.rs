@@ -271,7 +271,7 @@ impl Workspace {
 
     fn show_sync_clips(&mut self, window: SyncClips) {
         let solo = self.pool.sync_clips.solo;
-        self.pool.close_sync_clips();
+        self.pool.close_sync_clips(&self.live);
         self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
         self.pool.sync_clips = SyncClips {
             open: true,
@@ -286,7 +286,7 @@ impl Workspace {
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             if self.pool.sync_clips.failed.is_empty() {
-                self.pool.close_sync_clips();
+                self.pool.close_sync_clips(&self.live);
             } else {
                 self.pool.sync_clips.failed.clear();
             }
@@ -394,14 +394,14 @@ impl Workspace {
             Ok(answer) => answer,
             Err(e) => {
                 if what == Waiting::Places {
-                    self.pool.close_sync_clips();
+                    self.pool.close_sync_clips(&self.live);
                 }
                 self.say(e.message);
                 return;
             }
         };
         if what == Waiting::Save {
-            self.pool.close_sync_clips();
+            self.pool.close_sync_clips(&self.live);
             return;
         }
         let Some(p) = self.project_shared() else {
@@ -463,7 +463,7 @@ impl Workspace {
             return;
         }
         let Some(p) = self.project_shared() else {
-            self.pool.close_sync_clips();
+            self.pool.close_sync_clips(&self.live);
             return;
         };
         self.sync_clips_follow(ctx, &p);
@@ -484,7 +484,7 @@ impl Workspace {
         });
         self.pool.sync_clips.window = window;
         if !open || cancel {
-            self.pool.close_sync_clips();
+            self.pool.close_sync_clips(&self.live);
             return;
         }
         self.pool.sync_clips_failed(ctx);
@@ -790,17 +790,13 @@ impl Workspace {
 }
 
 impl crate::pool::PoolUi {
-    pub(super) fn close_sync_clips(&mut self) {
+    pub(super) fn close_sync_clips(&mut self, live: &crate::bridge::Bridge) {
         let s = &mut self.sync_clips;
         if let Some((_, ask)) = &s.waiting {
             ask.stop();
         }
         if let Some(sound) = s.sound.take() {
-            let _ = vidcut_system::threads::closing(
-                "vidcut-sync-clips-close",
-                vidcut_system::threads::Work::Interactive,
-                move || drop(sound),
-            );
+            live.release_sync_sound(sound);
         }
         s.window.close();
         let window = std::mem::take(&mut s.window);

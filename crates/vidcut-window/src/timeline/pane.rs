@@ -447,7 +447,7 @@ impl Workspace {
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
         let transcribed = self.snap.transcribed.clone();
         let mut title_thumbs = std::mem::take(&mut self.timeline.title_thumbs);
-        title_thumbs.begin_frame(ui.ctx());
+        title_thumbs.begin_frame(ui.ctx(), &self.live);
         let sheet = drawn.sheet_key();
         let chosen_keys = self.timeline.keys.clone();
         let audio_trim = self.timeline.audio_trim(drawn, drawn_sheet);
