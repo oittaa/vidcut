@@ -705,7 +705,6 @@ panels/inspector/node_panel.rs upward
 panels/inspector/nodes.rs cross:text
 panels/inspector/noise.rs impl_workspace
 panels/inspector/noise.rs upward
-panels/inspector/path_settings.rs cross:sound
 panels/inspector/path_settings.rs impl_workspace
 panels/inspector/path_settings.rs upward
 panels/inspector/reverb.rs impl_workspace
@@ -716,7 +715,6 @@ panels/inspector/sections.rs cross:timeline
 panels/inspector/sections.rs cross:viewer
 panels/inspector/sections.rs impl_workspace
 panels/inspector/sections.rs upward
-panels/inspector/text_plus_text.rs cross:viewer
 panels/inspector/text_plus_text.rs impl_workspace
 panels/inspector/text_plus_text.rs upward
 panels/inspector/titles.rs cross:text
@@ -725,14 +723,12 @@ panels/inspector/titles.rs upward
 panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
-panels/pool/mod.rs cross:timeline
 panels/pool/mod.rs impl_workspace
 panels/pool/mod.rs upward
 panels/pool/sync_bin.rs impl_workspace
 panels/pool/sync_bin.rs upward
 panels/pool/sync_clips.rs impl_workspace
 panels/pool/sync_clips.rs upward
-panels/pool/timelines.rs cross:viewer
 panels/pool/timelines.rs impl_workspace
 panels/pool/timelines.rs upward
 panels/sound/equalizer.rs impl_workspace
@@ -769,7 +765,6 @@ panels/timeline/edits.rs upward
 panels/timeline/fades.rs impl_workspace
 panels/timeline/fades.rs upward
 panels/timeline/flags.rs upward
-panels/timeline/headers.rs cross:pool
 panels/timeline/headers.rs impl_workspace
 panels/timeline/headers.rs upward
 panels/timeline/menus.rs cross:pool
@@ -778,7 +773,6 @@ panels/timeline/menus.rs impl_workspace
 panels/timeline/menus.rs upward
 panels/timeline/mod.rs cross:library
 panels/timeline/mod.rs upward
-panels/timeline/multicam.rs cross:pool
 panels/timeline/multicam.rs impl_workspace
 panels/timeline/multicam.rs upward
 panels/timeline/paint.rs cross:library

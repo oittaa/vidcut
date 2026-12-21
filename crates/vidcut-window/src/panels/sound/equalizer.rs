@@ -21,13 +21,7 @@ const GRID_HZ: [f64; 3] = [100.0, 1000.0, 10000.0];
 const MENU_WIDTH: f32 = 72.0;
 const HANDLE: f32 = 8.0;
 
-#[derive(Debug, Clone)]
-pub(crate) struct Draft<E = Equalizer, K = ClipId> {
-    pub(crate) owners: Vec<K>,
-    pub(crate) from: E,
-    pub(crate) to: E,
-    pub(crate) since: Option<Instant>,
-}
+pub(crate) use crate::controls::equalizer::Draft;
 
 pub(super) trait Bands: Curve + PartialEq {
     fn bands_mut(&mut self) -> &mut [EqBand; 6];

@@ -119,13 +119,13 @@ impl Workspace {
                         ws.export.hide_clips(!ws.export.clips_hidden());
                     }
                     if !filter.is_all() {
-                        crate::panels::pool::clip_filter::underline(ui, &r);
+                        crate::controls::clip_filter::underline(ui, &r);
                     }
                     r
                 }
                 T::Filter => {
                     let mut to = None;
-                    let ctx = crate::panels::pool::clip_filter::Context {
+                    let ctx = crate::controls::clip_filter::Context {
                         project: p,
                         selected: ws.selected_strip_clips(p, sheet_id),
                         current: ws.current_strip_clip(p, sheet_id),
@@ -133,7 +133,7 @@ impl Workspace {
                             .then_some(ws.snap.pool.bin.as_str()),
                     };
                     let r = ui.menu_button(icon::CLIP_FILTER, |ui| {
-                        to = crate::panels::pool::clip_filter::menu(ui, &filter, &ctx);
+                        to = crate::controls::clip_filter::menu(ui, &filter, &ctx);
                     });
                     if let Some(f) = to {
                         ws.send_request(Request::Timeline(TimelineCommand::TimelineSet(

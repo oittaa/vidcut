@@ -720,6 +720,16 @@ pub(crate) fn marker_color(name: &str) -> Color32 {
     }
 }
 
+pub(crate) fn marquee(painter: &egui::Painter, rect: Rect) {
+    painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(20));
+    painter.rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(1.0, Color32::from_white_alpha(120)),
+        egui::StrokeKind::Inside,
+    );
+}
+
 pub(crate) fn color_title(name: &str) -> String {
     let mut title = name.to_string();
     if let Some(first) = title.get_mut(..1) {

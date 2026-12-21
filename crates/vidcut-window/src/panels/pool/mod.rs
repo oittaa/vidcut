@@ -1,5 +1,4 @@
 pub(crate) mod camera_raw;
-pub(crate) mod clip_filter;
 pub(crate) mod clip_info;
 pub(crate) mod compound;
 pub(crate) mod import;
@@ -1248,7 +1247,7 @@ impl Workspace {
         };
         let rect = Rect::from_two_pos(content + from, pos);
         if background.dragged() {
-            crate::panels::timeline::paint::marquee(ui.painter(), rect);
+            crate::controls::theme::marquee(ui.painter(), rect);
             return;
         }
         self.pool.bins.boxing = None;

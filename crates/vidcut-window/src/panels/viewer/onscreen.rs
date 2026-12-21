@@ -151,52 +151,7 @@ fn angle_of(v: Vec2) -> f32 {
     (-v.y).atan2(v.x)
 }
 
-fn line_bounds(
-    letters: &vidcut_project::letters::Letters,
-    picture: Rect,
-    (w, h): (f32, f32),
-) -> Option<(Rect, Pos2, f32, f32, f32)> {
-    let scale = vec2(picture.width() / w, picture.height() / h);
-    let on = |[x, y]: [f32; 2]| picture.min + vec2(x * scale.x, y * scale.y);
-    let spread =
-        |b: Option<(f32, f32)>, v: f32| Some(b.map_or((v, v), |(a, z)| (a.min(v), z.max(v))));
-    let (x0, x1) = letters
-        .letters
-        .iter()
-        .flat_map(|l| l.x)
-        .fold(None, spread)?;
-    let (y0, y1) = letters
-        .letters
-        .iter()
-        .flat_map(|l| l.y)
-        .fold(None, spread)?;
-    let rect = Rect::from_min_max(on([x0, y0]), on([x1, y1]));
-    let pivot = on(letters.pivot);
-    let (sin, cos) = (letters.turn.to_radians() as f32).sin_cos();
-    Some((rect, pivot, letters.stretch, sin, cos))
-}
-
-pub(crate) fn line_outline(
-    letters: &vidcut_project::letters::Letters,
-    picture: Rect,
-    size: (f32, f32),
-) -> Option<[Pos2; 4]> {
-    let (rect, pivot, stretch, sin, cos) = line_bounds(letters, picture, size)?;
-    let turned = |p: Pos2| {
-        let d = p - pivot;
-        let across = d.x * stretch;
-        pivot + vec2(across * cos + d.y * sin, -across * sin + d.y * cos)
-    };
-    Some(
-        [
-            rect.left_top(),
-            rect.right_top(),
-            rect.right_bottom(),
-            rect.left_bottom(),
-        ]
-        .map(turned),
-    )
-}
+pub(crate) use crate::controls::text::{line_bounds, line_outline};
 
 fn line_unturned(p: Pos2, pivot: Pos2, stretch: f32, sin: f32, cos: f32) -> Pos2 {
     let d = p - pivot;

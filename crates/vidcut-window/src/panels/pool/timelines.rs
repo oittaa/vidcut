@@ -101,12 +101,7 @@ fn name_of(p: &Project, id: TimelineId) -> Option<String> {
     Some(t.name.clone())
 }
 
-pub(crate) fn timeline_title(p: &Project) -> String {
-    p.open_compound()
-        .map(|c| c.name.clone())
-        .or_else(|| p.open_id().and_then(|id| name_of(p, id)))
-        .unwrap_or_else(|| "No Timeline".into())
-}
+pub(crate) use crate::controls::text::timeline_title;
 
 impl Workspace {
     pub(crate) fn open_new_timeline(&mut self, sheet_id: &SheetId) {
@@ -603,7 +598,7 @@ impl Workspace {
                 e.format.edit_colors(ui);
             });
             let choices: Vec<(MediaId, String)> =
-                crate::panels::viewer::offline_ref::eligible_offline_media(p)
+                vidcut_project::lookup::parts::eligible_offline_media(p)
                     .into_iter()
                     .map(|m| (m.id, m.name.clone()))
                     .collect();
