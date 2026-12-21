@@ -11,7 +11,6 @@ use crate::controls::dialog;
 use crate::controls::number::Number;
 use crate::controls::section::{label, switched_group};
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 use crate::panels::viewer::placing::{Overlay, overlay_button};
 use vidcut_project::lookup;
 
@@ -179,24 +178,37 @@ fn rows(ui: &mut egui::Ui, r: &mut Reframing, clips: usize) -> bool {
     aim
 }
 
-impl Workspace {
+pub(crate) struct ReframeOut {
+    pub(crate) show_tool: bool,
+    pub(crate) ask: Option<(Request, Model)>,
+}
+
+impl crate::panels::viewer::ViewerUi {
     pub(crate) fn reframe_section(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
         ids: &[ClipId],
-    ) {
+        jobs: &[crate::bridge::JobInfo],
+        at: i64,
+    ) -> ReframeOut {
+        let mut out = ReframeOut {
+            show_tool: false,
+            ask: None,
+        };
         let clips: Vec<ClipId> = ids
             .iter()
             .copied()
             .filter(|&id| takes(p, sheet_id, id))
             .collect();
         if clips.is_empty() {
-            return;
+            return out;
         }
-        let running = (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == JobKind::Reframe);
-        let mut r = self.viewer.reframing;
+        let running = jobs
+            .iter()
+            .any(|j| j.unfinished() && j.kind == JobKind::Reframe);
+        let mut r = self.reframing;
         let (mut go, mut aim) = (false, false);
         switched_group(
             ui,
@@ -212,47 +224,46 @@ impl Workspace {
                 ui.end_row();
             },
         );
-        self.viewer.reframing = r;
-        if aim {
-            self.show_reframe_tool(sheet_id);
-        }
+        self.reframing = r;
+        out.show_tool = aim;
         if go {
-            let at = self.snap.timeline.position;
             let ask = r.request(&clips, at);
             let wanted = match (r.pointed(clips.len()), r.subject) {
                 (true, _) => Model::Tracker,
                 (false, Some(subject)) => Model::Finder(subject, FindModel::Fast),
                 (false, None) => Model::Salience,
             };
-            self.ask_request(vec![ask], wanted);
+            out.ask = Some((ask, wanted));
         }
+        out
     }
 
-    pub(crate) fn show_reframe_tool(&mut self, sheet_id: &SheetId) {
-        self.viewer.picture_grab.show(Overlay::Reframe);
-        self.select_shown(sheet_id);
-    }
-
-    pub(super) fn reframe_tool_button(
+    pub(crate) fn reframe_tool_button(
         &mut self,
+        project: Option<&Project>,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         clip: Option<ClipId>,
-    ) {
-        let lit = self.viewer.reframe_shown();
-        let dim = self.viewer.picture_grab.hidden() == Some(Overlay::Reframe);
-        let found =
-            (self.project_shared()).is_some_and(|p| clip.is_some_and(|id| takes(&p, sheet_id, id)));
+    ) -> bool {
+        let lit = self.reframe_shown();
+        let dim = self.picture_grab.hidden() == Some(Overlay::Reframe);
+        let found = project.is_some_and(|p| clip.is_some_and(|id| takes(p, sheet_id, id)));
         if overlay_button(ui, NAME, (lit, dim), found).clicked() {
             match lit {
-                true => self.viewer.picture_grab.reframe = false,
-                false => self.show_reframe_tool(sheet_id),
+                true => {
+                    self.picture_grab.reframe = false;
+                    return false;
+                }
+                false => return true,
             }
         }
+        false
     }
-}
 
-impl crate::panels::viewer::ViewerUi {
+    pub(crate) fn show_reframe_tool_overlay(&mut self) {
+        self.picture_grab.show(Overlay::Reframe);
+    }
+
     pub(crate) fn reframe_shown(&self) -> bool {
         let g = &self.picture_grab;
         g.reframe && g.tool.is_none() && !g.color

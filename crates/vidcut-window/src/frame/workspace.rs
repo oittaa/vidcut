@@ -6318,6 +6318,49 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    pub(crate) fn reframe_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        ids: &[ClipId],
+    ) {
+        let out = self.viewer.reframe_section(
+            ui,
+            p,
+            sheet_id,
+            ids,
+            &self.snap.jobs,
+            self.snap.timeline.position,
+        );
+        if out.show_tool {
+            self.show_reframe_tool(sheet_id);
+        }
+        if let Some((req, wanted)) = out.ask {
+            self.ask_request(vec![req], wanted);
+        }
+    }
+
+    pub(crate) fn show_reframe_tool(&mut self, sheet_id: &SheetId) {
+        self.viewer.show_reframe_tool_overlay();
+        self.select_shown(sheet_id);
+    }
+
+    pub(crate) fn reframe_tool_button(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        clip: Option<ClipId>,
+    ) {
+        let project = self.project_shared();
+        if self
+            .viewer
+            .reframe_tool_button(project.as_deref(), sheet_id, ui, clip)
+        {
+            self.show_reframe_tool(sheet_id);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

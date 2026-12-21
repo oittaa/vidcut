@@ -1104,7 +1104,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn select_shown(&mut self, sheet_id: &SheetId) {
+    pub(crate) fn select_shown(&mut self, sheet_id: &SheetId) {
         let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
         let Some(p) = self.project_shared() else {
             return;
