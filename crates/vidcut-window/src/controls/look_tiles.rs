@@ -5,6 +5,11 @@ use vidcut_project::letters::Sprite;
 use vidcut_project::model::{SubtitleOutline, SubtitleStyle};
 use vidcut_settings::looks::{Look, Styled};
 
+use crate::bridge::{self, Fonts};
+use crate::controls::dialog;
+use crate::controls::fonts::shown_fonts;
+use crate::controls::theme;
+
 const BACKDROP: [u8; 3] = [30, 30, 32];
 
 pub(crate) fn picture<'a>(
@@ -45,10 +50,6 @@ pub(crate) fn picture<'a>(
     }
     egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba)
 }
-use crate::bridge::{self, Fonts};
-use crate::controls::dialog;
-use crate::controls::fonts::shown_fonts;
-use crate::controls::theme;
 
 const SAMPLE: &str = "say it";
 const SAMPLE_WORDS: [i64; 2] = [0, 10];
