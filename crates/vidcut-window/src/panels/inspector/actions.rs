@@ -1,9 +1,9 @@
 use crate::bridge::{Picked, PlayerId};
 use crate::controls::kept::landing;
 use crate::controls::number::Number;
-use crate::frame::workspace::Workspace;
-use crate::controls::speed::SpeedDialog;
 use crate::controls::picture::picture_change;
+use crate::controls::speed::SpeedDialog;
+use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::vec2;
 use std::time::Instant;

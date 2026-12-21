@@ -692,16 +692,10 @@ panels/export/mod.rs impl_workspace
 panels/export/mod.rs upward
 panels/inspector/actions.rs impl_workspace
 panels/inspector/actions.rs upward
-panels/inspector/looks.rs impl_workspace
-panels/inspector/looks.rs upward
-panels/inspector/node_panel.rs impl_workspace
-panels/inspector/node_panel.rs upward
 panels/inspector/sections.rs cross:pool
 panels/inspector/sections.rs cross:sound
 panels/inspector/sections.rs impl_workspace
 panels/inspector/sections.rs upward
-panels/inspector/titles.rs impl_workspace
-panels/inspector/titles.rs upward
 panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward

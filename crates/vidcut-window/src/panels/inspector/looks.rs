@@ -11,12 +11,9 @@ use vidcut_settings::looks::{Look, LookKind, Styled, SubtitleLook};
 
 use crate::bridge;
 use crate::controls::ask::Ask;
+use crate::controls::fonts::{FontChoices, field, font_list_hover, kept_number, percent, swatch};
 use crate::controls::number::Number;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
-use crate::controls::fonts::{
-    FontChoices, field, font_list_hover, kept_number, percent, swatch,
-};
 
 const FRESH: Duration = Duration::from_secs(2);
 
@@ -119,20 +116,22 @@ fn built_in(looks: &[Look], name: &str) -> bool {
         .any(|l| l.built_in && l.name.to_lowercase() == name.trim().to_lowercase())
 }
 
-impl Workspace {
+impl crate::panels::inspector::Inspector {
     pub(crate) fn look_picker(
         &mut self,
         ui: &mut egui::Ui,
+        live: &bridge::Bridge,
         picker: &mut Picker,
         current: Result<Styled, String>,
-    ) -> Option<Styled> {
+    ) -> (Option<Styled>, Option<String>) {
+        let mut said = None;
         if let Some((ask, what)) = &picker.asking
             && let Some(answer) = ask.take()
         {
             match answer {
                 Ok(_) => {
-                    self.say(what.clone());
-                    self.inspector.looks.reread();
+                    said = Some(what.clone());
+                    self.looks.reread();
                     picker.step = Step::Choosing;
                     picker.error.clear();
                 }
@@ -140,7 +139,7 @@ impl Workspace {
             }
             picker.asking = None;
         }
-        let looks = self.inspector.looks.of(picker.kind).to_vec();
+        let looks = self.looks.of(picker.kind).to_vec();
         let shown = current.as_ref().ok().and_then(|c| matching(&looks, c));
         let mut picked = None;
         ui.horizontal(|ui| {
@@ -244,7 +243,7 @@ impl Workspace {
                                 Styled::Titles(l) => (None, Some(Box::new(l.clone()))),
                             };
                             let ask = Ask::send_request(
-                                &self.live,
+                                live,
                                 ui.ctx(),
                                 Request::Picture(PictureCommand::LooksSave {
                                     name: name.trim().to_string(),
@@ -266,7 +265,7 @@ impl Workspace {
                         .clicked()
                     {
                         let ask = Ask::send_request(
-                            &self.live,
+                            live,
                             ui.ctx(),
                             Request::Picture(PictureCommand::LooksDelete {
                                 kind: picker.kind,
@@ -287,7 +286,7 @@ impl Workspace {
         if !picker.error.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &picker.error);
         }
-        picked
+        (picked, said)
     }
 }
 

@@ -144,9 +144,7 @@ struct Wheeled {
     last: Instant,
 }
 
-pub(crate) use crate::controls::picture::{
-    Overlay, follow_set, picture_change, target, zoom_set,
-};
+pub(crate) use crate::controls::picture::{Overlay, follow_set, picture_change, target, zoom_set};
 
 #[derive(Debug, Default)]
 pub(super) struct Grab {

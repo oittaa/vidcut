@@ -13,7 +13,7 @@ mod actions;
 mod controls;
 mod effects;
 mod fields;
-mod node_panel;
+pub(crate) mod node_panel;
 mod nodes;
 mod sections;
 mod tests;

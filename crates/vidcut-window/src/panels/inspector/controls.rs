@@ -292,6 +292,10 @@ impl Inspector {
         self.title_dialog.as_ref()
     }
 
+    pub(crate) fn pinned_clip(&self) -> Option<ClipId> {
+        self.pinned
+    }
+
     pub(crate) fn title_placed(&mut self, clip: ClipId, now: &vidcut_project::model::Title) {
         if let Some(d) = self.title_dialog.as_mut().filter(|d| d.clip() == clip) {
             d.placed(now);
