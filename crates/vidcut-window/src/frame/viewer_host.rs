@@ -28,7 +28,7 @@ impl Workspace {
     pub(crate) fn viewer_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         if self.desk.page != Page::Edit {
-            self.viewer.source_area = None;
+            self.viewer.set_source_area(None);
         }
         self.viewer_keys(ui.ctx());
         let frame = self.snap.viewer_frame;
@@ -241,7 +241,7 @@ impl Workspace {
                     ui.add(egui::Label::new(title).truncate())
                 }
                 Header::OfflineRef => {
-                    let on = ws.viewer.offline_ref.compare != vidcut_commands::OfflineCompare::Off;
+                    let on = ws.viewer.offline_comparing();
                     ui.menu_button(
                         match on {
                             true => RichText::new("Offline").color(theme::colors().accent),
@@ -323,7 +323,7 @@ impl Workspace {
             && !multicam
             && !split_screen
             && mode == ViewerMode::Timeline
-            && self.viewer.picture_grab.row
+            && self.viewer.tools_row_open()
             && !dynamic
             && !trimming
             && !sync_grid;
@@ -368,10 +368,10 @@ impl Workspace {
             false => self.scope_column(area, one_picture, ppp),
         };
         if one_picture && mode == ViewerMode::Timeline && self.desk.page == Page::Edit {
-            self.viewer.overlay_area = Some(area);
+            self.viewer.set_overlay_area(Some(area));
         }
         if mode.is_source() {
-            self.viewer.source_area = Some(area);
+            self.viewer.set_source_area(Some(area));
         }
         let picture = {
             use eframe::emath::GuiRounding;
@@ -390,11 +390,11 @@ impl Workspace {
             return;
         }
         if idle {
-            self.viewer.other_want = Some(want);
+            self.viewer.set_other_want(Some(want));
             ui.allocate_rect(area, Sense::hover());
-            self.paint_picture(sheet_id, ui, area, picture, self.viewer.other_picture);
+            self.paint_picture(sheet_id, ui, area, picture, self.viewer.other_picture());
             if mode == ViewerMode::Timeline {
-                let has_target = self.offline_wipe_target(self.viewer.want).is_some();
+                let has_target = self.offline_wipe_target(self.viewer.want()).is_some();
                 self.viewer
                     .paint_offline_wipe_guide(ui, picture, has_target);
             }
@@ -406,8 +406,8 @@ impl Workspace {
             self.transport(sheet_id, ui, id, None);
             return;
         }
-        self.viewer.want = want;
-        self.viewer.two_up = None;
+        self.viewer.set_want(want);
+        self.viewer.set_two_up(None);
         self.timeline.end_trim(dynamic || trim.is_none());
         if !dynamic
             && !trimming
@@ -513,7 +513,7 @@ impl Workspace {
             self.timeline
                 .start_compound_drag((id, true), &name, len, press);
         }
-        let video = self.viewer.picture;
+        let video = self.viewer.picture();
         let (played, offline) = self.paint_picture(
             sheet_id,
             ui,
@@ -558,7 +558,7 @@ impl Workspace {
             self.sync_subtitles(sheet_id);
         }
         if area_resp.secondary_clicked() {
-            self.viewer.picture_grab.path_menu = None;
+            self.viewer.clear_path_menu();
         }
         if mode == ViewerMode::Timeline
             && !offline
@@ -571,7 +571,7 @@ impl Workspace {
                 ui,
                 &area_resp,
                 picture,
-                self.offline_wipe_target(self.viewer.want).is_some(),
+                self.offline_wipe_target(self.viewer.want()).is_some(),
             )
             && !self.viewer.reframe_controls(ui, &area_resp, picture)
             && !self.picture_controls(sheet_id, ui, &area_resp, picture)
@@ -649,7 +649,7 @@ impl Workspace {
                 ui.close();
             }
         });
-        if let Some(stats) = self.viewer.stats.as_ref().filter(|_| self.snap.stats) {
+        if let Some(stats) = self.viewer.stats().filter(|_| self.snap.stats) {
             stats_panel(&ui.painter_at(area), id, picture, stats);
         }
         let frames = self.snap.player(id).frames;
@@ -755,8 +755,8 @@ impl Workspace {
                 let (active, other) = offline_ref::route_edit_wipe(
                     self.snap.viewer,
                     self.two_viewers(),
-                    self.viewer.want,
-                    self.viewer.other_want,
+                    self.viewer.want(),
+                    self.viewer.other_want(),
                 );
                 (
                     active.and_then(|w| self.offline_wipe_target(w)),
@@ -783,7 +783,7 @@ impl Workspace {
             playing: self.snap.timeline.playing,
             speed: self.snap.timeline.speed,
             colors: self.timeline_colors(),
-            idle_blocked: self.trim_editor_edit().is_some() || self.viewer.two_up.is_some(),
+            idle_blocked: self.trim_editor_edit().is_some() || self.viewer.has_two_up(),
             drawer: self.desk.drawer.as_ref(),
             cells: &mut self.desk.cells,
         };
@@ -1114,7 +1114,7 @@ impl Workspace {
         at: i64,
     ) {
         ui.allocate_rect(area, Sense::hover());
-        self.viewer.two_up = None;
+        self.viewer.set_two_up(None);
         let painter = ui.painter_at(area);
         painter.rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
         let picture = fit(
@@ -1144,6 +1144,7 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_two_up(
         &mut self,
         ui: &mut egui::Ui,
@@ -1227,15 +1228,15 @@ impl Workspace {
                 Color32::WHITE,
             );
         }
-        self.viewer.two_up = Some(TwoUp { mode, cells: shown });
+        self.viewer.set_two_up(Some(TwoUp { mode, cells: shown }));
     }
 
     pub(crate) fn viewer_wanted(&self, sheet_id: &SheetId) -> bridge::Wanted {
         let (wipe, other_wipe) = self.viewer_wipe_targets();
         let (scopes, shots, curve_hist) = self.color.wanted();
         bridge::Wanted {
-            size: self.viewer.want,
-            other: self.viewer.other_want,
+            size: self.viewer.want(),
+            other: self.viewer.other_want(),
             upscale: self.snap.show_upscale,
             luts: self.monitor_luts(),
             luts_checked: self.snap.luts_read,
@@ -1247,6 +1248,231 @@ impl Workspace {
             scope_prefs: self.snap.scopes,
             shots,
             curve_hist,
+        }
+    }
+
+    pub(crate) fn send_frame(&self, mode: ViewerFrame) {
+        self.send_request(Request::Window(WindowCommand::ViewerFrame { mode }));
+    }
+
+    fn viewer_env<'a>(
+        &'a self,
+        project: Option<&'a std::sync::Arc<Project>>,
+        skim_held: bool,
+    ) -> crate::panels::viewer::ViewerEnv<'a> {
+        crate::panels::viewer::ViewerEnv {
+            snap: &self.snap,
+            project,
+            page: self.desk.page,
+            waveform_style: self.timeline.options().waveform_style,
+            linked_selection: self.linked_selection(),
+            trim_ripple_across: self.trim_ripple_across(),
+            sync_grid_on: self.sync_grid_on(),
+            asking: self.asking(),
+            skim_held,
+            dynamic_stopped: None,
+            preview_mark: None,
+            crossing_span: self.crossing_span(),
+            viewer_span: self.viewer_span(),
+        }
+    }
+
+    fn apply_viewer_out(&mut self, sheet_id: &SheetId, out: crate::panels::viewer::ViewerOut) {
+        for r in out.send {
+            self.send_request(r);
+        }
+        for (player, frame, fast) in out.seek {
+            self.seek(player, frame, fast);
+        }
+        if let (Some(id), Some(p)) = (out.open_marker, self.project_shared()) {
+            self.timeline.open_marker(id, &p, sheet_id);
+        }
+        if let Some(is_in) = out.mark {
+            self.mark(is_in);
+        }
+        if out.clear_marks {
+            self.clear_marks(sheet_id);
+        }
+        if let Some((side, by)) = out.nudge_edit {
+            self.nudge_edit(sheet_id, side, by);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+        if let Some((resp, source)) = out.source_menu {
+            resp.context_menu(|ui| {
+                self.create_subclip_button(ui);
+                if let Some((media, frame)) = source {
+                    self.mark_split_menu(ui, Some(media), frame);
+                }
+            });
+        }
+    }
+
+    pub(crate) fn paint_picture(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        area: Rect,
+        picture: Rect,
+        texture: Option<egui::TextureId>,
+    ) -> (bool, bool) {
+        let project = self.project_shared();
+        let mut viewer = std::mem::replace(
+            &mut self.viewer,
+            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+        );
+        let res = {
+            let env = self.viewer_env(project.as_ref(), false);
+            viewer.paint_picture(&env, sheet_id, ui, area, picture, texture)
+        };
+        self.viewer = viewer;
+        res
+    }
+
+    pub(crate) fn source_scroll_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let skim_held =
+            ui.input(|i| crate::frame::shortcuts::held(&self.snap.bindings, i, Action::Skim));
+        let preview_mark = project
+            .as_deref()
+            .and_then(|p| self.preview_mark(p, sheet_id));
+        let mut viewer = std::mem::replace(
+            &mut self.viewer,
+            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+        );
+        let out = {
+            let mut env = self.viewer_env(project.as_ref(), skim_held);
+            env.preview_mark = preview_mark;
+            viewer.source_scroll_row(&env, sheet_id, ui)
+        };
+        self.viewer = viewer;
+        self.apply_viewer_out(sheet_id, out);
+    }
+
+    pub(crate) fn multi_numbers(&mut self, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let env = self.viewer_env(project.as_ref(), false);
+        if let Some(req) = crate::panels::viewer::ViewerUi::multi_numbers(&env, ctx) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn viewer_title(&self) -> String {
+        let project = self.project_shared();
+        let env = self.viewer_env(project.as_ref(), false);
+        crate::panels::viewer::ViewerUi::viewer_title(&env)
+    }
+
+    pub(crate) fn clip_edge_hint(&self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let mut env = self.viewer_env(project.as_ref(), false);
+        env.dynamic_stopped = self.dynamic_stopped(sheet_id).map(str::to_string);
+        crate::panels::viewer::ViewerUi::clip_edge_hint(&env, sheet_id, ui);
+    }
+
+    pub(crate) fn skim(&mut self, ui: &egui::Ui, id: PlayerId, rect: Rect, frames: i64) {
+        let skim_held =
+            ui.input(|i| crate::frame::shortcuts::held(&self.snap.bindings, i, Action::Skim));
+        let mut viewer = std::mem::replace(
+            &mut self.viewer,
+            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+        );
+        let out = {
+            let env = self.viewer_env(None, skim_held);
+            viewer.skim(&env, ui, id, rect, frames)
+        };
+        self.viewer = viewer;
+        if let Some(out) = out {
+            for r in out.send {
+                self.send_request(r);
+            }
+            for (player, frame, fast) in out.seek {
+                self.seek(player, frame, fast);
+            }
+        }
+    }
+
+    pub(crate) fn transport(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        id: PlayerId,
+        trim: Option<crate::controls::edit_sel::EditSel>,
+    ) {
+        let name = match id {
+            PlayerId::Source => "source-transport",
+            PlayerId::Timeline => "timeline-transport",
+        };
+        let typing = self.viewer.is_typing_timecode();
+        let own = (
+            trim.is_some(),
+            typing,
+            self.snap.timecode_text(sheet_id).len(),
+        );
+        self.kept(ui, name, own, |ws, ui| {
+            let project = ws.project_shared();
+            let mut viewer = std::mem::replace(
+                &mut ws.viewer,
+                crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+            );
+            let out = {
+                let env = ws.viewer_env(project.as_ref(), false);
+                viewer.transport_row(&env, sheet_id, ui, id, trim)
+            };
+            ws.viewer = viewer;
+            ws.apply_viewer_out(sheet_id, out);
+        });
+        if let Some(at) = self.viewer.timecode_rect(id).filter(|_| !typing) {
+            let builder = egui::UiBuilder::new().max_rect(at).id_salt("timecode");
+            let project = self.project_shared();
+            let mut viewer = std::mem::replace(
+                &mut self.viewer,
+                crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+            );
+            let mut out = crate::panels::viewer::ViewerOut::default();
+            {
+                let env = self.viewer_env(project.as_ref(), false);
+                viewer.timecode_field(&env, sheet_id, &mut ui.new_child(builder), &mut out);
+            }
+            self.viewer = viewer;
+            self.apply_viewer_out(sheet_id, out);
+        }
+    }
+
+    pub(crate) fn safe_area_menu(&mut self, ui: &mut egui::Ui) {
+        for r in crate::panels::viewer::ViewerUi::safe_area_menu(&self.snap, ui) {
+            self.send_request(r);
+        }
+    }
+
+    pub(crate) fn duration_field(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let mut viewer = std::mem::replace(
+            &mut self.viewer,
+            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+        );
+        let out = {
+            let env = self.viewer_env(project.as_ref(), false);
+            viewer.duration_field(&env, sheet_id, ui)
+        };
+        self.viewer = viewer;
+        self.apply_viewer_out(sheet_id, out);
+    }
+
+    pub(crate) fn two_up_stats(&self) -> crate::bridge::TwoUpStats {
+        let counts = self
+            .desk
+            .cells
+            .as_ref()
+            .map(|s| s.engine.counts())
+            .unwrap_or_default();
+        self.viewer.two_up_stats(counts.asked, counts.passed_over)
+    }
+
+    pub(crate) fn take_timecode_paste(&mut self, ctx: &egui::Context) {
+        if let Some(req) = self.viewer.take_timecode_paste(ctx) {
+            self.send_request(req);
         }
     }
 }

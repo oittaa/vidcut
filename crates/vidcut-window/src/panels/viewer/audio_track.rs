@@ -24,12 +24,12 @@ const GAP: f32 = 4.0;
 const LANE_GAP: f32 = 2.0;
 
 pub(crate) struct Sound {
-    pub(super) wave: Arc<Waveform>,
-    pub(super) origin: f64,
-    pub(super) rate: f64,
-    pub(super) frames: i64,
-    pub(super) at: i64,
-    pub(super) marks: (i64, i64),
+    pub(crate) wave: Arc<Waveform>,
+    pub(crate) origin: f64,
+    pub(crate) rate: f64,
+    pub(crate) frames: i64,
+    pub(crate) at: i64,
+    pub(crate) marks: (i64, i64),
 }
 
 impl Sound {
@@ -50,10 +50,10 @@ impl Sound {
 }
 
 pub(crate) struct AudioTrackEnv<'a> {
-    pub(super) sound: Option<Sound>,
-    pub(super) silent: bool,
-    pub(super) style: vidcut_commands::WaveformStyle,
-    pub(super) source_position: &'a dyn Fn(i64) -> i64,
+    pub(crate) sound: Option<Sound>,
+    pub(crate) silent: bool,
+    pub(crate) style: vidcut_commands::WaveformStyle,
+    pub(crate) source_position: &'a dyn Fn(i64) -> i64,
 }
 
 pub(crate) fn audio_track_on(

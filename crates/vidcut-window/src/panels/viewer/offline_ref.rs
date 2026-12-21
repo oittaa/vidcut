@@ -87,16 +87,16 @@ pub(super) fn offline_wipe_size(timeline: (u32, u32), want: [i32; 2]) -> (u32, u
 pub(crate) type WipeTarget = (WipeSource, WipeParams);
 
 pub(crate) struct OfflineViewEnv<'a> {
-    pub(super) project: Option<std::sync::Arc<Project>>,
-    pub(super) missing: &'a std::collections::HashSet<MediaId>,
-    pub(super) tl_pos: i64,
-    pub(super) tl_frames: i64,
-    pub(super) playing: bool,
-    pub(super) speed: f64,
-    pub(super) colors: vidcut_project::model::TimelineSpace,
-    pub(super) idle_blocked: bool,
-    pub(super) drawer: Option<&'a crate::controls::video::Drawer>,
-    pub(super) cells: &'a mut Option<crate::controls::video::Cells>,
+    pub(crate) project: Option<std::sync::Arc<Project>>,
+    pub(crate) missing: &'a std::collections::HashSet<MediaId>,
+    pub(crate) tl_pos: i64,
+    pub(crate) tl_frames: i64,
+    pub(crate) playing: bool,
+    pub(crate) speed: f64,
+    pub(crate) colors: vidcut_project::model::TimelineSpace,
+    pub(crate) idle_blocked: bool,
+    pub(crate) drawer: Option<&'a crate::controls::video::Drawer>,
+    pub(crate) cells: &'a mut Option<crate::controls::video::Cells>,
 }
 
 #[derive(Default)]

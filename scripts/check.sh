@@ -712,7 +712,6 @@ panels/timeline/pane.rs upward
 panels/timeline/tools.rs impl_workspace
 panels/timeline/tools.rs upward
 panels/timeline/view.rs upward
-panels/viewer/mod.rs impl_workspace
 panels/viewer/mod.rs upward
 panels/viewer/shuttle.rs upward
 STEP26_ALLOW
