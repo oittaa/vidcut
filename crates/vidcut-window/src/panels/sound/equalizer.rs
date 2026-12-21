@@ -13,7 +13,6 @@ use crate::controls::number::Number;
 use crate::controls::section::switched_fold;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 
 const GRAPH_HEIGHT: f32 = 120.0;
 const GRAPH_DB: f64 = 24.0;
@@ -272,14 +271,15 @@ fn clip_refs(clips: &[ClipId]) -> OneOrMany<ClipRef> {
     OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect())
 }
 
-impl Workspace {
+impl crate::panels::sound::SoundUi {
     pub(crate) fn equalizer_section(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
         clips: &[ClipId],
-    ) {
+    ) -> Option<Request> {
+        let mut send = None;
         let stored_of = |&id: &ClipId| {
             p.clip(sheet_id, id)
                 .and_then(|c| c.clip.audio.as_ref())
@@ -287,7 +287,7 @@ impl Workspace {
                 .unwrap_or_else(equalizer::usual)
         };
         let stored = stored_of(&clips[0]);
-        let draft = self.sound.clip_equalizer.take().filter(|d| {
+        let draft = self.clip_equalizer.take().filter(|d| {
             d.owners == clips
                 && d.since
                     .is_none_or(|t| landing(&d.to, t.elapsed(), &d.from, &stored).is_some())
@@ -297,7 +297,7 @@ impl Workspace {
             .map_or_else(|| stored.clone(), |d| d.to.clone());
         let mut eq = shown.clone();
         let changed = clips.iter().any(|id| stored_of(id) != equalizer::usual());
-        let has_copy = self.sound.copied_equalizer.is_some();
+        let has_copy = self.copied_equalizer.is_some();
         let count = clips.len();
         let header = |ui: &mut egui::Ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -350,31 +350,30 @@ impl Workspace {
         };
         let now = Some(Instant::now());
         if copy {
-            self.sound.copied_equalizer = Some(CopiedEqualizer::Clip(shown));
-            self.sound.clip_equalizer = draft;
+            self.copied_equalizer = Some(CopiedEqualizer::Clip(shown));
+            self.clip_equalizer = draft;
         } else if paste
             && let Some(target) = self
-                .sound
                 .copied_equalizer
                 .as_ref()
                 .map(CopiedEqualizer::for_clip)
         {
-            self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+            send = Some(Request::Edit(EditCommand::ClipSet(ClipSet {
                 equalizer: Some(Some(full_clip(&target))),
                 ..ClipSet::new(clip_refs(clips))
             })));
-            self.sound.clip_equalizer = Some(draft_of(stored, target, now));
+            self.clip_equalizer = Some(draft_of(stored, target, now));
         } else if reset {
             let ids: Vec<ClipId> = clips
                 .iter()
                 .copied()
                 .filter(|id| stored_of(id) != equalizer::usual())
                 .collect();
-            self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+            send = Some(Request::Edit(EditCommand::ClipSet(ClipSet {
                 equalizer: Some(None),
                 ..ClipSet::new(clip_refs(&ids))
             })));
-            self.sound.clip_equalizer = Some(draft_of(stored, equalizer::usual(), now));
+            self.clip_equalizer = Some(draft_of(stored, equalizer::usual(), now));
         } else if let Some(on) = flipped {
             let ids: Vec<ClipId> = clips
                 .iter()
@@ -382,7 +381,7 @@ impl Workspace {
                 .filter(|id| stored_of(id).on != on)
                 .collect();
             if !ids.is_empty() {
-                self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                send = Some(Request::Edit(EditCommand::ClipSet(ClipSet {
                     equalizer: Some(Some(EqualizerSet {
                         on: Some(on),
                         ..EqualizerSet::default()
@@ -390,21 +389,22 @@ impl Workspace {
                     ..ClipSet::new(clip_refs(&ids))
                 })));
                 let to = Equalizer { on, ..shown };
-                self.sound.clip_equalizer = Some(draft_of(stored, to, now));
+                self.clip_equalizer = Some(draft_of(stored, to, now));
             }
         } else if held {
-            self.sound.clip_equalizer = Some(draft_of(stored, eq, None));
+            self.clip_equalizer = Some(draft_of(stored, eq, None));
         } else if eq != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {
             if let Some(change) = change(&stored, &eq) {
-                self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                send = Some(Request::Edit(EditCommand::ClipSet(ClipSet {
                     equalizer: Some(Some(change)),
                     ..ClipSet::new(clip_refs(clips))
                 })));
-                self.sound.clip_equalizer = Some(draft_of(stored, eq, now));
+                self.clip_equalizer = Some(draft_of(stored, eq, now));
             }
         } else {
-            self.sound.clip_equalizer = draft;
+            self.clip_equalizer = draft;
         }
+        send
     }
 }
 

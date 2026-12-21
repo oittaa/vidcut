@@ -731,10 +731,6 @@ panels/pool/sync_clips.rs impl_workspace
 panels/pool/sync_clips.rs upward
 panels/pool/timelines.rs impl_workspace
 panels/pool/timelines.rs upward
-panels/sound/equalizer.rs impl_workspace
-panels/sound/equalizer.rs upward
-panels/sound/inserts.rs impl_workspace
-panels/sound/inserts.rs upward
 panels/sound/mixer.rs impl_workspace
 panels/sound/mixer.rs upward
 panels/sound/track_leveler.rs impl_workspace

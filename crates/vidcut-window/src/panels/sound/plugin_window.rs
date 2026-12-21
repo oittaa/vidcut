@@ -890,7 +890,7 @@ impl crate::panels::sound::SoundUi {
         self.plugins.ensure_loaded(live, ctx);
     }
 
-    pub(super) fn open_insert_plugin(
+    pub(crate) fn open_insert_plugin(
         &mut self,
         track: BusOrTrack,
         n: usize,
