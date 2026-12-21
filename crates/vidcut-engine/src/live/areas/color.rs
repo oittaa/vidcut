@@ -43,7 +43,12 @@ pub(in crate::live) fn mask_retrack_work(
     };
     let sheet_id = &live.sheet();
     let p = live.project.project()?;
-    let (_, looks) = vidcut_edit::editor::mask_retrack_looks(p, sheet_id, *download);
+    let (_, looks) = vidcut_edit::editor::mask_retrack_looks(
+        p,
+        sheet_id,
+        *download,
+        &vidcut_render::has_stored_mask,
+    );
     if looks.is_empty() {
         return None;
     }

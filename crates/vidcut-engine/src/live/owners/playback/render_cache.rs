@@ -335,7 +335,7 @@ impl Background {
     fn whole(&mut self, project: &Project, sheet_id: &SheetId) -> Option<Arc<RenderPlan>> {
         if self.planning || self.base.is_none() {
             let mut project = project.clone();
-            vidcut_edit::editor::masks_made_only(&mut project);
+            vidcut_edit::editor::masks_made_only(&mut project, &vidcut_render::has_stored_mask);
             self.edits += 1;
             self.next = None;
             let base = render_work::planned(&project, sheet_id, self.upscale).ok();
@@ -541,7 +541,7 @@ impl Background {
             parts,
             files: index.files().count(),
             frames: index.frames() as i64,
-            bytes: index.bytes(),
+            bytes: vidcut_export::render_cache::bytes(index),
             error: self.error.clone(),
         }
     }
@@ -549,7 +549,7 @@ impl Background {
     fn indexed(&mut self) {
         if self.index != Scan::Done {
             crate::cache_store::ready();
-            *self.kept.lock().index_mut() = Index::scan(&self.dir());
+            *self.kept.lock().index_mut() = vidcut_export::render_cache::scan(&self.dir());
             self.index = Scan::Done;
         }
     }
@@ -557,7 +557,7 @@ impl Background {
     fn read_index(&mut self) {
         if self.index != Scan::Done {
             crate::cache_store::ready();
-            *self.kept.lock().index_mut() = Index::read(&self.dir());
+            *self.kept.lock().index_mut() = vidcut_export::render_cache::read(&self.dir());
         }
     }
 
@@ -580,7 +580,7 @@ impl Background {
         }
         self.stopped();
         let before = crate::render_caches::videos(&dir);
-        self.kept.lock().index_mut().clear();
+        vidcut_export::render_cache::clear(self.kept.lock().index_mut());
         crate::render_caches::empty(&dir);
         before.saturating_sub(crate::render_caches::videos(&dir))
     }
@@ -619,7 +619,7 @@ impl Background {
         let mut cache = self.kept.lock();
         match dry_run {
             true => cache.index().holding(&keys),
-            false => cache.index_mut().drop_with(&keys),
+            false => vidcut_export::render_cache::drop_with(cache.index_mut(), &keys),
         }
     }
 
@@ -635,7 +635,7 @@ impl Background {
         let mut cache = self.kept.lock();
         match dry_run {
             true => cache.index().sparing(&keys),
-            false => cache.index_mut().keep_only(&keys),
+            false => vidcut_export::render_cache::keep_only(cache.index_mut(), &keys),
         }
     }
 }

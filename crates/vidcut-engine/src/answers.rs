@@ -111,10 +111,23 @@ impl Edits for Answers {
         at: i64,
     ) -> Option<Size> {
         if command.is_mask_track() {
-            let tracks = editor::mask_track_looks(p, sheet_id, command, Some(at));
+            let tracks = editor::mask_track_looks(
+                p,
+                sheet_id,
+                command,
+                Some(at),
+                &vidcut_render::has_stored_mask,
+            );
             return tracks.first().map(|l| l.size);
         }
-        let looks = editor::mask_looks(p, sheet_id, command, Some(at));
+        let looks = editor::mask_looks(
+            p,
+            sheet_id,
+            command,
+            Some(at),
+            &vidcut_render::has_stored_mask,
+            &vidcut_render::get_stored_mask,
+        );
         looks.first().map(|l| l.size)
     }
 

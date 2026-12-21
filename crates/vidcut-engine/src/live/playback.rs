@@ -404,7 +404,8 @@ impl Live {
         if self.media_facts.masks_making() {
             return;
         }
-        let (clicks, tracks) = vidcut_edit::editor::mask_remakes(p, sheet_id, false);
+        let (clicks, tracks) =
+            vidcut_edit::editor::mask_remakes(p, sheet_id, false, &vidcut_render::has_stored_mask);
         let clicks: Vec<_> = (clicks.into_iter())
             .filter(|n| {
                 !n.subjects
@@ -570,7 +571,7 @@ impl Live {
         let mut p = self.project.project()?.clone();
         let sheet_id = &p.open_sheet();
         self.make_masks(&mut p, sheet_id);
-        vidcut_edit::editor::masks_made_only(&mut p);
+        vidcut_edit::editor::masks_made_only(&mut p, &vidcut_render::has_stored_mask);
         self.dirty |= self
             .playback
             .render_plan(&p, sheet_id, self.settings.show_upscale());
@@ -631,7 +632,7 @@ impl Live {
             }
         }
         if !self.playback.free_pictures().is_empty() {
-            vidcut_edit::editor::masks_made_only(&mut p);
+            vidcut_edit::editor::masks_made_only(&mut p, &vidcut_render::has_stored_mask);
         }
         let end = heard.end;
         if end == 0 {

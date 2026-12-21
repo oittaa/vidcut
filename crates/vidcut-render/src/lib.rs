@@ -26,13 +26,46 @@ pub mod burn {
     };
 }
 
-#[derive(Clone, Default)]
+pub trait MaskStore: Send + Sync {
+    fn read(&self, name: &str) -> Option<Vec<u8>>;
+    fn write(&self, name: &str, bytes: &[u8]);
+    fn has(&self, name: &str) -> bool;
+}
+
+static MASK_STORE: OnceLock<&'static dyn MaskStore> = OnceLock::new();
+
+pub fn set_mask_store(store: &'static dyn MaskStore) {
+    let _ = MASK_STORE.set(store);
+}
+
+pub fn has_stored_mask(name: &str) -> bool {
+    MASK_STORE.get().is_some_and(|s| s.has(name))
+}
+
+pub fn get_stored_mask(name: &str) -> Option<Arc<[f32]>> {
+    let bytes = MASK_STORE.get()?.read(name)?;
+    vidcut_project::masks::from_bytes(&bytes)
+}
+
+#[derive(Clone)]
 pub struct Caches {
     burn: vidcut_draw::burn::BurnCaches,
     media: vidcut_media::MediaCaches,
     light_ranks: vidcut_draw::light::RanksCache,
     masks: vidcut_project::masks::MaskMaps,
     plugins: vidcut_plugins::CatalogCache,
+}
+
+impl Default for Caches {
+    fn default() -> Self {
+        Self {
+            burn: Default::default(),
+            media: Default::default(),
+            light_ranks: Default::default(),
+            masks: vidcut_project::masks::MaskMaps::with_loader(Arc::new(get_stored_mask)),
+            plugins: Default::default(),
+        }
+    }
 }
 
 impl std::fmt::Debug for Caches {
@@ -51,6 +84,11 @@ impl Caches {
     }
 
     pub fn put_mask(&self, name: &str, map: Arc<[f32]>) {
+        if let Some(bytes) = vidcut_project::masks::to_bytes(&map)
+            && let Some(store) = MASK_STORE.get()
+        {
+            store.write(name, &bytes);
+        }
         self.masks.put(name, map);
     }
 
@@ -59,7 +97,7 @@ impl Caches {
     }
 
     pub fn has_mask(&self, name: &str) -> bool {
-        self.masks.has(name)
+        self.masks.has(name) || has_stored_mask(name)
     }
 
     pub fn plugin_catalog(&self, config: &ScanConfig) -> vidcut_project::plugins::PluginCatalog {

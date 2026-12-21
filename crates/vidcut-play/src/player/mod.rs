@@ -23,7 +23,7 @@ pub use output::{
     output_devices,
 };
 pub use plan::{Played, Timeline};
-pub use store::register_title_store;
+pub use store::title_store;
 
 use clock::{Heard, Markers};
 use plan::Plan;

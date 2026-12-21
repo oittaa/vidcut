@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use vidcut_project::render_cache::{CacheCodec, Part, ProxyCodec, Reason, RenderCachePrefs};
 
 use sha2::{Digest, Sha256};
@@ -1048,7 +1048,7 @@ impl Cache {
             .map(|(f, _)| f)
             .collect();
         for f in &gone {
-            self.index.remove(f);
+            self.index.forget(f);
         }
     }
 }
@@ -1064,9 +1064,6 @@ pub struct Job {
 }
 
 fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
-    if let Some(s) = META_STORE.get() {
-        s.touch_video(file);
-    }
     VideoPiece::Source {
         media: None,
         path: file.into(),
@@ -1092,9 +1089,6 @@ fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
 }
 
 fn from_file(layer: &mut VideoPiece, file: &Path, at: u32, shape: Option<Shape>) {
-    if let Some(s) = META_STORE.get() {
-        s.touch_video(file);
-    }
     let placing = placing(layer);
     let retimed = retimed(layer);
     if let VideoPiece::Source {
@@ -1210,75 +1204,32 @@ fn segment(plan: &RenderPlan, look: &Look, start: i64, frames: i64) -> RenderPla
     }
 }
 
-pub type ListedMeta = (Vec<(String, Vec<Key>)>, Vec<Key>);
-
-pub trait MetaStore: Send + Sync {
-    fn list(&self, dir: &Path, names: &[String]) -> Result<ListedMeta, String>;
-    fn remove_video(&self, name: &str);
-    fn add_drop(&self, dir: &Path, mark: Key);
-    fn clear_dir(&self, dir: &Path, names: &[String]);
-    fn touch_video(&self, _file: &Path) {}
-    fn scan_videos(&self, _dir: &Path) -> Vec<(PathBuf, String)> {
-        Vec::new()
-    }
-    fn remove_video_file(&self, _file: &Path) {}
-    fn clear_dir_files(&self, _dir: &Path) -> Vec<String> {
-        Vec::new()
-    }
-    fn file_bytes(&self, _file: &Path) -> Option<u64> {
-        None
-    }
-}
-
-static META_STORE: OnceLock<&'static dyn MetaStore> = OnceLock::new();
-
-pub fn set_meta_store(store: &'static dyn MetaStore) {
-    let _ = META_STORE.set(store);
-}
-
-fn file_name(file: &Path) -> Option<&str> {
-    file.file_name().and_then(|s| s.to_str())
-}
-
 #[derive(Clone, Default)]
 pub struct Index {
     frames: HashMap<Key, (Arc<Path>, u32)>,
     files: HashMap<Arc<Path>, Arc<[Key]>>,
     orphans: Vec<Arc<Path>>,
     marks: HashSet<Key>,
+    pending_marks: Vec<Key>,
     dir: Option<PathBuf>,
     meta_failed: bool,
 }
 
 impl Index {
-    pub fn scan(dir: &Path) -> Self {
-        Self::listed(dir)
+    pub fn meta_failed(dir: &Path) -> Self {
+        Self {
+            dir: Some(dir.to_path_buf()),
+            meta_failed: true,
+            ..Self::default()
+        }
     }
 
-    pub fn read(dir: &Path) -> Self {
-        Self::listed(dir)
-    }
-
-    fn listed(dir: &Path) -> Self {
-        let Some(store) = META_STORE.get().copied() else {
-            return Self {
-                dir: Some(dir.to_path_buf()),
-                meta_failed: true,
-                ..Self::default()
-            };
-        };
-        let disk = store.scan_videos(dir);
-        let names: Vec<String> = disk.iter().map(|(_, n)| n.clone()).collect();
-        let (videos, drops) = match store.list(dir, &names) {
-            Ok(data) => data,
-            Err(_) => {
-                return Self {
-                    dir: Some(dir.to_path_buf()),
-                    meta_failed: true,
-                    ..Self::default()
-                };
-            }
-        };
+    pub fn from_listed(
+        dir: &Path,
+        disk: Vec<(PathBuf, String)>,
+        videos: Vec<(String, Vec<Key>)>,
+        drops: Vec<Key>,
+    ) -> Self {
         let mut by_name: HashMap<String, Vec<Key>> = videos.into_iter().collect();
         let mut index = Self {
             marks: drops.into_iter().collect(),
@@ -1331,6 +1282,23 @@ impl Index {
         self.files.iter()
     }
 
+    pub fn file_paths(&self) -> Vec<Arc<Path>> {
+        self.files.keys().cloned().collect()
+    }
+
+    pub fn take_orphans(&mut self) -> Vec<Arc<Path>> {
+        std::mem::take(&mut self.orphans)
+    }
+
+    pub fn take_pending_marks(&mut self) -> Vec<Key> {
+        std::mem::take(&mut self.pending_marks)
+    }
+
+    pub fn clear_marks(&mut self) {
+        self.marks.clear();
+        self.pending_marks.clear();
+    }
+
     pub fn frames(&self) -> usize {
         self.frames.len()
     }
@@ -1346,46 +1314,11 @@ impl Index {
         }
     }
 
-    pub fn remove(&mut self, file: &Path) {
-        self.forget(file);
-        if let Some(s) = META_STORE.get() {
-            s.remove_video_file(file);
-            if let Some(name) = file_name(file) {
-                s.remove_video(name);
-            }
-        }
-    }
-
-    pub fn clear(&mut self) {
-        let files: Vec<Arc<Path>> = self.files.keys().cloned().collect();
-        for f in files {
-            self.remove(&f);
-        }
-        let mut cleared_names = Vec::new();
-        for f in self.orphans.drain(..) {
-            if let Some(s) = META_STORE.get() {
-                s.remove_video_file(&f);
-            }
-            if let Some(name) = file_name(&f) {
-                cleared_names.push(name.to_string());
-            }
-        }
-        if let (Some(s), Some(dir)) = (META_STORE.get(), self.dir.as_deref()) {
-            cleared_names.extend(s.clear_dir_files(dir));
-        }
-        self.marks.clear();
-        if let (Some(s), Some(dir)) = (META_STORE.get(), self.dir.as_deref()) {
-            s.clear_dir(dir, &cleared_names);
-        }
-    }
-
     pub(crate) fn mark(&mut self, mark: Key) -> bool {
         if !self.marks.insert(mark) {
             return false;
         }
-        if let (Some(s), Some(dir)) = (META_STORE.get(), self.dir.as_deref()) {
-            s.add_drop(dir, mark);
-        }
+        self.pending_marks.push(mark);
         true
     }
 
@@ -1419,9 +1352,9 @@ impl Index {
             + self.orphans.len()
     }
 
-    pub fn keep_only(&mut self, keep: &std::collections::HashSet<Key>) -> usize {
+    pub fn take_unused(&mut self, keep: &std::collections::HashSet<Key>) -> Vec<Arc<Path>> {
         if self.meta_failed {
-            return 0;
+            return Vec::new();
         }
         let unused: Vec<Arc<Path>> = self
             .files
@@ -1430,18 +1363,12 @@ impl Index {
             .map(|(f, _)| f.clone())
             .collect();
         for f in &unused {
-            self.remove(f);
+            self.forget(f);
         }
-        let orphans = self.orphans.len();
-        for f in self.orphans.drain(..) {
-            if let Some(s) = META_STORE.get() {
-                s.remove_video_file(&f);
-            }
-        }
-        unused.len() + orphans
+        unused
     }
 
-    pub fn drop_with(&mut self, gone: &std::collections::HashSet<Key>) -> usize {
+    pub fn take_with(&mut self, gone: &std::collections::HashSet<Key>) -> Vec<Arc<Path>> {
         let hit: Vec<Arc<Path>> = self
             .files
             .iter()
@@ -1449,16 +1376,9 @@ impl Index {
             .map(|(f, _)| f.clone())
             .collect();
         for f in &hit {
-            self.remove(f);
+            self.forget(f);
         }
-        hit.len()
-    }
-
-    pub fn bytes(&self) -> u64 {
-        let Some(s) = META_STORE.get() else {
-            return 0;
-        };
-        self.files.keys().filter_map(|f| s.file_bytes(f)).sum()
+        hit
     }
 }
 
@@ -1594,7 +1514,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("notes.keys"), b"keep").unwrap();
         std::fs::write(dir.path().join("notes.made"), b"side").unwrap();
-        assert!(Index::scan(dir.path()).is_empty());
+        assert!(Index::default().is_empty());
         assert_eq!(
             std::fs::read(dir.path().join("notes.keys")).unwrap(),
             b"keep"

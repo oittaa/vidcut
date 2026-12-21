@@ -1,6 +1,25 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+fn test_masks() -> &'static std::sync::Mutex<HashMap<String, Vec<u8>>> {
+    struct TestMasks(std::sync::Mutex<HashMap<String, Vec<u8>>>);
+    static TEST_MASKS: std::sync::LazyLock<TestMasks> =
+        std::sync::LazyLock::new(|| TestMasks(Default::default()));
+    &TEST_MASKS.0
+}
+
+fn test_mask_lookup() -> vidcut_edit::editor::MaskLookup {
+    vidcut_edit::editor::MaskLookup {
+        has: Some(Arc::new(|name| {
+            test_masks().lock().is_ok_and(|m| m.contains_key(name))
+        })),
+        get: Some(Arc::new(|name| {
+            let bytes = test_masks().lock().ok()?.get(name).cloned()?;
+            vidcut_project::masks::from_bytes(&bytes)
+        })),
+    }
+}
 use vidcut_project::model::SheetId;
 
 use serde::Deserialize;
@@ -985,7 +1004,11 @@ impl FakeEnv {
             self.write_file(&w.path, &w.bytes)?;
         }
         for (name, map) in &effects.mask_puts {
-            vidcut_project::masks::put(name, map.clone());
+            if let Some(bytes) = vidcut_project::masks::to_bytes(map)
+                && let Ok(mut m) = test_masks().lock()
+            {
+                m.insert(name.to_string(), bytes);
+            }
         }
         for v in &effects.save_voices {
             self.save_known_voice(
@@ -1024,7 +1047,10 @@ impl FakeEnv {
             });
         }
         let settings = self.settings();
-        let mut known = vidcut_edit::editor::KnownValues::default();
+        let mut known = vidcut_edit::editor::KnownValues {
+            masks: test_mask_lookup(),
+            ..Default::default()
+        };
         loop {
             match ed.calculate(envelope.clone(), 0, &settings, &known, playhead)? {
                 vidcut_edit::editor::EditOutcome::Need(need) => self.fulfill(need, &mut known)?,
@@ -1074,7 +1100,10 @@ impl FakeEnv {
     ) -> Result<Option<(Project, Vec<String>)>> {
         let text = serde_json::to_string(doc).map_err(|e| Error::usage(e.to_string()))?;
         let settings = self.settings();
-        let mut known = vidcut_edit::editor::KnownValues::default();
+        let mut known = vidcut_edit::editor::KnownValues {
+            masks: test_mask_lookup(),
+            ..Default::default()
+        };
         let mut used = Vec::new();
         let mut file_writes = Vec::new();
         let mut render_stills = Vec::new();
@@ -1456,23 +1485,6 @@ impl Fixture {
     }
 
     pub(crate) fn new(media: &[(f64, bool)]) -> Self {
-        struct TestMaskCache(std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>);
-        impl vidcut_project::masks::MaskCache for TestMaskCache {
-            fn read(&self, name: &str) -> Option<Vec<u8>> {
-                self.0.lock().ok()?.get(name).cloned()
-            }
-            fn write(&self, name: &str, bytes: &[u8]) {
-                if let Ok(mut m) = self.0.lock() {
-                    m.insert(name.to_string(), bytes.to_vec());
-                }
-            }
-            fn has(&self, name: &str) -> bool {
-                self.0.lock().is_ok_and(|m| m.contains_key(name))
-            }
-        }
-        static TEST_MASKS: std::sync::LazyLock<TestMaskCache> =
-            std::sync::LazyLock::new(|| TestMaskCache(Default::default()));
-        vidcut_project::masks::set_cache(&*TEST_MASKS);
         let fps = Rational::new(25, 1).unwrap();
         let mut env = FakeEnv::default();
         let mut paths = Vec::new();

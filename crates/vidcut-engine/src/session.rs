@@ -188,7 +188,12 @@ pub(crate) fn masks_first<'a>(
         }
     }
     let download = download?;
-    let (frames, _) = vidcut_edit::editor::mask_retrack_looks(p, sheet_id, download);
+    let (frames, _) = vidcut_edit::editor::mask_retrack_looks(
+        p,
+        sheet_id,
+        download,
+        &vidcut_render::has_stored_mask,
+    );
     (frames > 0).then(|| crate::live::areas::color::mask_retrack_request(download))
 }
 
@@ -523,7 +528,8 @@ fn masks_remade(
     download: bool,
     go_on: &dyn Fn() -> Result<()>,
 ) -> Result<()> {
-    let (clicks, tracks) = vidcut_edit::editor::mask_remakes(p, sheet_id, download);
+    let (clicks, tracks) =
+        vidcut_edit::editor::mask_remakes(p, sheet_id, download, &vidcut_render::has_stored_mask);
     for need in &clicks {
         go_on()?;
         crate::env::mask_made(p, env, need)?;

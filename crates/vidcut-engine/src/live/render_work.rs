@@ -140,7 +140,7 @@ pub(in crate::live) fn parts_of(
 
 pub(in crate::live) fn scan_index(dir: &Path) -> Index {
     crate::cache_store::ready();
-    Index::scan(dir)
+    vidcut_export::render_cache::scan(dir)
 }
 
 pub(in crate::live) fn run_plan(work: RenderPlanWork) -> (u64, Option<RenderWhole>, Cache) {
@@ -174,7 +174,7 @@ fn drop_deleted(cache: &mut Cache) -> Vec<Arc<Path>> {
         .collect();
     let gone: Vec<Arc<Path>> = held.into_iter().filter(|f| !f.is_file()).collect();
     for file in &gone {
-        cache.index_mut().remove(file);
+        vidcut_export::render_cache::remove(cache.index_mut(), file);
     }
     gone
 }
@@ -245,6 +245,7 @@ pub(in crate::live) fn run_cache(
             return Ok(false);
         }
         let next = work.cache.next(&work.base, &setup, from, most);
+        vidcut_export::render_cache::flush_drops(work.cache.index_mut());
         let Some(job) = next else {
             return match failed {
                 Some(e) => Err(e),

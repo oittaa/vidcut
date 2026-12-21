@@ -2122,7 +2122,14 @@ fn run_mask_edit(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Ask<ColorAnswer> {
-    let edit = mask_edit(p, sheet_id, request, playhead)?;
+    let edit = mask_edit(
+        p,
+        sheet_id,
+        request,
+        playhead,
+        &|n| calc.known.masks.has(n),
+        &|n| calc.known.masks.get(n),
+    )?;
     if !dry_run {
         for need in &edit.needs {
             mask_made_calc(p, calc, need)?;
@@ -2184,7 +2191,7 @@ fn grade_mask_track(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Ask<ColorAnswer> {
-    let edit = mask_track(p, sheet_id, request, playhead)?;
+    let edit = mask_track(p, sheet_id, request, playhead, &|n| calc.known.masks.has(n))?;
     if !dry_run {
         for need in &edit.needs {
             mask_made_calc(p, calc, need)?;
@@ -2205,7 +2212,8 @@ fn grade_mask_retrack(
     dry_run: bool,
 ) -> Ask<ColorAnswer> {
     let mut after = p.clone();
-    let (frames, needs) = mask_retrack(&mut after, sheet_id, download)?;
+    let (frames, needs) =
+        mask_retrack(&mut after, sheet_id, download, &|n| calc.known.masks.has(n))?;
     if !dry_run {
         for need in &needs {
             mask_tracked_calc(p, calc, need)?;

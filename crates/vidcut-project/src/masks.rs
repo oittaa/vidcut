@@ -1,18 +1,8 @@
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use vidcut_base::lru::ByBytes;
 
-pub trait MaskCache: Send + Sync {
-    fn read(&self, name: &str) -> Option<Vec<u8>>;
-    fn write(&self, name: &str, bytes: &[u8]);
-    fn has(&self, name: &str) -> bool;
-}
-
-static CACHE: OnceLock<&'static dyn MaskCache> = OnceLock::new();
-
-pub fn set_cache(cache: &'static dyn MaskCache) {
-    let _ = CACHE.set(cache);
-}
+pub type MaskLoader = Arc<dyn Fn(&str) -> Option<Arc<[f32]>> + Send + Sync>;
 
 pub const SIDE: usize = 256;
 const CELLS: usize = SIDE * SIDE;
@@ -61,11 +51,21 @@ pub struct Point {
 type Maps = ByBytes<String, Arc<[f32]>>;
 
 #[derive(Clone, Default)]
-pub struct MaskMaps(Arc<Mutex<Maps>>);
+pub struct MaskMaps {
+    maps: Arc<Mutex<Maps>>,
+    load: Option<MaskLoader>,
+}
 
 impl MaskMaps {
+    pub fn with_loader(load: MaskLoader) -> Self {
+        Self {
+            maps: Arc::default(),
+            load: Some(load),
+        }
+    }
+
     fn hold(&self, name: &str, map: Arc<[f32]>) {
-        let mut k = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut k = self.maps.lock().unwrap_or_else(PoisonError::into_inner);
         k.insert(name.to_string(), map, CELLS * std::mem::size_of::<f32>());
         k.fit(MAPS_BYTES);
     }
@@ -74,31 +74,44 @@ impl MaskMaps {
         if map.len() != CELLS {
             return;
         }
-        put(name, map.clone());
         self.hold(name, map);
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<[f32]>> {
         if let Some(m) = self
-            .0
+            .maps
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
         {
             return Some(m.clone());
         }
-        let map = get(name)?;
+        let map = self.load.as_ref()?(name)?;
         self.hold(name, map.clone());
         Some(map)
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.0
+        self.maps
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .contains(name)
-            || has(name)
     }
+}
+
+pub fn to_bytes(map: &[f32]) -> Option<Vec<u8>> {
+    (map.len() == CELLS).then(|| map.iter().flat_map(|v| v.to_le_bytes()).collect())
+}
+
+pub fn from_bytes(bytes: &[u8]) -> Option<Arc<[f32]>> {
+    if bytes.len() != CELLS * std::mem::size_of::<f32>() {
+        return None;
+    }
+    Some(
+        (bytes.as_chunks::<4>().0.iter())
+            .map(|c| f32::from_le_bytes(*c))
+            .collect(),
+    )
 }
 
 pub const UNMADE: &str = "";
@@ -110,32 +123,6 @@ pub fn name(model: &str, picture: &str, points: &[Point]) -> String {
         text.push_str(&format!("\n{x:?} {y:?} {}", p.negative));
     }
     crate::fingerprint::short_digest(text.as_bytes())
-}
-
-pub fn put(name: &str, map: Arc<[f32]>) {
-    if map.len() != CELLS {
-        return;
-    }
-    let bytes: Vec<u8> = map.iter().flat_map(|v| v.to_le_bytes()).collect();
-    if let Some(cache) = CACHE.get() {
-        cache.write(name, &bytes);
-    }
-}
-
-pub fn get(name: &str) -> Option<Arc<[f32]>> {
-    let bytes = CACHE.get()?.read(name)?;
-    if bytes.len() != CELLS * std::mem::size_of::<f32>() {
-        return None;
-    }
-    Some(
-        (bytes.as_chunks::<4>().0.iter())
-            .map(|c| f32::from_le_bytes(*c))
-            .collect(),
-    )
-}
-
-pub fn has(name: &str) -> bool {
-    CACHE.get().is_some_and(|cache| cache.has(name))
 }
 
 pub fn value(map: &[f32], [x, y]: [f64; 2]) -> f32 {

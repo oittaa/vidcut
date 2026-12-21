@@ -3414,7 +3414,13 @@ pub(crate) fn apply_sync(
     }
     let now_ms = vidcut_system::time::now_ms();
     let dry_run = envelope.dry_run;
-    let mut known = vidcut_edit::editor::KnownValues::default();
+    let mut known = vidcut_edit::editor::KnownValues {
+        masks: vidcut_edit::editor::MaskLookup {
+            has: Some(Arc::new(vidcut_render::has_stored_mask)),
+            get: Some(Arc::new(vidcut_render::get_stored_mask)),
+        },
+        ..Default::default()
+    };
     loop {
         match editor.calculate(envelope.clone(), now_ms, settings, &known, playhead)? {
             vidcut_edit::editor::EditOutcome::Need(need) if !need.is_async() => {
@@ -3466,7 +3472,13 @@ pub(crate) fn preview_sync(
     env: &AvEnv,
 ) -> Result<()> {
     let now_ms = vidcut_system::time::now_ms();
-    let mut known = vidcut_edit::editor::KnownValues::default();
+    let mut known = vidcut_edit::editor::KnownValues {
+        masks: vidcut_edit::editor::MaskLookup {
+            has: Some(Arc::new(vidcut_render::has_stored_mask)),
+            get: Some(Arc::new(vidcut_render::get_stored_mask)),
+        },
+        ..Default::default()
+    };
     loop {
         let mut trial = p.clone();
         match vidcut_edit::editor::preview_step(&mut trial, commands, settings, &known, now_ms)? {
@@ -3489,7 +3501,13 @@ pub(crate) fn outcome_sync(
     env: &AvEnv,
 ) -> Result<Project> {
     let now_ms = vidcut_system::time::now_ms();
-    let mut known = vidcut_edit::editor::KnownValues::default();
+    let mut known = vidcut_edit::editor::KnownValues {
+        masks: vidcut_edit::editor::MaskLookup {
+            has: Some(Arc::new(vidcut_render::has_stored_mask)),
+            get: Some(Arc::new(vidcut_render::get_stored_mask)),
+        },
+        ..Default::default()
+    };
     loop {
         match vidcut_edit::editor::outcome_step(p, command, settings, &known, now_ms)? {
             Ok(out) => return Ok(out),
@@ -3511,7 +3529,13 @@ pub(crate) fn project_from_otio_sync(
     if write && vidcut_project::lookup::timelines::is_otioz(path) {
         env.open_timeline(path, None, true)?;
     }
-    let mut known = vidcut_edit::editor::KnownValues::default();
+    let mut known = vidcut_edit::editor::KnownValues {
+        masks: vidcut_edit::editor::MaskLookup {
+            has: Some(Arc::new(vidcut_render::has_stored_mask)),
+            get: Some(Arc::new(vidcut_render::get_stored_mask)),
+        },
+        ..Default::default()
+    };
     loop {
         match vidcut_edit::editor::project_from_otio_step(path, format, write, settings, &known)? {
             Ok(out) => return Ok(out),
