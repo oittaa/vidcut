@@ -9214,15 +9214,29 @@ impl Workspace {
     }
 
     pub(crate) fn sync_clips_keys(&mut self, ctx: &egui::Context) {
+        if !self.pool.syncing() {
+            return;
+        }
         let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        let bindings = self.snap.bindings.clone();
+        if escape {
+            self.pool.sync_clips_keys(
+                &self.snap,
+                &self.live,
+                self.desk.drawer.as_ref(),
+                true,
+                0,
+                false,
+            );
+            return;
+        }
+        let bindings = &self.snap.bindings;
         let fast = i64::from(self.snap.fast_nudge_frames.max(1));
         let nudge: i64 = ctx.input(|i| {
             i.events
                 .iter()
                 .map(|e| {
                     match crate::frame::shortcuts::owner(
-                        &bindings,
+                        bindings,
                         vidcut_settings::shortcuts::Panel::App,
                         e,
                     ) {
@@ -9237,7 +9251,7 @@ impl Workspace {
         });
         let play_or_stop = ctx.input_mut(|i| {
             crate::frame::shortcuts::take(
-                &bindings,
+                bindings,
                 i,
                 vidcut_settings::shortcuts::Action::PlayOrStop,
             )
@@ -9246,7 +9260,7 @@ impl Workspace {
             &self.snap,
             &self.live,
             self.desk.drawer.as_ref(),
-            escape,
+            false,
             nudge,
             play_or_stop,
         ) {

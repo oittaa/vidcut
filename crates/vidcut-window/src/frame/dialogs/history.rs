@@ -15,7 +15,7 @@ use vidcut_project::model::Project;
 use vidcut_project::shared::Shared;
 
 use crate::bridge::PreviewAt;
-pub(crate) use crate::controls::marks::{Lit, Marks};
+use crate::controls::marks::{Lit, Marks};
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
 
