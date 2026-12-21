@@ -7,9 +7,9 @@ use vidcut_project::model::{Clip, ClipId, Project, Timed, Title, TitleKind, Titl
 use vidcut_project::nesting::Run;
 use vidcut_project::time::TimeSpec;
 
+use crate::controls::kept::landing;
 use crate::frame::workspace::Workspace;
 use crate::panels::inspector::title_text::{Laid, Typing};
-use crate::panels::timeline::tools::landing;
 use crate::panels::viewer::placing::Side;
 
 const GRAB: f32 = 6.0;

@@ -14,10 +14,10 @@ use super::equalizer::{
     CopiedEqualizer, Draft, Limits, band_changes, band_row, curve, full_bands, graph,
 };
 use crate::controls::dialog;
+use crate::controls::kept::landing;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::panels::timeline::tools::landing;
 
 const WIDTH: f32 = 560.0;
 const GRAPH_DB: f64 = 20.0;

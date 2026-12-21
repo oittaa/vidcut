@@ -348,12 +348,7 @@ impl Direction {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Shape {
-    pub(crate) frame: [f64; 2],
-    pub(crate) mapped: [f64; 2],
-    pub(crate) crop: [f64; 2],
-}
+pub(crate) use crate::controls::keyframe::Shape;
 
 impl Field {
     pub(super) fn label(self) -> &'static str {

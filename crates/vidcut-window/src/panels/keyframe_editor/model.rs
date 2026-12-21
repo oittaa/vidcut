@@ -1,5 +1,5 @@
 use crate::bridge::Picked;
-use crate::panels::inspector::Shape as Frame;
+use crate::controls::keyframe::Shape as Frame;
 use crate::panels::timeline::geometry::SNAP_PX;
 use eframe::egui::{Color32, Pos2, Rect, Vec2};
 use std::rc::Rc;
@@ -16,7 +16,7 @@ use vidcut_project::keyframes::{ease_of, eases};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, Ease, EffectValue, Handle, KeyHolder, KeyOwner, KeyParam, KeyRepeat, KeyStep, KeyValue,
-    Keyframe, Media, Picture, Project, Speed, TextStroke, Timed, Title, TitleShadow,
+    Keyframe, Picture, Project, Speed, TextStroke, Timed, Title, TitleShadow,
 };
 use vidcut_project::time::TimeSpec;
 
@@ -322,16 +322,12 @@ pub(super) struct Deleting {
     pub(super) fresh: bool,
 }
 
-pub(crate) fn takes_speed(p: Option<&Project>, c: &Clip) -> bool {
-    c.takes_speed() && !p.and_then(|p| p.clip_media(c)).is_some_and(Media::is_still)
-}
+pub(crate) use crate::controls::keyframe::{
+    add_speed_key_why, speed_key_at, speed_keys, takes_speed,
+};
 
 pub(super) fn is_cue(c: &Holder) -> bool {
     matches!(c.id, KeyHolder::Cue(_))
-}
-
-pub(super) fn speed_keys(c: &Clip) -> Vec<Keyframe> {
-    c.speed.as_ref().map(Speed::keyframes).unwrap_or_default()
 }
 
 pub(super) fn speed_key_upto(c: Timed<&Clip>, play: i64) -> Option<i64> {
@@ -343,33 +339,8 @@ pub(super) fn speed_key_upto(c: Timed<&Clip>, play: i64) -> Option<i64> {
         .max()
 }
 
-pub(super) fn speed_key_at(c: Timed<&Clip>, play: i64) -> bool {
-    let u = c.content_at(play);
-    speed_keys(&c).iter().any(|k| k.frame == u)
-}
-
 pub(super) fn speed_key_count(c: &Clip) -> usize {
     speed_keys(c).len()
-}
-
-pub(crate) fn add_speed_key_why(clips: &[Timed<&Clip>], play: i64) -> Option<&'static str> {
-    let under: Vec<&Timed<&Clip>> = clips
-        .iter()
-        .filter(|c| (c.start..c.end()).contains(&play))
-        .collect();
-    if under.is_empty() {
-        return Some("Move the playhead over the clip");
-    }
-    if under.iter().all(|c| c.start == play) {
-        return Some("Move the playhead past the clip's first frame");
-    }
-    if under
-        .iter()
-        .all(|c| c.start == play || speed_key_at(**c, play))
-    {
-        return Some("Already a speed keyframe here. Move the playhead.");
-    }
-    None
 }
 
 pub(super) fn adds_speed_key(p: Option<&Project>, c: Timed<&Clip>, play: i64) -> bool {
@@ -513,7 +484,7 @@ impl Holder {
 
     pub(super) fn shape(&self, p: &Project) -> Frame {
         match self.clip() {
-            Some(c) => crate::panels::inspector::shape(p, c),
+            Some(c) => crate::controls::keyframe::shape(p, c),
             None => crate::panels::inspector::plain_shape(p),
         }
     }

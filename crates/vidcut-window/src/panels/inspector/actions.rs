@@ -1,8 +1,8 @@
 use crate::bridge::{Picked, PlayerId};
+use crate::controls::kept::landing;
 use crate::controls::number::Number;
 use crate::frame::workspace::Workspace;
 use crate::panels::timeline::SpeedDialog;
-use crate::panels::timeline::tools::landing;
 use crate::panels::viewer::placing::picture_change;
 use eframe::egui;
 use eframe::egui::vec2;
@@ -41,7 +41,7 @@ pub(super) fn paced_clip<'a>(
     id: ClipId,
 ) -> Option<Timed<&'a Clip>> {
     p.clip(sheet_id, id)
-        .filter(|c| crate::panels::keyframe_editor::takes_speed(Some(p), c))
+        .filter(|c| crate::controls::keyframe::takes_speed(Some(p), c))
 }
 
 impl Workspace {
@@ -402,7 +402,7 @@ impl Workspace {
         let c = first.and_then(|c| p.clip(sheet_id, c.id));
         let mut acts = Vec::new();
         let why = c.map_or(Some(""), |c| {
-            crate::panels::keyframe_editor::add_speed_key_why(&[c], at)
+            crate::controls::keyframe::add_speed_key_why(&[c], at)
         });
         let add = ui.add_enabled(why.is_none(), egui::Button::new("Add Speed Point"));
         let add = match why.filter(|w| !w.is_empty()) {

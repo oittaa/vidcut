@@ -8,12 +8,12 @@ use vidcut_project::equalizer::{self, Curve, FREQUENCY, GAIN, Q, kinds, label, r
 use vidcut_project::model::{ClipId, EqBand, EqKind, Equalizer, Project, TrackEqualizer};
 use vidcut_project::sound_sets::{EqBandSet, EqualizerSet};
 
+use crate::controls::kept::landing;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
 use crate::panels::inspector::switched_fold;
-use crate::panels::timeline::tools::landing;
 
 const GRAPH_HEIGHT: f32 = 120.0;
 const GRAPH_DB: f64 = 24.0;

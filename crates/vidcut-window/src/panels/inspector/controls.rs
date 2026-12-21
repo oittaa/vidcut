@@ -26,7 +26,6 @@ use vidcut_project::model::{
     Picture, PictureTool, Project, Retime, Speed, Timed, cleared,
 };
 use vidcut_project::model::{CueId, SheetId};
-use vidcut_project::place::{crop_unit, mapped};
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::looks::LookKind;
 
@@ -83,30 +82,7 @@ pub(crate) fn plain_shape(p: &Project) -> Shape {
     }
 }
 
-pub(crate) fn shape(p: &Project, c: &Clip) -> Shape {
-    let (w, h) = (p.width().max(1), p.height().max(1));
-    let frame = [f64::from(w), f64::from(h)];
-    let (mapped, crop) = p
-        .clip_media(c)
-        .and_then(|m| m.info.video.as_ref())
-        .filter(|v| v.width > 0 && v.height > 0)
-        .map_or((frame, frame), |v| {
-            let sar = (v.sar[0], v.sar[1]);
-            let scaling = c
-                .picture
-                .as_ref()
-                .map_or(ClipScaling::Project, |q| q.scaling);
-            let to = scaling.or(p.scaling());
-            let [_, _, fw, fh] = mapped(to, (v.width, v.height), sar, v.rotation, (w, h));
-            let size = [fw.max(1.0), fh.max(1.0)];
-            (size, crop_unit(size, sar, v.rotation))
-        });
-    Shape {
-        frame,
-        mapped,
-        crop,
-    }
-}
+pub(crate) use crate::controls::keyframe::shape;
 
 pub(super) fn name(p: &Project, c: &Clip) -> String {
     match (&c.name, &c.generator()) {

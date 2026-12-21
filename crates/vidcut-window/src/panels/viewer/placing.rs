@@ -17,9 +17,9 @@ use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
 
 use crate::bridge::{self, Place};
+use crate::controls::kept::landing;
 use crate::frame::workspace::Workspace;
 use crate::panels::color::window_overlay::Framing;
-use crate::panels::timeline::tools::landing;
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::picture::{has_picture, takes_effects};
 

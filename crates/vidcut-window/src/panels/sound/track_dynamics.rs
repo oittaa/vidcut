@@ -24,10 +24,10 @@ use vidcut_settings::dynamics::{self as dynamics_presets, DynamicsUserPreset};
 use super::compressor::{compressor_rows, value_row, value_row_if};
 use super::equalizer::Draft;
 use crate::controls::dialog;
+use crate::controls::kept::landing;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::panels::timeline::tools::landing;
 
 const WIDTH: f32 = 800.0;
 const GRAPH_SIZE: f32 = 150.0;

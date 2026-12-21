@@ -1,5 +1,7 @@
-use eframe::egui::{self, Color32, Pos2, RichText, Shape, Stroke, pos2};
+use eframe::egui::{self, Color32, Pos2, RichText, Stroke, pos2};
 use egui_phosphor::regular::DIAMOND;
+use vidcut_project::model::{Clip, ClipScaling, Keyframe, Media, Project, Speed, Timed};
+use vidcut_project::place::{crop_unit, mapped};
 
 use crate::controls::theme;
 
@@ -14,7 +16,7 @@ pub(crate) fn tinted_diamond(on: bool, color: Color32) -> egui::Button<'static> 
 }
 
 pub(crate) fn diamond(painter: &egui::Painter, at: Pos2, r: f32, color: Color32) {
-    painter.add(Shape::convex_polygon(
+    painter.add(egui::Shape::convex_polygon(
         vec![
             pos2(at.x, at.y - r),
             pos2(at.x + r, at.y),
@@ -55,4 +57,69 @@ impl KeyCmd {
             KeyCmd::DeleteAll => None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Shape {
+    pub(crate) frame: [f64; 2],
+    pub(crate) mapped: [f64; 2],
+    pub(crate) crop: [f64; 2],
+}
+
+pub(crate) fn shape(p: &Project, c: &Clip) -> Shape {
+    let (w, h) = (p.width().max(1), p.height().max(1));
+    let frame = [f64::from(w), f64::from(h)];
+    let (mapped_size, crop) = p
+        .clip_media(c)
+        .and_then(|m| m.info.video.as_ref())
+        .filter(|v| v.width > 0 && v.height > 0)
+        .map_or((frame, frame), |v| {
+            let sar = (v.sar[0], v.sar[1]);
+            let scaling = c
+                .picture
+                .as_ref()
+                .map_or(ClipScaling::Project, |q| q.scaling);
+            let to = scaling.or(p.scaling());
+            let [_, _, fw, fh] = mapped(to, (v.width, v.height), sar, v.rotation, (w, h));
+            let size = [fw.max(1.0), fh.max(1.0)];
+            (size, crop_unit(size, sar, v.rotation))
+        });
+    Shape {
+        frame,
+        mapped: mapped_size,
+        crop,
+    }
+}
+
+pub(crate) fn takes_speed(p: Option<&Project>, c: &Clip) -> bool {
+    c.takes_speed() && !p.and_then(|p| p.clip_media(c)).is_some_and(Media::is_still)
+}
+
+pub(crate) fn speed_keys(c: &Clip) -> Vec<Keyframe> {
+    c.speed.as_ref().map(Speed::keyframes).unwrap_or_default()
+}
+
+pub(crate) fn speed_key_at(c: Timed<&Clip>, play: i64) -> bool {
+    let u = c.content_at(play);
+    speed_keys(&c).iter().any(|k| k.frame == u)
+}
+
+pub(crate) fn add_speed_key_why(clips: &[Timed<&Clip>], play: i64) -> Option<&'static str> {
+    let under: Vec<&Timed<&Clip>> = clips
+        .iter()
+        .filter(|c| (c.start..c.end()).contains(&play))
+        .collect();
+    if under.is_empty() {
+        return Some("Move the playhead over the clip");
+    }
+    if under.iter().all(|c| c.start == play) {
+        return Some("Move the playhead past the clip's first frame");
+    }
+    if under
+        .iter()
+        .all(|c| c.start == play || speed_key_at(**c, play))
+    {
+        return Some("Already a speed keyframe here. Move the playhead.");
+    }
+    None
 }
