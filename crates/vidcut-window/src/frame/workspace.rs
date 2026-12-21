@@ -3662,9 +3662,6 @@ impl Workspace {
     }
 
     fn apply_speech_reply(&mut self, reply: crate::panels::text::speech::SpeechReply) {
-        if reply.reread_looks {
-            self.inspector.reread_looks();
-        }
         for req in reply.send {
             self.send_request(req);
         }
@@ -3710,15 +3707,17 @@ impl Workspace {
     }
 
     pub(crate) fn speech_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let looks = self
-            .inspector
-            .looks(vidcut_settings::looks::LookKind::Subtitles)
-            .to_vec();
+        let looks = match self.text.speech_open() && self.snap.project.is_some() {
+            true => self
+                .inspector
+                .looks(vidcut_settings::looks::LookKind::Subtitles),
+            false => &[],
+        };
         let reply = self.text.speech_window(
             self.snap.project(),
             sheet_id,
             &self.snap.transcribed,
-            &looks,
+            looks,
             ctx,
         );
         self.apply_speech_reply(reply);
@@ -3969,10 +3968,13 @@ impl Workspace {
     fn grade_keys_view<'a>(
         &'a self,
         sheet_id: &'a SheetId,
+        shown: Option<(
+            vidcut_project::lookup::grade::GradeOf,
+            vidcut_project::model::Grade,
+        )>,
         play_tc: &'a str,
         mode: crate::panels::color::grade_keys::KeyMode,
     ) -> crate::panels::color::grade_keys::GradeKeysView<'a> {
-        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
         let current_node = shown
             .as_ref()
             .and_then(|(_, g)| self.color.current_grade_node(g));
@@ -3995,25 +3997,12 @@ impl Workspace {
         }
     }
 
-    fn apply_grade_keys_reply(
-        &mut self,
-        sheet_id: &SheetId,
-        shown: Option<&(
-            vidcut_project::lookup::grade::GradeOf,
-            vidcut_project::model::Grade,
-        )>,
-        reply: crate::panels::color::grade_keys::GradeKeysReply,
-    ) {
-        if reply.settle
-            && let Some((of, g)) = shown
-        {
-            self.settle_grade(sheet_id, of, g);
-        }
+    fn apply_grade_keys_reply(&mut self, reply: crate::panels::color::grade_keys::GradeKeysReply) {
         if let Some((at, fast)) = reply.seek {
             self.seek(crate::bridge::PlayerId::Timeline, at, fast);
         }
-        if !reply.send.is_empty() {
-            self.send_requests(reply.send, reply.label);
+        for (send, label) in reply.batches {
+            self.send_requests(send, label);
         }
     }
 
@@ -4022,12 +4011,17 @@ impl Workspace {
         sheet_id: &SheetId,
         cmd: crate::controls::keyframe::KeyCmd,
     ) -> Option<&'static str> {
-        let view = self.grade_keys_view(sheet_id, "", self.color.grade_keys.mode);
+        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+        let view = self.grade_keys_view(sheet_id, shown, "", self.color.grade_keys.mode);
         crate::panels::color::grade_keys::grade_key_cmd_why(&view, cmd)
     }
 
     pub(crate) fn grade_key_times(&self, sheet_id: &SheetId) -> Option<Vec<i64>> {
-        let view = self.grade_keys_view(sheet_id, "", self.color.grade_keys.mode);
+        if self.desk.page != Page::Color {
+            return None;
+        }
+        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+        let view = self.grade_keys_view(sheet_id, shown, "", self.color.grade_keys.mode);
         crate::panels::color::grade_keys::grade_key_times(&view)
     }
 
@@ -4036,13 +4030,18 @@ impl Workspace {
         sheet_id: &SheetId,
         cmd: crate::controls::keyframe::KeyCmd,
     ) {
+        if cmd == crate::controls::keyframe::KeyCmd::Add {
+            self.add_grade_key(sheet_id, vidcut_project::model::GradeKeyKind::Dynamic);
+            return;
+        }
+        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
         let mut keys = std::mem::take(&mut self.color.grade_keys);
         let reply = {
-            let view = self.grade_keys_view(sheet_id, "", keys.mode);
+            let view = self.grade_keys_view(sheet_id, shown, "", keys.mode);
             keys.cmd(&view, cmd)
         };
         self.color.grade_keys = keys;
-        self.apply_grade_keys_reply(sheet_id, None, reply);
+        self.apply_grade_keys_reply(reply);
     }
 
     pub(crate) fn add_grade_key(
@@ -4050,41 +4049,53 @@ impl Workspace {
         sheet_id: &SheetId,
         kind: vidcut_project::model::GradeKeyKind,
     ) {
-        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
+            return;
+        };
+        if matches!(of, vidcut_project::lookup::grade::GradeOf::Group(..)) {
+            return;
+        }
+        self.settle_grade(sheet_id, &of, &g);
         let mut keys = std::mem::take(&mut self.color.grade_keys);
         let reply = {
-            let view = self.grade_keys_view(sheet_id, "", keys.mode);
+            let view = self.grade_keys_view(sheet_id, Some((of, g)), "", keys.mode);
             keys.add_key(&view, kind)
         };
         self.color.grade_keys = keys;
-        self.apply_grade_keys_reply(sheet_id, shown.as_ref(), reply);
+        self.apply_grade_keys_reply(reply);
     }
 
     pub(crate) fn static_key_item(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        if self.desk.page != Page::Color {
+            return;
+        }
         let shortcut = self
             .snap
             .bindings
             .first(vidcut_settings::shortcuts::Action::AddStaticKeyframe);
         let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
-        let mut keys = std::mem::take(&mut self.color.grade_keys);
-        let reply = {
-            let view = self.grade_keys_view(sheet_id, "", keys.mode);
-            keys.static_key_item(ui, &view, shortcut)
+        let clicked = {
+            let view = self.grade_keys_view(sheet_id, shown, "", self.color.grade_keys.mode);
+            crate::panels::color::grade_keys::static_key_item(ui, &view, shortcut)
         };
-        self.color.grade_keys = keys;
-        self.apply_grade_keys_reply(sheet_id, shown.as_ref(), reply);
+        if clicked {
+            self.add_grade_key(sheet_id, vidcut_project::model::GradeKeyKind::Static);
+        }
     }
 
     pub(crate) fn grade_keys_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let play_tc = self.tc(self.snap.timeline.position);
         let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+        if let Some((of, g)) = &shown {
+            self.settle_grade(sheet_id, of, g);
+        }
+        let play_tc = self.tc(self.snap.timeline.position);
         let mut keys = std::mem::take(&mut self.color.grade_keys);
         let reply = {
-            let view = self.grade_keys_view(sheet_id, &play_tc, keys.mode);
+            let view = self.grade_keys_view(sheet_id, shown, &play_tc, keys.mode);
             keys.panel(ui, &view)
         };
         self.color.grade_keys = keys;
-        self.apply_grade_keys_reply(sheet_id, shown.as_ref(), reply);
+        self.apply_grade_keys_reply(reply);
     }
 
     pub(crate) fn pick_path(&mut self, k: u32) -> Result<(), String> {
