@@ -38,8 +38,9 @@ use vidcut_project::time::TimeSpec;
 
 use super::curves::{
     CurveArea, CurvePaint, CurveSpots, Press, dim_at, dim_curve, eval_curve, graphed, has_curve,
-    lane_back, quad_handles, quad_points, row, row_head, sample_curve, sample_legacy_speed,
-    send_parts, shape_rect, shape_sides, shared_values, shown_group_time, side_cursor, tip_text,
+    lane_back, parts_request, quad_handles, quad_points, row, row_head, sample_curve,
+    sample_legacy_speed, shape_rect, shape_sides, shared_values, shown_group_time, side_cursor,
+    tip_text,
 };
 use super::lanes::{
     closest, curve_ends_for, diamond, dot, edge_arrows, lane_items, playhead, pressed_at,
@@ -405,7 +406,8 @@ impl Workspace {
         }));
         self.keys.open_menu(resp, clip, lane.param, &spots, false);
         let range = self.keys.graphing(plot);
-        self.poke_keys(
+        let snap = self.drag_snap();
+        self.keys.poke_keys(
             Press {
                 ui,
                 resp,
@@ -417,9 +419,15 @@ impl Workspace {
             &spots,
             None,
             Axis::None,
+            snap,
         );
         self.empty_press(ui, resp, clip, lane.param, map, &spots);
-        self.show_menu(resp, clip, lane, false);
+        if let Some(req) = self
+            .keys
+            .show_menu(self.snap.project(), resp, clip, lane, false)
+        {
+            self.send_request_drag(req);
+        }
     }
 
     pub(super) fn empty_press(
@@ -551,10 +559,11 @@ impl Workspace {
                 cmd.value = Some(KeyScale { about, by });
             }
         }
-        send_parts(
-            self,
-            vec![Request::Picture(PictureCommand::KeyframesScale(cmd))],
-        );
+        if let Some(req) =
+            parts_request(vec![Request::Picture(PictureCommand::KeyframesScale(cmd))])
+        {
+            self.send_request_drag(req);
+        }
         self.keys.shape_box = Some(ShapeBox {
             clip: clip.id,
             param: s.param,
@@ -729,7 +738,8 @@ impl Workspace {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
         self.add_on_line(ui, area, lane, at);
-        self.poke_curve(
+        let snap = self.drag_snap();
+        self.keys.poke_curve(
             Press {
                 ui,
                 resp,
@@ -739,6 +749,7 @@ impl Workspace {
                 range: true,
             },
             at,
+            snap,
         );
         let flat: Vec<(Pos2, i64)> = at.keys.iter().map(|(at, frame, _)| (*at, *frame)).collect();
         self.keys.seen.extend(flat.iter().map(|(at, frame)| {
@@ -758,7 +769,12 @@ impl Workspace {
             .collect();
         self.empty_press(ui, resp, clip, lane.param, at.map, &all);
         self.keys.open_menu(resp, clip, lane.param, &flat, true);
-        self.show_menu(resp, clip, lane, true);
+        if let Some(req) = self
+            .keys
+            .show_menu(self.snap.project(), resp, clip, lane, true)
+        {
+            self.send_request_drag(req);
+        }
     }
 }
 

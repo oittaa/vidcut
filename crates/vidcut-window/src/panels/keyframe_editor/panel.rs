@@ -42,9 +42,9 @@ use vidcut_settings::shortcuts::Action;
 use vidcut_settings::shortcuts::Panel;
 
 use super::curves::{
-    CurveActs, curve_buttons, curve_menu, curve_state, filter_menu, height_zoom, hue, lead, listed,
-    live_marks, reset_ui_item, row, row_head, send_eases, send_parts, shift_of, tool_buttons,
-    tray_display_menu,
+    CurveActs, curve_buttons, curve_menu, curve_state, eases_request, filter_menu, height_zoom,
+    hue, lead, listed, live_marks, parts_request, reset_ui_item, row, row_head, shift_of,
+    tool_buttons, tray_display_menu,
 };
 use super::lanes::{
     clip_band, clip_span, filter_lanes, lanes_of, param_menu, playhead, shown_lane,
@@ -98,7 +98,10 @@ impl Workspace {
         };
         self.keys.tray = true;
         self.keys.seen.clear();
-        let Some(clip) = self.tray_clip(sheet_id, &p) else {
+        let Some(clip) = self
+            .keys
+            .tray_clip(&self.snap.selection.order, sheet_id, &p)
+        else {
             self.tray_header(sheet_id, ui, &p, base, None);
             ui.label(dim(SELECT_ONE));
             return;
@@ -146,17 +149,28 @@ impl Workspace {
                 });
             });
         } else {
-            let tray = self.tray(sheet_id, &p);
-            self.tray_rows(
-                sheet_id,
+            let tray = self.keys.tray(&self.snap.selection.order, sheet_id, &p);
+            let boxing_clip = self.keys.boxing.as_ref().map(|b| b.clip);
+            super::tray::tray_rows(
                 ui,
-                &p,
-                &tray,
-                (&clip, &lanes, shift.as_ref()),
-                plot,
+                (sheet_id, &p, &tray),
+                super::tray::TrayActive {
+                    clip: &clip,
+                    lanes: &lanes,
+                    shift: shift.as_ref(),
+                    boxing_clip,
+                },
+                |ui, c, lanes, frame, shift| {
+                    self.name_row(ui, &p, c, plot);
+                    let shift = shift.filter(|_| self.keys.clip.as_ref() == Some(&c.id));
+                    self.key_rows(ui, c, lanes, plot, frame, shift);
+                },
             );
         }
-        let active_after = self.tray_clip(sheet_id, &p).unwrap_or_else(|| clip.clone());
+        let active_after = self
+            .keys
+            .tray_clip(&self.snap.selection.order, sheet_id, &p)
+            .unwrap_or_else(|| clip.clone());
         let (active_lanes, active_shift) = if active_after.id == clip.id {
             (all_lanes, shift)
         } else {
@@ -176,7 +190,7 @@ impl Workspace {
         plot: Plot,
         shown: Option<(&Holder, &[Lane])>,
     ) {
-        let tray = self.tray(sheet_id, p);
+        let tray = self.keys.tray(&self.snap.selection.order, sheet_id, p);
         let marks = self.keys.selected.clone();
         let state = shown.map(|(clip, lanes)| curve_state(clip, lanes, &marks));
         let mut acts = CurveActs::default();
@@ -345,7 +359,23 @@ impl Workspace {
             self.keys.selected.retain(|m| live.contains(m));
         }
         self.keys.key_scroll(ui, &clip, &lanes, plot);
-        self.key_bar(ui, &p, sheet_id, &clip, &lanes, &frame);
+        let bar = self.keys.key_bar(ui, &p, &clip, &lanes, &frame);
+        for req in bar.send {
+            self.send_request(req);
+        }
+        for req in bar.drag_send {
+            self.send_request_drag(req);
+        }
+        if let Some(mut params) = bar.speed_set {
+            self.retime_fit(&mut params);
+            self.send_asking_request(
+                sheet_id,
+                Request::Edit(vidcut_commands::EditCommand::SpeedSet(params)),
+            );
+        }
+        if bar.delete_keys {
+            self.delete_editor_keys();
+        }
         self.keys.zoom_view(ui, area, &clip, plot);
         if active_after {
             self.finish_drag(sheet_id, ui, &clip, &all_lanes, rev);
@@ -609,7 +639,9 @@ impl Workspace {
             let frames = frames_of(&marks, param);
             parts.push(by_request(&clip.id, param, &frames, by));
         }
-        send_parts(self, parts);
+        if let Some(req) = parts_request(parts) {
+            self.send_request_drag(req);
+        }
     }
 
     pub(super) fn delete_editor_keys(&mut self) -> bool {
@@ -644,7 +676,9 @@ impl Workspace {
     pub(super) fn key_target(&self, sheet_id: &SheetId) -> Result<Target, &'static str> {
         let p = self.project_shared().ok_or("Open a project first")?;
         let clip = match self.pages.key_tray() {
-            true => self.tray_clip(sheet_id, &p),
+            true => self
+                .keys
+                .tray_clip(&self.snap.selection.order, sheet_id, &p),
             false => self.first_clip(sheet_id, &p),
         }
         .ok_or("Select a clip or a subtitle first")?;
@@ -1166,8 +1200,10 @@ impl Workspace {
         marks: &[Mark],
         acts: CurveActs,
     ) {
-        if let Some(e) = acts.eased {
-            send_eases(self, ease_parts(clip, lanes, marks, e));
+        if let Some(e) = acts.eased
+            && let Some(req) = eases_request(self.keys.flat_off, ease_parts(clip, lanes, marks, e))
+        {
+            self.send_request_drag(req);
         }
         if acts.reverse {
             self.reverse_editor_keys(clip);
@@ -1317,7 +1353,9 @@ impl Workspace {
         if parts.is_empty() {
             return;
         }
-        send_parts(self, parts);
+        if let Some(req) = parts_request(parts) {
+            self.send_request_drag(req);
+        }
         self.keys.pending = Some(Pending {
             clip: clip.id,
             rev,

@@ -2,7 +2,6 @@ use crate::controls::keyframe::Shape as Frame;
 use crate::controls::labels::ease_label;
 use crate::controls::number::Number;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::Align;
 use eframe::egui::Layout;
@@ -10,12 +9,12 @@ use eframe::egui::Pos2;
 use eframe::egui::RichText;
 use eframe::egui::vec2;
 use vidcut_commands::{
-    ClipRef, EditCommand, KeyframesPick, KeyframesSet, OneOrMany, PictureCommand, Request, SpeedSet,
+    ClipRef, KeyframesPick, KeyframesSet, OneOrMany, PictureCommand, Request, SpeedSet,
 };
-use vidcut_project::model::{Handle, KeyHolder, KeyParam, KeyValue, Project, SheetId};
+use vidcut_project::model::{Handle, KeyHolder, KeyParam, KeyValue, Project};
 use vidcut_project::time::TimeSpec;
 
-use super::curves::{CurveSpots, Press, across_of, ease_combo, ranged, send_eases};
+use super::curves::{CurveSpots, Press, across_of, ease_combo, eases_request, ranged};
 use super::lanes::{closest, lanes_of, pressed_at, speed_section_at};
 use super::model::{
     Axis, Drag, FIELD_W, HandleFix, Held, Holder, Kind, Lane, Mark, ValueMap, choose, dragged,
@@ -23,25 +22,32 @@ use super::model::{
     paired, places, shown_value, stored_value, unit,
 };
 
-impl Workspace {
+#[derive(Default)]
+pub(super) struct BarOut {
+    pub(super) send: Vec<Request>,
+    pub(super) drag_send: Vec<Request>,
+    pub(super) speed_set: Option<SpeedSet>,
+    pub(super) delete_keys: bool,
+}
+
+impl super::model::Editor {
     pub(super) fn key_bar(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
-        sheet_id: &SheetId,
         clip: &Holder,
         lanes: &[Lane],
         f: &Frame,
-    ) {
+    ) -> BarOut {
+        let mut out = BarOut::default();
         ui.separator();
-        if self.keys.clip.as_ref() != Some(&clip.id) {
-            return;
+        if self.clip.as_ref() != Some(&clip.id) {
+            return out;
         }
-        let marks = self.keys.selected.clone();
-        let mut gone = false;
+        let marks = self.selected.clone();
         match marks.as_slice() {
             [] => {}
-            [one] => gone = self.one_key(ui, p, sheet_id, clip, lanes, *one, f),
+            [one] => self.one_key(ui, p, clip, lanes, *one, f, &mut out),
             many => {
                 let (now, options) = marks_eases(clip, lanes, many);
                 let mut ease = None;
@@ -51,46 +57,46 @@ impl Workspace {
                         ease = ease_combo(ui, "key-ease-many", now, "Mixed", options);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        gone = ui.button("Delete").clicked();
+                        out.delete_keys = ui.button("Delete").clicked();
                     });
                 });
-                if let Some(e) = ease {
-                    send_eases(self, ease_parts(clip, lanes, many, e));
+                if let Some(e) = ease
+                    && let Some(req) =
+                        eases_request(self.flat_off, ease_parts(clip, lanes, many, e))
+                {
+                    out.drag_send.push(req);
                 }
             }
         }
-        if gone {
-            self.delete_editor_keys();
-        }
+        out
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn one_key(
+    fn one_key(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
-        sheet_id: &SheetId,
         clip: &Holder,
         lanes: &[Lane],
         mark: Mark,
         f: &Frame,
-    ) -> bool {
+        out: &mut BarOut,
+    ) {
         let Some(lane) = lanes.iter().find(|l| l.param == mark.param) else {
-            return false;
+            return;
         };
         let Some(i) = lane.keys.iter().position(|k| k.frame == mark.frame) else {
-            return false;
+            return;
         };
         let key = lane.keys[i];
         let y = (lane.extra.len() == lane.keys.len()).then(|| lane.extra[i]);
         let paired = paired(mark.param) && y.is_some();
         let at = p.timecode(clip.key_time(key.frame).round() as i64);
-        let mut gone = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new(lane_name(mark.param)).strong());
             ui.label(dim(at));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                gone = ui.button("Delete").clicked();
+                out.delete_keys = ui.button("Delete").clicked();
             });
         });
         let mut value = None;
@@ -105,7 +111,7 @@ impl Workspace {
                     (true, false) => "X ",
                     (true, true) => "Y ",
                 };
-                if let Some(v) = self.keys.value_field(ui, mark, on_y, raw, prefix, f) {
+                if let Some(v) = self.value_field(ui, mark, on_y, raw, prefix, f) {
                     value = Some(if paired {
                         let (vx, vy) = if on_y {
                             (key.value, v)
@@ -135,12 +141,12 @@ impl Workspace {
                 ),
                 (true, lane.keys.get(i + 1).map(|k| k.frame), key.out_handle),
             ];
-            for (out, neighbor, handle) in sides {
+            for (side_out, neighbor, handle) in sides {
                 let Some(neighbor) = neighbor else { continue };
                 let gap = (neighbor - key.frame).abs() as f64;
                 let now = handle.map_or(0.0, |h| h.frames.abs() / gap * 100.0);
-                if let Some(pct) = self.keys.strength_field(ui, mark, out, now) {
-                    strength = Some((out, gap, handle, pct));
+                if let Some(pct) = self.strength_field(ui, mark, side_out, now) {
+                    strength = Some((side_out, gap, handle, pct));
                 }
             }
         });
@@ -150,12 +156,10 @@ impl Workspace {
                 && let KeyValue::Scalar(speed) = value
             {
                 let at = clip.key_time(key.frame).round() as i64;
-                let mut params = SpeedSet {
+                out.speed_set = Some(SpeedSet {
                     at: Some(TimeSpec::Frames(at)),
                     ..SpeedSet::new(OneOrMany::One(ClipRef::Id(clip_id)), speed)
-                };
-                self.retime_fit(&mut params);
-                self.send_asking_request(sheet_id, Request::Edit(EditCommand::SpeedSet(params)));
+                });
             } else if !fixed(mark.param) {
                 let mut cmd = KeyframesSet::new(KeyframesPick {
                     clips: OneOrMany::One(holder_ref(clip.id)),
@@ -164,18 +168,21 @@ impl Workspace {
                     at: None,
                 });
                 cmd.value = Some(value);
-                self.send_request(Request::Picture(PictureCommand::KeyframesSet(cmd)));
+                out.send
+                    .push(Request::Picture(PictureCommand::KeyframesSet(cmd)));
             }
         }
-        if let Some(e) = ease {
-            send_eases(
-                self,
+        if let Some(e) = ease
+            && let Some(req) = eases_request(
+                self.flat_off,
                 vec![ease_request(&clip.id, mark.param, &[mark.frame], e)],
-            );
+            )
+        {
+            out.drag_send.push(req);
         }
-        if let Some((out, gap, handle, pct)) = strength {
+        if let Some((side_out, gap, handle, pct)) = strength {
             let frames =
-                ((pct / 100.0 * gap * 100.0).round() / 100.0) * if out { 1.0 } else { -1.0 };
+                ((pct / 100.0 * gap * 100.0).round() / 100.0) * if side_out { 1.0 } else { -1.0 };
             let slope = handle
                 .filter(|h| h.frames != 0.0)
                 .map_or(0.0, |h| h.value / h.frames);
@@ -189,13 +196,13 @@ impl Workspace {
                 frames: Some(OneOrMany::One(mark.frame)),
                 at: None,
             });
-            match out {
+            match side_out {
                 true => cmd.out_handle = Some(h),
                 false => cmd.in_handle = Some(h),
             }
-            self.send_request(Request::Picture(PictureCommand::KeyframesSet(cmd)));
+            out.send
+                .push(Request::Picture(PictureCommand::KeyframesSet(cmd)));
         }
-        gone
     }
 
     pub(super) fn poke_keys(
@@ -204,6 +211,7 @@ impl Workspace {
         spots: &[(Pos2, i64)],
         values: Option<ValueMap>,
         axis: Axis,
+        snap: Option<i64>,
     ) {
         let Press {
             ui,
@@ -222,46 +230,46 @@ impl Workspace {
             frame: *frame,
         });
         if (resp.drag_started() || resp.clicked()) && hit.is_some() {
-            self.keys.switch_clip(&clip.id);
-            self.keys.graph_active = Some(lane.param);
-            if !self.keys.rows.contains(&lane.param) {
-                self.keys.rows.push(lane.param);
+            self.switch_clip(&clip.id);
+            self.graph_active = Some(lane.param);
+            if !self.rows.contains(&lane.param) {
+                self.rows.push(lane.param);
             }
         }
         if resp.drag_started()
             && !fixed(lane.param)
             && let Some(hit) = hit
         {
-            if !self.keys.selected.contains(&hit) {
-                self.keys.selected = choose(&self.keys.selected, hit, toggle);
-                self.keys.anchor = Some(hit);
+            if !self.selected.contains(&hit) {
+                self.selected = choose(&self.selected, hit, toggle);
+                self.anchor = Some(hit);
             }
-            let marks = dragged(&self.keys.selected, hit);
+            let marks = dragged(&self.selected, hit);
             let (v_span, v_height) = values.map_or((0.0, 1.0), |v| (v.span(), v.height));
-            self.keys.drag = Some(Drag {
+            self.drag = Some(Drag {
                 v_span,
                 v_height,
                 axis,
-                snap: self.drag_snap(),
+                snap,
                 ..Drag::new(clip, Kind::Keys, pos, map, marks)
             });
         } else if resp.clicked()
             && let Some(hit) = hit
         {
-            let from = (self.keys.anchor)
+            let from = (self.anchor)
                 .filter(|a| range && shift && !toggle && a.param == hit.param)
                 .filter(|a| lane.keys.iter().any(|k| k.frame == a.frame));
-            self.keys.selected = match from {
+            self.selected = match from {
                 Some(from) => ranged(lane, from, hit),
                 None => {
-                    self.keys.anchor = Some(hit);
-                    choose(&self.keys.selected, hit, toggle)
+                    self.anchor = Some(hit);
+                    choose(&self.selected, hit, toggle)
                 }
             };
         }
     }
 
-    pub(super) fn poke_curve(&mut self, press: Press<'_>, at: &CurveSpots) {
+    pub(super) fn poke_curve(&mut self, press: Press<'_>, at: &CurveSpots, snap: Option<i64>) {
         let CurveSpots {
             values,
             keys: spots,
@@ -296,20 +304,20 @@ impl Workspace {
                 frame: *frame,
             };
             if resp.clicked() {
-                self.keys.switch_clip(&clip.id);
-                self.keys.selected = choose(&self.keys.selected, mark, toggle);
+                self.switch_clip(&clip.id);
+                self.selected = choose(&self.selected, mark, toggle);
             }
             if !resp.drag_started() {
                 return;
             }
-            self.keys.switch_clip(&clip.id);
+            self.switch_clip(&clip.id);
             let row_value = lane
                 .keys
                 .iter()
                 .find(|k| k.frame == *frame)
                 .map(|k| k.value)
                 .unwrap_or(0.0);
-            self.keys.drag = Some(Drag {
+            self.drag = Some(Drag {
                 v_span: values.span(),
                 v_height: values.height,
                 fix: Some(HandleFix {
@@ -328,15 +336,15 @@ impl Workspace {
         }
         if resp.drag_started()
             && lane.param == KeyParam::Speed
-            && self.keys.legacy_speed_mode
+            && self.legacy_speed_mode
             && !ui.input(|i| i.modifiers.alt)
             && !at.hit(from)
             && at.on_line(from)
             && let Some((idx, mid, start_speed)) = speed_section_at(clip, map.time(from.x))
             && start_speed > 0.0
         {
-            self.keys.switch_clip(&clip.id);
-            self.keys.drag = Some(Drag {
+            self.switch_clip(&clip.id);
+            self.drag = Some(Drag {
                 v_span: values.span(),
                 v_height: values.height,
                 frozen,
@@ -351,7 +359,7 @@ impl Workspace {
             if ui.input(|i| i.modifiers.alt) || fixed(lane.param) {
                 return;
             }
-            self.keys.switch_clip(&clip.id);
+            self.switch_clip(&clip.id);
             let marks: Vec<Mark> = lane.keys[i..=i + 1]
                 .iter()
                 .map(|k| Mark {
@@ -359,8 +367,8 @@ impl Workspace {
                     frame: k.frame,
                 })
                 .collect();
-            self.keys.selected = marks.clone();
-            self.keys.drag = Some(Drag {
+            self.selected = marks.clone();
+            self.drag = Some(Drag {
                 v_span: values.span(),
                 v_height: values.height,
                 axis: Axis::X,
@@ -384,53 +392,54 @@ impl Workspace {
             &key_spots,
             Some(values),
             axis,
+            snap,
         );
     }
 
     pub(super) fn show_menu(
         &mut self,
+        project: Option<&Project>,
         resp: &egui::Response,
         clip: &Holder,
         lane: &Lane,
         curve: bool,
-    ) {
-        let e = &self.keys;
-        let open = e.clip.as_ref() == Some(&clip.id)
-            && e.menu.is_some_and(|m| {
-                m.param == lane.param && e.menu_curve == curve && e.menu_tray == e.tray
+    ) -> Option<Request> {
+        let open = self.clip.as_ref() == Some(&clip.id)
+            && self.menu.is_some_and(|m| {
+                m.param == lane.param && self.menu_curve == curve && self.menu_tray == self.tray
             });
         if !open {
-            return;
+            return None;
         }
         if linear(lane.param) {
-            self.keys.menu = None;
-            return;
+            self.menu = None;
+            return None;
         }
-        let lanes = lanes_of(self.project(), clip, false);
-        let marks: Vec<Mark> = match self.keys.menu {
-            Some(m) if !self.keys.selected.contains(&m) => vec![m],
-            _ => self.keys.selected.clone(),
+        let lanes = lanes_of(project, clip, false);
+        let marks: Vec<Mark> = match self.menu {
+            Some(m) if !self.selected.contains(&m) => vec![m],
+            _ => self.selected.clone(),
         };
         let (current, options) = marks_eases(clip, &lanes, &marks);
+        let mut req = None;
         let shown = resp.context_menu(|ui| {
             for ease in options {
                 if ui
                     .selectable_label(current == Some(ease), ease_label(ease))
                     .clicked()
                 {
-                    send_eases(self, ease_parts(clip, &lanes, &marks, ease));
-                    self.keys.menu = None;
+                    req = eases_request(self.flat_off, ease_parts(clip, &lanes, &marks, ease));
+                    self.menu = None;
                     ui.close();
                 }
             }
         });
         if shown.is_none() {
-            self.keys.menu = None;
+            self.menu = None;
         }
+        req
     }
-}
 
-impl crate::panels::keyframe_editor::Editor {
     pub(super) fn strength_field(
         &mut self,
         ui: &mut egui::Ui,
