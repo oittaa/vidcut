@@ -165,3 +165,27 @@ pub(crate) fn language_label(code: &str) -> String {
         name => format!("{name} ({code})"),
     }
 }
+
+pub(crate) fn anchor_buttons(
+    ui: &mut egui::Ui,
+    anchor: &mut Option<vidcut_project::model::TitleAnchor>,
+    usual: vidcut_project::model::TitleAnchor,
+) -> bool {
+    let [across, down] = anchor.unwrap_or(usual).fractions();
+    let at = |i: usize| i as f64 / 2.0;
+    let mut changed = false;
+    for (i, label) in ["Left", "Middle", "Right"].into_iter().enumerate() {
+        if ui.radio(across == at(i), label).clicked() && across != at(i) {
+            *anchor = Some(vidcut_project::model::TitleAnchor::at([at(i), down]));
+            changed = true;
+        }
+    }
+    ui.separator();
+    for (i, label) in ["Top", "Middle", "Bottom"].into_iter().enumerate() {
+        if ui.radio(down == at(i), label).clicked() && down != at(i) {
+            *anchor = Some(vidcut_project::model::TitleAnchor::at([across, at(i)]));
+            changed = true;
+        }
+    }
+    changed
+}

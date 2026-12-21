@@ -1559,7 +1559,7 @@ impl Workspace {
                     d.anchor = None;
                 }
                 ui.separator();
-                crate::panels::inspector::titles::anchor_buttons(ui, &mut d.anchor, usual);
+                crate::controls::text::anchor_buttons(ui, &mut d.anchor, usual);
             });
             dialog::row(ui, "Position X", |ui| {
                 ui.add(
@@ -1955,8 +1955,7 @@ impl Workspace {
             ui.label("Anchor");
             let usual = d.base.anchor_in(Place::Bottom);
             ui.horizontal(|ui| {
-                changed |=
-                    crate::panels::inspector::titles::anchor_buttons(ui, &mut d.anchor, usual);
+                changed |= crate::controls::text::anchor_buttons(ui, &mut d.anchor, usual);
             });
             ui.end_row();
             changed |= row(ui, "Position X", &mut d.across, "the place");

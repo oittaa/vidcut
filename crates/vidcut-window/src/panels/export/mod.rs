@@ -1701,16 +1701,11 @@ impl Workspace {
         }
         if s.weights {
             let (retimes, upscalers) = self.ai_models(sheet_id);
-            let needs = crate::panels::inspector::upscale::needed(&retimes, &upscalers);
+            let needs = crate::controls::upscale::needed(&retimes, &upscalers);
             let answer = if needs.is_empty() {
                 Some(false)
             } else {
-                crate::panels::text::speech::ask_download(
-                    ctx,
-                    "export-download",
-                    &needs,
-                    "Download",
-                )
+                crate::controls::ask::ask_download(ctx, "export-download", &needs, "Download")
             };
             if let Some(download) = answer {
                 s.weights = false;
@@ -1791,7 +1786,7 @@ impl Workspace {
 
     fn send_now(&self, sheet_id: &SheetId, ctx: &egui::Context, s: &mut Starting) {
         let (retimes, upscalers) = self.ai_models(sheet_id);
-        if !crate::panels::inspector::upscale::needed(&retimes, &upscalers).is_empty() {
+        if !crate::controls::upscale::needed(&retimes, &upscalers).is_empty() {
             s.weights = true;
         } else {
             s.ask = Some(Ask::send_request(&self.live, ctx, s.request()));

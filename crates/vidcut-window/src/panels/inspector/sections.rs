@@ -289,12 +289,8 @@ impl Workspace {
         let download = match needs.is_empty() {
             true => Some(false),
             false => {
-                match crate::panels::text::speech::ask_download(
-                    ctx,
-                    "motion-download",
-                    &needs,
-                    "Download",
-                ) {
+                match crate::controls::ask::ask_download(ctx, "motion-download", &needs, "Download")
+                {
                     Some(true) => Some(true),
                     Some(false) => {
                         self.inspector.finding = None;
@@ -310,7 +306,7 @@ impl Workspace {
         self.inspector.finding = None;
         for mut request in finding.asks {
             if download {
-                crate::panels::inspector::upscale::with_download_request(&mut request);
+                crate::controls::upscale::with_download_request(&mut request);
             }
             self.send_request(request);
         }
@@ -323,9 +319,7 @@ impl Workspace {
         sheet_id: &SheetId,
         chosen: &[Chosen],
     ) {
-        use crate::panels::inspector::upscale::{
-            SHARPNESS, UPSCALERS, label_of, unfit, upscaler_text,
-        };
+        use crate::controls::upscale::{SHARPNESS, UPSCALERS, label_of, unfit, upscaler_text};
         let Some(mut media) = chosen
             .iter()
             .filter_map(|c| p.clip(sheet_id, c.id))
