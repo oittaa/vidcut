@@ -5439,10 +5439,12 @@ impl Workspace {
     }
 
     pub(crate) fn clip_info_window(&mut self, ctx: &egui::Context) {
-        let project = self.project_shared();
+        if !self.pool.clip_info_open() {
+            return;
+        }
         let chosen = self.chosen_media();
         if let Some(req) = self.pool.clip_info_window(
-            project.as_deref(),
+            self.snap.project(),
             chosen,
             &self.snap.transcribed,
             &self.live,
@@ -5551,9 +5553,12 @@ impl Workspace {
     }
 
     pub(crate) fn take_dropped(&mut self, ctx: &egui::Context) {
-        let bin = self.import_from().0;
-        self.pool
-            .take_dropped(self.project().is_some(), bin, &self.live, ctx);
+        self.pool.take_dropped(
+            self.snap.project.is_some(),
+            &self.snap.pool.bin,
+            &self.live,
+            ctx,
+        );
     }
 
     pub(crate) fn drop_hint(&self, ctx: &egui::Context, pool: egui::Rect) {
@@ -5561,14 +5566,15 @@ impl Workspace {
     }
 
     pub(crate) fn import_window(&mut self, ctx: &egui::Context) {
-        let bin = self.import_from().0;
+        let has_project = self.snap.project.is_some();
+        let fps = self.fps();
         let env = crate::panels::pool::import::ImportEnv {
-            has_project: self.project().is_some(),
-            fps: self.fps(),
+            has_project,
+            fps,
             folders: &mut self.desk.folders,
             live: &self.live,
         };
-        for req in self.pool.import_window(bin, env, ctx) {
+        for req in self.pool.import_window(&self.snap.pool.bin, env, ctx) {
             self.send_request(req);
         }
     }
