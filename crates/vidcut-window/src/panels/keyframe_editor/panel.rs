@@ -152,8 +152,6 @@ impl Workspace {
             let tray = self.keys.tray(&self.snap.selection.order, sheet_id, &p);
             let boxing_clip = self.keys.boxing.as_ref().map(|b| b.clip);
             let held_clip = self.keys.clip;
-            let mut name_draws = Vec::new();
-            let mut key_draws = Vec::new();
             super::tray::tray_rows(
                 ui,
                 (sheet_id, &p, &tray),
@@ -164,41 +162,11 @@ impl Workspace {
                     boxing_clip,
                     held_clip: held_clip.as_ref(),
                 },
-                plot,
-                |ui, p, c, plot| {
-                    name_draws.push((ui.max_rect(), ui.clip_rect(), c.clone(), plot));
-                    let _ = p;
-                },
-                |ui, c, lanes, plot, frame, shift| {
-                    key_draws.push((
-                        ui.max_rect(),
-                        ui.clip_rect(),
-                        c.clone(),
-                        lanes.to_vec(),
-                        plot,
-                        *frame,
-                        shift.cloned(),
-                    ));
+                |ui, c, lanes, frame, shift| {
+                    self.name_row(ui, &p, c, plot);
+                    self.key_rows(ui, c, lanes, plot, frame, shift);
                 },
             );
-            for (rect, clip_rect, c, plot) in name_draws {
-                let place = egui::UiBuilder::new()
-                    .id_salt(("tray-name", c.id))
-                    .max_rect(rect)
-                    .layout(egui::Layout::top_down(egui::Align::Min));
-                let mut child = ui.new_child(place);
-                child.set_clip_rect(clip_rect);
-                self.name_row(&mut child, &p, &c, plot);
-            }
-            for (rect, clip_rect, c, lanes, plot, frame, shift) in key_draws {
-                let place = egui::UiBuilder::new()
-                    .id_salt(("tray-keys", c.id))
-                    .max_rect(rect)
-                    .layout(egui::Layout::top_down(egui::Align::Min));
-                let mut child = ui.new_child(place);
-                child.set_clip_rect(clip_rect);
-                self.key_rows(&mut child, &c, &lanes, plot, &frame, shift.as_ref());
-            }
         }
         let active_after = self
             .keys
