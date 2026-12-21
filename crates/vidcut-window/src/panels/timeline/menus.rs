@@ -1,9 +1,7 @@
 use super::geometry::{Rows, Scale};
 use super::gesture::{Drag, Gesture, Preview};
 use crate::bridge;
-use crate::controls::new_compound::NewCompound;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Align2, Color32, FontId, Pos2, Rect, pos2, vec2};
 use std::collections::HashSet;
@@ -17,16 +15,100 @@ use vidcut_project::model::{
     ClipCache, ClipId, ElasticWave, MediaId, PictureTool, Project, TimelineId, TrackId,
 };
 use vidcut_project::sound_sets::FadeEnd;
-use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
+use vidcut_project::time::{RangeEnd, RangeSpec, Rational, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
 use super::{ActiveDrag, geometry};
 use vidcut_project::lookup;
 
-impl Workspace {
-    pub(super) fn gap_under(
-        &self,
+pub(crate) struct MenusEnv<'a> {
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) snap: &'a bridge::Snapshot,
+    pub(crate) page: Page,
+    pub(crate) fps: Rational,
+    pub(crate) bin_drag_label: Option<&'a str>,
+    pub(crate) multicam: super::multicam::MulticamEnv<'a>,
+}
+
+impl MenusEnv<'_> {
+    fn src_tc(&self, frame: i64) -> String {
+        match self.project {
+            Some(p) => p.length_timecode(frame),
+            None => vidcut_project::time::format_timecode(frame, self.fps, 0, false),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct MenusOut {
+    pub(crate) send: Vec<(Vec<Request>, Option<String>)>,
+    pub(crate) say: Vec<String>,
+    pub(crate) clip_selection: Option<super::clipboard::Clipping>,
+    pub(crate) open_title: Option<ClipId>,
+    pub(crate) open_edit_subclip: Option<MediaId>,
+    pub(crate) open_speed_dialog: bool,
+    pub(crate) open_paste_attributes: Option<Vec<ClipId>>,
+    pub(crate) ask_compound: Option<Vec<ClipId>>,
+    pub(crate) show_tool: Option<crate::controls::picture::Overlay>,
+}
+
+impl MenusOut {
+    fn send_one(&mut self, req: Request) {
+        self.send.push((vec![req], None));
+    }
+
+    fn send_many(&mut self, reqs: Vec<Request>) {
+        if !reqs.is_empty() {
+            self.send.push((reqs, None));
+        }
+    }
+}
+
+pub(crate) type IsolationFn<'a> = &'a mut dyn FnMut(
+    &mut egui::Ui,
+    crate::controls::isolation::Isolate,
+    Option<f64>,
+    &str,
+) -> (bool, Vec<Request>);
+
+pub(crate) struct ClipMenuUi<'a> {
+    pub(crate) isolation: IsolationFn<'a>,
+    pub(crate) alpha_mode: &'a mut dyn FnMut(&mut egui::Ui, &[MediaId]) -> Vec<Request>,
+}
+
+fn audio_channel_menu(
+    p: Option<&Project>,
+    ui: &mut egui::Ui,
+    c: &vidcut_project::model::Clip,
+) -> Option<Request> {
+    let p = p?;
+    let (a, m) = (c.audio.as_ref()?, p.clip_media(c)?);
+    let [ch] = m.info.heard(a)[..] else {
+        return None;
+    };
+    let current = m.info.embedded(a.stream, ch);
+    let mut chosen = None;
+    ui.menu_button("Audio Channel", |ui| {
+        for n in 1..=m.info.embedded_count() {
+            let text = format!("Embedded Channel {n}");
+            if ui.selectable_label(n == current, text).clicked() {
+                chosen = Some(n);
+                ui.close();
+            }
+        }
+    });
+    chosen.filter(|&n| n != current).map(|n| {
+        Request::Edit(EditCommand::ClipSet(ClipSet {
+            channel: Some(n),
+            ..ClipSet::new(OneOrMany::One(ClipRef::Id(c.id)))
+        }))
+    })
+}
+
+impl super::TimelineView {
+    pub(crate) fn gap_under(
+        page: Page,
         p: &Project,
         sheet_id: &SheetId,
         rows: &Rows,
@@ -36,42 +118,43 @@ impl Workspace {
         let r = rows.at(pos.y)?;
         let track = r.track.track()?;
         let t = p.tracks(sheet_id).by_id(track).filter(|t| !t.locked)?;
-        if self.desk.page != Page::Edit && !t.is_main() {
+        if page != Page::Edit && !t.is_main() {
             return None;
         }
         let (a, b) = gap_at(t, scale.under(pos.x))?;
         Some((track, a, b))
     }
 
-    pub(super) fn selected_gap(
+    pub(crate) fn selected_gap(
         &self,
+        env: &MenusEnv<'_>,
         p: &Project,
         sheet_id: &SheetId,
     ) -> Option<(TrackId, i64, i64)> {
-        let (track, a, b) = self.timeline.gap?;
-        let sel = &self.snap.selection;
-        let alone =
-            sel.clips.is_empty() && sel.cues.is_empty() && self.timeline.lead_edit().is_none();
+        let (track, a, b) = self.gap?;
+        let sel = &env.snap.selection;
+        let alone = sel.clips.is_empty() && sel.cues.is_empty() && self.lead_edit().is_none();
         let t = p.tracks(sheet_id).by_id(track)?;
         (alone && !t.locked && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
     }
 
-    pub(super) fn paint_gap(
+    pub(crate) fn paint_gap(
         &self,
+        env: &MenusEnv<'_>,
         painter: &egui::Painter,
         rows: &Rows,
         scale: &Scale,
         p: &Project,
         sheet_id: &SheetId,
     ) {
-        let Some((track, a, b)) = self.selected_gap(p, sheet_id) else {
+        let Some((track, a, b)) = self.selected_gap(env, p, sheet_id) else {
             return;
         };
         let Some(row) = rows.get_track(track) else {
             return;
         };
         let rect = Rect::from_x_y_ranges(scale.xf(a)..=scale.xf(b), row.rect.rect.y_range());
-        match self.desk.page {
+        match env.page {
             Page::Edit => painter.rect_filled(rect, 0.0, Color32::from_white_alpha(40)),
             _ => painter.rect_stroke(
                 rect.shrink(1.0),
@@ -82,18 +165,25 @@ impl Workspace {
         };
     }
 
-    pub(crate) fn delete_edit(&mut self, sheet_id: &SheetId, lift: bool, clears: bool) -> bool {
-        let edits = self.timeline.selected_edits();
+    pub(crate) fn delete_edit(
+        &mut self,
+        env: &MenusEnv<'_>,
+        sheet_id: &SheetId,
+        lift: bool,
+        clears: bool,
+    ) -> (bool, MenusOut) {
+        let mut out = MenusOut::default();
+        let edits = self.selected_edits();
         if edits.is_empty() {
-            return false;
+            return (false, out);
         }
         let both: Vec<EditSel> = edits.into_iter().filter(|e| e.side == Side::Both).collect();
         if both.is_empty() && clears && !lift {
-            self.timeline.edit = None;
-            self.timeline.edits.clear();
+            self.edit = None;
+            self.edits.clear();
         }
-        let Some(p) = self.project_shared().filter(|_| !lift) else {
-            return true;
+        let Some(p) = env.project.filter(|_| !lift) else {
+            return (true, out);
         };
         let join = |q: &Project, e: &EditSel| {
             let t = q.tracks(sheet_id).by_id(e.track)?;
@@ -106,7 +196,7 @@ impl Workspace {
                 clips,
             }))
         };
-        let mut q = (*p).clone();
+        let mut q = p.clone();
         let mut joins = Vec::new();
         for e in &both {
             let Some(command) = join(&q, e) else { continue };
@@ -118,28 +208,34 @@ impl Workspace {
             }
         }
         if joins.is_empty() {
-            joins.extend(both.last().and_then(|e| join(&p, e)));
+            joins.extend(both.last().and_then(|e| join(p, e)));
         }
-        self.send_requests(joins, None);
-        true
+        out.send_many(joins);
+        (true, out)
     }
 
-    pub(crate) fn delete_gap(&self, sheet_id: &SheetId, lift: bool) -> bool {
-        let Some(p) = self.project() else {
-            return false;
+    pub(crate) fn delete_gap(
+        &self,
+        env: &MenusEnv<'_>,
+        sheet_id: &SheetId,
+        lift: bool,
+    ) -> (bool, MenusOut) {
+        let mut out = MenusOut::default();
+        let Some(p) = env.project else {
+            return (false, out);
         };
-        let Some((track, a, b)) = self.selected_gap(p, sheet_id) else {
-            return false;
+        let Some((track, a, b)) = self.selected_gap(env, p, sheet_id) else {
+            return (false, out);
         };
-        let edit = self.desk.page == Page::Edit;
+        let edit = env.page == Page::Edit;
         if lift || !(edit || p.settings.ripple_on) {
-            return true;
+            return (true, out);
         }
         if p.tracks(sheet_id).by_id(track).is_none() {
-            return false;
+            return (false, out);
         }
-        match self.desk.page {
-            Page::Edit => self.send_request(Request::Edit(EditCommand::EditDeleteRange(
+        match env.page {
+            Page::Edit => out.send_one(Request::Edit(EditCommand::EditDeleteRange(
                 EditDeleteRange {
                     across: true,
                     track: Some(TrackRef::Id(track)),
@@ -149,22 +245,24 @@ impl Workspace {
                     })
                 },
             ))),
-            _ => self.send_request(Request::Edit(EditCommand::EditCloseGap {
+            _ => out.send_one(Request::Edit(EditCommand::EditCloseGap {
                 at: TimeSpec::Frames(a),
             })),
         }
-        true
+        (true, out)
     }
 
-    pub(super) fn click_clip(
+    pub(crate) fn click_clip(
         &mut self,
+        env: &MenusEnv<'_>,
         id: ClipId,
         mods: egui::Modifiers,
         p: &Project,
         sheet_id: &SheetId,
-    ) {
-        self.timeline.gap = None;
-        let mut sel = self.snap.selection.clips.to_vec();
+    ) -> MenusOut {
+        let mut out = MenusOut::default();
+        self.gap = None;
+        let mut sel = env.snap.selection.clips.to_vec();
         if mods.command {
             match sel.iter().position(|&c| c == id) {
                 Some(i) => {
@@ -184,7 +282,7 @@ impl Workspace {
         } else if !sel.contains(&id) {
             sel = vec![id];
         }
-        self.timeline.set_edit(None);
+        self.set_edit(None);
         let clips = Some(OneOrMany::Many(sel.into_iter().map(ClipRef::Id).collect()));
         let set = if mods.command {
             SelectionSet {
@@ -199,16 +297,19 @@ impl Workspace {
                 ..SelectionSet::default()
             }
         };
-        self.send_request(Request::Timeline(TimelineCommand::SelectionSet(set)));
+        out.send_one(Request::Timeline(TimelineCommand::SelectionSet(set)));
+        out
     }
 
-    pub(super) fn link_action(
+    pub(crate) fn link_action(
         &self,
+        page: Page,
         p: &Project,
         sheet_id: &SheetId,
         clips: &[ClipId],
     ) -> Option<(bool, Vec<ClipId>)> {
-        let ids = if self.linked_selection() {
+        let linked = self.options.linked_selection || page == Page::Cut;
+        let ids = if linked {
             lookup::linked::with_ties(p, sheet_id, clips)
         } else {
             clips.to_vec()
@@ -222,8 +323,8 @@ impl Workspace {
         Some((whole, ids))
     }
 
-    pub(super) fn range_specs(&self) -> Vec<RangeSpec> {
-        self.snap
+    pub(crate) fn range_specs(env: &MenusEnv<'_>) -> Vec<RangeSpec> {
+        env.snap
             .selection
             .ranges
             .iter()
@@ -234,14 +335,15 @@ impl Workspace {
             .collect()
     }
 
-    pub(super) fn range_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let specs = self.range_specs();
+    pub(crate) fn range_menu(&self, env: &MenusEnv<'_>, ui: &mut egui::Ui) -> MenusOut {
+        let mut out = MenusOut::default();
+        let specs = Self::range_specs(env);
         if specs.is_empty() {
-            return;
+            return out;
         }
-        let edit = self.desk.page == Page::Edit;
+        let edit = env.page == Page::Edit;
         if ui.button("Delete Ranges").clicked() {
-            self.send_request(Request::Edit(EditCommand::EditDeleteRanges {
+            out.send_one(Request::Edit(EditCommand::EditDeleteRanges {
                 ranges: specs.clone(),
                 lift: true,
                 across: false,
@@ -250,7 +352,7 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Ripple Delete Ranges").clicked() {
-            self.send_request(Request::Edit(EditCommand::EditDeleteRanges {
+            out.send_one(Request::Edit(EditCommand::EditDeleteRanges {
                 ranges: specs,
                 lift: false,
                 across: true,
@@ -259,15 +361,11 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Copy Ranges").clicked() {
-            self.clip_selection(
-                sheet_id,
-                ui.ctx(),
-                crate::panels::timeline::clipboard::Clipping::Copy,
-            );
+            out.clip_selection = Some(super::clipboard::Clipping::Copy);
             ui.close();
         }
         if ui.button("Clear Ranges").clicked() {
-            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+            out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                 SelectionSet {
                     ranges: Some(Vec::new()),
                     ..SelectionSet::default()
@@ -275,25 +373,33 @@ impl Workspace {
             )));
             ui.close();
         }
+        out
     }
 
-    pub(super) fn clip_menu(
+    pub(crate) fn clip_menu(
         &mut self,
+        env: &MenusEnv<'_>,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         c: vidcut_project::model::Timed<&vidcut_project::model::Clip>,
-    ) {
-        if !self.snap.selection.ranges.is_empty() {
-            self.range_menu(sheet_id, ui);
+        slots: &mut ClipMenuUi<'_>,
+    ) -> MenusOut {
+        let mut out = MenusOut::default();
+        if !env.snap.selection.ranges.is_empty() {
+            let sub = self.range_menu(env, ui);
+            out.send.extend(sub.send);
+            if sub.clip_selection.is_some() {
+                out.clip_selection = sub.clip_selection;
+            }
             ui.separator();
         }
-        let clips = if self.snap.selection.clips.contains(&c.id) {
-            self.snap.selection.clips.to_vec()
+        let clips = if env.snap.selection.clips.contains(&c.id) {
+            env.snap.selection.clips.to_vec()
         } else {
             vec![c.id]
         };
-        let sounding: Vec<ClipId> = self
-            .project()
+        let sounding: Vec<ClipId> = env
+            .project
             .map(|p| {
                 lookup::linked::sounds(p, sheet_id, &clips)
                     .into_iter()
@@ -301,36 +407,37 @@ impl Workspace {
                     .collect()
             })
             .unwrap_or_default();
-        let muted = self.project().and_then(|p| {
+        let muted = env.project.and_then(|p| {
             let first = p.clip(sheet_id, *sounding.first()?)?;
             first.audio.as_ref().map(|a| a.muted)
         });
         if c.title().is_some() && ui.button("Edit Title…").clicked() {
-            self.open_title(sheet_id, c.id);
+            out.open_title = Some(c.id);
             ui.close();
         }
-        let subclip = self
-            .project()
+        let subclip = env
+            .project
             .and_then(|p| p.clip_media(&c))
             .filter(|m| m.subclip.is_some())
             .map(|m| m.id);
         if let Some(media) = subclip
             && ui.button("Edit Subclip…").clicked()
         {
-            self.open_edit_subclip(media);
+            out.open_edit_subclip = Some(media);
             ui.close();
         }
-        let bindings = self.snap.bindings.clone();
+        let bindings = env.snap.bindings.clone();
         let clip_refs =
             |ids: &[ClipId]| OneOrMany::Many(ids.iter().copied().map(ClipRef::Id).collect());
-        let item = |ui: &mut egui::Ui, label: &str, req: Request| {
+        let item = |ui: &mut egui::Ui, out: &mut MenusOut, label: &str, req: Request| {
             if ui.button(label).clicked() {
-                self.send_request(req);
+                out.send_one(req);
                 ui.close();
             }
         };
         item(
             ui,
+            &mut out,
             &bindings.named(
                 if c.enabled { "Disable" } else { "Enable" },
                 Action::PictureOff,
@@ -343,6 +450,7 @@ impl Workspace {
         if let Some(muted) = muted {
             item(
                 ui,
+                &mut out,
                 if muted { "Unmute" } else { "Mute" },
                 Request::Edit(EditCommand::ClipSet(ClipSet {
                     muted: Some(!muted),
@@ -350,7 +458,7 @@ impl Workspace {
                 })),
             );
         }
-        let current = self.project().and_then(|p| {
+        let current = env.project.and_then(|p| {
             let shown = clips
                 .iter()
                 .map(|&id| p.clip(sheet_id, id).and_then(|c| p.clip_color(c.clip)));
@@ -358,7 +466,7 @@ impl Workspace {
         });
         ui.menu_button("Clip Color", |ui| {
             if let Some(color) = theme::clip_color_menu(ui, current.as_deref()) {
-                self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                out.send_one(Request::Edit(EditCommand::ClipSet(ClipSet {
                     color: Some(color),
                     ..ClipSet::new(clip_refs(&clips))
                 })));
@@ -368,6 +476,7 @@ impl Workspace {
         ui.separator();
         item(
             ui,
+            &mut out,
             &bindings.named("Copy", Action::Copy),
             Request::Edit(EditCommand::EditCopy(EditCopy {
                 clips: Some(clip_refs(&clips)),
@@ -376,14 +485,15 @@ impl Workspace {
         );
         item(
             ui,
+            &mut out,
             &bindings.named("Cut", Action::Cut),
             Request::Edit(EditCommand::EditCut(EditCut {
                 clips: Some(clip_refs(&clips)),
-                lift: self.desk.page == Page::Edit,
+                lift: env.page == Page::Edit,
                 ..EditCut::default()
             })),
         );
-        let pasted = self.snap.copied_clip.is_some();
+        let pasted = env.snap.copied_clip.is_some();
         let paste = bindings.named("Paste Attributes…", Action::PasteAttributes);
         let mut attributes = None;
         if ui.add_enabled(pasted, egui::Button::new(paste)).clicked() {
@@ -396,16 +506,18 @@ impl Workspace {
         }
         item(
             ui,
+            &mut out,
             &bindings.named("Delete", Action::Delete),
             Request::Edit(EditCommand::EditDelete {
                 clips: clip_refs(&clips),
-                lift: self.desk.page == Page::Edit,
+                lift: env.page == Page::Edit,
                 alone: false,
                 across: false,
             }),
         );
         item(
             ui,
+            &mut out,
             &bindings.named("Lift", Action::Lift),
             Request::Edit(EditCommand::EditDelete {
                 clips: clip_refs(&clips),
@@ -414,8 +526,8 @@ impl Workspace {
                 across: false,
             }),
         );
-        let linkable = self.project().filter(|_| self.desk.page != Page::Cut);
-        let linking = linkable.and_then(|p| self.link_action(p, sheet_id, &clips));
+        let linkable = env.project.filter(|_| env.page != Page::Cut);
+        let linking = linkable.and_then(|p| self.link_action(env.page, p, sheet_id, &clips));
         let fixes = linkable.and_then(|p| lookup::linked::fixes(p, sheet_id, c.id));
         if linking.is_some() || fixes.is_some() {
             ui.separator();
@@ -429,7 +541,7 @@ impl Workspace {
                 } else {
                     EditCommand::ClipUnlink { clips }
                 };
-                self.send_request(Request::Edit(cmd));
+                out.send_one(Request::Edit(cmd));
                 ui.close();
             }
         }
@@ -442,8 +554,8 @@ impl Workspace {
             ];
             for ((label, how), on) in names.into_iter().zip(on) {
                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
-                    let gap = self.desk.page == Page::Edit;
-                    self.send_request(Request::Edit(EditCommand::EditResync {
+                    let gap = env.page == Page::Edit;
+                    out.send_one(Request::Edit(EditCommand::EditResync {
                         clip: Some(ClipRef::Id(c.id)),
                         how,
                         at: None,
@@ -455,10 +567,11 @@ impl Workspace {
         }
         if c.compound().is_some() {
             ui.separator();
-            let cut_page = self.desk.page == Page::Cut;
+            let cut_page = env.page == Page::Cut;
             if !cut_page {
                 item(
                     ui,
+                    &mut out,
                     "Open in Timeline",
                     Request::Edit(EditCommand::CompoundOpen {
                         clip: Some(ClipRef::Id(c.id)),
@@ -468,49 +581,54 @@ impl Workspace {
             }
             let decompose = egui::Button::new("Decompose in Place");
             if ui.add_enabled(!cut_page, decompose).clicked() {
-                self.send_request(Request::Edit(EditCommand::EditDecompose {
+                out.send_one(Request::Edit(EditCommand::EditDecompose {
                     clips: OneOrMany::One(ClipRef::Id(c.id)),
                 }));
                 ui.close();
             }
-            self.clip_angle_menu(sheet_id, ui, &c);
+            let mc_out = self.clip_angle_menu(sheet_id, ui, &c, &env.multicam);
+            for req in mc_out.send {
+                out.send_one(req);
+            }
         }
-        let able = (self.project()).is_some_and(|p| lookup::takes::able(p, sheet_id, &c).is_ok());
-        if self.desk.page == Page::Edit && able {
+        let able = env
+            .project
+            .is_some_and(|p| lookup::takes::able(p, sheet_id, &c).is_ok());
+        if env.page == Page::Edit && able {
             ui.separator();
             if ui.button("Take Selector").clicked() {
-                self.open_takes(&c);
+                if let Some(req) = self.open_takes(&c) {
+                    out.send_one(req);
+                }
                 ui.close();
             }
             let more = c.takes.as_ref().is_some_and(|t| t.list.len() > 1);
             if more && ui.button("Finalize Take").clicked() {
-                self.send_request(Request::Edit(EditCommand::TakeFinalize {
+                out.send_one(Request::Edit(EditCommand::TakeFinalize {
                     clip: ClipRef::Id(c.id),
                 }));
                 ui.close();
             }
         }
         match attributes {
-            Some(true) => self.open_paste_attributes(clips.clone()),
-            Some(false) => self.timeline.open_remove_attributes(clips.clone()),
+            Some(true) => out.open_paste_attributes = Some(clips.clone()),
+            Some(false) => self.open_remove_attributes(clips.clone()),
             None => {}
         }
         ui.separator();
-        let nestable = self
-            .project()
+        let nestable = env
+            .project
             .is_some_and(|p| !lookup::compound::nestable(p, sheet_id, &clips).is_empty());
         if ui
             .add_enabled(nestable, egui::Button::new("New Compound Clip…"))
             .clicked()
         {
-            let (fps, drop) = self.new_compound_rate();
-            self.pool
-                .ask_compound(NewCompound::new(clips.clone(), fps, drop));
+            out.ask_compound = Some(clips.clone());
             ui.close();
         }
         if lookup::picture::has_picture(&c) {
             ui.separator();
-            let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
+            let at = env.snap.player(crate::bridge::PlayerId::Timeline).position;
             for (label, action, tool) in [
                 ("Transform", Action::Transform, PictureTool::Transform),
                 ("Crop", Action::Crop, PictureTool::Crop),
@@ -520,26 +638,25 @@ impl Workspace {
                     PictureTool::DynamicZoom,
                 ),
             ] {
-                let label = match (action, self.desk.page) {
+                let label = match (action, env.page) {
                     (Action::Transform, Page::Cut) => label.to_string(),
                     _ => bindings.named(label, action),
                 };
                 if ui.button(label).clicked() {
-                    self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                    out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                         SelectionSet {
                             clips: Some(OneOrMany::One(ClipRef::Id(c.id))),
                             ..SelectionSet::default()
                         },
                     )));
                     if !(c.start..c.end()).contains(&at) {
-                        self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                        out.send_one(Request::Window(WindowCommand::PlayerSeek {
                             at: TimeSpec::Frames(c.start),
                             viewer: None,
                             fast: false,
                         }));
                     }
-                    let shown = crate::controls::picture::Overlay::Tool(tool);
-                    self.viewer.show_tool(shown);
+                    out.show_tool = Some(crate::controls::picture::Overlay::Tool(tool));
                     ui.close();
                 }
             }
@@ -549,7 +666,7 @@ impl Workspace {
                 ("Reset Dynamic Zoom", PictureTool::DynamicZoom),
             ] {
                 if ui.button(label).clicked() {
-                    self.send_request(Request::Picture(PictureCommand::PictureClear {
+                    out.send_one(Request::Picture(PictureCommand::PictureClear {
                         clips: clip_refs(&clips),
                         tool: Some(tool),
                     }));
@@ -562,7 +679,7 @@ impl Workspace {
             .button(bindings.named("Change Clip Duration…", Action::ChangeDuration))
             .clicked()
         {
-            self.timeline.duration_dialog = Some(String::new());
+            self.duration_dialog = Some(String::new());
             ui.close();
         }
         let change_speed = bindings.named("Change Speed…", Action::ChangeSpeed);
@@ -570,11 +687,11 @@ impl Workspace {
             ui.add_enabled(false, egui::Button::new(change_speed));
             ui.add_enabled(false, egui::Button::new("Add Speed Point"));
         } else if c.takes_speed() && ui.button(change_speed).clicked() {
-            self.open_speed_dialog(sheet_id);
+            out.open_speed_dialog = true;
             ui.close();
         }
-        if crate::controls::keyframe::takes_speed(self.project(), &c) {
-            let play = self.snap.timeline.position;
+        if crate::controls::keyframe::takes_speed(env.project, &c) {
+            let play = env.snap.timeline.position;
             let why = crate::controls::keyframe::add_speed_key_why(&[c], play);
             let r = ui.add_enabled(why.is_none(), egui::Button::new("Add Speed Point"));
             let r = match why {
@@ -582,7 +699,7 @@ impl Workspace {
                 None => r,
             };
             if r.clicked() {
-                self.send_request(Request::Picture(PictureCommand::KeyframesAdd(
+                out.send_one(Request::Picture(PictureCommand::KeyframesAdd(
                     KeyframesAdd {
                         param: vidcut_project::model::KeyParam::Speed,
                         at: Some(TimeSpec::Frames(play)),
@@ -592,26 +709,31 @@ impl Workspace {
                 ui.close();
             }
         }
-        if self.desk.page == Page::Audio && c.takes_speed() && !sounding.is_empty() {
-            self.elastic_menu(sheet_id, ui, &sounding);
+        if env.page == Page::Audio && c.takes_speed() && !sounding.is_empty() {
+            let sub = self.elastic_menu(env, sheet_id, ui, &sounding);
+            out.send.extend(sub.send);
         }
         if let Some(&first) = sounding.first() {
-            let heard = self
-                .project()
+            let heard = env
+                .project
                 .and_then(|p| crate::controls::isolation::heard(p, sheet_id, first))
                 .flatten();
             let on = crate::controls::isolation::Isolate::Clips(sounding.clone());
             let label = bindings.named("Voice Isolation", Action::VoiceIsolation);
-            if self.isolation_controls(sheet_id, ui, on, heard, &label) {
+            let (toggled, send) = (slots.isolation)(ui, on, heard, &label);
+            for req in send {
+                out.send_one(req);
+            }
+            if toggled {
                 ui.close();
             }
             ui.menu_button("Audio Operations", |ui| {
                 if ui.button("Ripple Delete Silence…").clicked() {
-                    self.timeline.open_silence(clips.clone());
+                    self.open_silence(clips.clone());
                     ui.close();
                 }
                 if ui.button("Normalize Audio Levels…").clicked() {
-                    self.timeline.open_normalize(sounding.clone());
+                    self.open_normalize(sounding.clone());
                     ui.close();
                 }
                 ui.separator();
@@ -624,7 +746,7 @@ impl Workspace {
                     ),
                 ] {
                     if ui.button(bindings.named(label, action)).clicked() {
-                        self.send_request(Request::Edit(EditCommand::ClipFadeToPlayhead {
+                        out.send_one(Request::Edit(EditCommand::ClipFadeToPlayhead {
                             clips: clip_refs(&sounding),
                             fade,
                             at: None,
@@ -633,41 +755,49 @@ impl Workspace {
                     }
                 }
                 if ui.button("Batch Fades…").clicked() {
-                    self.timeline.open_batch_fades(sounding.clone());
+                    self.open_batch_fades(sounding.clone());
                     ui.close();
                 }
             });
         }
         if c.video && ui.button("Detect Scene Cuts").clicked() {
-            self.send_request(Request::Edit(EditCommand::EditDetectSceneCuts(
+            out.send_one(Request::Edit(EditCommand::EditDetectSceneCuts(
                 EditDetectSceneCuts::new(clip_refs(&clips)),
             )));
             ui.close();
         }
-        let media: Vec<MediaId> = self.project().map_or(Vec::new(), |p| {
+        let media: Vec<MediaId> = env.project.map_or(Vec::new(), |p| {
             clips
                 .iter()
                 .filter_map(|&id| p.clip(sheet_id, id))
                 .filter_map(|c| c.media())
                 .collect()
         });
-        self.alpha_mode_menu(ui, &media);
-        self.render_cache_menu(sheet_id, ui, &clips);
-        self.cached_effects_menu(ui, &c);
-        self.audio_channel_menu(ui, &c);
+        for req in (slots.alpha_mode)(ui, &media) {
+            out.send_one(req);
+        }
+        out.send
+            .extend(self.render_cache_menu(env, sheet_id, ui, &clips).send);
+        out.send.extend(self.cached_effects_menu(ui, &c).send);
+        if let Some(req) = audio_channel_menu(env.project, ui, &c) {
+            out.send_one(req);
+        }
+        out
     }
 
-    pub(super) fn elastic_menu(
+    pub(crate) fn elastic_menu(
         &mut self,
+        env: &MenusEnv<'_>,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         sounding: &[ClipId],
-    ) {
-        let Some(p) = self.project_shared() else {
-            return;
+    ) -> MenusOut {
+        let mut out = MenusOut::default();
+        let Some(p) = env.project else {
+            return out;
         };
         let Some(&first) = sounding.first() else {
-            return;
+            return out;
         };
         let waves: Vec<ElasticWave> = sounding
             .iter()
@@ -677,24 +807,18 @@ impl Workspace {
             .first()
             .copied()
             .filter(|w| waves.iter().all(|x| x == w));
-        let shown = self
-            .timeline
-            .elastic_clip(&p)
-            .is_some_and(|v| sounding.contains(&v));
+        let shown = self.elastic_clip(p).is_some_and(|v| sounding.contains(&v));
         let keyed = sounding
             .iter()
             .filter_map(|&id| p.clip(sheet_id, id))
             .any(|c| !geometry::elastic_keys(c).is_empty());
-        let key = self
-            .timeline
-            .elastic_key
-            .filter(|(clip, _)| sounding.contains(clip));
+        let key = self.elastic_key.filter(|(clip, _)| sounding.contains(clip));
         ui.separator();
         ui.menu_button("Elastic Wave", |ui| {
             for w in ElasticWave::ALL {
                 if ui.selectable_label(current == Some(w), w.title()).clicked() {
                     if current != Some(w) {
-                        self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                        out.send_one(Request::Edit(EditCommand::ClipSet(ClipSet {
                             elastic_wave: Some(w),
                             ..ClipSet::new(OneOrMany::Many(
                                 sounding.iter().copied().map(ClipRef::Id).collect(),
@@ -702,9 +826,9 @@ impl Workspace {
                         })));
                     }
                     if !w.is_off() {
-                        self.timeline.view_elastic(&p, Some(first));
+                        self.view_elastic(p, Some(first));
                     } else if shown {
-                        self.timeline.elastic_view = None;
+                        self.elastic_view = None;
                     }
                     ui.close();
                 }
@@ -714,14 +838,14 @@ impl Workspace {
             }
             ui.separator();
             if ui.selectable_label(shown, "Elastic View").clicked() {
-                self.timeline.view_elastic(&p, (!shown).then_some(first));
+                self.view_elastic(p, (!shown).then_some(first));
                 ui.close();
             }
             if ui
                 .add_enabled(keyed, egui::Button::new("Clear Timing Points"))
                 .clicked()
             {
-                self.timeline.clear_timing = Some(sounding.to_vec());
+                self.clear_timing = Some(sounding.to_vec());
                 ui.close();
             }
             if ui
@@ -729,7 +853,7 @@ impl Workspace {
                 .clicked()
                 && let Some((clip, at)) = &key
             {
-                self.send_request(Request::Picture(PictureCommand::KeyframesRemove {
+                out.send_one(Request::Picture(PictureCommand::KeyframesRemove {
                     target: KeyframesPick {
                         param: vidcut_project::model::KeyParam::Speed,
                         at: Some(OneOrMany::One(TimeSpec::Frames(*at))),
@@ -739,16 +863,19 @@ impl Workspace {
                 ui.close();
             }
         });
+        out
     }
 
-    pub(super) fn render_cache_menu(
-        &mut self,
+    pub(crate) fn render_cache_menu(
+        &self,
+        env: &MenusEnv<'_>,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         clips: &[ClipId],
-    ) {
-        let Some(p) = self.project_shared() else {
-            return;
+    ) -> MenusOut {
+        let mut out = MenusOut::default();
+        let Some(p) = env.project else {
+            return out;
         };
         let pictured: Vec<vidcut_project::model::Timed<&vidcut_project::model::Clip>> = clips
             .iter()
@@ -756,7 +883,7 @@ impl Workspace {
             .filter(|c| c.video && c.media().is_some())
             .collect();
         let Some(first) = pictured.first() else {
-            return;
+            return out;
         };
         let current = pictured
             .iter()
@@ -768,7 +895,7 @@ impl Workspace {
             for v in [ClipCache::Auto, ClipCache::On, ClipCache::Off] {
                 if ui.selectable_label(current == Some(v), v.title()).clicked() {
                     if current != Some(v) {
-                        self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                        out.send_one(Request::Edit(EditCommand::ClipSet(ClipSet {
                             render_cache: Some(v),
                             ..ClipSet::new(OneOrMany::Many(
                                 ids.iter().copied().map(ClipRef::Id).collect(),
@@ -779,22 +906,24 @@ impl Workspace {
                 }
             }
         });
+        out
     }
 
-    pub(super) fn cached_effects_menu(
-        &mut self,
+    pub(crate) fn cached_effects_menu(
+        &self,
         ui: &mut egui::Ui,
         c: &vidcut_project::model::Clip,
-    ) {
+    ) -> MenusOut {
+        let mut out = MenusOut::default();
         let effects = c.picture.as_ref().map_or(&[][..], |x| &x.effects);
         if effects.is_empty() {
-            return;
+            return out;
         }
         ui.menu_button("Render Cache Effects", |ui| {
             for (i, e) in effects.iter().enumerate() {
                 let mut on = e.render_cache;
                 if ui.checkbox(&mut on, e.kind().name()).changed() {
-                    self.send_request(Request::Picture(PictureCommand::EffectsSet {
+                    out.send_one(Request::Picture(PictureCommand::EffectsSet {
                         clip: ClipRef::Id(c.id),
                         effect: i,
                         at: None,
@@ -807,9 +936,10 @@ impl Workspace {
                 }
             }
         });
+        out
     }
 
-    pub(super) fn drag_tooltip(&self, ui: &egui::Ui, pv: &Preview) {
+    pub(crate) fn drag_tooltip(&self, env: &MenusEnv<'_>, ui: &egui::Ui, pv: &Preview) {
         let Some(pos) = ui.input(|i| i.pointer.latest_pos()) else {
             return;
         };
@@ -820,7 +950,7 @@ impl Workspace {
             )
         } else if let Some((delta, duration)) = pv.delta {
             let text = match duration {
-                Some(d) => format!("{delta:+}  ({})", self.src_tc(d)),
+                Some(d) => format!("{delta:+}  ({})", env.src_tc(d)),
                 None => format!("{delta:+}"),
             };
             (text, pos)
@@ -850,16 +980,24 @@ impl Workspace {
         painter.galley(at, galley, Color32::WHITE);
     }
 
-    pub(crate) fn start_subtitle_drag(&mut self, media: MediaId, press: Pos2) {
-        let Some(p) = self.project_shared() else {
-            return;
+    pub(crate) fn start_subtitle_drag(
+        &mut self,
+        env: &MenusEnv<'_>,
+        media: MediaId,
+        press: Pos2,
+    ) -> MenusOut {
+        let mut out = MenusOut::default();
+        let Some(p) = env.project else {
+            return out;
         };
-        let Some(m) = p.media(media) else { return };
+        let Some(m) = p.media(media) else {
+            return out;
+        };
         let read = match bridge::ask().subtitle_file(&m.path) {
             Ok(read) => read,
             Err(e) => {
-                self.say(format!("{}: {}", m.name, e.message));
-                return;
+                out.say.push(format!("{}: {}", m.name, e.message));
+                return out;
             }
         };
         let first = read
@@ -875,24 +1013,34 @@ impl Workspace {
             .map(|c| (frame(c.start), frame(c.end).max(frame(c.start) + 1)))
             .collect();
         if cues.is_empty() {
-            return;
+            return out;
         }
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
             Drag::new(Gesture::Subtitles { media, cues }, press),
             false,
         ));
+        out
     }
 
-    pub(crate) fn media_drag_overlay(&self, ctx: &egui::Context) {
-        if let Some(text) = self.bin_drag_label()
+    pub(crate) fn media_drag_overlay(
+        &self,
+        env: &MenusEnv<'_>,
+        ctx: &egui::Context,
+        overlay_hits: impl Fn(Pos2, crate::controls::edit_source::OverlayDrag) -> bool,
+    ) {
+        if let Some(text) = env.bin_drag_label
             && let Some(pos) = ctx.input(|i| i.pointer.latest_pos())
         {
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Tooltip,
                 egui::Id::unique("bin-drag"),
             ));
-            let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), Color32::WHITE);
+            let galley = painter.layout_no_wrap(
+                text.to_string(),
+                FontId::proportional(12.0),
+                Color32::WHITE,
+            );
             let at = pos + vec2(12.0, 10.0);
             painter.rect_filled(
                 Rect::from_min_size(at - vec2(4.0, 2.0), galley.size() + vec2(8.0, 4.0)),
@@ -902,16 +1050,16 @@ impl Workspace {
             painter.galley(at, galley, Color32::WHITE);
             return;
         }
-        let Some(d) = &self.timeline.drag else { return };
+        let Some(d) = &self.drag else { return };
         let (name, range) = match &d.drag.gesture {
             Gesture::Media { media, range, .. } => (
-                self.project()
+                env.project
                     .and_then(|p| p.media(*media))
                     .map_or_else(|| media.to_string(), |m| m.name.clone()),
                 Some(*range),
             ),
             Gesture::Subtitles { media, cues } => (
-                self.project()
+                env.project
                     .and_then(|p| p.media(*media))
                     .map_or_else(|| media.to_string(), |m| m.name.clone()),
                 Some((0, cues.iter().map(|c| c.1).max().unwrap_or(0))),
@@ -927,7 +1075,7 @@ impl Workspace {
                 (*label).to_string(),
                 Some((
                     0,
-                    self.project()
+                    env.project
                         .map_or(0, |p| lookup::transition::default_length(p, kind)),
                 )),
             ),
@@ -935,7 +1083,7 @@ impl Workspace {
                 (*label).to_string(),
                 Some((
                     0,
-                    self.project()
+                    env.project
                         .map_or(0, lookup::transition::default_audio_length),
                 )),
             ),
@@ -953,11 +1101,11 @@ impl Workspace {
         ));
         let name = crate::controls::text::elide(&name, 30);
         let length = |n: i64| match &d.drag.gesture {
-            Gesture::Media { media, .. } => self
-                .project()
+            Gesture::Media { media, .. } => env
+                .project
                 .and_then(|p| Some(p.clip_timecode(p.media(*media)?, n)))
-                .unwrap_or_else(|| self.src_tc(n)),
-            _ => self.src_tc(n),
+                .unwrap_or_else(|| env.src_tc(n)),
+            _ => env.src_tc(n),
         };
         let text = match range {
             Some((a, b)) => format!("{name}  {}", length(b - a)),
@@ -986,9 +1134,8 @@ impl Workspace {
             0.0
         };
         if d.preview.request.is_none()
-            && crate::panels::timeline::gesture::overlay_drag(&d.drag.gesture)
-                .and_then(|o| self.overlay_item(pos, o))
-                .is_none()
+            && !crate::panels::timeline::gesture::overlay_drag(&d.drag.gesture)
+                .is_some_and(|o| overlay_hits(pos, o))
         {
             painter.text(
                 at + vec2(0.0, 20.0 + extra_y),
@@ -1003,9 +1150,7 @@ impl Workspace {
             );
         }
     }
-}
 
-impl crate::panels::timeline::TimelineView {
     pub(crate) fn start_bin_drag(&mut self, path: &str, press: Pos2) {
         if path.is_empty() {
             return;

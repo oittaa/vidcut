@@ -1446,7 +1446,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn step_keys(&mut self, sheet_id: &SheetId, dir: i64) {
+    pub(crate) fn step_keys(&mut self, sheet_id: &SheetId, dir: i64) {
         let Some(p) = self.shown_project() else {
             return;
         };
