@@ -181,7 +181,6 @@ pub(super) struct TrayActive<'a> {
     pub(super) lanes: &'a [Lane],
     pub(super) shift: Option<&'a Shift>,
     pub(super) boxing_clip: Option<KeyHolder>,
-    pub(super) held_clip: Option<&'a KeyHolder>,
 }
 
 pub(super) fn tray_rows(
@@ -201,7 +200,6 @@ pub(super) fn tray_rows(
         lanes,
         shift,
         boxing_clip,
-        held_clip,
     } = active;
     egui::ScrollArea::vertical()
         .id_salt("keyframe-tray")
@@ -227,8 +225,6 @@ pub(super) fn tray_rows(
                 let ui = &mut ui.new_child(place);
                 let frame = c.shape(p);
                 if c.id == clip.id {
-                    let held = held_clip == Some(&c.id);
-                    let shift = shift.filter(|_| held);
                     draw_clip(ui, &c, lanes, &frame, shift);
                 } else {
                     let lanes = filter_lanes(Some(p), &c, tray.filter, &tray.params);
