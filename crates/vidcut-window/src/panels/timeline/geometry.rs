@@ -205,7 +205,7 @@ pub(super) struct Row {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Rows {
+pub(crate) struct Rows {
     pub(super) rows: Vec<Row>,
     pub(super) area: Rect,
     pub(super) bands: Bands,

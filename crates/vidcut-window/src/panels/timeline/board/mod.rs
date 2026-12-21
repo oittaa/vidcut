@@ -148,7 +148,7 @@ impl std::fmt::Debug for Board {
     }
 }
 
-pub(super) struct Stage<'a> {
+pub(crate) struct Stage<'a> {
     shared: &'a mut Shared,
     scene: &'a mut Scene,
     linked: bool,

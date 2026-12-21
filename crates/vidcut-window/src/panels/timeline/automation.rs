@@ -17,7 +17,6 @@ use super::board::{Item, Of, Spot, Stage};
 use super::geometry::{Hit, Rows, Scale};
 use crate::controls::mixer::fader_text;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::lookup::automation::{Lift, Strip, nudged, shift_range, trimmed, with_drawn};
 
@@ -196,7 +195,7 @@ fn released(ui: &egui::Ui, resp: &egui::Response) -> bool {
     resp.drag_stopped() || !ui.input(|i| i.pointer.any_down())
 }
 
-pub(super) struct Lane<'a> {
+pub(crate) struct Lane<'a> {
     id: TrackOrVca,
     strip: Strip<'a>,
     param: Param,
@@ -588,23 +587,31 @@ impl AutomationView {
     }
 }
 
-impl Workspace {
-    pub(super) fn automation_row(&self, track: &TrackOrVca) -> Option<Param> {
-        let on = self.project().is_some_and(|p| p.automation_on());
-        let shown = on && self.desk.page == Page::Audio;
+pub(crate) type AutomationClipboard = Option<(TrackOrVca, Param, Vec<Param>)>;
+
+impl crate::panels::timeline::TimelineView {
+    pub(crate) fn automation_row(
+        &self,
+        project: Option<&Project>,
+        page: Page,
+        track: &TrackOrVca,
+    ) -> Option<Param> {
+        let on = project.is_some_and(|p| p.automation_on());
+        let shown = on && page == Page::Audio;
         let is_vca = track.is_vca();
         shown
-            .then(|| self.timeline.automation.rows.get(track).copied())
+            .then(|| self.automation.rows.get(track).copied())
             .flatten()
             .filter(|&param| !is_vca || param != Param::Pan)
     }
 
     pub(crate) fn set_automation(
         &mut self,
+        project: Option<&Project>,
         tracks: BTreeMap<TrackOrVca, AutomationRow>,
         pencil: Option<bool>,
     ) -> Result<(), String> {
-        let p = self.project().ok_or("Open a project first")?;
+        let p = project.ok_or("Open a project first")?;
         let sheet = p.open_sheet();
         for (&id, row) in &tracks {
             let pan = row.param() == Some(Param::Pan);
@@ -625,35 +632,42 @@ impl Workspace {
         }
         for (id, row) in tracks {
             match row.param() {
-                Some(param) => self.timeline.automation.rows.insert(id, param),
-                None => self.timeline.automation.rows.remove(&id),
+                Some(param) => self.automation.rows.insert(id, param),
+                None => self.automation.rows.remove(&id),
             };
         }
         if let Some(on) = pencil {
-            self.timeline.automation.pencil = on;
+            self.automation.pencil = on;
         }
-        self.timeline.automation.unpick();
+        self.automation.unpick();
         Ok(())
     }
 
-    pub(crate) fn toggle_automation(&mut self) {
-        let Some(on) = self.project().map(|p| p.automation_on()) else {
-            return;
-        };
-        if self.desk.page == Page::Audio {
-            let at = TimeSpec::Frames(self.landed_playhead());
-            self.send_request(Request::Sound(SoundCommand::AutomationButton {
+    pub(crate) fn toggle_automation(
+        &mut self,
+        project: Option<&Project>,
+        page: Page,
+        playhead: i64,
+    ) -> Option<Request> {
+        let on = project.map(|p| p.automation_on())?;
+        if page == Page::Audio {
+            let at = TimeSpec::Frames(playhead);
+            self.automation.unpick();
+            return Some(Request::Sound(SoundCommand::AutomationButton {
                 on: Some(!on),
                 at: Some(at),
             }));
-            self.timeline.automation.unpick();
         }
+        None
     }
 
-    pub(super) fn clear_automation_window(&mut self, ctx: &egui::Context) {
-        let Some((track, mut hold)) = self.timeline.automation.clear.take() else {
-            return;
-        };
+    pub(crate) fn clear_automation_window(
+        &mut self,
+        project: Option<&Project>,
+        playhead: i64,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let (track, mut hold) = self.automation.clear.take()?;
         let (mut open, mut clear, mut cancel) = (true, false, false);
         crate::controls::dialog::window(ctx, "Clear Track Automation", &mut open, |ui| {
             crate::controls::dialog::form(ui, "clear-automation-form", |ui| {
@@ -675,36 +689,38 @@ impl Workspace {
             } else {
                 AutomationClear::Reset
             };
-            let at = TimeSpec::Frames(self.landed_playhead());
-            if self
-                .project()
+            let at = TimeSpec::Frames(playhead);
+            let req = project
                 .and_then(|p| Strip::of(p, &p.open_sheet(), track))
-                .is_some()
-            {
-                self.send_request(Request::Sound(SoundCommand::AutomationClear {
-                    track: TrackOrVcaRef::Id(track),
-                    mode,
-                    at: Some(at),
-                }));
+                .map(|_| {
+                    Request::Sound(SoundCommand::AutomationClear {
+                        track: TrackOrVcaRef::Id(track),
+                        mode,
+                        at: Some(at),
+                    })
+                });
+            self.automation.picked.retain(|(t, _, _)| *t != track);
+            self.automation.range = None;
+            req
+        } else {
+            if open && !cancel {
+                self.automation.clear = Some((track, hold));
             }
-            self.timeline
-                .automation
-                .picked
-                .retain(|(t, _, _)| *t != track);
-            self.timeline.automation.range = None;
-        } else if open && !cancel {
-            self.timeline.automation.clear = Some((track, hold));
+            None
         }
     }
 
-    pub(super) fn paint_automation(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_automation(
         &self,
+        page: Page,
         painter: &egui::Painter,
         rows: &Rows,
         scale: &Scale,
         p: &Project,
         sheet_id: &SheetId,
         stage: &mut Stage<'_>,
+        recorded: impl Fn(Strip<'_>, Param) -> Option<Vec<Point>>,
     ) {
         for row in &rows.rows {
             let Some(t) = row
@@ -715,13 +731,12 @@ impl Workspace {
                 continue;
             };
             let key = TrackOrVca::Track(t.id);
-            let Some(param) = self.automation_row(&key) else {
+            let Some(param) = self.automation_row(Some(p), page, &key) else {
                 continue;
             };
             let lane = Lane::new(t.into(), param, row.rect.rect, *scale);
-            let recorded = self.recording_points(p, lane.strip, param);
-            let (points, chosen) =
-                (self.timeline.automation).paint_line(painter, &lane, recorded, 130);
+            let rec = recorded(lane.strip, param);
+            let (points, chosen) = self.automation.paint_line(painter, &lane, rec, 130);
             let spot = Spot {
                 painter,
                 tr: &row.rect,
@@ -753,6 +768,7 @@ impl Workspace {
 
     fn selects_range(
         &self,
+        page: Page,
         p: &Project,
         sheet_id: &SheetId,
         rows: &Rows,
@@ -771,13 +787,16 @@ impl Workspace {
             .track()
             .and_then(|id| p.tracks(sheet_id).by_id(id))
             .is_some_and(|t| {
-                super::geometry::volume_target(t, scale, &row.rect, pos, &self.timeline.keys)
-                    .is_some()
+                super::geometry::volume_target(t, scale, &row.rect, pos, &self.keys).is_some()
             });
-        pos.y < row.rect.rect.center().y
-            && !on_clip_part
-            && !on_volume
-            && self.fade_on(p, sheet_id, rows, scale, pos, false).is_none()
+        let on_fade = matches!(page, Page::Audio | Page::Edit)
+            && row
+                .track
+                .track()
+                .and_then(|id| p.tracks(sheet_id).by_id(id))
+                .and_then(|t| super::geometry::fade_target(t, scale, &row.rect, pos))
+                .is_some();
+        pos.y < row.rect.rect.center().y && !on_clip_part && !on_volume && !on_fade
     }
 
     fn lane<'a>(
@@ -794,8 +813,10 @@ impl Workspace {
         Some(Lane::new(t.into(), param, row.rect.rect, *scale))
     }
 
-    pub(super) fn automation_hover(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn automation_hover(
         &self,
+        page: Page,
         ui: &egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
@@ -805,12 +826,12 @@ impl Workspace {
     ) -> bool {
         let shown = rows.at(pos.y).filter(|_| rows.audio_page).and_then(|row| {
             let tid = row.track.track()?;
-            let param = self.automation_row(&TrackOrVca::Track(tid))?;
+            let param = self.automation_row(Some(p), page, &TrackOrVca::Track(tid))?;
             self.lane(p, sheet_id, rows, scale, tid, param)
         });
         let icon = shown.and_then(|lane| {
-            let selects = || self.selects_range(p, sheet_id, rows, scale, pos);
-            (self.timeline.automation).hover_icon(ui, &lane, pos, selects)
+            let selects = || self.selects_range(page, p, sheet_id, rows, scale, pos);
+            self.automation.hover_icon(ui, &lane, pos, selects)
         });
         if let Some(icon) = icon {
             ui.ctx().set_cursor_icon(icon);
@@ -818,61 +839,66 @@ impl Workspace {
         icon.is_some()
     }
 
-    pub(super) fn automation_pointer(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn automation_pointer(
         &mut self,
+        page: Page,
         ui: &egui::Ui,
         resp: &egui::Response,
         p: &Project,
         sheet_id: &SheetId,
         layout: &Layout,
-    ) -> bool {
+    ) -> (bool, Option<Request>) {
         let (rows, scale) = (&layout.lower, &layout.lower_scale);
-        let drag = self.timeline.automation.drag.clone();
+        let drag = self.automation.drag.clone();
         if let Some(m) = drag.filter(|m| !m.track.is_vca()) {
             let TrackOrVca::Track(id) = m.track else {
                 unreachable!();
             };
-            match self.lane(p, sheet_id, rows, scale, id, m.param) {
+            let send = match self.lane(p, sheet_id, rows, scale, id, m.param) {
                 Some(lane) => self.follow_automation(ui, resp, p, &lane, m),
-                None => self.timeline.automation.drag = None,
-            }
-            return true;
+                None => {
+                    self.automation.drag = None;
+                    None
+                }
+            };
+            return (true, send);
         }
         let Some(pos) = ui
             .input(|i| i.pointer.press_origin())
             .or(resp.interact_pointer_pos())
         else {
-            return false;
+            return (false, None);
         };
         let shown = rows.at(pos.y).and_then(|row| {
             let t = p.tracks(sheet_id).by_id(row.track.track()?)?;
-            let param = self.automation_row(&TrackOrVca::Track(t.id))?;
+            let param = self.automation_row(Some(p), page, &TrackOrVca::Track(t.id))?;
             Some((row, t, self.lane(p, sheet_id, rows, scale, t.id, param)?))
         });
         let Some((row, t, lane)) = shown else {
             if resp.clicked() {
-                self.timeline.automation.unpick();
-                self.timeline.automation.focus = None;
+                self.automation.unpick();
+                self.automation.focus = None;
             }
-            return false;
+            return (false, None);
         };
         if !resp.clicked() && !resp.drag_started() {
-            return false;
+            return (false, None);
         }
         let on_volume =
-            super::geometry::volume_target(t, scale, &row.rect, pos, &self.timeline.keys).is_some();
-        let selects = !on_volume && self.selects_range(p, sheet_id, rows, scale, pos);
+            super::geometry::volume_target(t, scale, &row.rect, pos, &self.keys).is_some();
+        let selects = !on_volume && self.selects_range(page, p, sheet_id, rows, scale, pos);
         self.press_automation(ui, resp, &lane, pos, (on_volume, selects))
     }
 
-    pub(super) fn lane_pointer(
+    pub(crate) fn lane_pointer(
         &mut self,
         ui: &egui::Ui,
         resp: &egui::Response,
         p: &Project,
         lane: &Lane<'_>,
-    ) {
-        let moving = lane.held_by(self.timeline.automation.drag.as_ref());
+    ) -> Option<Request> {
+        let moving = lane.held_by(self.automation.drag.as_ref());
         if let Some(m) = moving.cloned() {
             return self.follow_automation(ui, resp, p, lane, m);
         }
@@ -880,8 +906,9 @@ impl Workspace {
         if let Some(pos) = origin.or(resp.interact_pointer_pos())
             && (resp.clicked() || resp.drag_started())
         {
-            self.press_automation(ui, resp, lane, pos, (false, true));
+            return self.press_automation(ui, resp, lane, pos, (false, true)).1;
         }
+        None
     }
 
     fn press_automation(
@@ -891,10 +918,10 @@ impl Workspace {
         lane: &Lane<'_>,
         pos: Pos2,
         (on_volume, selects): (bool, bool),
-    ) -> bool {
+    ) -> (bool, Option<Request>) {
         let (id, param, points) = (&lane.id, lane.param, lane.points);
         let track = TrackOrVcaRef::Id(*id);
-        let view = &mut self.timeline.automation;
+        let view = &mut self.automation;
         view.focus = Some((*id, param));
         let hit = lane.near_point(pos);
         let mods = ui.input(|i| i.modifiers);
@@ -903,41 +930,41 @@ impl Workspace {
             let k = lane.drawn_point(pos);
             view.unpick();
             if resp.clicked() {
-                self.send_request(Request::Sound(SoundCommand::AutomationDraw {
-                    track,
-                    param,
-                    points: vec![k],
-                }));
-                return true;
+                return (
+                    true,
+                    Some(Request::Sound(SoundCommand::AutomationDraw {
+                        track,
+                        param,
+                        points: vec![k],
+                    })),
+                );
             }
             let mut m = Moving::new(lane, How::Draw);
             m.to = vec![k];
             m.shown = with_drawn(points, param, &m.to).ok();
             view.drag = Some(m);
-            return true;
+            return (true, None);
         }
         if resp.clicked() && mods.alt {
-            match (mods.command, hit) {
-                (true, Some(k)) => {
-                    self.send_request(Request::Sound(SoundCommand::AutomationRemove(
-                        AutomationRemove {
-                            at: Some(OneOrMany::One(TimeSpec::Frames(k.frame))),
-                            ..AutomationRemove::new(track, param)
-                        },
-                    )));
-                }
-                (true, None) => {}
+            let send = match (mods.command, hit) {
+                (true, Some(k)) => Some(Request::Sound(SoundCommand::AutomationRemove(
+                    AutomationRemove {
+                        at: Some(OneOrMany::One(TimeSpec::Frames(k.frame))),
+                        ..AutomationRemove::new(track, param)
+                    },
+                ))),
+                (true, None) => None,
                 (false, _) => {
                     let frame = lane.scale.under(pos.x).max(0);
-                    self.send_request(Request::Sound(SoundCommand::AutomationAdd {
+                    Some(Request::Sound(SoundCommand::AutomationAdd {
                         track,
                         param,
                         at: Some(TimeSpec::Frames(frame)),
                         value: None,
-                    }));
+                    }))
                 }
-            }
-            return true;
+            };
+            return (true, send);
         }
         let Some(k) = hit else {
             if resp.clicked() {
@@ -961,11 +988,11 @@ impl Workspace {
                 };
                 if held.is_some() {
                     view.drag = held;
-                    return true;
+                    return (true, None);
                 }
             }
             if on_volume || on_line {
-                return true;
+                return (true, None);
             }
             if dragged && selects {
                 let from = edge_at(&lane.scale, pos.x);
@@ -977,9 +1004,9 @@ impl Workspace {
                     to: from,
                 });
                 view.drag = Some(Moving::new(lane, How::Select(from)));
-                return true;
+                return (true, None);
             }
-            return false;
+            return (false, None);
         };
         let pick = (*id, param, k.frame);
         let held = |how| Moving {
@@ -990,7 +1017,7 @@ impl Workspace {
         let group = view.picked_on(id, param);
         if dragged && group.len() > 1 && group.contains(&k.frame) {
             view.drag = Some(held(How::Group(0, 0.0)));
-            return true;
+            return (true, None);
         }
         view.range = None;
         if resp.clicked() {
@@ -999,11 +1026,11 @@ impl Workspace {
                 true => view.picked.push(pick),
                 false => view.picked = vec![pick],
             }
-            return true;
+            return (true, None);
         }
         view.picked = vec![pick];
         view.drag = Some(held(How::Point));
-        true
+        (true, None)
     }
 
     fn follow_automation(
@@ -1013,15 +1040,18 @@ impl Workspace {
         p: &Project,
         lane: &Lane<'_>,
         mut m: Moving,
-    ) {
+    ) -> Option<Request> {
         let (id, param) = (&lane.id, lane.param);
-        let view = &mut self.timeline.automation;
+        let view = &mut self.automation;
         let range = view.range.clone();
         match (m.how, &range) {
-            (How::Select(anchor), _) => return view.select_range(ui, resp, lane, m, anchor),
+            (How::Select(anchor), _) => {
+                view.select_range(ui, resp, lane, m, anchor);
+                return None;
+            }
             (How::Trim(_), None) => {
                 view.drag = None;
-                return;
+                return None;
             }
             _ => {}
         }
@@ -1036,7 +1066,7 @@ impl Workspace {
         }
         if !released(ui, resp) {
             view.drag = Some(m);
-            return;
+            return None;
         }
         view.drag = None;
         let track = TrackOrVcaRef::Id(*id);
@@ -1105,22 +1135,27 @@ impl Workspace {
                     )
                 }))
             }
-            _ => return,
+            _ => return None,
         };
-        self.send_request(req);
+        Some(req)
     }
 
-    pub(crate) fn select_automation(&mut self, sheet_id: &SheetId, all: bool) -> bool {
-        let Some((track, param)) = self.timeline.automation.focus else {
+    pub(crate) fn select_automation(
+        &mut self,
+        project: Option<&Project>,
+        page: Page,
+        sheet_id: &SheetId,
+        all: bool,
+    ) -> bool {
+        let Some((track, param)) = self.automation.focus else {
             return false;
         };
-        if self.automation_row(&track) != Some(param) {
+        if self.automation_row(project, page, &track) != Some(param) {
             return false;
         }
-        self.timeline.automation.range = None;
-        self.timeline.automation.picked = match all {
-            true => self
-                .project()
+        self.automation.range = None;
+        self.automation.picked = match all {
+            true => project
                 .and_then(|p| target_points(p, sheet_id, &track, param))
                 .map(|pts| pts.iter().map(|k| (track, param, k.frame)).collect())
                 .unwrap_or_default(),
@@ -1129,82 +1164,88 @@ impl Workspace {
         true
     }
 
-    pub(super) fn nudge_automation(&mut self, sheet_id: &SheetId, by: i64) -> bool {
-        if self.desk.page != Page::Audio {
-            return false;
+    pub(crate) fn nudge_automation(
+        &mut self,
+        project: Option<&Project>,
+        page: Page,
+        sheet_id: &SheetId,
+        by: i64,
+    ) -> (bool, Option<Request>) {
+        if page != Page::Audio {
+            return (false, None);
         }
-        let Some((track, param)) = self.timeline.automation.picked_row() else {
-            return false;
+        let Some((track, param)) = self.automation.picked_row() else {
+            return (false, None);
         };
-        if self.automation_row(&track) != Some(param) {
-            return false;
+        if self.automation_row(project, page, &track) != Some(param) {
+            return (false, None);
         }
-        let frames = self.timeline.automation.picked_on(&track, param);
-        let Some(points) = self
-            .project()
-            .and_then(|p| target_points(p, sheet_id, &track, param))
-        else {
-            return false;
+        let frames = self.automation.picked_on(&track, param);
+        let Some(points) = project.and_then(|p| target_points(p, sheet_id, &track, param)) else {
+            return (false, None);
         };
         let track_ref = TrackOrVcaRef::Id(track);
-        if let Some(s) = self.timeline.automation.range.clone() {
+        if let Some(s) = self.automation.range.clone() {
             let Ok((points, (from, to))) = nudged(points, (s.from, s.to), by) else {
-                return true;
+                return (true, None);
             };
-            if (from, to) != (s.from, s.to) {
-                self.send_request(Request::Sound(SoundCommand::AutomationNudge {
+            let send = ((from, to) != (s.from, s.to)).then(|| {
+                Request::Sound(SoundCommand::AutomationNudge {
                     track: track_ref,
                     param,
                     range: s.range(),
                     by,
-                }));
-            }
-            self.timeline.automation.range = Some(Span { from, to, ..s });
-            self.timeline.automation.picked = (points.iter())
+                })
+            });
+            self.automation.range = Some(Span { from, to, ..s });
+            self.automation.picked = (points.iter())
                 .filter(|k| (from..=to).contains(&k.frame))
                 .map(|k| (track, param, k.frame))
                 .collect();
-            return true;
+            return (true, send);
         }
         if frames.is_empty() {
-            return false;
+            return (false, None);
         }
         let (low, high) = shift_range(points, &frames);
         let by = by.clamp(low, high.max(low));
-        if by != 0 {
+        let send = (by != 0).then(|| {
             let at = OneOrMany::Many(frames.into_iter().map(TimeSpec::Frames).collect());
-            self.send_request(Request::Sound(SoundCommand::AutomationSet(AutomationSet {
+            self.automation.shifted(&track, param, by);
+            Request::Sound(SoundCommand::AutomationSet(AutomationSet {
                 shift: Some(by),
                 ..AutomationSet::new(track_ref, param, at)
-            })));
-            self.timeline.automation.shifted(&track, param, by);
-        }
-        true
+            }))
+        });
+        (true, send)
     }
 
-    pub(crate) fn copy_automation(&mut self, cut: bool) -> bool {
-        if self.desk.page != Page::Audio {
-            return false;
+    pub(crate) fn copy_automation(
+        &mut self,
+        project: Option<&Project>,
+        page: Page,
+        cut: bool,
+    ) -> (bool, Option<Request>) {
+        if page != Page::Audio {
+            return (false, None);
         }
-        let Some((track, param)) = self.timeline.automation.picked_row() else {
-            return false;
+        let Some((track, param)) = self.automation.picked_row() else {
+            return (false, None);
         };
-        if self.automation_row(&track) != Some(param) {
-            return false;
+        if self.automation_row(project, page, &track) != Some(param) {
+            return (false, None);
         }
-        if self
-            .project()
+        if project
             .and_then(|p| Strip::of(p, &p.open_sheet(), track))
             .is_none()
         {
-            return false;
+            return (false, None);
         }
         let track_ref = TrackOrVcaRef::Id(track);
-        let range = self.timeline.automation.range.as_ref().map(Span::range);
+        let range = self.automation.range.as_ref().map(Span::range);
         let at = range.is_none().then(|| {
             OneOrMany::Many(
-                self.timeline
-                    .automation
+                self.automation
                     .picked_on(&track, param)
                     .into_iter()
                     .map(TimeSpec::Frames)
@@ -1226,61 +1267,76 @@ impl Workspace {
                 range,
             }
         };
-        self.send_request(Request::Sound(cmd));
         if cut {
-            self.timeline.automation.unpick();
+            self.automation.unpick();
         }
-        true
+        (true, Some(Request::Sound(cmd)))
     }
 
-    pub(crate) fn paste_automation(&mut self, sheet_id: &SheetId) -> bool {
-        if self.desk.page != Page::Audio {
-            return false;
+    pub(crate) fn paste_automation(
+        &mut self,
+        project: Option<&Project>,
+        page: Page,
+        sheet_id: &SheetId,
+        playhead: i64,
+        clipboard: AutomationClipboard,
+    ) -> (bool, Option<Request>) {
+        if page != Page::Audio {
+            return (false, None);
         }
-        let Some((copied, own, held)) = self.snap.automation_clipboard.clone() else {
-            return false;
+        let Some((copied, own, held)) = clipboard else {
+            return (false, None);
         };
-        let Some(p) = self.project() else {
-            return false;
+        let Some(p) = project else {
+            return (false, None);
         };
-        let target = self
-            .timeline
-            .target(p, sheet_id)
-            .map(|t| TrackOrVca::Track(t.id));
+        let target = self.target(p, sheet_id).map(|t| TrackOrVca::Track(t.id));
         let Some((track, param)) = paste_target(
             p,
             sheet_id,
-            self.timeline.automation.focus.as_ref().map(|(id, _)| id),
+            self.automation.focus.as_ref().map(|(id, _)| id),
             target.as_ref(),
             &copied,
             own,
-            |id| self.automation_row(id),
+            |id| self.automation_row(Some(p), page, id),
         ) else {
-            return false;
+            return (false, None);
         };
         if !held.contains(&param) || (track.is_vca() && param == Param::Pan) {
-            return true;
+            return (true, None);
         }
-        let at = TimeSpec::Frames(self.landed_playhead());
-        self.send_request(Request::Sound(SoundCommand::AutomationPaste(
-            AutomationPaste {
-                at: Some(at),
-                param: Some(param),
-                ..AutomationPaste::new(TrackOrVcaRef::Id(track))
-            },
-        )));
-        self.timeline.automation.unpick();
-        true
+        let at = TimeSpec::Frames(playhead);
+        self.automation.unpick();
+        (
+            true,
+            Some(Request::Sound(SoundCommand::AutomationPaste(
+                AutomationPaste {
+                    at: Some(at),
+                    param: Some(param),
+                    ..AutomationPaste::new(TrackOrVcaRef::Id(track))
+                },
+            ))),
+        )
     }
 
-    pub(crate) fn automation_edit_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let bindings = self.snap.bindings.clone();
-        let on = (self.project()).is_some_and(|p| p.automation_on() && p.compound_path.is_empty());
-        let audio = on && self.desk.page == Page::Audio;
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn automation_edit_menu(
+        &mut self,
+        project: Option<&Project>,
+        page: Page,
+        sheet_id: &SheetId,
+        playhead: i64,
+        bindings: &vidcut_settings::shortcuts::Bindings,
+        clipboard: AutomationClipboard,
+        ui: &mut egui::Ui,
+    ) -> Vec<Request> {
+        let on = project.is_some_and(|p| p.automation_on() && p.compound_path.is_empty());
+        let audio = on && page == Page::Audio;
         let picked = audio
-            && (self.timeline.automation.picked_row())
-                .is_some_and(|(t, param)| self.automation_row(&t) == Some(param));
-        let pasted = audio && self.snap.automation_clipboard.is_some();
+            && (self.automation.picked_row())
+                .is_some_and(|(t, param)| self.automation_row(project, page, &t) == Some(param));
+        let pasted = audio && clipboard.is_some();
+        let mut send = Vec::new();
         for (label, action, can) in [
             ("Copy", Action::Copy, picked),
             ("Cut", Action::Cut, picked),
@@ -1289,53 +1345,77 @@ impl Workspace {
         ] {
             if (ui.add_enabled(can, egui::Button::new(bindings.named(label, action)))).clicked() {
                 match action {
-                    Action::Copy => self.copy_automation(false),
-                    Action::Cut => self.copy_automation(true),
-                    Action::Paste => self.paste_automation(sheet_id),
-                    _ => self.delete_automation_points(sheet_id, false),
-                };
+                    Action::Copy => send.extend(self.copy_automation(project, page, false).1),
+                    Action::Cut => send.extend(self.copy_automation(project, page, true).1),
+                    Action::Paste => {
+                        send.extend(
+                            self.paste_automation(
+                                project,
+                                page,
+                                sheet_id,
+                                playhead,
+                                clipboard.clone(),
+                            )
+                            .1,
+                        );
+                    }
+                    _ => {
+                        send.extend(
+                            self.delete_automation_points(project, page, sheet_id, false)
+                                .1,
+                        );
+                    }
+                }
                 ui.close();
             }
         }
         ui.separator();
-        let mut follows = (self.project()).is_some_and(|p| p.settings.automation_follows_edit);
+        let mut follows = project.is_some_and(|p| p.settings.automation_follows_edit);
         if ui.checkbox(&mut follows, "Follows Edit").clicked() {
-            self.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+            send.push(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
                 automation_follows_edit: Some(follows),
                 ..ProjectSet::default()
             })));
             ui.close();
         }
+        send
     }
 
-    pub(crate) fn delete_automation_points(&mut self, sheet_id: &SheetId, ripple: bool) -> bool {
-        if self.desk.page != Page::Audio {
-            return false;
+    pub(crate) fn delete_automation_points(
+        &mut self,
+        project: Option<&Project>,
+        page: Page,
+        sheet_id: &SheetId,
+        ripple: bool,
+    ) -> (bool, Vec<Request>) {
+        if page != Page::Audio {
+            return (false, Vec::new());
         }
-        if let Some(s) = self.timeline.automation.range.take() {
-            self.timeline.automation.picked.clear();
-            if self
-                .project()
+        if let Some(s) = self.automation.range.take() {
+            self.automation.picked.clear();
+            if project
                 .and_then(|p| Strip::of(p, sheet_id, s.track))
                 .is_none()
             {
-                return false;
+                return (false, Vec::new());
             }
-            self.send_request(Request::Sound(SoundCommand::AutomationRemove(
-                AutomationRemove {
-                    range: Some(s.range()),
-                    ripple,
-                    ..AutomationRemove::new(TrackOrVcaRef::Id(s.track), s.param)
-                },
-            )));
-            return true;
+            return (
+                true,
+                vec![Request::Sound(SoundCommand::AutomationRemove(
+                    AutomationRemove {
+                        range: Some(s.range()),
+                        ripple,
+                        ..AutomationRemove::new(TrackOrVcaRef::Id(s.track), s.param)
+                    },
+                ))],
+            );
         }
-        if self.timeline.automation.picked.is_empty() {
-            return false;
+        if self.automation.picked.is_empty() {
+            return (false, Vec::new());
         }
-        let picked = std::mem::take(&mut self.timeline.automation.picked);
-        let Some(p) = self.project() else {
-            return false;
+        let picked = std::mem::take(&mut self.automation.picked);
+        let Some(p) = project else {
+            return (false, Vec::new());
         };
         let mut by: BTreeMap<(TrackOrVca, &'static str), (Param, Vec<TimeSpec>)> = BTreeMap::new();
         let found = |(track, param, frame): &(TrackOrVca, Param, i64)| {
@@ -1349,15 +1429,28 @@ impl Workspace {
                 .push(TimeSpec::Frames(frame));
         }
         let any = !by.is_empty();
-        for ((track, _), (param, at)) in by {
-            self.send_request(Request::Sound(SoundCommand::AutomationRemove(
-                AutomationRemove {
+        let send = by
+            .into_iter()
+            .map(|((track, _), (param, at))| {
+                Request::Sound(SoundCommand::AutomationRemove(AutomationRemove {
                     at: Some(OneOrMany::Many(at)),
                     ..AutomationRemove::new(TrackOrVcaRef::Id(track), param)
-                },
-            )));
-        }
-        any
+                }))
+            })
+            .collect();
+        (any, send)
+    }
+
+    pub(crate) fn automation_rows_state(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> BTreeMap<String, Param> {
+        self.automation
+            .rows
+            .iter()
+            .filter_map(|(&id, &param)| Some((Strip::of(p, sheet_id, id)?.label(), param)))
+            .collect()
     }
 }
 
@@ -1429,20 +1522,6 @@ fn stepped(line: &[Pos2]) -> Vec<Pos2> {
     }
     out.extend(line.last());
     out
-}
-
-impl crate::panels::timeline::TimelineView {
-    pub(crate) fn automation_rows_state(
-        &self,
-        p: &Project,
-        sheet_id: &SheetId,
-    ) -> BTreeMap<String, Param> {
-        self.automation
-            .rows
-            .iter()
-            .filter_map(|(&id, &param)| Some((Strip::of(p, sheet_id, id)?.label(), param)))
-            .collect()
-    }
 }
 
 #[cfg(test)]

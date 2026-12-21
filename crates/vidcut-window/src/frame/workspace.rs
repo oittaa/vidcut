@@ -6432,6 +6432,187 @@ impl Workspace {
             self.seek(PlayerId::Timeline, f, false);
         }
     }
+
+    pub(crate) fn automation_row(
+        &self,
+        track: &vidcut_project::model::TrackOrVca,
+    ) -> Option<vidcut_project::automation::Param> {
+        self.timeline
+            .automation_row(self.project(), self.desk.page, track)
+    }
+
+    pub(crate) fn set_automation(
+        &mut self,
+        tracks: std::collections::BTreeMap<
+            vidcut_project::model::TrackOrVca,
+            vidcut_commands::AutomationRow,
+        >,
+        pencil: Option<bool>,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        self.timeline
+            .set_automation(project.as_deref(), tracks, pencil)
+    }
+
+    pub(crate) fn toggle_automation(&mut self) {
+        let project = self.project_shared();
+        let playhead = self.landed_playhead();
+        if let Some(req) =
+            self.timeline
+                .toggle_automation(project.as_deref(), self.desk.page, playhead)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn clear_automation_window(&mut self, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let playhead = self.landed_playhead();
+        if let Some(req) = self
+            .timeline
+            .clear_automation_window(project.as_deref(), playhead, ctx)
+        {
+            self.send_request(req);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_automation(
+        &self,
+        painter: &egui::Painter,
+        rows: &crate::panels::timeline::geometry::Rows,
+        scale: &crate::panels::timeline::geometry::Scale,
+        p: &Project,
+        sheet_id: &SheetId,
+        stage: &mut crate::panels::timeline::board::Stage<'_>,
+    ) {
+        self.timeline.paint_automation(
+            self.desk.page,
+            painter,
+            rows,
+            scale,
+            p,
+            sheet_id,
+            stage,
+            |strip, param| self.recording_points(p, strip, param),
+        );
+    }
+
+    pub(crate) fn automation_hover(
+        &self,
+        ui: &egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        rows: &crate::panels::timeline::geometry::Rows,
+        scale: &crate::panels::timeline::geometry::Scale,
+        pos: egui::Pos2,
+    ) -> bool {
+        self.timeline
+            .automation_hover(self.desk.page, ui, p, sheet_id, rows, scale, pos)
+    }
+
+    pub(crate) fn automation_pointer(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        p: &Project,
+        sheet_id: &SheetId,
+        layout: &crate::panels::timeline::Layout,
+    ) -> bool {
+        let (hit, send) =
+            self.timeline
+                .automation_pointer(self.desk.page, ui, resp, p, sheet_id, layout);
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+        hit
+    }
+
+    pub(crate) fn lane_pointer(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        p: &Project,
+        lane: &crate::panels::timeline::automation::Lane<'_>,
+    ) {
+        if let Some(req) = self.timeline.lane_pointer(ui, resp, p, lane) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn select_automation(&mut self, sheet_id: &SheetId, all: bool) -> bool {
+        let project = self.project_shared();
+        self.timeline
+            .select_automation(project.as_deref(), self.desk.page, sheet_id, all)
+    }
+
+    pub(crate) fn nudge_automation(&mut self, sheet_id: &SheetId, by: i64) -> bool {
+        let project = self.project_shared();
+        let (hit, send) =
+            self.timeline
+                .nudge_automation(project.as_deref(), self.desk.page, sheet_id, by);
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+        hit
+    }
+
+    pub(crate) fn copy_automation(&mut self, cut: bool) -> bool {
+        let project = self.project_shared();
+        let (hit, send) = self
+            .timeline
+            .copy_automation(project.as_deref(), self.desk.page, cut);
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+        hit
+    }
+
+    pub(crate) fn paste_automation(&mut self, sheet_id: &SheetId) -> bool {
+        let project = self.project_shared();
+        let playhead = self.landed_playhead();
+        let (hit, send) = self.timeline.paste_automation(
+            project.as_deref(),
+            self.desk.page,
+            sheet_id,
+            playhead,
+            self.snap.automation_clipboard.clone(),
+        );
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+        hit
+    }
+
+    pub(crate) fn automation_edit_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let playhead = self.landed_playhead();
+        for req in self.timeline.automation_edit_menu(
+            project.as_deref(),
+            self.desk.page,
+            sheet_id,
+            playhead,
+            &self.snap.bindings,
+            self.snap.automation_clipboard.clone(),
+            ui,
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn delete_automation_points(&mut self, sheet_id: &SheetId, ripple: bool) -> bool {
+        let project = self.project_shared();
+        let (hit, send) = self.timeline.delete_automation_points(
+            project.as_deref(),
+            self.desk.page,
+            sheet_id,
+            ripple,
+        );
+        for req in send {
+            self.send_request(req);
+        }
+        hit
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
