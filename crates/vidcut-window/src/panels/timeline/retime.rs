@@ -9,10 +9,10 @@ use vidcut_project::model::{Project, SheetId, SubtitleTrackId, TrackId};
 
 use crate::controls::ask::Ask;
 use crate::controls::dialog;
+use crate::controls::text::Hear;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::panels::text::speech::Hear;
 
 const LISTED: usize = 200;
 

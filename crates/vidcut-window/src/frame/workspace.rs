@@ -2514,13 +2514,13 @@ impl Workspace {
             let current = self.project().and_then(|p| {
                 clips
                     .iter()
-                    .find_map(|&id| crate::panels::inspector::isolation::heard(p, sheet_id, id))
+                    .find_map(|&id| crate::controls::isolation::heard(p, sheet_id, id))
             });
             if let Some(current) = current {
                 self.isolate(
                     sheet_id,
-                    crate::panels::inspector::isolation::Isolate::Clips(clips.to_vec()),
-                    crate::panels::inspector::isolation::Change::Switch(current.is_none()),
+                    crate::controls::isolation::Isolate::Clips(clips.to_vec()),
+                    crate::controls::isolation::Change::Switch(current.is_none()),
                 );
             }
         }
@@ -3626,7 +3626,7 @@ impl Workspace {
     pub(crate) fn add_title_template(
         &mut self,
         ctx: &egui::Context,
-        template: &crate::panels::library::title_browser::Template,
+        template: &crate::controls::title::Template,
     ) {
         let mut add = template.titles_add();
         add.at = Some(vidcut_project::time::TimeSpec::Frames(
@@ -5582,12 +5582,13 @@ impl Workspace {
     pub(crate) fn isolate(
         &mut self,
         sheet_id: &SheetId,
-        on: crate::panels::inspector::isolation::Isolate,
-        change: crate::panels::inspector::isolation::Change,
+        on: crate::controls::isolation::Isolate,
+        change: crate::controls::isolation::Change,
     ) {
-        if let Some(req) = self
-            .inspector
-            .isolate(self.snap.project(), sheet_id, on, change)
+        if let Some(req) =
+            self.inspector
+                .isolation_mut()
+                .isolate(self.snap.project(), sheet_id, on, change)
         {
             self.send_request(req);
         }
@@ -5597,13 +5598,18 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
-        on: crate::panels::inspector::isolation::Isolate,
+        on: crate::controls::isolation::Isolate,
         amount: Option<f64>,
         label: &str,
     ) -> bool {
-        let (toggled, send) =
-            self.inspector
-                .isolation_controls(self.snap.project(), sheet_id, ui, on, amount, label);
+        let (toggled, send) = self.inspector.isolation_mut().controls(
+            self.snap.project(),
+            sheet_id,
+            ui,
+            on,
+            amount,
+            label,
+        );
         for req in send {
             self.send_request(req);
         }
@@ -5611,7 +5617,11 @@ impl Workspace {
     }
 
     pub(crate) fn isolation_prompt(&mut self, ctx: &egui::Context) {
-        if let Some(req) = self.inspector.isolation_prompt(self.snap.project(), ctx) {
+        if let Some(req) = self
+            .inspector
+            .isolation_mut()
+            .prompt(self.snap.project(), ctx)
+        {
             self.send_request(req);
         }
     }

@@ -231,7 +231,7 @@ pub(crate) struct Inspector {
     pub(super) mixer_seen: Vec<vidcut_project::model::Strip>,
     pub(super) pinned: Option<ClipId>,
     pub(super) looks: crate::panels::inspector::looks::Looks,
-    pub(super) isolation: crate::panels::inspector::isolation::IsolationUi,
+    pub(super) isolation: crate::controls::isolation::IsolationUi,
     pub(super) models_asking: Option<(Box<Request>, Vec<vidcut_project::catalog::Need>)>,
     pub(super) path_settings: crate::panels::inspector::path_settings::PathSettingsUi,
     pub(super) leveler: Option<crate::panels::inspector::leveler::GainDrag>,
@@ -245,6 +245,10 @@ pub(crate) struct Inspector {
 }
 
 impl Inspector {
+    pub(crate) fn isolation_mut(&mut self) -> &mut crate::controls::isolation::IsolationUi {
+        &mut self.isolation
+    }
+
     pub(crate) fn is_pinned(&self) -> bool {
         self.pinned.is_some()
     }

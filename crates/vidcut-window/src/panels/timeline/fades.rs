@@ -566,7 +566,7 @@ impl Workspace {
                 egui::ComboBox::from_id_salt("transition-type")
                     .selected_text(name)
                     .show_ui(ui, |ui| {
-                        let cards = crate::panels::library::transition_browser::GROUPS
+                        let cards = crate::controls::transitions::GROUPS
                             .iter()
                             .flat_map(|(_, cards)| cards.iter());
                         for (label, k) in cards {

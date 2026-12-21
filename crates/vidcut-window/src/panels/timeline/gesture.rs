@@ -157,7 +157,7 @@ pub(crate) enum Gesture {
         cues: Vec<(i64, i64)>,
     },
     Title {
-        template: Box<crate::panels::library::title_browser::Template>,
+        template: Box<crate::controls::title::Template>,
         len: i64,
     },
     Generator {

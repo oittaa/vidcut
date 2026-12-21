@@ -866,7 +866,7 @@ impl Workspace {
                 let solo = ui.add(solo_look(t, vca, RichText::new("S")));
                 self.solo_clicked(&solo, t);
             });
-            let on = crate::panels::inspector::isolation::Isolate::Track(t.id);
+            let on = crate::controls::isolation::Isolate::Track(t.id);
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
             self.isolation_controls(sheet_id, ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);

@@ -1,4 +1,3 @@
-pub(crate) mod isolation;
 mod leveler;
 pub(crate) mod looks;
 mod noise;

@@ -1,15 +1,14 @@
-use crate::bridge;
-use crate::bridge::Model;
+use crate::bridge::{self, Model};
 use eframe::egui;
 use vidcut_commands::{
     AnyTrackRef, ClipRef, ClipSet, EditCommand, OneOrMany, Request, TimelineCommand, TrackSet,
 };
 use vidcut_project::catalog::DPDFNET_ONNX;
+use vidcut_project::lookup;
 use vidcut_project::model::{ClipId, SheetId, TrackId};
 use vidcut_project::{Project, catalog};
 
 use crate::controls::number::Number;
-use vidcut_project::lookup;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Isolate {
@@ -46,12 +45,12 @@ pub(crate) fn heard(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<Opt
 }
 
 #[derive(Default)]
-pub(super) struct IsolationUi {
+pub(crate) struct IsolationUi {
     asking: Option<(Isolate, Change)>,
     dragging: Option<(Isolate, f64)>,
 }
 
-impl crate::panels::inspector::Inspector {
+impl IsolationUi {
     pub(crate) fn isolate(
         &mut self,
         project: Option<&Project>,
@@ -80,13 +79,13 @@ impl crate::panels::inspector::Inspector {
         if lookup::isolation_runs(switch, amount)
             && !bridge::ask().missing(Model::Isolation).is_empty()
         {
-            self.isolation.asking = Some((on, change));
+            self.asking = Some((on, change));
             return None;
         }
         isolation_request(project, &on, change, false)
     }
 
-    pub(crate) fn isolation_controls(
+    pub(crate) fn controls(
         &mut self,
         project: Option<&Project>,
         sheet_id: &SheetId,
@@ -109,7 +108,7 @@ impl crate::panels::inspector::Inspector {
                 }
                 return (toggled, send);
             }
-            let mut value = match &self.isolation.dragging {
+            let mut value = match &self.dragging {
                 Some((o, v)) if *o == on => *v,
                 _ => stored,
             };
@@ -122,10 +121,10 @@ impl crate::panels::inspector::Inspector {
                     .prefix("Amount "),
             );
             if r.changed() {
-                self.isolation.dragging = Some((on.clone(), value));
+                self.dragging = Some((on.clone(), value));
             }
             if (r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged()))
-                && let Some((o, v)) = self.isolation.dragging.take()
+                && let Some((o, v)) = self.dragging.take()
                 && v != stored
             {
                 send.extend(self.isolate(project, sheet_id, o, Change::Amount(v)));
@@ -134,15 +133,15 @@ impl crate::panels::inspector::Inspector {
         (toggled, send)
     }
 
-    pub(crate) fn isolation_prompt(
+    pub(crate) fn prompt(
         &mut self,
         project: Option<&Project>,
         ctx: &egui::Context,
     ) -> Option<Request> {
-        let (on, change) = self.isolation.asking.clone()?;
+        let (on, change) = self.asking.clone()?;
         let needs = bridge::ask().missing(Model::Isolation);
         if needs.is_empty() {
-            self.isolation.asking = None;
+            self.asking = None;
             return isolation_request(project, &on, change, false);
         }
         match crate::controls::ask::ask_download(
@@ -152,11 +151,11 @@ impl crate::panels::inspector::Inspector {
             "Download",
         ) {
             Some(true) => {
-                self.isolation.asking = None;
+                self.asking = None;
                 isolation_request(project, &on, change, true)
             }
             Some(false) => {
-                self.isolation.asking = None;
+                self.asking = None;
                 None
             }
             None => None,
