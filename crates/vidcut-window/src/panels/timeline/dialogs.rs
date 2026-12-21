@@ -83,7 +83,7 @@ pub(crate) struct DialogsOut {
 }
 
 impl super::TimelineView {
-    fn edit_tool_on(&self, page: Page) -> Option<EditTool> {
+    pub(crate) fn edit_tool_on(&self, page: Page) -> Option<EditTool> {
         (page == Page::Edit).then_some(self.tool)
     }
 
@@ -91,7 +91,7 @@ impl super::TimelineView {
         self.options.linked_selection || page == Page::Cut
     }
 
-    fn trim_ripple_on(&self, page: Page) -> edits::Ripple {
+    pub(crate) fn trim_ripple_on(&self, page: Page) -> edits::Ripple {
         match self.edit_tool_on(page) {
             None => edits::Ripple::Setting,
             Some(EditTool::Trim) => edits::Ripple::Across,

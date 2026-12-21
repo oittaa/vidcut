@@ -693,16 +693,10 @@ panels/pool/sync_clips.rs upward
 panels/pool/timelines.rs upward
 panels/text/transcription.rs upward
 panels/timeline/actions.rs upward
-panels/timeline/drag.rs impl_workspace
-panels/timeline/drag.rs upward
 panels/timeline/flags.rs upward
-panels/timeline/headers.rs impl_workspace
-panels/timeline/headers.rs upward
 panels/timeline/mod.rs upward
 panels/timeline/multicam.rs upward
 panels/timeline/paint.rs upward
-panels/timeline/pane.rs impl_workspace
-panels/timeline/pane.rs upward
 panels/timeline/view.rs upward
 panels/viewer/mod.rs upward
 panels/viewer/shuttle.rs upward
