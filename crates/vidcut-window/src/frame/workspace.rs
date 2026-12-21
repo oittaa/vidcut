@@ -5810,7 +5810,7 @@ impl Workspace {
     fn draw(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         let ctx = ui.ctx().clone();
-        self.pages.close_unused_second();
+        self.desk.close_unused_second();
         crate::panels::text::subtitles::show_fonts(&ctx, self.fonts());
         self.color.want_nothing();
         self.viewer.want_one();

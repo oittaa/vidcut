@@ -676,16 +676,9 @@ if [[ -n "$win_root_err" ]]; then
   exit 1
 fi
 cat > "$tmp_check/step26_allow" <<'STEP26_ALLOW'
-pages/audio_page.rs upward
-pages/bar.rs upward
 pages/color_page/nodes.rs upward
 pages/color_page/palettes.rs upward
-pages/edit_page.rs upward
 pages/effects_page.rs upward
-pages/layouts.rs upward
-pages/mod.rs upward
-pages/palette.rs upward
-pages/screens.rs upward
 STEP26_ALLOW
 win_layer_err=$(
   py=$(command -v python3 || command -v python); "$py" - "$tmp_check/step26_allow" <<'PY'
