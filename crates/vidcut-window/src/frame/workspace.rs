@@ -4256,6 +4256,253 @@ impl Workspace {
         }
     }
 
+    fn mask_ask(&mut self, sheet_id: &SheetId, asks: Vec<Request>) {
+        let gpu = bridge::ask().masks_on_gpu();
+        let size = self.project().filter(|_| gpu).and_then(|p| {
+            let request = asks.first()?;
+            bridge::ask().mask_size(p, sheet_id, request, self.snap.timeline.position)
+        });
+        match size {
+            Some(size) => self.ask_request(asks, crate::bridge::Model::Mask(size)),
+            None => {
+                for request in asks {
+                    self.send_request(request);
+                }
+            }
+        }
+    }
+
+    fn mask_tracks_running(&self) -> Vec<vidcut_commands::JobId> {
+        let jobs = self.snap.jobs.iter();
+        let tracks =
+            jobs.filter(|j| j.unfinished() && j.kind == vidcut_commands::JobKind::MaskTrack);
+        tracks.map(|j| j.id).collect()
+    }
+
+    fn apply_mask_out(
+        &mut self,
+        sheet_id: &SheetId,
+        out: crate::panels::color::magic_mask::MaskOut,
+    ) {
+        for asks in out.mask_asks {
+            self.mask_ask(sheet_id, asks);
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+        if out.stop_tracks {
+            for id in self.mask_tracks_running() {
+                self.send_request(Request::Export(
+                    vidcut_commands::ExportCommand::JobsCancel { job: id },
+                ));
+            }
+        }
+    }
+
+    pub(crate) fn magic_mask_body(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        grade: &vidcut_project::model::Grade,
+        (of, n, frame): (&vidcut_project::lookup::grade::GradeOf, u32, i64),
+    ) {
+        let running = !self.mask_tracks_running().is_empty();
+        let project = self.project_shared();
+        let env = crate::panels::color::magic_mask::MaskBodyEnv {
+            project: project.as_deref(),
+            sheet_id,
+            grade,
+            of,
+            n,
+            frame,
+            running,
+        };
+        let out = self.color.mask.magic_mask_body(ui, &env);
+        self.apply_mask_out(sheet_id, out);
+    }
+
+    pub(crate) fn mask_menu_act(
+        &mut self,
+        sheet_id: &SheetId,
+        (of, grade): (
+            &vidcut_project::lookup::grade::GradeOf,
+            &vidcut_project::model::Grade,
+        ),
+        n: u32,
+        act: crate::panels::color::magic_mask::MaskMenu,
+    ) {
+        let frame = self.grade_frame(sheet_id, of);
+        let project = self.project_shared();
+        let env = crate::panels::color::magic_mask::MaskMenuEnv {
+            project: project.as_deref(),
+            sheet_id,
+            of,
+            grade,
+            n,
+            frame,
+        };
+        let out = self.color.mask.mask_menu_act(&env, act);
+        self.apply_mask_out(sheet_id, out);
+    }
+
+    pub(crate) fn mask_overlay(&self, sheet_id: &SheetId) -> Option<(ClipId, u32)> {
+        let open = self.desk.page == Page::Color
+            && self.color.palette == vidcut_commands::GradePalette::MagicMask;
+        if !open || !self.color.mask.overlay {
+            return None;
+        }
+        let (of, _, stored) = self.grade_shown(sheet_id)?;
+        let n = self.color.current_grade_node(&stored)?;
+        let vidcut_project::lookup::grade::GradeOf::Clip(id, layer) = &of else {
+            return None;
+        };
+        let picture = self.project()?.clip(sheet_id, *id)?.picture.clone()?;
+        let whole = picture.grade.as_ref()?;
+        Some((*id, whole.stacked_node(*layer, n)))
+    }
+
+    pub(crate) fn mask_controls(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: egui::Rect,
+    ) -> bool {
+        let open = self.desk.page == Page::Color
+            && self.color.palette == vidcut_commands::GradePalette::MagicMask;
+        let shown = if open {
+            self.grade_shown(sheet_id).and_then(|(of, _, stored)| {
+                let n = self.color.current_grade_node(&stored)?;
+                let grade = self.color.held_grade(&of, n).cloned().unwrap_or(stored);
+                Some((of, grade, n))
+            })
+        } else {
+            None
+        };
+        let (frame, framing) = match &shown {
+            Some((of, _, _)) => (
+                self.grade_frame(sheet_id, of),
+                self.window_framing(sheet_id, of, picture),
+            ),
+            None => (0, None),
+        };
+        let screen = |p: [f64; 2]| framing.as_ref().expect("framing").screen(p);
+        let window = |p: egui::Pos2| framing.as_ref().expect("framing").window(p);
+        let env = crate::panels::color::magic_mask::MaskControlsEnv {
+            open,
+            shown: shown.clone(),
+            framing: framing
+                .as_ref()
+                .map(|f| crate::panels::color::magic_mask::MaskFraming {
+                    frame: f.frame,
+                    screen: &screen,
+                    window: &window,
+                }),
+            frame,
+        };
+        let (handled, out) = self.color.mask.mask_controls(ui, resp, &env);
+        self.apply_mask_out(sheet_id, out);
+        handled
+    }
+
+    pub(crate) fn delete_mask_click(&mut self, sheet_id: &SheetId) -> bool {
+        let open = self.color.palette == vidcut_commands::GradePalette::MagicMask;
+        let shown = if open {
+            self.grade_shown(sheet_id).and_then(|(of, _, stored)| {
+                let n = self.color.current_grade_node(&stored)?;
+                let grade = self.color.held_grade(&of, n).cloned().unwrap_or(stored);
+                Some((of, grade, n))
+            })
+        } else {
+            None
+        };
+        let (handled, out) = self
+            .color
+            .mask
+            .delete_mask_click(open, shown.as_ref().map(|(of, g, n)| (of, g, *n)));
+        self.apply_mask_out(sheet_id, out);
+        handled
+    }
+
+    pub(crate) fn window_controls(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: egui::Rect,
+    ) -> bool {
+        let open = self.desk.page == Page::Color
+            && crate::panels::color::window_overlay::on_window_palette(self.color.palette);
+        let shown = if open {
+            self.grade_shown(sheet_id).and_then(|(of, _, stored)| {
+                let n = self.color.current_grade_node(&stored)?;
+                let grade = self.color.held_grade(&of, n).cloned().unwrap_or(stored);
+                Some((of, grade, n))
+            })
+        } else {
+            None
+        };
+        let (keyed, base) = match &shown {
+            Some((of, _, _)) => (
+                self.grade_frame(sheet_id, of),
+                self.window_framing(sheet_id, of, picture),
+            ),
+            None => (0, None),
+        };
+        let project = self.project_shared();
+        let env = crate::panels::color::window_overlay::OverlayEnv {
+            open,
+            sheet_id,
+            project: project.as_deref(),
+            playhead: self.snap.timeline.position,
+            shown,
+            keyed,
+            base,
+            unsent: self.color.grade_unsent(),
+        };
+        let mut state = crate::panels::color::window_overlay::OverlayState {
+            grab: &mut self.color.window_grab,
+            drawing: &mut self.color.window_drawing,
+            points: &mut self.color.window_points,
+            window: &mut self.color.window,
+        };
+        let out = crate::panels::color::window_overlay::window_controls(&mut state, &env, ui, resp);
+        for (of, n, grade) in out.holds {
+            self.hold_grade(sheet_id, &of, n, grade);
+        }
+        if out.sync_preview {
+            self.sync_picture_preview(sheet_id);
+        }
+        out.handled
+    }
+
+    pub(crate) fn delete_window_points(&mut self, sheet_id: &SheetId) -> bool {
+        let open = crate::panels::color::window_overlay::on_window_palette(self.color.palette);
+        let shown = if open {
+            self.grade_shown(sheet_id).and_then(|(of, _, stored)| {
+                let n = self.color.current_grade_node(&stored)?;
+                let grade = self.color.held_grade(&of, n).cloned().unwrap_or(stored);
+                Some((of, grade, n))
+            })
+        } else {
+            None
+        };
+        let keyed = match &shown {
+            Some((of, _, _)) => self.grade_frame(sheet_id, of),
+            None => 0,
+        };
+        let (handled, hold) = crate::panels::color::window_overlay::delete_window_points(
+            &mut self.color.window_points,
+            open,
+            shown.as_ref().map(|(of, g, n)| (of, g, *n)),
+            keyed,
+        );
+        if let Some((of, n, grade)) = hold {
+            self.hold_grade(sheet_id, &of, n, grade);
+        }
+        handled
+    }
+
     pub(crate) fn strip_targets(&self) -> Vec<ClipId> {
         self.export.strip_targets(
             self.color_clip(),

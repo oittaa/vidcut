@@ -420,6 +420,15 @@ impl EffectsPage {
             box_held,
         }
     }
+
+    pub(crate) fn mask_choice(
+        &self,
+        of: &vidcut_project::lookup::grade::GradeOf,
+        grade: &vidcut_project::model::Grade,
+        n: u32,
+    ) -> Option<usize> {
+        self.mask.mask_choice(of, grade, n)
+    }
 }
 
 struct Alone {
