@@ -17,7 +17,8 @@ use vidcut_project::sound_sets::{
 
 use super::track_leveler::ON;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::inserts::INSERTS_MOST;
 

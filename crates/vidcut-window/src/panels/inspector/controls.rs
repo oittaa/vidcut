@@ -1,15 +1,16 @@
 use crate::bridge::Model;
 use crate::bridge::Picked;
 use crate::controls::dialog;
+use crate::controls::labels::ease_label;
+use crate::controls::labels::mode_label;
 use crate::controls::number::Number;
 use crate::controls::theme;
-use crate::panels::viewer::placing::{ease_label, mode_label};
-use crate::panels::viewer::timecode_input;
+use crate::controls::timecode::timecode_input;
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText, vec2};
 use egui_phosphor::regular::{
-    ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT, CHECK, DIAMOND, FLIP_HORIZONTAL,
-    FLIP_VERTICAL, LINK_SIMPLE, LINK_SIMPLE_BREAK,
+    ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT, CHECK, FLIP_HORIZONTAL, FLIP_VERTICAL,
+    LINK_SIMPLE, LINK_SIMPLE_BREAK,
 };
 use std::ops::RangeInclusive;
 use std::time::Instant;
@@ -233,7 +234,7 @@ pub(super) struct PickingClipImage {
     pub(super) node: String,
     pub(super) element: u8,
     pub(super) frame: i64,
-    pub(super) picked: crate::panels::export::Picked,
+    pub(super) picked: crate::controls::ask::Picked,
 }
 
 #[derive(Default)]
@@ -273,7 +274,7 @@ pub(crate) struct Inspector {
     pub(super) noise: Option<crate::panels::inspector::noise::NoiseDialog>,
     pub(super) reverb: Option<crate::panels::inspector::reverb::ReverbDialog>,
     pub(super) title_dialog: Option<crate::panels::inspector::titles::TitleDialog>,
-    pub(super) adding_title: Option<crate::panels::export::Ask>,
+    pub(super) adding_title: Option<crate::controls::ask::Ask>,
     pub(super) picking_clip_images: Vec<PickingClipImage>,
     pub(super) text_plus: crate::panels::inspector::text_plus_text::TextPlusText,
 }
@@ -314,7 +315,7 @@ impl Inspector {
         self.stopping.is_some()
     }
 
-    pub(crate) fn add_title_after(&mut self, ask: crate::panels::export::Ask) {
+    pub(crate) fn add_title_after(&mut self, ask: crate::controls::ask::Ask) {
         self.adding_title = Some(ask);
     }
 
@@ -503,7 +504,7 @@ pub(super) enum Act {
     NodeActive,
     ViewOn(Option<usize>),
     Element(u8),
-    PickClipImage(u8, crate::panels::export::Picked),
+    PickClipImage(u8, crate::controls::ask::Picked),
 }
 
 pub(super) fn picture_key(v: PictureValue) -> KeyParam {
@@ -737,15 +738,8 @@ pub(super) enum KeyClick {
     Ease(Ease),
 }
 
-pub(crate) fn key_diamond(on: bool) -> egui::Button<'static> {
-    tinted_diamond(on, theme::KEY_ON)
-}
-
-pub(super) fn tinted_diamond(on: bool, color: egui::Color32) -> egui::Button<'static> {
-    let icon = RichText::new(DIAMOND);
-    let icon = if on { icon.color(color) } else { icon };
-    egui::Button::selectable(on, icon).frame(false)
-}
+pub(crate) use crate::controls::keyframe::key_diamond;
+pub(super) use crate::controls::keyframe::tinted_diamond;
 
 pub(super) fn key_buttons(
     ui: &mut egui::Ui,

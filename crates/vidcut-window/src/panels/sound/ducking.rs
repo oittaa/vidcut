@@ -10,11 +10,11 @@ use vidcut_project::model::{Duck, DuckDetect, Project, TrackId, TrackView};
 use vidcut_project::sound_sets::DuckSet;
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
+use crate::controls::ask::Ask;
 use crate::controls::dialog;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::export::Ask;
 
 const GRAPH_HEIGHT: f32 = 110.0;
 const SHOWN_SECS: f64 = 8.0;

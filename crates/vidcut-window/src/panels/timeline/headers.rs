@@ -2,7 +2,8 @@ use super::geometry::{NEW_TRACK_STRIP, RowTrack, Rows};
 use crate::bridge;
 use crate::bridge::PlayerId;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Align2, Rect, RichText, Sense, pos2, vec2};
 use vidcut_commands::{

@@ -11,7 +11,8 @@ use super::mixer::{send_level, send_text};
 use super::track_pan::{pan_text, typed_pan};
 use crate::controls::dialog;
 use crate::controls::number::{Number, slider};
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::buses::send_count;
 

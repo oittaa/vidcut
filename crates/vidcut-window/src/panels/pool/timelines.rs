@@ -321,7 +321,7 @@ impl Workspace {
                 );
                 let label = if lit {
                     RichText::new(text)
-                        .color(crate::panels::timeline::stacked::ACTIVE_ORANGE)
+                        .color(crate::controls::theme::ACTIVE_ORANGE)
                         .strong()
                 } else {
                     RichText::new(text)
@@ -393,7 +393,7 @@ impl Workspace {
         let time_g = painter.layout_no_wrap(tc, font.clone(), c.text_dim);
         let title = format!("{}  {name}", egui_phosphor::regular::FILM_STRIP);
         let name_color = match lit {
-            true => crate::panels::timeline::stacked::ACTIVE_ORANGE,
+            true => crate::controls::theme::ACTIVE_ORANGE,
             false => c.text,
         };
         let name_g = painter.layout_no_wrap(title, font, name_color);
@@ -452,7 +452,7 @@ impl Workspace {
         let picked = self.pool.bins.selected_timelines.contains(&id);
         if on || lit || picked {
             let color = match lit {
-                true => crate::panels::timeline::stacked::ACTIVE_ORANGE,
+                true => crate::controls::theme::ACTIVE_ORANGE,
                 false => c.accent,
             };
             painter.rect_stroke(

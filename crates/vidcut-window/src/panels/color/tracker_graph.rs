@@ -264,7 +264,7 @@ impl Workspace {
                 let painter = ui.painter();
                 for f in keys.iter().filter(|f| (span.0..=span.1).contains(*f)) {
                     let at = Pos2::new(view.x(*f as f64), rule.center().y);
-                    crate::panels::keyframe_editor::diamond(painter, at, KEY, theme::KEY_ON);
+                    crate::controls::keyframe::diamond(painter, at, KEY, theme::KEY_ON);
                 }
                 let origin = ui.input(|i| i.pointer.press_origin());
                 if resp.drag_started() {

@@ -6,7 +6,7 @@ use vidcut_project::transcript::{FILLER_LANGUAGES, built_in_fillers, filler_list
 use vidcut_settings::preferences::{PreferencesPatch, TranscriptsPatch};
 
 use super::speech::language_label;
-use crate::frame::workspace::dim;
+use crate::controls::theme::dim;
 
 pub(crate) type Lists = BTreeMap<String, Vec<String>>;
 

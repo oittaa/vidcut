@@ -8,7 +8,9 @@ use vidcut_project::folder::{FONT_TYPES, IMAGE_TYPES, MEDIA_TYPES, SUBTITLE_TYPE
 use vidcut_project::model::{ImageSequence, Matte, MediaId};
 use vidcut_project::time::Rational;
 
-use crate::frame::workspace::{Workspace, dim, escape_cancels};
+use crate::controls::dialog::escape_cancels;
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 
 fn filters() -> [(&'static str, Vec<&'static str>); 5] {
     [
@@ -24,8 +26,8 @@ pub(super) fn media_types() -> Vec<&'static str> {
     [MEDIA_TYPES, IMAGE_TYPES, SUBTITLE_TYPES, FONT_TYPES].concat()
 }
 
-type PickingFolder = (Option<String>, crate::panels::export::Picked);
-type PickingFiles = (Target, crate::panels::export::PickedFiles);
+type PickingFolder = (Option<String>, crate::controls::ask::Picked);
+type PickingFiles = (Target, crate::controls::ask::PickedFiles);
 type ReadingFolder = (
     PathBuf,
     Option<String>,
@@ -217,7 +219,7 @@ impl Workspace {
         self.pool
             .import
             .picking_folder
-            .push((bin, crate::panels::export::Picked::ask(&ctx, fut)));
+            .push((bin, crate::controls::ask::Picked::ask(&ctx, fut)));
     }
 
     pub(crate) fn import_media(&mut self) {
@@ -241,7 +243,7 @@ impl Workspace {
         self.pool
             .import
             .picking_files
-            .push((to, crate::panels::export::PickedFiles::ask(&ctx, fut)));
+            .push((to, crate::controls::ask::PickedFiles::ask(&ctx, fut)));
     }
 
     pub(super) fn import_matte(&mut self, of: Option<MediaId>) {
@@ -266,7 +268,7 @@ impl Workspace {
         self.pool
             .import
             .picking_files
-            .push((to, crate::panels::export::PickedFiles::ask(&ctx, fut)));
+            .push((to, crate::controls::ask::PickedFiles::ask(&ctx, fut)));
     }
 
     fn import_dropped(&mut self, paths: Vec<PathBuf>) {
@@ -279,7 +281,7 @@ impl Workspace {
         let (bin, _) = self.import_from();
         let pending = self
             .live
-            .scan_dropped(paths, crate::frame::workspace::wake(&ctx));
+            .scan_dropped(paths, crate::controls::video::wake(&ctx));
         self.pool.import.scanning_drop.push((bin, pending));
     }
 
@@ -396,7 +398,7 @@ impl Workspace {
                 Some(Some(path)) => {
                     let pending = self
                         .live
-                        .read_folder_bg(path.clone(), crate::frame::workspace::wake(ctx));
+                        .read_folder_bg(path.clone(), crate::controls::video::wake(ctx));
                     self.pool.import.reading_folder.push((path, bin, pending));
                 }
             }

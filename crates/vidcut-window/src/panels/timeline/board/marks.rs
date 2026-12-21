@@ -12,7 +12,7 @@ use vidcut_base::lru::Lru;
 
 use super::gpu::{Gpu, Store};
 use crate::bridge::Picture;
-use crate::panels::pool::elide;
+use crate::controls::text::elide;
 
 const MOST: usize = 8192;
 const LETTERS: usize = 1 << 18;

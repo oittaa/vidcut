@@ -478,7 +478,7 @@ impl Workspace {
                         }
                     });
                 });
-            if choice.is_none() && crate::frame::workspace::escape_cancels(ctx, &modal) {
+            if choice.is_none() && crate::controls::dialog::escape_cancels(ctx, &modal) {
                 choice = Some(false);
             }
             match choice {

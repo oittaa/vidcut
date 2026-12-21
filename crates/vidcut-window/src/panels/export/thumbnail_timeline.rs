@@ -12,8 +12,9 @@ use vidcut_project::time::TimeSpec;
 
 use crate::bridge::PlayerId;
 use crate::controls::theme;
+use crate::controls::theme::dim;
 use crate::controls::tiles;
-use crate::frame::workspace::{Workspace, dim};
+use crate::frame::workspace::Workspace;
 use crate::panels::color::versions::{remote_in_use, version_items, version_label};
 use crate::panels::color_groups::group_items;
 use vidcut_project::lookup;

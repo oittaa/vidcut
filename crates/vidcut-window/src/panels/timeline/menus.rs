@@ -951,7 +951,7 @@ impl Workspace {
             egui::Order::Tooltip,
             egui::Id::unique("media-drag"),
         ));
-        let name = crate::panels::pool::elide(&name, 30);
+        let name = crate::controls::text::elide(&name, 30);
         let length = |n: i64| match &d.drag.gesture {
             Gesture::Media { media, .. } => self
                 .project()

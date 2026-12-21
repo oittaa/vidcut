@@ -31,10 +31,11 @@ use crate::bridge::{
     Picked, PlayerId, StackedPaneState, StackedTimelinesChange, StackedTimelinesState,
 };
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 
-pub(crate) const ACTIVE_ORANGE: Color32 = Color32::from_rgb(235, 130, 35);
+pub(crate) use crate::controls::theme::ACTIVE_ORANGE;
 pub(super) const SOURCE_BLUE: Color32 = theme::SOLO_SAFE;
 pub(super) const TAB_BAR_H: f32 = 24.0;
 const SPLITTER_H: f32 = 5.0;

@@ -33,10 +33,12 @@ use vidcut_settings::shortcuts::{Action, Bindings};
 use crate::bridge::CellLook;
 use crate::bridge::{PlayerId, seek_frame};
 use crate::controls::row::Row;
+use crate::controls::text::elide;
 use crate::controls::theme;
+use crate::controls::theme::dim;
+use crate::controls::theme::fit;
 use crate::frame::shortcuts::{Fired, take};
-use crate::frame::workspace::{Workspace, dim, fit};
-use crate::panels::pool::elide;
+use crate::frame::workspace::Workspace;
 use crate::panels::timeline::paint::marker_color;
 use vidcut_project::lookup;
 use vidcut_project::lookup::compound::{host_span, marked};
@@ -1690,7 +1692,7 @@ impl Workspace {
                     true => (band_colors, fallback),
                     false => (None, dim),
                 };
-                crate::panels::timeline::paint::paint_wave_column(
+                crate::controls::waveform::paint_wave_column(
                     painter,
                     x + 0.5,
                     (top, rect.bottom(), rect.bottom()),
@@ -3438,7 +3440,7 @@ impl ViewerUi {
 
     pub(crate) fn repaint_for_jkl(&self, ctx: &egui::Context, now: f64) {
         if let Some(wait) = self.shuttle.due(now) {
-            crate::panels::timeline::repaint_in(ctx, std::time::Duration::from_secs_f64(wait));
+            crate::controls::video::repaint_in(ctx, std::time::Duration::from_secs_f64(wait));
         }
     }
 

@@ -7,7 +7,8 @@ use vidcut_commands::{
 };
 
 use crate::controls::dialog;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RegisterMode {

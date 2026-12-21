@@ -20,6 +20,7 @@ pub(crate) const AUTOMATION: Color32 = Color32::from_rgb(90, 220, 120);
 pub(crate) const RECORDING: Color32 = Color32::from_rgb(235, 70, 60);
 pub(crate) const TRIM: Color32 = Color32::from_rgb(235, 200, 60);
 pub(crate) const REMOTE_LINK: Color32 = Color32::from_rgb(235, 110, 170);
+pub(crate) const ACTIVE_ORANGE: Color32 = Color32::from_rgb(235, 130, 35);
 
 pub(crate) type Colors = themes::Colors<Color32>;
 

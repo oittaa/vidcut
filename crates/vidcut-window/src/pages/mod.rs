@@ -209,7 +209,7 @@ impl PagesUi {
         self.palette.capture_error = Some(why);
     }
 
-    pub(crate) fn end_capture(&mut self, rebind: Option<crate::panels::export::Ask>) {
+    pub(crate) fn end_capture(&mut self, rebind: Option<crate::controls::ask::Ask>) {
         self.palette.capturing = None;
         self.palette.capture_error = None;
         if rebind.is_some() {

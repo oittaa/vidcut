@@ -16,8 +16,9 @@ use vidcut_settings::looks::{LookKind, Styled, TitleLook};
 use super::looks::{Parts, Picker, ShapeFields, TextFields, Usual, kept_plain, plain};
 use crate::bridge;
 use crate::bridge::PlayerId;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::Ask;
+use crate::controls::ask::Ask;
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::inspector::{KeyClick, key_buttons, link_toggle, mark, next_key};
 use crate::panels::text::subtitles::{
     cached_font_choices, filled, font_list, kept_number, percent, swatch,

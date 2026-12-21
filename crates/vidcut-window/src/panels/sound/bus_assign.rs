@@ -10,7 +10,8 @@ use vidcut_project::model::{
 
 use crate::controls::dialog;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::buses::send_count;
 

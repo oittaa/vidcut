@@ -25,7 +25,8 @@ use super::compressor::{compressor_rows, value_row, value_row_if};
 use super::equalizer::Draft;
 use crate::controls::dialog;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::timeline::tools::landing;
 
 const WIDTH: f32 = 800.0;
@@ -41,7 +42,7 @@ pub(super) struct TrackDynamicsUi {
     users: Vec<DynamicsUserPreset>,
     save_prompt: Option<(String, bool)>,
     confirm_replace: Option<(String, TrackDynamics)>,
-    pending: Option<crate::panels::export::Ask>,
+    pending: Option<crate::controls::ask::Ask>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -767,7 +768,7 @@ impl Workspace {
             .track_dynamics
             .pending
             .as_ref()
-            .and_then(crate::panels::export::Ask::take)
+            .and_then(crate::controls::ask::Ask::take)
         {
             self.sound.track_dynamics.pending = None;
             match res {
@@ -784,7 +785,7 @@ impl Workspace {
                 self.sound.track_dynamics.save_prompt = Some((String::new(), true));
             }
             PresetAction::Delete(preset_name) => {
-                self.sound.track_dynamics.pending = Some(crate::panels::export::Ask::send_request(
+                self.sound.track_dynamics.pending = Some(crate::controls::ask::Ask::send_request(
                     &self.live,
                     ctx,
                     Request::Sound(SoundCommand::DynamicsPresetsDelete { name: preset_name }),
@@ -812,7 +813,7 @@ impl Workspace {
                             Some((preset_name.trim().to_string(), d.clone()));
                     } else {
                         self.sound.track_dynamics.pending =
-                            Some(crate::panels::export::Ask::send_request(
+                            Some(crate::controls::ask::Ask::send_request(
                                 &self.live,
                                 ctx,
                                 Request::Sound(SoundCommand::DynamicsPresetsSave {
@@ -839,7 +840,7 @@ impl Workspace {
                 });
             });
             if replace {
-                self.sound.track_dynamics.pending = Some(crate::panels::export::Ask::send_request(
+                self.sound.track_dynamics.pending = Some(crate::controls::ask::Ask::send_request(
                     &self.live,
                     ctx,
                     Request::Sound(SoundCommand::DynamicsPresetsSave {

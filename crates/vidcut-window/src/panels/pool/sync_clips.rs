@@ -9,13 +9,17 @@ use vidcut_project::time::format_timecode;
 use vidcut_settings::shortcuts::{Action, Bindings, Panel};
 
 use super::sync_bin::Film;
+use crate::controls::ask::Ask;
 use crate::controls::dialog;
+use crate::controls::grid::GridCell;
+use crate::controls::grid::grid_pictures;
+use crate::controls::text::elide;
 use crate::controls::theme;
+use crate::controls::theme::ACTIVE_ANGLE;
+use crate::controls::theme::dim;
+use crate::controls::theme::fit;
 use crate::frame::shortcuts::{owner, take};
-use crate::frame::workspace::{Workspace, dim, fit};
-use crate::panels::export::Ask;
-use crate::panels::pool::elide;
-use crate::panels::viewer::{ACTIVE_ANGLE, GridCell, grid_pictures};
+use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::multicam::{
     SyncOpen, drop_clip, lock_lined_up, row_camera, row_file_at, ruler_start, settle, shift_clip,
 };

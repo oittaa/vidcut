@@ -430,7 +430,7 @@ impl Workspace {
                 }
             });
         });
-        if crate::frame::workspace::escape_cancels(ctx, &modal) {
+        if crate::controls::dialog::escape_cancels(ctx, &modal) {
             answer = Some(false);
         }
         if let Some(clear) = answer {

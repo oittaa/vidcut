@@ -8,7 +8,8 @@ use super::automation::Lane;
 use super::geometry::Scale;
 use crate::controls::number::Number;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::sound::mixer::{fader_text, own_fader, shown_fader};
 use vidcut_project::lookup::automation::Strip;
 

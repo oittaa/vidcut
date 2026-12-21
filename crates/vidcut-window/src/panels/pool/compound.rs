@@ -6,8 +6,8 @@ use vidcut_commands::{
 use vidcut_project::model::{AngleSync, ClipId, MediaId, MulticamAudio, Settings, TimelineId};
 use vidcut_project::time::{Rational, TimeSpec, format_timecode};
 
+use crate::controls::ask::Ask;
 use crate::frame::workspace::Workspace;
-use crate::panels::export::Ask;
 
 #[derive(Debug)]
 enum Making {

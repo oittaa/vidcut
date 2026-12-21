@@ -15,12 +15,12 @@ use vidcut_settings::shortcuts::Action;
 use crate::bridge;
 use crate::bridge::PlayerId;
 use crate::controls::dialog;
+use crate::controls::grid::GridCell;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::frame::shortcuts::Fired;
 use crate::frame::workspace::Workspace;
 use crate::panels::pool::timelines::timeline_title;
-use crate::panels::viewer::GridCell;
 use vidcut_project::lookup::multicam::{angle_count, angle_names, multicam_at};
 
 const MENU_ANGLES: u32 = 9;

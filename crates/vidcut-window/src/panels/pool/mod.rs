@@ -36,8 +36,10 @@ use vidcut_settings::shortcuts::Action;
 
 use crate::bridge::PoolView;
 use crate::controls::theme;
+use crate::controls::theme::dim;
+use crate::controls::theme::fit;
 use crate::controls::tiles;
-use crate::frame::workspace::{Workspace, dim, fit};
+use crate::frame::workspace::Workspace;
 use crate::panels::library::title_browser::LeftTab;
 use crate::panels::pool::clip_info::scene_shot_take;
 use vidcut_project::lookup;
@@ -55,7 +57,7 @@ pub(crate) struct PoolUi {
     new_subclip: Option<crate::panels::pool::subclip::NewSubclip>,
     new_compound: Option<crate::panels::pool::compound::NewCompound>,
     new_multicam: Option<crate::panels::pool::compound::NewMulticam>,
-    multicam_ask: Option<crate::panels::export::Ask>,
+    multicam_ask: Option<crate::controls::ask::Ask>,
     multicam_sync_failed: bool,
     compound_tc: Option<crate::panels::pool::compound::CompoundStartTc>,
     compound_click: Option<crate::panels::pool::compound::CompoundClick>,
@@ -139,14 +141,7 @@ pub(super) struct BinsUi {
     usage: Option<UsageCache>,
 }
 
-pub(crate) fn format_khz(rate: u32) -> String {
-    if rate.is_multiple_of(1000) {
-        format!("{}", rate / 1000)
-    } else {
-        let s = format!("{:.1}", f64::from(rate) / 1000.0);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
-}
+pub(crate) use crate::controls::text::format_khz;
 
 fn can_expand(p: &Project, id: MediaId) -> bool {
     p.clip_mattes(id).next().is_some() || p.media(id).is_some_and(|m| m.info.audio.len() > 1)
@@ -2033,7 +2028,7 @@ impl Workspace {
         let origin = m.origin();
         let per_px = secs / f64::from(rect.width().max(1.0));
         painter.rect_filled(rect, CornerRadius::same(3), theme::colors().audio);
-        crate::panels::timeline::paint::wave_columns(
+        crate::controls::waveform::wave_columns(
             painter,
             rect,
             self.timeline.options().waveform_style,
@@ -2426,7 +2421,7 @@ impl Workspace {
                 (Some(s), _) => {
                     let mut text = format!(
                         "{}, {} cues",
-                        crate::panels::text::subtitles::format_name(s.format),
+                        crate::controls::text::format_name(s.format),
                         s.cues
                     );
                     if let Some(l) = &s.language {
@@ -3048,7 +3043,7 @@ impl Workspace {
                 }
             });
         });
-        if done.is_none() && crate::frame::workspace::escape_cancels(ctx, &modal) {
+        if done.is_none() && crate::controls::dialog::escape_cancels(ctx, &modal) {
             done = Some(false);
         }
         if done.is_none() {
@@ -3262,14 +3257,7 @@ fn range_text(app: &Workspace, source: &SourceParams) -> String {
     format!("{length} long")
 }
 
-pub(crate) fn elide(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        s.to_string()
-    } else {
-        let head: String = s.chars().take(n.saturating_sub(1)).collect();
-        format!("{head}…")
-    }
-}
+pub(crate) use crate::controls::text::elide;
 
 impl PoolUi {
     pub(crate) fn opened(&self, panel: GuiPanel) -> Option<bool> {

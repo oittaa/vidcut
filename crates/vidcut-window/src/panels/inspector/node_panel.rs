@@ -3,7 +3,8 @@ use crate::bridge::Model;
 use crate::controls::dialog;
 use crate::controls::number::Number;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText, vec2};
 use egui_phosphor::regular::{

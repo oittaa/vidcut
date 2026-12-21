@@ -10,7 +10,8 @@ use vidcut_project::sound_sets::{EqBandSet, EqualizerSet};
 
 use crate::controls::number::Number;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::inspector::switched_fold;
 use crate::panels::timeline::tools::landing;
 

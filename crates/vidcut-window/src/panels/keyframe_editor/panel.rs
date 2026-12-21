@@ -5,8 +5,8 @@ use vidcut_project::model::SheetId;
 
 use crate::controls::number::slider;
 use crate::controls::theme;
+use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::frame::workspace::dim;
 use crate::panels::library::title_browser::LeftTab;
 use eframe::egui;
 use eframe::egui::Align;
@@ -989,7 +989,7 @@ impl Workspace {
                 }
             });
         });
-        if done.is_none() && crate::frame::workspace::escape_cancels(ctx, &modal) {
+        if done.is_none() && crate::controls::dialog::escape_cancels(ctx, &modal) {
             done = Some(false);
         }
         if done.is_none() {

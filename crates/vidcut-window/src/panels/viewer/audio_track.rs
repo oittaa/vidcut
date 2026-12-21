@@ -8,8 +8,8 @@ use vidcut_project::waveform::Waveform;
 
 use crate::bridge::PlayerId;
 use crate::controls::theme;
+use crate::controls::waveform::wave_columns;
 use crate::frame::workspace::Workspace;
-use crate::panels::timeline::paint::wave_columns;
 
 pub(super) const SPANS: [(f64, &str); 7] = [
     (0.5, "0.5 s"),

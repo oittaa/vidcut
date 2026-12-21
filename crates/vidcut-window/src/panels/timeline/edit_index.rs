@@ -17,13 +17,14 @@ use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout};
 
 use crate::bridge;
 use crate::bridge::PlayerId;
+use crate::controls::ask::Picked;
 use crate::controls::dialog::{self, NamePrompt};
 use crate::controls::folders::Kind;
 use crate::controls::reach::Reach;
 use crate::controls::theme;
+use crate::controls::theme::dim;
 use crate::controls::tiles;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::Picked;
+use crate::frame::workspace::Workspace;
 use crate::panels::timeline::RowTrack;
 use crate::panels::timeline::paint::marker_color;
 use vidcut_project::lookup;

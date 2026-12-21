@@ -333,7 +333,7 @@ impl Workspace {
                 }
             }
             ui.separator();
-            ui.label(crate::frame::workspace::dim("Touch"));
+            ui.label(crate::controls::theme::dim("Touch"));
             for (m, name) in [
                 (Touch::Off, "Off"),
                 (Touch::Latch, "Latch"),
@@ -348,7 +348,7 @@ impl Workspace {
                 }
             }
             ui.separator();
-            ui.label(crate::frame::workspace::dim("On Stop"));
+            ui.label(crate::controls::theme::dim("On Stop"));
             for (m, name) in [
                 (OnStop::Event, "Event"),
                 (OnStop::Hold, "Hold"),
@@ -362,7 +362,7 @@ impl Workspace {
                 }
             }
             ui.separator();
-            ui.label(crate::frame::workspace::dim("Enables"));
+            ui.label(crate::controls::theme::dim("Enables"));
             for param in Param::ALL {
                 let mut on = s.automation_enables.contains(&param);
                 if ui.checkbox(&mut on, param.title()).clicked() {

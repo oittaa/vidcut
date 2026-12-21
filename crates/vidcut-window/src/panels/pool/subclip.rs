@@ -6,8 +6,8 @@ use vidcut_project::time::{
 };
 use vidcut_settings::shortcuts::Action;
 
+use crate::controls::timecode::timecode_input;
 use crate::frame::workspace::Workspace;
-use crate::panels::viewer::timecode_input;
 
 const FULL_EXTENTS: &str = "Use Full Clip Extents";
 const FIELD: f32 = 96.0;
