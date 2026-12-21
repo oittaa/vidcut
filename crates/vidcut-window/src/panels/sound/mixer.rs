@@ -357,8 +357,6 @@ pub(crate) struct MixerEnv<'a> {
     pub(crate) page: Page,
 }
 
-const METER_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
-
 fn loudest(levels: &[f32]) -> f32 {
     levels.iter().copied().fold(0.0, f32::max)
 }
@@ -472,7 +470,7 @@ impl crate::panels::sound::SoundUi {
 
     pub(crate) fn keep_meters_live(&self, ctx: &egui::Context, levels: &[f32], playing: bool) {
         if self.meters_live(levels, playing) {
-            ctx.request_repaint_after(METER_FRAME);
+            ctx.request_repaint_after(super::METER_FRAME);
         }
     }
 
@@ -765,7 +763,7 @@ impl crate::panels::sound::SoundUi {
             }
         });
         if self.meters_live(&meters.mix, env.snap.timeline.playing) {
-            ui.ctx().request_repaint_after(METER_FRAME);
+            ui.ctx().request_repaint_after(super::METER_FRAME);
         }
         out
     }
@@ -919,16 +917,13 @@ impl crate::panels::sound::SoundUi {
             });
             let on = crate::controls::isolation::Isolate::Track(t.id);
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
-            let (_, req) = isolation.controls(Some(p), sheet_id, ui, on, amount, "Voice Isolation");
-            if let Some(req) = req {
-                out.send.push(req);
-            }
+            let (_, reqs) =
+                isolation.controls(Some(p), sheet_id, ui, on, amount, "Voice Isolation");
+            out.send.extend(reqs);
             if let Some(req) = self.leveler_controls(Some(p), ui, t) {
                 out.send.push(req);
             }
-            if let Some(req) = self.ducking_controls(ui, p, sheet_id, t) {
-                out.send.push(req);
-            }
+            out.send.extend(self.ducking_controls(ui, p, sheet_id, t));
             let trim_active = t.polarity || t.trim_db != 0.0;
             if ui
                 .selectable_label(trim_active, RichText::new("Input").small())
@@ -1651,7 +1646,7 @@ impl crate::panels::sound::SoundUi {
         }
         let playing = snap.active().playing;
         if self.meters_live(&level, playing) {
-            ui.ctx().request_repaint_after(METER_FRAME);
+            ui.ctx().request_repaint_after(super::METER_FRAME);
         }
         send
     }
