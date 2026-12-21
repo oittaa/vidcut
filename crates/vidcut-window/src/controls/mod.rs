@@ -4,6 +4,7 @@ pub(crate) mod clip_filter;
 pub(crate) mod command;
 pub(crate) mod dialog;
 pub(crate) mod drag;
+pub(crate) mod edit_sel;
 pub(crate) mod edit_source;
 pub(crate) mod equalizer;
 pub(crate) mod folders;

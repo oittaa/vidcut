@@ -697,7 +697,6 @@ panels/timeline/cues.rs impl_workspace
 panels/timeline/cues.rs upward
 panels/timeline/dialogs.rs impl_workspace
 panels/timeline/dialogs.rs upward
-panels/timeline/drag.rs cross:viewer
 panels/timeline/drag.rs impl_workspace
 panels/timeline/drag.rs upward
 panels/timeline/flags.rs upward
@@ -713,20 +712,9 @@ panels/timeline/pane.rs upward
 panels/timeline/tools.rs impl_workspace
 panels/timeline/tools.rs upward
 panels/timeline/view.rs upward
-panels/viewer/edit_viewers.rs cross:timeline
-panels/viewer/edit_viewers.rs impl_workspace
-panels/viewer/edit_viewers.rs upward
-panels/viewer/mod.rs cross:timeline
 panels/viewer/mod.rs impl_workspace
 panels/viewer/mod.rs upward
-panels/viewer/onscreen.rs impl_workspace
-panels/viewer/onscreen.rs upward
-panels/viewer/placing.rs impl_workspace
-panels/viewer/placing.rs upward
 panels/viewer/shuttle.rs upward
-panels/viewer/trim_views.rs cross:timeline
-panels/viewer/trim_views.rs impl_workspace
-panels/viewer/trim_views.rs upward
 STEP26_ALLOW
 win_layer_err=$(
   py=$(command -v python3 || command -v python); "$py" - "$tmp_check/step26_allow" <<'PY'

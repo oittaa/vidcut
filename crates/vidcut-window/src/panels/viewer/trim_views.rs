@@ -1,37 +1,29 @@
-use eframe::egui::{self, CursorIcon, Key, Rect, RichText, Sense, pos2, vec2};
-use vidcut_commands::{Page, Request};
-use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project, Timed, TrackId, TrackKind};
+use eframe::egui::{self, CursorIcon, Rect, RichText, Sense, pos2, vec2};
+use vidcut_project::lookup::tracks::track_of_clip;
+use vidcut_project::model::{Clip, ClipId, Project, SheetId, Timed, TrackId, TrackKind};
 
-use crate::bridge;
-use crate::bridge::PlayerId;
-use crate::frame::workspace::Workspace;
-use crate::panels::timeline::gesture::Gesture;
-use crate::panels::timeline::tools::first_clip;
-use crate::panels::timeline::trim_strips::{Ends, ROLL_GRAB, ends, shift_of};
-use crate::panels::timeline::{EditSel, Side, edits, track_of_clip};
-use crate::panels::viewer::TwoUpMode;
-use vidcut_project::model::Edge;
+use crate::controls::edit_sel::{EditSel, Ends, Held, ROLL_GRAB, Side, ends, shift_of};
+use crate::panels::viewer::ViewerUi;
 
-const OUT: &str = "Out (outgoing)";
-const IN: &str = "In (incoming)";
+pub(crate) const OUT: &str = "Out (outgoing)";
+pub(crate) const IN: &str = "In (incoming)";
 const BAR: f32 = 30.0;
 
-pub(super) struct Multiview {
-    project: Project,
-    view: View,
+pub(crate) struct Multiview {
+    pub(crate) project: Project,
+    pub(crate) view: MultiviewView,
 }
 
-enum View {
+pub(crate) enum MultiviewView {
     Cells(TrackId, Vec<(i64, &'static str)>),
     Whole(i64),
 }
 
-fn two(at: i64) -> Vec<(i64, &'static str)> {
+pub(crate) fn two(at: i64) -> Vec<(i64, &'static str)> {
     vec![(at - 1, OUT), (at, IN)]
 }
 
-fn four(c: Timed<&Clip>) -> Vec<(i64, &'static str)> {
+pub(crate) fn four(c: Timed<&Clip>) -> Vec<(i64, &'static str)> {
     vec![
         (c.start, "First frame"),
         (c.end() - 1, "Last frame"),
@@ -40,7 +32,7 @@ fn four(c: Timed<&Clip>) -> Vec<(i64, &'static str)> {
     ]
 }
 
-fn picture_track(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<TrackId> {
+pub(crate) fn picture_track(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<TrackId> {
     let id = track_of_clip(p, sheet_id, clip)?;
     p.tracks(sheet_id)
         .by_id(id)
@@ -48,10 +40,10 @@ fn picture_track(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<TrackI
         .map(|t| t.id)
 }
 
-fn at_edit(track: Option<TrackId>, at: i64) -> View {
+pub(crate) fn at_edit(track: Option<TrackId>, at: i64) -> MultiviewView {
     match track {
-        Some(track) => View::Cells(track, two(at)),
-        None => View::Whole(at),
+        Some(track) => MultiviewView::Cells(track, two(at)),
+        None => MultiviewView::Whole(at),
     }
 }
 
@@ -79,144 +71,26 @@ fn centered(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-impl Workspace {
-    pub(super) fn multiview(&mut self, shift: bool) -> Option<Multiview> {
-        if self.desk.page != Page::Edit || !self.timeline.options().multiview || shift {
-            return None;
-        }
-        let p = self.shown_project()?;
-        let d = self.timeline.drag()?;
-        if !matches!(
-            d.drag.gesture,
-            Gesture::Edits { .. }
-                | Gesture::Trim { .. }
-                | Gesture::Roll { .. }
-                | Gesture::Slip { .. }
-                | Gesture::Slide { .. }
-        ) {
-            return None;
-        }
-        let q = match (&d.drag.gesture, &d.preview.request) {
-            (Gesture::Edits { .. }, _) => d
-                .preview
-                .moved(&p, &p.open_sheet())
-                .unwrap_or_else(|| Project::clone(&p)),
-            (_, Some(r)) => {
-                let mut q = Project::clone(&p);
-                bridge::ask()
-                    .preview(&mut q, std::slice::from_ref(r))
-                    .ok()?;
-                q
-            }
-            (_, None) => Project::clone(&p),
-        };
-        let view = match &d.drag.gesture {
-            Gesture::Trim {
-                clip,
-                edge,
-                ripple: edits::Ripple::Across,
-                ..
-            } => {
-                let c = q.clip(&q.open_sheet(), *clip)?;
-                let at = match edge {
-                    Edge::Head => c.start,
-                    Edge::Tail => c.end(),
-                };
-                at_edit(picture_track(&q, &q.open_sheet(), *clip), at)
-            }
-            Gesture::Trim { clip, edge, .. } => {
-                let c = q.clip(&q.open_sheet(), *clip)?;
-                View::Whole(match edge {
-                    Edge::Head => c.start,
-                    Edge::Tail => c.end() - 1,
-                })
-            }
-            Gesture::Roll { outgoing, .. } => at_edit(
-                picture_track(&q, &q.open_sheet(), *outgoing),
-                q.clip(&q.open_sheet(), *outgoing)?.end(),
-            ),
-            Gesture::Edits { lead, .. } => {
-                let at = edits::moved(&d.preview.trims, &q, &q.open_sheet())
-                    .into_iter()
-                    .find(|(was, _)| was == lead)
-                    .map_or(lead.at, |(_, now)| now.at);
-                let picture = q
-                    .tracks(&q.open_sheet())
-                    .by_id(lead.track)
-                    .filter(|t| t.kind == TrackKind::Video)
-                    .map(|t| t.id);
-                at_edit(picture, at)
-            }
-            Gesture::Slip { clips } => {
-                let c = first_clip(&q, &q.open_sheet(), clips)?;
-                View::Cells(picture_track(&q, &q.open_sheet(), c.id)?, four(c))
-            }
-            Gesture::Slide { clip, .. } => View::Cells(
-                picture_track(&q, &q.open_sheet(), *clip)?,
-                four(q.clip(&q.open_sheet(), *clip)?),
-            ),
-            _ => return None,
-        };
-        Some(Multiview { project: q, view })
+pub(crate) struct TrimEditorOut {
+    pub(crate) close: bool,
+    pub(crate) nudge: Option<(Side, i64)>,
+    pub(crate) add_transition: bool,
+    pub(crate) held: Held,
+}
+
+impl ViewerUi {
+    pub(crate) fn trim_editor_pictures(area: Rect) -> Rect {
+        Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - BAR))
     }
 
-    pub(super) fn multiview_view(
-        &mut self,
-        sheet_id: &SheetId,
+    pub(crate) fn trim_editor_handles(
         ui: &mut egui::Ui,
-        area: Rect,
-        m: &Multiview,
-    ) {
-        match &m.view {
-            View::Cells(track, cells) => {
-                self.draw_two_up(
-                    ui,
-                    area,
-                    &m.project,
-                    sheet_id,
-                    *track,
-                    TwoUpMode::Multiview,
-                    cells,
-                );
-            }
-            View::Whole(at) => self.draw_whole(ui, area, &m.project, sheet_id, *at),
-        }
-        ui.add_space(4.0);
-        self.clip_edge_hint(sheet_id, ui);
-        self.transport(sheet_id, ui, PlayerId::Timeline, None);
-    }
-
-    pub(super) fn edit_trim_editor(
-        &mut self,
+        pictures: Rect,
+        p: &Project,
         sheet_id: &SheetId,
-        ui: &mut egui::Ui,
-        area: Rect,
         e: EditSel,
-    ) {
-        let Some(p) = self.shown_project() else {
-            return;
-        };
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            self.timeline.set_edit(None);
-            return;
-        }
-        let pictures = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - BAR));
-        let dragged = self.strip_drawn(&p, sheet_id);
-        let (drawn, at) = match &dragged {
-            Some((q, at)) => (q, *at),
-            None => (&*p, e.at),
-        };
-        self.draw_two_up(
-            ui,
-            pictures,
-            drawn,
-            sheet_id,
-            e.track,
-            TwoUpMode::TrimEditor,
-            &[(at - 1, OUT), (at, IN)],
-        );
-        let (out, inc) = ends(&p, sheet_id, e);
-        let (out_moved, in_moved) = self.anchored(e.track, (out, inc));
+    ) -> [(Side, Option<egui::Response>); 3] {
+        let (out, inc) = ends(p, sheet_id, e);
         let cut = pictures.center().x;
         let zone = |rect: Rect, label: &str, cursor: CursorIcon| {
             let r = ui
@@ -233,7 +107,7 @@ impl Workspace {
         let left = Rect::from_x_y_ranges(pictures.left()..=cut - half, pictures.y_range());
         let right = Rect::from_x_y_ranges(cut + half..=pictures.right(), pictures.y_range());
         let divide = Rect::from_x_y_ranges(cut - half..=cut + half, pictures.y_range());
-        let handles = [
+        [
             (
                 Side::Both,
                 out.and(inc)
@@ -247,22 +121,39 @@ impl Workspace {
                 Side::In,
                 inc.map(|_| zone(right, "Trim the In", CursorIcon::ResizeEast)),
             ),
-        ];
-        let held = self.trim_held(ui, &p, sheet_id, e, &handles);
+        ]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn trim_editor_bar(
+        ui: &mut egui::Ui,
+        pictures: Rect,
+        p: &Project,
+        sheet_id: &SheetId,
+        e: EditSel,
+        anchored: (i64, i64),
+        fast: i64,
+        held: Held,
+    ) -> TrimEditorOut {
+        let (out, inc) = ends(p, sheet_id, e);
+        let (out_moved, in_moved) = anchored;
         let close = Rect::from_min_size(pictures.left_top() + vec2(8.0, 8.0), vec2(24.0, 24.0));
         let r = ui
             .put(close, egui::Button::new(egui_phosphor::regular::X))
             .on_hover_text("Close Trim Editor");
         if r.clicked() {
-            self.timeline.set_edit(None);
-            return;
+            return TrimEditorOut {
+                close: true,
+                nudge: None,
+                add_transition: false,
+                held: None,
+            };
         }
         let counts = [
             (out_moved + shift_of(held, Side::Out), "Out Frames Trimmed"),
             (in_moved + shift_of(held, Side::In), "In Frames Trimmed"),
         ];
         let side = nudged(e.side, (out, inc));
-        let fast = self.fast_nudge();
         let fast_back = format!("-{fast}");
         let fast_back_tip = format!("Nudge Trim -{fast} Frames");
         let fast_fwd = format!("+{fast}");
@@ -298,15 +189,11 @@ impl Workspace {
                 count(ui, counts[1]);
             });
         });
-        if let Some(side) = side.filter(|_| by != 0) {
-            self.nudge_edit(sheet_id, side, by);
+        TrimEditorOut {
+            close: false,
+            nudge: side.filter(|_| by != 0).map(|s| (s, by)),
+            add_transition: transition,
+            held,
         }
-        if transition {
-            self.send_request(Request::Edit(vidcut_commands::EditCommand::EditDissolve(
-                self.dissolve_target(),
-            )));
-        }
-        self.trim_dropped(sheet_id, e, held);
-        self.transport(sheet_id, ui, PlayerId::Timeline, None);
     }
 }

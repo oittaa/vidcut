@@ -639,7 +639,8 @@ impl Workspace {
             return;
         };
         if released
-            && let Some(src) = crate::panels::viewer::edit_viewers::overlay_source(&d.drag.gesture)
+            && let Some(src) =
+                crate::panels::timeline::gesture::overlay_drag(&d.drag.gesture).map(|o| o.source())
             && let Some(clip) = self.timeline.take_drop(pos)
         {
             self.send_request(Request::Edit(EditCommand::TakeAdd(TakeAdd {
@@ -678,9 +679,11 @@ impl Workspace {
             repaint_in(ui.ctx(), HELD_FRAME);
             return;
         }
-        if let Some(item) = self.overlay_item(pos, &d.drag.gesture) {
+        if let Some(drag) = crate::panels::timeline::gesture::overlay_drag(&d.drag.gesture)
+            && let Some(item) = self.overlay_item(pos, drag)
+        {
             if released {
-                self.overlay_drop(sheet_id, item, &d.drag.gesture);
+                self.overlay_drop(sheet_id, item, drag);
                 self.timeline.snap_flipped = false;
                 return;
             }

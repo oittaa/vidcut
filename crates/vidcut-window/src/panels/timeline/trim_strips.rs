@@ -14,18 +14,9 @@ use crate::panels::timeline::{EditSel, Side};
 use vidcut_project::lookup::filmstrip;
 use vidcut_project::model::{Edge, Media};
 
-const GAP: f32 = 18.0;
+pub(crate) use crate::controls::edit_sel::{Ends, GAP, Held, ROLL_GRAB, ends, shift_of};
 const BAR: f32 = 5.0;
-pub(crate) const ROLL_GRAB: f32 = 24.0;
 const FADE_GRAB: f32 = 8.0;
-
-pub(crate) fn band_height(area: Rect) -> f32 {
-    2.0 * strip_height(area) + GAP
-}
-
-fn strip_height(area: Rect) -> f32 {
-    (area.height() * 0.14).clamp(36.0, 72.0)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TrimAnchor {
@@ -94,23 +85,6 @@ pub(super) fn grown(before: i64, after: i64, grow: i64, room: (i64, i64)) -> (i6
 fn beside_roll(cut: f32, at: f32, toward: f32) -> f32 {
     let clear = (ROLL_GRAB + FADE_GRAB) / 2.0;
     cut + toward * (toward * (at - cut)).max(clear)
-}
-
-pub(crate) type Ends<'a> = (Option<Timed<&'a Clip>>, Option<Timed<&'a Clip>>);
-
-pub(crate) type Held = Option<(Side, i64, bool)>;
-
-pub(crate) fn ends<'a>(p: &'a Project, sheet_id: &SheetId, e: EditSel) -> Ends<'a> {
-    p.tracks(sheet_id).by_id(e.track).map_or((None, None), |t| {
-        (t.clips.ending(e.at), t.clips.starting(e.at))
-    })
-}
-
-pub(crate) fn shift_of(held: Held, side: Side) -> i64 {
-    match held {
-        Some((s, by, _)) if s == side || s == Side::Both => by,
-        _ => 0,
-    }
 }
 
 pub(crate) struct TrimStripsEnv<'a> {
