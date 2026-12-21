@@ -11,7 +11,6 @@ use vidcut_project::model::{
 use crate::controls::dialog;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::buses::send_count;
 
@@ -316,27 +315,32 @@ pub(super) fn outputs_summary(buses: &[Bus], outputs: &[BusId]) -> (String, Stri
     (label, named.join(", "))
 }
 
-impl Workspace {
-    pub(crate) fn open_bus_assign(&mut self) -> Result<(), String> {
-        let p = self.project().ok_or("Open a project first")?;
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn open_bus_assign(&mut self, project: Option<&Project>) -> Result<(), String> {
+        let p = project.ok_or("Open a project first")?;
         if !p.compound_path.is_empty() {
             return Err("Close the compound clip first".into());
         }
-        if self.sound.mixer.bus_assign.is_none() {
-            self.sound.mixer.bus_assign = Some(BusAssign::default());
+        if self.mixer.bus_assign.is_none() {
+            self.mixer.bus_assign = Some(BusAssign::default());
         }
         Ok(())
     }
 
-    pub(crate) fn bus_assign_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.sound.mixer.bus_assign.take() else {
-            return;
+    pub(crate) fn bus_assign_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        let Some(mut d) = self.mixer.bus_assign.take() else {
+            return Vec::new();
         };
-        let Some(p) = self.project_shared() else {
-            return;
+        let Some(p) = project else {
+            return Vec::new();
         };
         if !p.compound_path.is_empty() {
-            return;
+            return Vec::new();
         }
         let buses = p.buses().into_owned();
         if Bus::position(&buses, d.bus).is_none() {
@@ -495,8 +499,8 @@ impl Workspace {
                         });
                     }
                 });
-            let to_assign = assign_all_commands(&p, sheet_id, d.bus, d.mode, true);
-            let to_unassign = assign_all_commands(&p, sheet_id, d.bus, d.mode, false);
+            let to_assign = assign_all_commands(p, sheet_id, d.bus, d.mode, true);
+            let to_unassign = assign_all_commands(p, sheet_id, d.bus, d.mode, false);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!to_assign.is_empty(), egui::Button::new("Assign All"))
@@ -517,19 +521,20 @@ impl Workspace {
                 }
             });
         });
+        let mut send = Vec::new();
         if let Some(req) = asked {
-            self.send_request(req);
+            send.push(req);
         }
         if let Some((commands, label)) = batch {
-            self.send_request(Request::Project(ProjectCommand::Apply {
+            send.push(Request::Project(ProjectCommand::Apply {
                 commands,
                 label: Some(label.into()),
             }));
         }
-        if !open || done {
-            return;
+        if open && !done {
+            self.mixer.bus_assign = Some(d);
         }
-        self.sound.mixer.bus_assign = Some(d);
+        send
     }
 
     pub(crate) fn audio_header_outputs(
@@ -538,9 +543,9 @@ impl Workspace {
         at: Rect,
         p: &Project,
         t: TrackView<'_>,
-    ) {
+    ) -> Option<Request> {
         if !p.compound_path.is_empty() {
-            return;
+            return None;
         }
         let buses = p.buses();
         let (label, hover) = outputs_summary(&buses, &t.outputs);
@@ -556,8 +561,12 @@ impl Workspace {
         } else {
             text
         };
-        let r = child.menu_button(text, |ui| self.track_outputs_menu_items(ui, &buses, t));
+        let mut out = None;
+        let r = child.menu_button(text, |ui| {
+            out = self.track_outputs_menu_items(ui, p, &buses, t);
+        });
         r.response.on_hover_text(hover);
+        out
     }
 
     pub(crate) fn audio_header_bus_menu(
@@ -565,17 +574,25 @@ impl Workspace {
         ui: &mut egui::Ui,
         p: &Project,
         t: TrackView<'_>,
-    ) {
+    ) -> Option<Request> {
         if !p.compound_path.is_empty() {
-            return;
+            return None;
         }
         let buses = p.buses();
+        let mut out = None;
         ui.menu_button("Bus Outputs", |ui| {
-            self.track_outputs_menu_items(ui, &buses, t);
+            out = self.track_outputs_menu_items(ui, p, &buses, t);
         });
+        out
     }
 
-    fn track_outputs_menu_items(&mut self, ui: &mut egui::Ui, buses: &[Bus], t: TrackView<'_>) {
+    fn track_outputs_menu_items(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        buses: &[Bus],
+        t: TrackView<'_>,
+    ) -> Option<Request> {
         let mut chosen = None;
         for b in buses {
             let id = b.id;
@@ -593,15 +610,15 @@ impl Workspace {
         }
         ui.separator();
         if ui.button("Bus Assign…").clicked() {
-            let _ = self.open_bus_assign();
+            let _ = self.open_bus_assign(Some(p));
             ui.close();
         }
-        if let Some(outputs) = chosen {
-            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+        chosen.map(|outputs| {
+            Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                 outputs: Some(outputs),
                 ..TrackSet::new(t.id.into())
-            })));
-        }
+            }))
+        })
     }
 }
 

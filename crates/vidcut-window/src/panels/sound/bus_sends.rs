@@ -12,7 +12,6 @@ use super::track_pan::{pan_text, typed_pan};
 use crate::controls::dialog;
 use crate::controls::number::{Number, slider};
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::buses::send_count;
 
@@ -149,14 +148,18 @@ pub(super) fn send_block_title(buses: &[Bus], send: &BusSend) -> String {
     send.label(buses)
 }
 
-impl Workspace {
-    pub(crate) fn open_bus_sends(&mut self, id: BusOrTrack) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn open_bus_sends(
+        &mut self,
+        project: Option<&Project>,
+        id: BusOrTrack,
+    ) -> Result<(), String> {
+        let p = project.ok_or("Open a project first")?;
         if !p.compound_path.is_empty() {
             return Err("Close the compound clip first".into());
         }
-        SendOwner::of(&p, &p.open_sheet(), id)?;
-        self.sound.mixer.bus_sends = BusSendsUi {
+        SendOwner::of(p, &p.open_sheet(), id)?;
+        self.mixer.bus_sends = BusSendsUi {
             open: Some(id),
             dragging: HashMap::new(),
             pending: Vec::new(),
@@ -164,25 +167,30 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn bus_sends_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.sound.mixer.bus_sends.open else {
-            return;
+    pub(crate) fn bus_sends_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        let Some(id) = self.mixer.bus_sends.open else {
+            return Vec::new();
         };
-        let Some(p) = self.project_shared() else {
-            return;
+        let Some(p) = project else {
+            return Vec::new();
         };
         if !p.compound_path.is_empty() {
-            self.sound.mixer.bus_sends = BusSendsUi::default();
-            return;
+            self.mixer.bus_sends = BusSendsUi::default();
+            return Vec::new();
         }
-        let Ok(owner) = SendOwner::of(&p, sheet_id, id) else {
-            self.sound.mixer.bus_sends = BusSendsUi::default();
-            return;
+        let Ok(owner) = SendOwner::of(p, sheet_id, id) else {
+            self.mixer.bus_sends = BusSendsUi::default();
+            return Vec::new();
         };
         let buses = p.buses().into_owned();
         let title = format!("Bus Sends - {}", owner.name);
-        let mut dragging = std::mem::take(&mut self.sound.mixer.bus_sends.dragging);
-        let mut pending = std::mem::take(&mut self.sound.mixer.bus_sends.pending);
+        let mut dragging = std::mem::take(&mut self.mixer.bus_sends.dragging);
+        let mut pending = std::mem::take(&mut self.mixer.bus_sends.pending);
         let mut asked: Vec<Request> = Vec::new();
         let mut open = true;
         let mut close = false;
@@ -240,15 +248,13 @@ impl Workspace {
                 close = dialog::main_button(ui, "Close", true);
             });
         });
-        for req in asked {
-            self.send_request(req);
-        }
         if !open || close {
-            self.sound.mixer.bus_sends = BusSendsUi::default();
+            self.mixer.bus_sends = BusSendsUi::default();
         } else {
-            self.sound.mixer.bus_sends.dragging = dragging;
-            self.sound.mixer.bus_sends.pending = pending;
+            self.mixer.bus_sends.dragging = dragging;
+            self.mixer.bus_sends.pending = pending;
         }
+        asked
     }
 }
 

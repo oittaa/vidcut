@@ -10,7 +10,6 @@ use vidcut_project::model::{
 
 use crate::controls::dialog;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 
 const WIDTH: f32 = 540.0;
@@ -207,126 +206,98 @@ fn color_cell(ui: &mut egui::Ui, b: &Bus) -> (Option<String>, bool) {
     (picked, r.clicked())
 }
 
-impl Workspace {
-    pub(crate) fn monitor_menu(
-        &self,
-        ui: &mut egui::Ui,
-        p: &vidcut_project::model::Project,
-        sheet_id: &SheetId,
-    ) -> egui::Response {
-        let buses = p.buses();
-        let mon_track = p.monitor_track(sheet_id);
-        let tracks: Vec<TrackView<'_>> = if p.compound_path.is_empty() {
-            p.tracks(sheet_id)
-                .iter()
-                .filter(|t| t.kind == vidcut_project::model::TrackKind::Audio && t.monitor)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let now_bus = p.monitor();
-        let mon_track = mon_track.and_then(|id| p.tracks(sheet_id).by_id(id));
-        let current_id = mon_track
-            .map(|t| BusOrTrack::Track(t.id))
-            .or_else(|| buses.get(now_bus).map(|b| BusOrTrack::Bus(b.id)));
-        let label = match mon_track {
-            Some(t) => match &t.name {
-                Some(n) if !n.is_empty() => format!("{} {n}", t.place()),
-                _ => t.place(),
-            },
-            None => buses
-                .get(now_bus)
-                .map_or_else(String::new, |b| b.name.clone()),
-        };
-        if (buses.len() < 2 && tracks.is_empty()) || !p.compound_path.is_empty() {
-            return ui.label(label);
+pub(crate) fn monitor_menu(
+    ui: &mut egui::Ui,
+    p: &vidcut_project::model::Project,
+    sheet_id: &SheetId,
+) -> (egui::Response, Option<Request>) {
+    let buses = p.buses();
+    let mon_track = p.monitor_track(sheet_id);
+    let tracks: Vec<TrackView<'_>> = if p.compound_path.is_empty() {
+        p.tracks(sheet_id)
+            .iter()
+            .filter(|t| t.kind == vidcut_project::model::TrackKind::Audio && t.monitor)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let now_bus = p.monitor();
+    let mon_track = mon_track.and_then(|id| p.tracks(sheet_id).by_id(id));
+    let current_id = mon_track
+        .map(|t| BusOrTrack::Track(t.id))
+        .or_else(|| buses.get(now_bus).map(|b| BusOrTrack::Bus(b.id)));
+    let label = match mon_track {
+        Some(t) => match &t.name {
+            Some(n) if !n.is_empty() => format!("{} {n}", t.place()),
+            _ => t.place(),
+        },
+        None => buses
+            .get(now_bus)
+            .map_or_else(String::new, |b| b.name.clone()),
+    };
+    if (buses.len() < 2 && tracks.is_empty()) || !p.compound_path.is_empty() {
+        return (ui.label(label), None);
+    }
+    let mut to: Option<BusOrTrack> = None;
+    let r = ui.menu_button(label, |ui| {
+        for b in buses.iter() {
+            let id = BusOrTrack::Bus(b.id);
+            let tick = if current_id == Some(id) {
+                egui_phosphor::regular::CHECK
+            } else {
+                "   "
+            };
+            if ui.button(format!("{tick}  {}", b.name)).clicked() {
+                to = Some(id);
+                ui.close();
+            }
         }
-        let mut to: Option<BusOrTrack> = None;
-        let r = ui.menu_button(label, |ui| {
-            for b in buses.iter() {
-                let id = BusOrTrack::Bus(b.id);
+        if !tracks.is_empty() {
+            ui.separator();
+            for t in &tracks {
+                let id = BusOrTrack::Track(t.id);
                 let tick = if current_id == Some(id) {
                     egui_phosphor::regular::CHECK
                 } else {
                     "   "
                 };
-                if ui.button(format!("{tick}  {}", b.name)).clicked() {
+                let title = match &t.name {
+                    Some(n) if !n.is_empty() => format!("{} {n}", t.place()),
+                    _ => t.place(),
+                };
+                if ui.button(format!("{tick}  {title}")).clicked() {
                     to = Some(id);
                     ui.close();
                 }
             }
-            if !tracks.is_empty() {
-                ui.separator();
-                for t in &tracks {
-                    let id = BusOrTrack::Track(t.id);
-                    let tick = if current_id == Some(id) {
-                        egui_phosphor::regular::CHECK
-                    } else {
-                        "   "
-                    };
-                    let title = match &t.name {
-                        Some(n) if !n.is_empty() => format!("{} {n}", t.place()),
-                        _ => t.place(),
-                    };
-                    if ui.button(format!("{tick}  {title}")).clicked() {
-                        to = Some(id);
-                        ui.close();
-                    }
-                }
-            }
-        });
-        if let Some(target) = to.filter(|id| current_id != Some(*id)) {
-            self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
-                TimelineSet {
-                    monitor: Some(TrackOrBusRef::Id(target)),
-                    ..TimelineSet::default()
-                },
-            )));
         }
-        r.response
-    }
+    });
+    let req = to.filter(|id| current_id != Some(*id)).map(|target| {
+        Request::Timeline(TimelineCommand::TimelineSet(TimelineSet {
+            monitor: Some(TrackOrBusRef::Id(target)),
+            ..TimelineSet::default()
+        }))
+    });
+    (r.response, req)
+}
 
-    pub(crate) fn audio_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let can = self.project().is_some_and(|p| p.compound_path.is_empty());
-        if ui
-            .add_enabled(can, egui::Button::new("Bus Format…"))
-            .clicked()
-        {
-            self.open_bus_format();
-            ui.close();
-        }
-        if ui
-            .add_enabled(can, egui::Button::new("Bus Assign…"))
-            .clicked()
-        {
-            let _ = self.open_bus_assign();
-            ui.close();
-        }
-        if ui
-            .add_enabled(can, egui::Button::new("VCA Assign…"))
-            .clicked()
-        {
-            let _ = self.open_vca_assign();
-            ui.close();
-        }
-        ui.menu_button("Automation", |ui| self.automation_edit_menu(sheet_id, ui));
-    }
-
-    pub(crate) fn open_bus_format(&mut self) {
-        if self.project().is_some() {
-            self.sound.mixer.bus_format = Some(BusFormat::default());
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn open_bus_format(&mut self, project: Option<&Project>) {
+        if project.is_some() {
+            self.mixer.bus_format = Some(BusFormat::default());
         }
     }
 
-    pub(crate) fn bus_format_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.sound.mixer.bus_format.take() else {
-            return;
+    pub(crate) fn bus_format_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        let Some(mut d) = self.mixer.bus_format.take() else {
+            return Vec::new();
         };
-        let project = self.project_shared();
-        let buses = project
-            .as_deref()
-            .map(|p| p.buses().into_owned())
-            .unwrap_or_default();
+        let buses = project.map(|p| p.buses().into_owned()).unwrap_or_default();
         let order: Vec<BusId> = buses.iter().map(|b| b.id).collect();
         d.prune(&order);
         let mut asked: Vec<Request> = Vec::new();
@@ -437,7 +408,6 @@ impl Workspace {
                         .filter(|id| d.selected.contains(id))
                         .collect();
                     let in_use = project
-                        .as_deref()
                         .is_some_and(|p| targets.iter().any(|&id| bus_in_use(p, sheet_id, id)));
                     if in_use {
                         d.confirm_remove = Some(targets);
@@ -494,13 +464,10 @@ impl Workspace {
                 None => {}
             }
         }
-        for req in asked {
-            self.send_request(req);
+        if open && !done {
+            self.mixer.bus_format = Some(d);
         }
-        if !open || done {
-            return;
-        }
-        self.sound.mixer.bus_format = Some(d);
+        asked
     }
 }
 

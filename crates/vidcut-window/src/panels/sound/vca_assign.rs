@@ -5,7 +5,6 @@ use vidcut_project::model::{Bus, FIRST_VCA, Project, Strip, TrackView, VCAS_MOST
 
 use crate::controls::dialog;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 
 const WIDTH: f32 = 540.0;
@@ -195,15 +194,15 @@ fn strip_tile(ui: &mut egui::Ui, row: &StripRow, on: bool, can: bool) -> egui::R
     r
 }
 
-impl Workspace {
-    pub(crate) fn open_vca_assign(&mut self) -> Result<(), String> {
-        let p = self.project().ok_or("Open a project first")?;
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn open_vca_assign(&mut self, project: Option<&Project>) -> Result<(), String> {
+        let p = project.ok_or("Open a project first")?;
         if !p.compound_path.is_empty() {
             return Err("Close the compound clip first".into());
         }
-        if self.sound.mixer.vca_assign.is_none() {
+        if self.mixer.vca_assign.is_none() {
             let first = p.vcas().first().map_or(FIRST_VCA, |v| v.id);
-            self.sound.mixer.vca_assign = Some(VcaAssign {
+            self.mixer.vca_assign = Some(VcaAssign {
                 vca: first,
                 view: AssignView::List,
             });
@@ -211,15 +210,20 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn vca_assign_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.sound.mixer.vca_assign.take() else {
-            return;
+    pub(crate) fn vca_assign_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        let Some(mut d) = self.mixer.vca_assign.take() else {
+            return Vec::new();
         };
-        let Some(p) = self.project_shared() else {
-            return;
+        let Some(p) = project else {
+            return Vec::new();
         };
         if !p.compound_path.is_empty() {
-            return;
+            return Vec::new();
         }
         let mut asked: Option<Request> = None;
         let mut batch: Option<(Vec<Request>, &'static str)> = None;
@@ -265,7 +269,7 @@ impl Workspace {
                 });
             ui.separator();
             ui.strong("Available Tracks");
-            let strips = available_strips(&p, sheet_id);
+            let strips = available_strips(p, sheet_id);
             egui::ScrollArea::vertical()
                 .id_salt("vca-assign-tracks")
                 .max_height(TRACKS_HEIGHT)
@@ -281,10 +285,10 @@ impl Workspace {
                                 ui.end_row();
                                 for row in &strips {
                                     let on = row.vca == Some(d.vca);
-                                    let can = on || can_assign_vca_strip(&p, &row.id, Some(d.vca));
+                                    let can = on || can_assign_vca_strip(p, &row.id, Some(d.vca));
                                     let btn = egui::Button::selectable(on, &row.name);
                                     if ui.add_enabled(can, btn).clicked() {
-                                        asked = toggle_vca_command(&p, sheet_id, row.id, d.vca);
+                                        asked = toggle_vca_command(p, sheet_id, row.id, d.vca);
                                     }
                                     ui.label(row.kind);
                                     ui.label(vca_badge(row.vca));
@@ -296,16 +300,16 @@ impl Workspace {
                         ui.horizontal_wrapped(|ui| {
                             for row in &strips {
                                 let on = row.vca == Some(d.vca);
-                                let can = on || can_assign_vca_strip(&p, &row.id, Some(d.vca));
+                                let can = on || can_assign_vca_strip(p, &row.id, Some(d.vca));
                                 if strip_tile(ui, row, on, can).clicked() {
-                                    asked = toggle_vca_command(&p, sheet_id, row.id, d.vca);
+                                    asked = toggle_vca_command(p, sheet_id, row.id, d.vca);
                                 }
                             }
                         });
                     }
                 });
             ui.separator();
-            let to_unassign = unassign_all_vca_commands(&p, sheet_id, d.vca);
+            let to_unassign = unassign_all_vca_commands(p, sheet_id, d.vca);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!to_unassign.is_empty(), egui::Button::new("Unassign All"))
@@ -320,19 +324,20 @@ impl Workspace {
                 }
             });
         });
+        let mut send = Vec::new();
         if let Some(req) = asked {
-            self.send_request(req);
+            send.push(req);
         }
         if let Some((commands, label)) = batch {
-            self.send_request(Request::Project(ProjectCommand::Apply {
+            send.push(Request::Project(ProjectCommand::Apply {
                 commands,
                 label: Some(label.into()),
             }));
         }
-        if !open || done {
-            return;
+        if open && !done {
+            self.mixer.vca_assign = Some(d);
         }
-        self.sound.mixer.vca_assign = Some(d);
+        send
     }
 }
 
