@@ -733,8 +733,6 @@ panels/pool/timelines.rs impl_workspace
 panels/pool/timelines.rs upward
 panels/sound/mixer.rs impl_workspace
 panels/sound/mixer.rs upward
-panels/sound/track_leveler.rs impl_workspace
-panels/sound/track_leveler.rs upward
 panels/text/subtitles.rs cross:inspector
 panels/text/subtitles.rs impl_workspace
 panels/text/subtitles.rs upward

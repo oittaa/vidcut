@@ -6105,6 +6105,68 @@ impl Workspace {
     pub(crate) fn insert_open(&self) -> bool {
         self.inspector.insert_open() || self.sound.insert_plugin_open()
     }
+
+    pub(crate) fn open_track_leveler(&mut self, id: TrackId) -> Result<(), String> {
+        let project = self.project_shared();
+        self.sound.open_track_leveler(project.as_deref(), id)
+    }
+
+    pub(crate) fn leveler_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: vidcut_project::model::TrackView<'_>,
+    ) {
+        let project = self.project_shared();
+        if let Some(req) = self.sound.leveler_controls(project.as_deref(), ui, t) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn audio_track_inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        t: vidcut_project::model::TrackView<'_>,
+    ) {
+        use vidcut_project::automation::Param;
+        let now = self.snap.player(PlayerId::Timeline).position as f64;
+        let auto_at = |param: Param| {
+            (!p.followed(t).points(param).is_empty())
+                .then(|| vidcut_project::lookup::automation::Strip::from(t).value_at(param, now))
+        };
+        let auto = crate::panels::sound::track_leveler::TrackAuto {
+            fader: auto_at(Param::Fader),
+            mute: auto_at(Param::Mute),
+            pan: auto_at(Param::Pan),
+            pass: self.pass_frame(),
+            rec_fader: self.recorded(p, t, Param::Fader),
+            rec_mute: self.recorded(p, t, Param::Mute),
+            rec_pan: self.recorded(p, t, Param::Pan),
+        };
+        let exclusive_solo = self.timeline.options().exclusive_solo;
+        for req in self.sound.audio_track_inspector(
+            ui,
+            p,
+            sheet_id,
+            t,
+            &auto,
+            exclusive_solo,
+            self.inspector.isolation_mut(),
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn track_leveler_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        for req in self
+            .sound
+            .track_leveler_window(project.as_deref(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

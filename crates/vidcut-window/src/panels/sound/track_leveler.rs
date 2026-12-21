@@ -15,8 +15,6 @@ use crate::controls::number::{Number, slider};
 use crate::controls::section::{group, label as row_label, reset as reset_arrow, switched_group};
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
-use vidcut_project::lookup;
 
 const WIDTH: f32 = 340.0;
 const SLIDER_WIDTH: f32 = 150.0;
@@ -34,14 +32,14 @@ pub(super) struct TrackLevelerUi {
 }
 
 #[derive(Default)]
-struct TrackAuto {
-    fader: Option<f64>,
-    mute: Option<f64>,
-    pan: Option<f64>,
-    pass: Option<i64>,
-    rec_fader: Option<Recorded>,
-    rec_mute: Option<Recorded>,
-    rec_pan: Option<Recorded>,
+pub(crate) struct TrackAuto {
+    pub(crate) fader: Option<f64>,
+    pub(crate) mute: Option<f64>,
+    pub(crate) pan: Option<f64>,
+    pub(crate) pass: Option<i64>,
+    pub(crate) rec_fader: Option<Recorded>,
+    pub(crate) rec_mute: Option<Recorded>,
+    pub(crate) rec_pan: Option<Recorded>,
 }
 
 #[derive(Default)]
@@ -476,9 +474,20 @@ fn audio_track_controls(
     (changes, buttons)
 }
 
-impl Workspace {
-    pub(crate) fn open_track_leveler(&mut self, id: TrackId) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
+fn put_leveler_request(track: TrackId, change: Option<DialogueLevelerSet>) -> Request {
+    Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+        dialogue_leveler: Some(change),
+        ..TrackSet::new(track.into())
+    }))
+}
+
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn open_track_leveler(
+        &mut self,
+        project: Option<&Project>,
+        id: TrackId,
+    ) -> Result<(), String> {
+        let p = project.ok_or("Open a project first")?;
         let t = p
             .tracks(&p.open_sheet())
             .by_id(id)
@@ -487,22 +496,21 @@ impl Workspace {
             return Err(format!("{} has no sound", t.place()));
         }
         vidcut_project::leveler::on_track(t.format).map_err(|e| e.message)?;
-        self.sound.track_leveler.open = Some(id);
-        self.sound.track_leveler.gain = None;
+        self.track_leveler.open = Some(id);
+        self.track_leveler.gain = None;
         Ok(())
     }
 
-    fn put_leveler(&self, track: TrackId, change: Option<DialogueLevelerSet>) {
-        self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
-            dialogue_leveler: Some(change),
-            ..TrackSet::new(track.into())
-        })));
-    }
-
-    pub(super) fn leveler_controls(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
+    pub(crate) fn leveler_controls(
+        &mut self,
+        project: Option<&Project>,
+        ui: &mut egui::Ui,
+        t: TrackView<'_>,
+    ) -> Option<Request> {
         if !fits(t.format) {
-            return;
+            return None;
         }
+        let mut send = None;
         let on = t.dialogue_leveler.is_some_and(|l| l.on);
         ui.horizontal(|ui| {
             ui.label("FX");
@@ -529,47 +537,38 @@ impl Workspace {
                     .small()
                     .color(if on { ON } else { theme::colors().text_dim });
             if slot.small_button(dot).on_hover_text(tip).clicked() {
-                self.put_leveler(
+                send = Some(put_leveler_request(
                     t.id,
                     Some(DialogueLevelerSet {
                         on: Some(!on),
                         ..DialogueLevelerSet::default()
                     }),
-                );
+                ));
             }
             if slot.small_button("Controls").clicked() {
-                let _ = self.open_track_leveler(t.id);
+                let _ = self.open_track_leveler(project, t.id);
             }
         });
+        send
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn audio_track_inspector(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
         t: TrackView<'_>,
-    ) {
+        auto: &TrackAuto,
+        exclusive_solo: bool,
+        isolation: &mut crate::controls::isolation::IsolationUi,
+    ) -> Vec<Request> {
+        let mut send = Vec::new();
         if t.locked {
             ui.label(dim("Track is locked"));
         }
-        let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
-        let auto_at = |param: Param| {
-            (!p.followed(t).points(param).is_empty())
-                .then(|| lookup::automation::Strip::from(t).value_at(param, now))
-        };
-        let auto = TrackAuto {
-            fader: auto_at(Param::Fader),
-            mute: auto_at(Param::Mute),
-            pan: auto_at(Param::Pan),
-            pass: self.pass_frame(),
-            rec_fader: self.recorded(p, t, Param::Fader),
-            rec_mute: self.recorded(p, t, Param::Mute),
-            rec_pan: self.recorded(p, t, Param::Pan),
-        };
         let mut changes = TrackSet::new(t.id.into());
         let mut buttons = TrackButtons::default();
-        let exclusive_solo = self.timeline.options().exclusive_solo;
         ui.add_enabled_ui(!t.locked, |ui| {
             group(
                 ui,
@@ -579,9 +578,9 @@ impl Workspace {
                     let (c, b) = audio_track_controls(
                         ui,
                         t,
-                        &auto,
-                        &mut self.sound.track_leveler,
-                        &mut self.sound.recording,
+                        auto,
+                        &mut self.track_leveler,
+                        &mut self.recording,
                         exclusive_solo,
                     );
                     changes = c;
@@ -590,43 +589,56 @@ impl Workspace {
                         let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
                         row_label(ui, "Voice Isolation", amount.is_some());
                         ui.horizontal(|ui| {
-                            self.isolation_controls(sheet_id, ui, Isolate::Track(t.id), amount, "");
+                            let (_, req) = isolation.controls(
+                                Some(p),
+                                sheet_id,
+                                ui,
+                                Isolate::Track(t.id),
+                                amount,
+                                "",
+                            );
+                            if let Some(req) = req {
+                                send.push(req);
+                            }
                         });
                         ui.end_row();
                     }
                     row_label(ui, "Ducking", t.duck.as_ref().is_some_and(|d| d.on));
                     ui.horizontal(|ui| {
-                        if let Some(req) = self.sound.ducking_controls(ui, p, sheet_id, t) {
-                            self.send_request(req);
+                        if let Some(req) = self.ducking_controls(ui, p, sheet_id, t) {
+                            send.push(req);
                         }
                     });
                     ui.end_row();
                 },
             );
-            if fits(t.format) {
-                self.track_leveler_section(ui, t);
+            if fits(t.format)
+                && let Some(req) = self.track_leveler_section(ui, t)
+            {
+                send.push(req);
             }
         });
         if changes != TrackSet::new(t.id.into()) {
-            self.send_request(Request::Timeline(TimelineCommand::TrackSet(changes)));
+            send.push(Request::Timeline(TimelineCommand::TrackSet(changes)));
         }
         if buttons.open_eq {
-            let _ = self.open_track_equalizer(t.id);
+            let _ = self.open_track_equalizer(Some(p), t.id);
         }
         if buttons.open_dy {
-            let _ = self.open_track_dynamics(BusOrTrack::Track(t.id));
+            let _ = self.open_track_dynamics(Some(p), BusOrTrack::Track(t.id));
         }
         if buttons.open_pan {
-            let _ = self.open_track_pan(BusOrTrack::Track(t.id));
+            let _ = self.open_track_pan(Some(p), BusOrTrack::Track(t.id));
         }
+        send
     }
 
-    fn track_leveler_section(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
+    fn track_leveler_section(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) -> Option<Request> {
         let active = t.dialogue_leveler.filter(|l| l.on);
         let changed = t.dialogue_leveler.is_some();
         let (cleared, put) = match active {
             Some(l) => {
-                let drag = &mut self.sound.track_leveler.gain;
+                let drag = &mut self.track_leveler.gain;
                 let mut put = DialogueLevelerSet::default();
                 let (flipped, cleared) = switched_group(
                     ui,
@@ -657,32 +669,38 @@ impl Workspace {
             }
         };
         if cleared {
-            self.sound.track_leveler.gain = None;
-            self.put_leveler(t.id, None);
-        } else if let Some(change) = put {
-            self.put_leveler(t.id, Some(change));
+            self.track_leveler.gain = None;
+            Some(put_leveler_request(t.id, None))
+        } else {
+            put.map(|change| put_leveler_request(t.id, Some(change)))
         }
     }
 
-    pub(crate) fn track_leveler_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.sound.track_leveler.open else {
-            return;
+    pub(crate) fn track_leveler_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        let mut send = Vec::new();
+        let Some(id) = self.track_leveler.open else {
+            return send;
         };
-        let Some(p) = self.project_shared() else {
-            return;
+        let Some(p) = project else {
+            return send;
         };
         let Some(t) = p
             .tracks(sheet_id)
             .by_id(id)
             .filter(|t| t.has_sound() && fits(t.format))
         else {
-            self.sound.close_track_leveler();
-            return;
+            self.close_track_leveler();
+            return send;
         };
         let l = shown(t);
         let changed = t.dialogue_leveler.is_some();
         let name = t.name.clone().unwrap_or_else(|| t.place());
-        let mut gain = match &self.sound.track_leveler.gain {
+        let mut gain = match &self.track_leveler.gain {
             Some((owner, v)) if *owner == id => *v,
             _ => l.output_gain_db,
         };
@@ -765,30 +783,31 @@ impl Workspace {
             });
         });
         if reset {
-            self.sound.track_leveler.gain = None;
-            self.put_leveler(id, None);
+            self.track_leveler.gain = None;
+            send.push(put_leveler_request(id, None));
         } else {
             if let Some(change) = put {
-                self.put_leveler(id, Some(change));
+                send.push(put_leveler_request(id, Some(change)));
             }
             if slid {
-                self.sound.track_leveler.gain = None;
+                self.track_leveler.gain = None;
                 if gain != l.output_gain_db {
-                    self.put_leveler(
+                    send.push(put_leveler_request(
                         id,
                         Some(DialogueLevelerSet {
                             output_gain_db: Some(gain),
                             ..DialogueLevelerSet::default()
                         }),
-                    );
+                    ));
                 }
             } else if sliding {
-                self.sound.track_leveler.gain = Some((id, gain));
+                self.track_leveler.gain = Some((id, gain));
             }
         }
         if !open || close {
-            self.sound.close_track_leveler();
+            self.close_track_leveler();
         }
+        send
     }
 }
 
