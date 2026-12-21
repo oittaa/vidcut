@@ -36,7 +36,6 @@ pub(crate) struct PaneEnv<'a> {
     pub(crate) hovered_media: Option<MediaId>,
     pub(crate) typing: &'a [(CueId, &'a str)],
     pub(crate) dynamic_stopped: bool,
-    pub(crate) subtitle_looks: &'a [vidcut_settings::looks::Look],
     pub(crate) two_viewers: bool,
     pub(crate) pool_syncing: bool,
     pub(crate) preview_mark: Option<(MediaId, vidcut_project::lookup::implied::Implied)>,
@@ -159,10 +158,6 @@ impl crate::panels::timeline::TimelineView {
             self.sent_trim = None;
         }
         Some(p)
-    }
-
-    pub(crate) fn trim_sent(&mut self, project: Option<&Project>, trimmed: Project) {
-        self.trim_sent_shared(project, Arc::new(trimmed));
     }
 
     pub(crate) fn trim_sent_shared(&mut self, project: Option<&Project>, arc: Arc<Project>) {
@@ -902,12 +897,6 @@ impl crate::panels::timeline::TimelineView {
         ui: &mut egui::Ui,
     ) {
         let p = frame.p.as_ref();
-        let _cenv = super::cues::CuesEnv {
-            project: Some(p),
-            snap: env.snap,
-            drawn_playhead: self.drawn_playhead(env.snap.timeline.position),
-            subtitle_looks: env.subtitle_looks,
-        };
         if let Some(d) = &self.drag
             && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
         {

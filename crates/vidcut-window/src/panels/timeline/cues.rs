@@ -301,7 +301,7 @@ pub(crate) struct CuesEnv<'a> {
     pub(crate) project: Option<&'a Project>,
     pub(crate) snap: &'a crate::bridge::Snapshot,
     pub(crate) drawn_playhead: i64,
-    pub(crate) subtitle_looks: &'a [Look],
+    pub(crate) subtitle_looks: &'a dyn Fn() -> Vec<Look>,
 }
 
 #[derive(Default)]
@@ -769,8 +769,8 @@ impl crate::panels::timeline::TimelineView {
             .project
             .and_then(|p| p.subtitle_by_id(sheet_id, track))
             .map(|t| t.style.clone());
-        let looks = env.subtitle_looks;
         ui.menu_button("Apply Look", |ui| {
+            let looks = (env.subtitle_looks)();
             for (i, l) in looks.iter().enumerate() {
                 let Styled::Subtitles(s) = &l.styled else {
                     continue;
