@@ -788,8 +788,6 @@ panels/viewer/onscreen.rs upward
 panels/viewer/placing.rs cross:color
 panels/viewer/placing.rs impl_workspace
 panels/viewer/placing.rs upward
-panels/viewer/reframe.rs impl_workspace
-panels/viewer/reframe.rs upward
 panels/viewer/shuttle.rs upward
 panels/viewer/trim_views.rs cross:timeline
 panels/viewer/trim_views.rs impl_workspace
