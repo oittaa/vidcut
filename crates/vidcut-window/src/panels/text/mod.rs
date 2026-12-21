@@ -1,7 +1,7 @@
 pub(crate) mod fillers;
 pub(crate) mod speech;
 pub(crate) mod subtitles;
-mod transcription;
+pub(crate) mod transcription;
 mod voices;
 
 use eframe::egui;

@@ -2,7 +2,7 @@ mod bar;
 mod curves;
 mod lanes;
 mod model;
-mod panel;
+pub(crate) mod panel;
 mod rows;
 mod tests;
 mod tray;

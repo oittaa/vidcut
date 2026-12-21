@@ -691,13 +691,9 @@ panels/export/export_page.rs upward
 panels/export/mod.rs impl_workspace
 panels/export/mod.rs upward
 panels/keyframe_editor/model.rs upward
-panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
 panels/pool/sync_clips.rs upward
 panels/pool/timelines.rs upward
-panels/text/subtitles.rs impl_workspace
-panels/text/subtitles.rs upward
-panels/text/transcription.rs impl_workspace
 panels/text/transcription.rs upward
 panels/timeline/actions.rs upward
 panels/timeline/cues.rs impl_workspace
