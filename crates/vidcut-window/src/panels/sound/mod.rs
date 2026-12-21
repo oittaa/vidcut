@@ -11,7 +11,7 @@ pub(crate) mod plugin_window;
 pub(crate) mod recording;
 mod track_dynamics;
 mod track_equalizer;
-mod track_leveler;
+pub(crate) mod track_leveler;
 pub(crate) mod track_pan;
 pub(crate) mod vca_assign;
 
