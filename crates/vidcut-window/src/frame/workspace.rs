@@ -4659,7 +4659,6 @@ impl Workspace {
         let level = self.shown_level(sheet_id);
         let layer = self.shown_layer();
         let color_clip = self.color_clip();
-        let grade_target = self.grade_shown(sheet_id).map(|(of, _, _)| (of, 0, 0));
         let env = crate::panels::gallery::GalleryPanelEnv {
             snap: crate::panels::gallery::GallerySnap {
                 project: project.as_deref(),
@@ -4675,12 +4674,14 @@ impl Workspace {
             level,
             layer,
             color_clip,
-            grade_target,
             live: &self.live,
         };
         let out = self.color.gallery.gallery_panel(ui, &env);
         for req in out.send {
             self.send_request(req);
+        }
+        if let Some(id) = out.append_still {
+            self.append_still_at(sheet_id, id, None, false);
         }
         if let Some(req) = out.ask_album {
             let answer = self.send_request_answered(req);
@@ -4767,7 +4768,7 @@ impl Workspace {
         target: Option<(u32, usize)>,
         compound: bool,
     ) {
-        let grade_target = self.grade_shown(sheet_id).map(|(of, _, _)| (of, 0, 0));
+        let grade_target = self.grade_shown(sheet_id).map(|(of, _, _)| of);
         self.send_request(crate::panels::gallery::Gallery::append_still_at(
             self.shown_level(sheet_id),
             grade_target.as_ref(),
@@ -4821,8 +4822,7 @@ impl Workspace {
             .snap
             .bindings
             .first(vidcut_settings::shortcuts::Action::SplitScreen)
-            .unwrap_or_default()
-            .to_owned();
+            .unwrap_or_default();
         let mut env = crate::panels::gallery::SplitEnv {
             snap: crate::panels::gallery::GallerySnap {
                 project: self.snap.project(),

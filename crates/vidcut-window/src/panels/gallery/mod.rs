@@ -252,7 +252,7 @@ pub(crate) struct GallerySnap<'a> {
     pub(crate) still_dir: &'a Path,
     pub(crate) powergrades_dir: &'a Path,
     pub(crate) selected_stills: &'a [StillId],
-    pub(crate) selected_clips: &'a [ClipId],
+    pub(crate) selected_clips: &'a crate::bridge::Picked<ClipId>,
     pub(crate) position: i64,
 }
 
@@ -263,7 +263,6 @@ pub(crate) struct GalleryPanelEnv<'a> {
     pub(crate) level: GradeLevel,
     pub(crate) layer: usize,
     pub(crate) color_clip: Option<ClipId>,
-    pub(crate) grade_target: Option<(GradeOf, u32, usize)>,
     pub(crate) live: &'a bridge::Bridge,
 }
 
@@ -284,6 +283,7 @@ pub(crate) struct SplitEnv<'a> {
 #[derive(Default)]
 pub(crate) struct GalleryOut {
     pub(crate) send: Vec<Request>,
+    pub(crate) append_still: Option<StillId>,
     pub(crate) ask_album: Option<Request>,
     pub(crate) ask_move: Option<Request>,
     pub(crate) pick_import: Option<(Option<AlbumId>, bool)>,
@@ -1137,13 +1137,7 @@ impl Gallery {
                 out.send
                     .push(Request::Color(ColorCommand::GalleryApply(cmd)));
             }
-            Some(Act::Append(id)) => out.send.push(Self::append_still_at(
-                env.level,
-                env.grade_target.as_ref(),
-                id,
-                None,
-                false,
-            )),
+            Some(Act::Append(id)) => out.append_still = Some(id),
             Some(Act::WipeStill(id)) => {
                 let same = self.wipe_on && self.active_wipe_still_id(&env.snap) == Some(id);
                 let _ = self.set_wipe(
@@ -1355,7 +1349,7 @@ impl Gallery {
 
     pub(crate) fn append_still_at(
         level: GradeLevel,
-        grade_target: Option<&(GradeOf, u32, usize)>,
+        grade_target: Option<&GradeOf>,
         id: StillId,
         target: Option<(u32, usize)>,
         compound: bool,
@@ -1363,11 +1357,11 @@ impl Gallery {
         let mut cmd = GalleryAppend::new(id);
         cmd.grade = level;
         match grade_target {
-            Some((GradeOf::Clip(clip, layer), _, _)) => {
+            Some(GradeOf::Clip(clip, layer)) => {
                 cmd.clips = Some(OneOrMany::One(ClipRef::Id(*clip)));
                 cmd.layer = Some(*layer);
             }
-            Some((GradeOf::Group(clip, _), _, _)) => {
+            Some(GradeOf::Group(clip, _)) => {
                 cmd.clips = Some(OneOrMany::One(ClipRef::Id(*clip)));
             }
             _ => {}
@@ -1550,7 +1544,7 @@ impl Gallery {
             active_clip,
             active_node,
             open_album: self.shown_album(env.snap.project, env.snap.powergrades),
-            selected_clips: env.snap.selected_clips.to_vec().into(),
+            selected_clips: env.snap.selected_clips.clone(),
             selected_stills: env.snap.selected_stills.to_vec(),
         };
         let cells = match self.split_cells.get(&key) {
