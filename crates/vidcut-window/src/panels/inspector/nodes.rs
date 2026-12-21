@@ -982,19 +982,9 @@ fn clip_image_rows(
         if field.lost_focus() && text != now {
             own.push(node_set(slot, |c| c.image_file = Some(text.into())));
         }
-        let pick_id =
-            ui.make_persistent_id(("inspector-shading-clip-file-pick", slot, name, s.element));
-        if let Some(picked) = ui.data(|d| d.get_temp::<crate::panels::export::Picked>(pick_id))
-            && let Some(got) = picked.take()
-        {
-            ui.data_mut(|d| d.remove::<crate::panels::export::Picked>(pick_id));
-            if let Some(path) = got {
-                own.push(node_set(slot, |c| c.image_file = Some(path)));
-            }
-        }
         if ui.button("Browse").clicked() {
             let picked = crate::panels::export::Picked::file(ui.ctx(), "Choose Image or Clip");
-            ui.data_mut(|d| d.insert_temp(pick_id, picked));
+            own.push(Act::PickClipImage(s.element, picked));
         }
     });
     if reset(ui, set) {
