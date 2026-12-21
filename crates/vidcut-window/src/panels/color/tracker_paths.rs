@@ -1,12 +1,9 @@
 use std::time::Instant;
-use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, vec2};
 use vidcut_commands::{ClipRef, MotionSet, PathTool, PictureCommand, Request};
 use vidcut_project::model::{Clip, ClipId, Composition, MotionPath, PathBend};
 use vidcut_project::motion;
-
-use crate::frame::workspace::Workspace;
 
 const NEAR: f32 = 6.0;
 const BEND: f32 = 3.5;
@@ -18,9 +15,9 @@ const CHOSEN: Color32 = Color32::from_rgb(240, 220, 40);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PathPick {
-    clip: ClipId,
-    node: String,
-    pattern: usize,
+    pub(crate) clip: ClipId,
+    pub(crate) node: String,
+    pub(crate) pattern: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,39 +120,62 @@ struct Hit {
     point: Option<PathPoint>,
 }
 
-impl Workspace {
-    pub(crate) fn pick_path(&mut self, k: u32) -> Result<(), String> {
-        if k == 0 {
-            self.color.set_path_pick(None);
-            return Ok(());
+pub(crate) struct PathState<'a> {
+    pub(crate) pick: &'a mut Option<PathPick>,
+    pub(crate) points: &'a mut Vec<PathPoint>,
+    pub(crate) points_on: &'a mut Option<MotionPath>,
+    pub(crate) tool: &'a mut PathTool,
+    pub(crate) bending: &'a mut Option<Bending>,
+    pub(crate) nodes: &'a [String],
+    pub(crate) box_held: bool,
+}
+
+impl PathState<'_> {
+    fn set_pick(&mut self, pick: Option<PathPick>) {
+        if *self.pick != pick {
+            self.points.clear();
         }
-        let p = self.project_shared().ok_or("Open a project first")?;
-        let clip = (self.effects_clip())
-            .and_then(|id| p.clip(&p.open_sheet(), id))
-            .ok_or("There is no clip at the playhead")?;
-        let node = (self.color.picked())
-            .ok_or("Select a tracker first")?
-            .to_string();
-        let comp = crate::pages::effects_page::stored_composition(&clip);
-        let t = (comp.node(&node).and_then(|n| n.tool.tracker()))
-            .ok_or_else(|| format!("{node} is not a tracker"))?;
-        let pattern = (k as usize).checked_sub(1).and_then(|i| t.patterns.get(i));
-        if pattern.is_none_or(|x| x.path.is_none()) {
-            return Err(format!("pattern {k} of {node} has no motion path"));
-        }
-        self.color.set_path_pick(Some(PathPick {
-            clip: clip.id,
-            node,
-            pattern: k as usize - 1,
-        }));
-        Ok(())
+        *self.pick = pick;
     }
 
-    pub(crate) fn picked_path(&self) -> Option<u32> {
-        let pick = self.color.path_pick.as_ref()?;
-        let shown = self.effects_clip().is_some_and(|c| c == pick.clip);
-        let active = self.color.picked() == Some(pick.node.as_str());
-        (shown && active).then(|| pick.pattern as u32 + 1)
+    pub(crate) fn pick_on(&self, clip: ClipId) -> Option<PathPick> {
+        (self.pick.clone()).filter(|p| p.clip == clip)
+    }
+
+    fn shown_paths(&self, clip: &Clip, comp: &Composition) -> Vec<(PathPick, MotionPath)> {
+        let mut out = Vec::new();
+        for name in self.nodes {
+            let Some(t) = comp.node(name).and_then(|n| n.tool.tracker()) else {
+                continue;
+            };
+            for (k, pattern) in t.patterns.iter().enumerate() {
+                let Some(path) = &pattern.path else {
+                    continue;
+                };
+                let pick = PathPick {
+                    clip: clip.id,
+                    node: name.clone(),
+                    pattern: k,
+                };
+                let held = (self.bending.as_ref()).filter(|b| b.pick == pick);
+                let path = held.map_or_else(|| path.clone(), Bending::shown);
+                out.push((pick, path));
+            }
+        }
+        out
+    }
+
+    fn bend_into(&self, path: &mut MotionPath, s: Seg, at: [f64; 2]) -> Option<usize> {
+        if !s.gap || *self.tool != PathTool::InsertAndModify {
+            return None;
+        }
+        let bend = PathBend {
+            after: s.after,
+            before: s.before,
+            center: at,
+        };
+        path.bends.insert(s.at, bend);
+        Some(s.at)
     }
 
     pub(crate) fn tracker_paths(
@@ -163,13 +183,13 @@ impl Workspace {
         ui: &egui::Ui,
         resp: &egui::Response,
         picture: Rect,
+        rev: u64,
         (clip, comp): (&Clip, &Composition),
-    ) {
-        let rev = self.project().map_or(0, |p| p.rev);
-        if let Some((at, since)) = self.color.bending.as_ref().and_then(|b| b.sent)
+    ) -> Option<Request> {
+        if let Some((at, since)) = self.bending.as_ref().and_then(|b| b.sent)
             && (at != rev || since.elapsed().as_secs_f64() > SETTLE)
         {
-            self.color.bending = None;
+            *self.bending = None;
         }
         let size = picture.size();
         let screen = |[x, y]: [f64; 2]| picture.min + vec2(x as f32 * size.x, y as f32 * size.y);
@@ -178,8 +198,8 @@ impl Workspace {
             [f64::from(d.x / size.x), f64::from(d.y / size.y)]
         };
         let painter = ui.painter_at(resp.rect);
-        let picked = self.color.path_pick_on(clip.id);
-        let paths = self.color.shown_paths(clip, comp);
+        let picked = self.pick_on(clip.id);
+        let paths = self.shown_paths(clip, comp);
         let hover = ui.input(|i| i.pointer.hover_pos());
         for (pick, path) in &paths {
             let on = picked.as_ref() == Some(pick);
@@ -193,21 +213,21 @@ impl Workspace {
             if !on {
                 continue;
             }
-            if self.color.path_points_on.as_ref() != Some(path) {
-                self.color.path_points.clear();
+            if self.points_on.as_ref() != Some(path) {
+                self.points.clear();
             }
             let square = |at: [f64; 2], color: Color32| {
                 let r = Rect::from_center_size(screen(at), vec2(2.0 * BEND, 2.0 * BEND));
                 painter.rect_filled(r, CornerRadius::ZERO, color);
             };
             for (i, b) in path.bends.iter().enumerate() {
-                let color = match self.color.path_points.contains(&PathPoint::Bend(i)) {
+                let color = match self.points.contains(&PathPoint::Bend(i)) {
                     true => CHOSEN,
                     false => PICKED,
                 };
                 square(b.center, color);
             }
-            for p in &self.color.path_points {
+            for p in self.points.iter() {
                 if let PathPoint::Frame(f) = *p
                     && let Some(a) = path.area_at(f as f64)
                 {
@@ -219,8 +239,8 @@ impl Workspace {
                 painter.circle_filled(at, DOT, Color32::WHITE);
             }
         }
-        if self.color.box_held() {
-            return;
+        if self.box_held {
+            return None;
         }
         let open = |name: &str| !comp.node(name).is_some_and(|n| n.locked);
         let hit_at = |press: Pos2| -> Option<Hit> {
@@ -272,24 +292,23 @@ impl Workspace {
                             })
                             .unwrap_or(i.modifiers.command)
                     });
-                    let points = &mut self.color.path_points;
-                    match points.iter().position(|p| *p == i) {
+                    match self.points.iter().position(|p| *p == i) {
                         Some(at) if more => {
-                            points.remove(at);
+                            self.points.remove(at);
                         }
-                        None if more => points.push(i),
-                        _ => *points = vec![i],
+                        None if more => self.points.push(i),
+                        _ => *self.points = vec![i],
                     }
-                    self.color.path_points_on = Some(path);
+                    *self.points_on = Some(path);
                 }
                 Some(hit) if picked.as_ref() == Some(&hit.pick) => {
-                    self.color.path_points.clear();
+                    self.points.clear();
                     if let Some(cmd) = self.inserted(&hit, place(press)) {
-                        self.send_request(Request::Picture(PictureCommand::MotionSet(cmd)));
+                        return Some(Request::Picture(PictureCommand::MotionSet(cmd)));
                     }
                 }
-                Some(hit) => self.color.set_path_pick(Some(hit.pick)),
-                None => self.color.set_path_pick(None),
+                Some(hit) => self.set_pick(Some(hit.pick)),
+                None => self.set_pick(None),
             }
         }
         if resp.drag_started_by(egui::PointerButton::Primary)
@@ -297,24 +316,24 @@ impl Workspace {
             && let Some(hit) = hit_at(press)
         {
             if picked.as_ref() != Some(&hit.pick) {
-                self.color.set_path_pick(Some(hit.pick));
-                return;
+                self.set_pick(Some(hit.pick));
+                return None;
             }
             let start = place(press);
             let moving = match (hit.point, hit.seg) {
                 (Some(PathPoint::Bend(i)), _) => {
                     Some((Moving::Bend(i, hit.path.bends[i].center), hit.path.clone()))
                 }
-                (_, Some(s)) => self.grabbed(&hit.path, s, press, &screen).or_else(|| {
+                (_, Some(s)) => grabbed(&hit.path, s, press, &screen).or_else(|| {
                     let mut path = hit.path.clone();
-                    let i = self.color.bend_into(&mut path, s, start)?;
-                    self.color.path_points.clear();
+                    let i = self.bend_into(&mut path, s, start)?;
+                    self.points.clear();
                     Some((Moving::Bend(i, start), path))
                 }),
                 (_, None) => None,
             };
             if let Some((moving, path)) = moving {
-                self.color.bending = Some(Bending {
+                *self.bending = Some(Bending {
                     pick: hit.pick,
                     path,
                     moving,
@@ -324,18 +343,14 @@ impl Workspace {
                 });
             }
         }
-        let Some(b) =
-            (self.color.bending.as_mut()).filter(|b| b.sent.is_none() && b.pick.clip == clip.id)
-        else {
-            return;
-        };
+        let b = (self.bending.as_mut()).filter(|b| b.sent.is_none() && b.pick.clip == clip.id)?;
         if resp.dragged()
             && let Some(to) = ui.input(|i| i.pointer.interact_pos())
         {
             b.now = place(to);
         }
         if !resp.drag_stopped() {
-            return;
+            return None;
         }
         b.sent = Some((rev, Instant::now()));
         let mut cmd = MotionSet::new(ClipRef::Id(b.pick.clip), b.pick.node.clone());
@@ -345,53 +360,40 @@ impl Workspace {
             Moving::Bend(..) => cmd.bends = Some(shown.bends),
             Moving::Frame(f, _) => cmd.samples = Some(b.path.moved(f, b.moved_to())),
         }
-        self.send_request(Request::Picture(PictureCommand::MotionSet(cmd)));
-    }
-
-    fn grabbed(
-        &self,
-        path: &MotionPath,
-        s: Seg,
-        press: Pos2,
-        screen: &dyn Fn([f64; 2]) -> Pos2,
-    ) -> Option<(Moving, MotionPath)> {
-        let (f, at) = nearest_on(path, s, press, screen)?;
-        let center = path.area_at(f as f64)?.center;
-        let near = !s.gap || at.distance(press) <= NEAR;
-        near.then(|| (Moving::Frame(f, center), path.clone()))
+        Some(Request::Picture(PictureCommand::MotionSet(cmd)))
     }
 
     fn inserted(&self, hit: &Hit, at: [f64; 2]) -> Option<MotionSet> {
         let s = hit.seg.filter(|_| hit.point.is_none())?;
         let mut path = hit.path.clone();
-        self.color.bend_into(&mut path, s, at)?;
+        self.bend_into(&mut path, s, at)?;
         let mut cmd = MotionSet::new(ClipRef::Id(hit.pick.clip), hit.pick.node.clone());
         cmd.pattern = Some(hit.pick.pattern as u32 + 1);
         cmd.bends = Some(path.bends);
         Some(cmd)
     }
 
-    pub(crate) fn delete_path_points(&mut self, sheet_id: &SheetId) -> bool {
-        if self.color.path_points.is_empty() || self.picked_path().is_none() {
-            return false;
+    pub(crate) fn delete_points(
+        &mut self,
+        picked_active: bool,
+        clip_comp: Option<(&Clip, &Composition)>,
+    ) -> (bool, Option<Request>) {
+        if self.points.is_empty() || !picked_active {
+            return (false, None);
         }
-        let gone = std::mem::take(&mut self.color.path_points);
-        let (Some(pick), Some(p)) = (self.color.path_pick.clone(), self.project_shared()) else {
-            return false;
+        let gone = std::mem::take(self.points);
+        let (Some(pick), Some((clip, comp))) = (self.pick.clone(), clip_comp) else {
+            return (false, None);
         };
-        let Some(clip) = p.clip(sheet_id, pick.clip) else {
-            return false;
-        };
-        let comp = crate::pages::effects_page::stored_composition(&clip);
         if comp.node(&pick.node).is_some_and(|n| n.locked) {
-            return true;
+            return (true, None);
         }
-        let paths = self.color.shown_paths(&clip, &comp);
+        let paths = self.shown_paths(clip, comp);
         let Some((_, path)) = paths.into_iter().find(|(k, _)| *k == pick) else {
-            return false;
+            return (false, None);
         };
-        if self.color.path_points_on.as_ref() != Some(&path) {
-            return true;
+        if self.points_on.as_ref() != Some(&path) {
+            return (true, None);
         }
         let bends: Vec<PathBend> = (path.bends.iter().enumerate())
             .filter(|(i, _)| !gone.contains(&PathPoint::Bend(*i)))
@@ -405,7 +407,7 @@ impl Workspace {
             .collect();
         let cut = bends.len() != path.bends.len();
         if !cut && keys.is_empty() {
-            return true;
+            return (true, None);
         }
         let mut cmd = MotionSet::new(ClipRef::Id(pick.clip), pick.node);
         cmd.pattern = Some(pick.pattern as u32 + 1);
@@ -415,13 +417,17 @@ impl Workspace {
         if !keys.is_empty() {
             cmd.remove = Some(keys);
         }
-        self.send_request(Request::Picture(PictureCommand::MotionSet(cmd)));
-        true
+        (true, Some(Request::Picture(PictureCommand::MotionSet(cmd))))
     }
 
-    pub(crate) fn path_tools(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, clip: &Clip) {
-        if self.color.path_pick_on(clip.id).is_none() {
-            return;
+    pub(crate) fn path_tools(
+        &mut self,
+        ui: &mut egui::Ui,
+        clip_id: ClipId,
+        picked_active: bool,
+    ) -> bool {
+        if self.pick_on(clip_id).is_none() {
+            return false;
         }
         let tools = [
             (
@@ -436,23 +442,32 @@ impl Workspace {
             ),
         ];
         for (tool, glyph, name) in tools {
-            let on = self.color.path_tool == tool;
+            let on = *self.tool == tool;
             let label = RichText::new(glyph).size(16.0);
             if ui.selectable_label(on, label).on_hover_text(name).clicked() {
-                self.color.path_tool = tool;
+                *self.tool = tool;
             }
         }
-        let any = !self.color.path_points.is_empty() && self.picked_path().is_some();
+        let any = !self.points.is_empty() && picked_active;
         let label = RichText::new(egui_phosphor::regular::TRASH).size(16.0);
         let delete = egui::Button::selectable(false, label);
-        if (ui.add_enabled(any, delete))
+        (ui.add_enabled(any, delete))
             .on_hover_text("Delete Points")
             .on_disabled_hover_text("Delete Points")
             .clicked()
-        {
-            self.delete_path_points(sheet_id);
-        }
     }
+}
+
+fn grabbed(
+    path: &MotionPath,
+    s: Seg,
+    press: Pos2,
+    screen: &dyn Fn([f64; 2]) -> Pos2,
+) -> Option<(Moving, MotionPath)> {
+    let (f, at) = nearest_on(path, s, press, screen)?;
+    let center = path.area_at(f as f64)?.center;
+    let near = !s.gap || at.distance(press) <= NEAR;
+    near.then(|| (Moving::Frame(f, center), path.clone()))
 }
 
 fn nearest_on(
@@ -485,55 +500,6 @@ fn nearest_point(
         d(a).total_cmp(&d(b))
     })?;
     nearest_on(path, seg, hover, screen)
-}
-
-impl crate::pages::effects_page::EffectsPage {
-    fn set_path_pick(&mut self, pick: Option<PathPick>) {
-        if self.path_pick != pick {
-            self.path_points.clear();
-        }
-        self.path_pick = pick;
-    }
-
-    fn path_pick_on(&self, clip: ClipId) -> Option<PathPick> {
-        (self.path_pick.clone()).filter(|p| p.clip == clip)
-    }
-
-    fn shown_paths(&self, clip: &Clip, comp: &Composition) -> Vec<(PathPick, MotionPath)> {
-        let mut out = Vec::new();
-        for name in &self.nodes {
-            let Some(t) = comp.node(name).and_then(|n| n.tool.tracker()) else {
-                continue;
-            };
-            for (k, pattern) in t.patterns.iter().enumerate() {
-                let Some(path) = &pattern.path else {
-                    continue;
-                };
-                let pick = PathPick {
-                    clip: clip.id,
-                    node: name.clone(),
-                    pattern: k,
-                };
-                let held = (self.bending.as_ref()).filter(|b| b.pick == pick);
-                let path = held.map_or_else(|| path.clone(), Bending::shown);
-                out.push((pick, path));
-            }
-        }
-        out
-    }
-
-    fn bend_into(&self, path: &mut MotionPath, s: Seg, at: [f64; 2]) -> Option<usize> {
-        if !s.gap || self.path_tool != PathTool::InsertAndModify {
-            return None;
-        }
-        let bend = PathBend {
-            after: s.after,
-            before: s.before,
-            center: at,
-        };
-        path.bends.insert(s.at, bend);
-        Some(s.at)
-    }
 }
 
 #[cfg(test)]

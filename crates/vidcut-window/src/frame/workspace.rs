@@ -4097,6 +4097,100 @@ impl Workspace {
         self.color.grade_keys = keys;
         self.apply_grade_keys_reply(reply);
     }
+
+    pub(crate) fn pick_path(&mut self, k: u32) -> Result<(), String> {
+        if k == 0 {
+            self.color.set_path_pick(None);
+            return Ok(());
+        }
+        let p = self.project_shared().ok_or("Open a project first")?;
+        let clip = (self.effects_clip())
+            .and_then(|id| p.clip(&p.open_sheet(), id))
+            .ok_or("There is no clip at the playhead")?;
+        let node = (self.color.picked())
+            .ok_or("Select a tracker first")?
+            .to_string();
+        let comp = crate::pages::effects_page::stored_composition(&clip);
+        let t = (comp.node(&node).and_then(|n| n.tool.tracker()))
+            .ok_or_else(|| format!("{node} is not a tracker"))?;
+        let pattern = (k as usize).checked_sub(1).and_then(|i| t.patterns.get(i));
+        if pattern.is_none_or(|x| x.path.is_none()) {
+            return Err(format!("pattern {k} of {node} has no motion path"));
+        }
+        self.color
+            .set_path_pick(Some(crate::panels::color::tracker_paths::PathPick {
+                clip: clip.id,
+                node,
+                pattern: k as usize - 1,
+            }));
+        Ok(())
+    }
+
+    pub(crate) fn picked_path(&self) -> Option<u32> {
+        let pick = self.color.path_pick.as_ref()?;
+        let shown = self.effects_clip().is_some_and(|c| c == pick.clip);
+        let active = self.color.picked() == Some(pick.node.as_str());
+        (shown && active).then(|| pick.pattern as u32 + 1)
+    }
+
+    pub(crate) fn tracker_paths(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: egui::Rect,
+        pair: (
+            &vidcut_project::model::Clip,
+            &vidcut_project::model::Composition,
+        ),
+    ) {
+        let rev = self.snap.project().map_or(0, |p| p.rev);
+        if let Some(req) = self
+            .color
+            .path_state()
+            .tracker_paths(ui, resp, picture, rev, pair)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn delete_path_points(&mut self, sheet_id: &SheetId) -> bool {
+        let picked_active = self.picked_path().is_some();
+        let clip_comp = self
+            .color
+            .path_pick
+            .as_ref()
+            .and_then(|pick| {
+                self.snap
+                    .project()
+                    .and_then(|p| p.clip(sheet_id, pick.clip))
+            })
+            .map(|clip| {
+                let comp = crate::pages::effects_page::stored_composition(&clip);
+                (clip, comp)
+            });
+        let pair = clip_comp.as_ref().map(|(c, comp)| (&**c, comp));
+        let (used, req) = self.color.path_state().delete_points(picked_active, pair);
+        if let Some(req) = req {
+            self.send_request(req);
+        }
+        used
+    }
+
+    pub(crate) fn path_tools(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        clip: &vidcut_project::model::Clip,
+    ) {
+        let picked_active = self.picked_path().is_some();
+        if self
+            .color
+            .path_state()
+            .path_tools(ui, clip.id, picked_active)
+        {
+            self.delete_path_points(sheet_id);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

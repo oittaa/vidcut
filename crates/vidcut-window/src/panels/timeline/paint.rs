@@ -1103,22 +1103,7 @@ pub(super) fn playhead_shadow(painter: &Painter, left: f32, right: f32, ruler: R
     );
 }
 
-pub(crate) fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Color32) {
-    theme::playhead_glow(painter, [pos2(x, ruler.top()), pos2(x, bottom)], color);
-    painter.line_segment(
-        [pos2(x, ruler.top()), pos2(x, bottom)],
-        Stroke::new(1.5, color),
-    );
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            pos2(x - 5.0, ruler.top()),
-            pos2(x + 5.0, ruler.top()),
-            pos2(x, ruler.top() + 7.0),
-        ],
-        color,
-        Stroke::NONE,
-    ));
-}
+pub(crate) use crate::controls::waveform::playhead;
 
 pub(super) fn preview(
     painter: &Painter,

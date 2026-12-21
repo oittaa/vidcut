@@ -310,7 +310,7 @@ pub(crate) fn ruler(
     if (lo..=hi).contains(&frame) {
         let at = x(frame as f32 + inset);
         let color = theme::colors().playhead;
-        crate::panels::timeline::paint::playhead(&painter, at, rect, rect.bottom(), color);
+        crate::controls::waveform::playhead(&painter, at, rect, rect.bottom(), color);
     }
     let pointer = (resp.interact_pointer_pos()).filter(|_| resp.clicked() || resp.dragged());
     let to =
