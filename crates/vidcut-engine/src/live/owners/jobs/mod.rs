@@ -68,6 +68,11 @@ pub(crate) enum WindowWork {
         tx: Sender<vidcut_bridge::DroppedScan>,
         wake: vidcut_bridge::Wake,
     },
+    OtioFile {
+        path: PathBuf,
+        tx: Sender<vidcut_base::Result<vidcut_bridge::OtioFile>>,
+        wake: vidcut_bridge::Wake,
+    },
     StillPicture {
         path: PathBuf,
         height: u32,

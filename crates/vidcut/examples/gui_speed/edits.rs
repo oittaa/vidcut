@@ -75,7 +75,7 @@ impl Open {
     }
 
     pub fn close(self) {
-        self.live.finish_session(Duration::from_secs(10));
+        self.live.finish_session();
     }
 }
 
