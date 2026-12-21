@@ -119,29 +119,29 @@ fn moved(h: &Held, d: Vec2, scale: Vec2) -> Option<Picture> {
     Some(now)
 }
 
-pub(super) struct EffectInteract<'a> {
-    pub(super) project: Option<&'a Project>,
-    pub(super) sheet_id: &'a SheetId,
-    pub(super) selected: &'a [ClipId],
-    pub(super) at: i64,
-    pub(super) position: i64,
-    pub(super) shown: &'a dyn Fn(ClipId, &Picture) -> Picture,
-    pub(super) picked: &'a dyn Fn(ClipId, usize) -> Option<usize>,
+pub(crate) struct EffectInteract<'a> {
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) sheet_id: &'a SheetId,
+    pub(crate) selected: &'a [ClipId],
+    pub(crate) at: i64,
+    pub(crate) position: i64,
+    pub(crate) shown: &'a dyn Fn(ClipId, &Picture) -> Picture,
+    pub(crate) picked: &'a dyn Fn(ClipId, usize) -> Option<usize>,
 }
 
-pub(super) struct EffectInteractOut {
-    pub(super) busy: bool,
-    pub(super) send: Option<Request>,
-    pub(super) mark: Option<(ClipId, Option<usize>)>,
+pub(crate) struct EffectInteractOut {
+    pub(crate) busy: bool,
+    pub(crate) send: Option<Request>,
+    pub(crate) mark: Option<(ClipId, Option<usize>)>,
 }
 
-pub(super) struct EffectMark<'a> {
-    pub(super) project: &'a Project,
-    pub(super) sheet_id: &'a SheetId,
-    pub(super) clip: Timed<&'a Clip>,
-    pub(super) shown: Picture,
-    pub(super) picked: Option<usize>,
-    pub(super) at: i64,
+pub(crate) struct EffectMark<'a> {
+    pub(crate) project: &'a Project,
+    pub(crate) sheet_id: &'a SheetId,
+    pub(crate) clip: Timed<&'a Clip>,
+    pub(crate) shown: Picture,
+    pub(crate) picked: Option<usize>,
+    pub(crate) at: i64,
 }
 
 impl crate::panels::viewer::ViewerUi {
@@ -198,7 +198,7 @@ impl crate::panels::viewer::ViewerUi {
         Some(req)
     }
 
-    pub(super) fn effect_interact(
+    pub(crate) fn effect_interact(
         &mut self,
         ui: &egui::Ui,
         resp: &egui::Response,
@@ -273,7 +273,7 @@ impl crate::panels::viewer::ViewerUi {
         }
     }
 
-    pub(super) fn paint_effect_mark(&self, ui: &egui::Ui, picture: Rect, env: EffectMark<'_>) {
+    pub(crate) fn paint_effect_mark(&self, ui: &egui::Ui, picture: Rect, env: EffectMark<'_>) {
         let Some(picked) = env.picked else {
             return;
         };

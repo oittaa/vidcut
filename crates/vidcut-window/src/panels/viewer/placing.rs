@@ -148,7 +148,7 @@ pub(crate) use crate::controls::picture::{Overlay, follow_set, picture_change, t
 #[derive(Debug, Default)]
 pub(super) struct Grab {
     pub(super) tool: Option<PictureTool>,
-    pub(super) row: bool,
+    pub(crate) row: bool,
     pub(super) speed: bool,
     pub(super) color: bool,
     pub(super) reframe: bool,
@@ -160,7 +160,7 @@ pub(super) struct Grab {
     landing: Option<(ClipId, Picture, Instant, Picture)>,
     sent: Vec<(ClipId, Picture)>,
     graded: Option<vidcut_project::model::Grade>,
-    pub(super) path_menu: Option<(ClipId, i64)>,
+    pub(crate) path_menu: Option<(ClipId, i64)>,
     path_selected: Option<(ClipId, i64)>,
     path_landing: Option<(ClipId, Picture, Instant, Picture)>,
 }
