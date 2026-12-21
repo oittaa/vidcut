@@ -13,29 +13,29 @@ use vidcut_project::model::{
 use vidcut_settings::preferences::SwitchingClips;
 use vidcut_settings::shortcuts::Action;
 
-pub(super) const WHEEL: f32 = 132.0;
+pub(crate) const WHEEL: f32 = 132.0;
 
-pub(super) const OUTER: f32 = WHEEL / 2.0 - 4.0;
+pub(crate) const OUTER: f32 = WHEEL / 2.0 - 4.0;
 
-pub(super) const INNER: f32 = OUTER - 8.0;
+pub(crate) const INNER: f32 = OUTER - 8.0;
 
-pub(super) const DIAL: Vec2 = Vec2::new(WHEEL, 12.0);
+pub(crate) const DIAL: Vec2 = Vec2::new(WHEEL, 12.0);
 
-pub(super) const TICK: f32 = 6.0;
+pub(crate) const TICK: f32 = 6.0;
 
-pub(super) const RING: usize = 96;
+pub(crate) const RING: usize = 96;
 
-pub(super) const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
+pub(crate) const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
 
-pub(super) const BLUE_AXIS: [f64; 3] = [0.0, -0.1873, 1.8556];
+pub(crate) const BLUE_AXIS: [f64; 3] = [0.0, -0.1873, 1.8556];
 
-pub(super) const RED_AXIS: [f64; 3] = [1.5748, -0.4681, 0.0];
+pub(crate) const RED_AXIS: [f64; 3] = [1.5748, -0.4681, 0.0];
 
-pub(super) const LANDING: Duration = Duration::from_secs(2);
+pub(crate) const LANDING: Duration = Duration::from_secs(2);
 
-pub(super) const SHOT_STEP: u32 = 16;
+pub(crate) const SHOT_STEP: u32 = 16;
 
-pub(super) const MATTE_SHOT: Vec2 = Vec2::new(160.0, 90.0);
+pub(crate) const MATTE_SHOT: Vec2 = Vec2::new(160.0, 90.0);
 
 pub(crate) const SWITCHING: [(SwitchingClips, &str); 4] = [
     (SwitchingClips::LastAdjusted, "Last Adjusted Node"),
@@ -44,15 +44,15 @@ pub(crate) const SWITCHING: [(SwitchingClips, &str); 4] = [
     (SwitchingClips::Same, "Same Node"),
 ];
 
-pub(super) const PRINTED: [(PrinterColor, &str); 3] = [
+pub(crate) const PRINTED: [(PrinterColor, &str); 3] = [
     (PrinterColor::Red, "Red"),
     (PrinterColor::Green, "Green"),
     (PrinterColor::Blue, "Blue"),
 ];
 
-pub(super) const CURRENT: Color32 = Color32::from_rgb(255, 140, 0);
+pub(crate) const CURRENT: Color32 = Color32::from_rgb(255, 140, 0);
 
-pub(super) const ADDS: [(Action, GradeAdd); 7] = [
+pub(crate) const ADDS: [(Action, GradeAdd); 7] = [
     (Action::AddSerialNode, GradeAdd::Serial),
     (Action::AddNodeBefore, GradeAdd::Before),
     (Action::AddParallelNode, GradeAdd::Parallel),
@@ -62,14 +62,14 @@ pub(super) const ADDS: [(Action, GradeAdd); 7] = [
     (Action::AddSplitterCombiner, GradeAdd::SplitterCombiner),
 ];
 
-pub(super) const WINDOW_ADDS: [(Action, WindowKind); 4] = [
+pub(crate) const WINDOW_ADDS: [(Action, WindowKind); 4] = [
     (Action::AddCircleNode, WindowKind::Circle),
     (Action::AddLinearNode, WindowKind::Linear),
     (Action::AddPolygonNode, WindowKind::Polygon),
     (Action::AddCurveNode, WindowKind::Curve),
 ];
 
-pub(super) const MEMORY_KEYS: [(Action, char); 8] = [
+pub(crate) const MEMORY_KEYS: [(Action, char); 8] = [
     (Action::SaveMemoryA, 'A'),
     (Action::SaveMemoryB, 'B'),
     (Action::SaveMemoryC, 'C'),
@@ -80,7 +80,7 @@ pub(super) const MEMORY_KEYS: [(Action, char); 8] = [
     (Action::SaveMemoryH, 'H'),
 ];
 
-pub(super) const LOAD_MEMORY_KEYS: [(Action, char); 8] = [
+pub(crate) const LOAD_MEMORY_KEYS: [(Action, char); 8] = [
     (Action::LoadMemoryA, 'A'),
     (Action::LoadMemoryB, 'B'),
     (Action::LoadMemoryC, 'C'),
@@ -91,33 +91,33 @@ pub(super) const LOAD_MEMORY_KEYS: [(Action, char); 8] = [
     (Action::LoadMemoryH, 'H'),
 ];
 
-pub(super) const KEY_PORT: usize = 1;
+pub(crate) const KEY_PORT: usize = 1;
 
-pub(super) const SPLIT_NAMES: [&str; 3] = ["Red", "Green", "Blue"];
+pub(crate) const SPLIT_NAMES: [&str; 3] = ["Red", "Green", "Blue"];
 
-pub(super) const MATTE_NAMES: [&str; MATTE_KEYS as usize] = ["Alpha", "Red", "Green", "Blue"];
+pub(crate) const MATTE_NAMES: [&str; MATTE_KEYS as usize] = ["Alpha", "Red", "Green", "Blue"];
 
-pub(super) const MATTE_SLOT: usize = 3;
+pub(crate) const MATTE_SLOT: usize = 3;
 
-pub(super) fn key_slot(output: u8) -> usize {
+pub(crate) fn key_slot(output: u8) -> usize {
     match output {
         0 => KEY_PORT,
         j => MATTE_SLOT + usize::from(j),
     }
 }
 
-pub(super) fn key_out(slot: usize) -> bool {
+pub(crate) fn key_out(slot: usize) -> bool {
     slot == KEY_PORT || slot > MATTE_SLOT
 }
 
-pub(super) fn outlet_slot(output: u8) -> usize {
+pub(crate) fn outlet_slot(output: u8) -> usize {
     match output {
         0 => 0,
         j => KEY_PORT + usize::from(j),
     }
 }
 
-pub(super) fn output_of(slot: usize) -> u8 {
+pub(crate) fn output_of(slot: usize) -> u8 {
     slot.checked_sub(KEY_PORT)
         .filter(|j| *j > 0)
         .and_then(|j| u8::try_from(j).ok())
@@ -125,12 +125,12 @@ pub(super) fn output_of(slot: usize) -> u8 {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum NodesItem {
+pub(crate) enum NodesItem {
     Key(Action),
     Act(NodeAct),
 }
 
-pub(super) const NODES_MENU: [&[(&str, NodesItem)]; 6] = [
+pub(crate) const NODES_MENU: [&[(&str, NodesItem)]; 6] = [
     &[
         ("Previous Node", NodesItem::Key(Action::PreviousNode)),
         ("Next Node", NodesItem::Key(Action::NextNode)),
@@ -188,12 +188,12 @@ pub(super) const NODES_MENU: [&[(&str, NodesItem)]; 6] = [
     &[("Label Selected Node", NodesItem::Act(NodeAct::Label))],
 ];
 
-pub(super) const MIXER_ADD_MENU: [(GradeAdd, &str); 2] = [
+pub(crate) const MIXER_ADD_MENU: [(GradeAdd, &str); 2] = [
     (GradeAdd::Serial, "Add Serial"),
     (GradeAdd::Before, "Add Serial Before"),
 ];
 
-pub(super) const ADD_MENU: [(GradeAdd, &str); 5] = [
+pub(crate) const ADD_MENU: [(GradeAdd, &str); 5] = [
     (GradeAdd::Serial, "Add Serial"),
     (GradeAdd::Before, "Add Serial Before"),
     (GradeAdd::Parallel, "Add Parallel"),
@@ -211,7 +211,7 @@ pub(crate) enum Port {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum NodeAct {
+pub(crate) enum NodeAct {
     Add(GradeAdd),
     Reset,
     RemoveEffect,
@@ -234,7 +234,7 @@ pub(super) enum NodeAct {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum FieldAct {
+pub(crate) enum FieldAct {
     Corrector,
     KeyMixer,
     Splitter,
@@ -250,32 +250,32 @@ pub(super) enum FieldAct {
 }
 
 pub(crate) struct Graded {
-    pub(super) of: GradeOf,
-    pub(super) node: u32,
-    pub(super) frame: i64,
-    pub(super) at: i64,
-    pub(super) grade: Grade,
-    pub(super) sent: Option<Instant>,
+    pub(crate) of: GradeOf,
+    pub(crate) node: u32,
+    pub(crate) frame: i64,
+    pub(crate) at: i64,
+    pub(crate) grade: Grade,
+    pub(crate) sent: Option<Instant>,
 }
 
 pub(crate) struct WindowName {
-    pub(super) of: GradeOf,
-    pub(super) node: u32,
-    pub(super) index: usize,
-    pub(super) text: String,
+    pub(crate) of: GradeOf,
+    pub(crate) node: u32,
+    pub(crate) index: usize,
+    pub(crate) text: String,
 }
 
-pub(super) struct Wheel {
-    pub(super) name: &'static str,
-    pub(super) field: &'static str,
-    pub(super) values: Vec<f64>,
-    pub(super) neutral: f64,
-    pub(super) reach: f64,
-    pub(super) step: f64,
-    pub(super) own_master: bool,
+pub(crate) struct Wheel {
+    pub(crate) name: &'static str,
+    pub(crate) field: &'static str,
+    pub(crate) values: Vec<f64>,
+    pub(crate) neutral: f64,
+    pub(crate) reach: f64,
+    pub(crate) step: f64,
+    pub(crate) own_master: bool,
 }
 
-pub(super) enum ChangeValue {
+pub(crate) enum ChangeValue {
     Float(f64),
     Bool(bool),
     Wheel(Vec<f64>),
@@ -290,12 +290,12 @@ pub(super) enum ChangeValue {
     Strokes(Vec<QualifierStroke>),
 }
 
-pub(super) struct Change {
-    pub(super) field: &'static str,
-    pub(super) value: ChangeValue,
+pub(crate) struct Change {
+    pub(crate) field: &'static str,
+    pub(crate) value: ChangeValue,
 }
 
-pub(super) fn curves_reset(mode: CurveMode) -> Vec<Change> {
+pub(crate) fn curves_reset(mode: CurveMode) -> Vec<Change> {
     match mode.hsl() {
         Some(c) => vec![Change {
             field: c.field(),
@@ -321,14 +321,14 @@ pub(super) fn curves_reset(mode: CurveMode) -> Vec<Change> {
     }
 }
 
-pub(super) fn apply_field<T>(g: &mut Corrector, slot: impl Fn(&mut Corrector) -> &mut T, next: T) {
+pub(crate) fn apply_field<T>(g: &mut Corrector, slot: impl Fn(&mut Corrector) -> &mut T, next: T) {
     let was = std::mem::replace(slot(g), next);
     if corrector_checked(g).is_err() {
         *slot(g) = was;
     }
 }
 
-pub(super) fn changed_corrector(mut g: Corrector, field: &str, value: ChangeValue) -> Corrector {
+pub(crate) fn changed_corrector(mut g: Corrector, field: &str, value: ChangeValue) -> Corrector {
     match (field, value) {
         ("lift", ChangeValue::Wheel(v)) => {
             if let Ok(a) = <[f64; 4]>::try_from(v) {
@@ -406,7 +406,7 @@ pub(super) fn changed_corrector(mut g: Corrector, field: &str, value: ChangeValu
     g
 }
 
-pub(super) fn with_corrector(g: &Grade, n: u32, frame: i64, c: Corrector) -> Grade {
+pub(crate) fn with_corrector(g: &Grade, n: u32, frame: i64, c: Corrector) -> Grade {
     let mut out = g.clone();
     if let Some(d) = out.node_mut(n) {
         d.change_at(frame, |_| c);
@@ -414,33 +414,33 @@ pub(super) fn with_corrector(g: &Grade, n: u32, frame: i64, c: Corrector) -> Gra
     out
 }
 
-pub(super) fn held(g: &Grade, n: u32, frame: i64) -> Option<&Corrector> {
+pub(crate) fn held(g: &Grade, n: u32, frame: i64) -> Option<&Corrector> {
     g.node(n)?.changed_at(frame)
 }
 
-pub(super) fn key_at(g: &Grade, n: u32, frame: i64) -> Option<usize> {
+pub(crate) fn key_at(g: &Grade, n: u32, frame: i64) -> Option<usize> {
     g.node(n)?.changed_key(frame)
 }
 
-pub(super) fn key_output_held(g: &Grade, n: u32, frame: i64) -> Option<KeyOutput> {
+pub(crate) fn key_output_held(g: &Grade, n: u32, frame: i64) -> Option<KeyOutput> {
     g.node(n)?.key_output_changed_at(frame)
 }
 
-pub(super) fn key_input_held(g: &Grade, n: u32, frame: i64) -> Option<KeyInput> {
+pub(crate) fn key_input_held(g: &Grade, n: u32, frame: i64) -> Option<KeyInput> {
     g.node(n)?.key_input_changed_at(frame)
 }
 
-pub(super) fn qualifier_held(g: &Grade, n: u32, frame: i64) -> Option<Qualifier> {
+pub(crate) fn qualifier_held(g: &Grade, n: u32, frame: i64) -> Option<Qualifier> {
     g.node(n)?.qualifier_changed_at(frame)
 }
 
-pub(super) fn correctors(g: &Grade) -> impl DoubleEndedIterator<Item = u32> + '_ {
+pub(crate) fn correctors(g: &Grade) -> impl DoubleEndedIterator<Item = u32> + '_ {
     (g.nodes.iter().enumerate())
         .filter(|(_, d)| !d.tool.is_mixer())
         .map(|(i, _)| i as u32 + 1)
 }
 
-pub(super) fn stepped(g: &Grade, from: Option<u32>, forward: bool) -> Option<u32> {
+pub(crate) fn stepped(g: &Grade, from: Option<u32>, forward: bool) -> Option<u32> {
     match (from, forward) {
         (Some(at), true) => correctors(g).find(|n| *n > at).or(correctors(g).next()),
         (Some(at), false) => (correctors(g).rev())
@@ -451,7 +451,7 @@ pub(super) fn stepped(g: &Grade, from: Option<u32>, forward: bool) -> Option<u32
     }
 }
 
-pub(super) fn switched_to(
+pub(crate) fn switched_to(
     g: &Grade,
     how: SwitchingClips,
     kept: Option<u32>,
@@ -467,7 +467,7 @@ pub(super) fn switched_to(
     .unwrap_or(1)
 }
 
-pub(super) fn corrector_badges(c: &Corrector) -> (bool, bool, bool, bool) {
+pub(crate) fn corrector_badges(c: &Corrector) -> (bool, bool, bool, bool) {
     let Corrector {
         lift,
         gamma,
@@ -532,7 +532,7 @@ pub(super) fn corrector_badges(c: &Corrector) -> (bool, bool, bool, bool) {
     (primary, log, auto, curved)
 }
 
-pub(super) fn badges(d: &GradeNode) -> Vec<Badge> {
+pub(crate) fn badges(d: &GradeNode) -> Vec<Badge> {
     let GradeTool::Corrector(c) = &d.tool else {
         return Vec::new();
     };
@@ -577,7 +577,7 @@ pub(super) fn badges(d: &GradeNode) -> Vec<Badge> {
     .collect()
 }
 
-pub(super) fn last_corrector(g: &Grade, kept: impl Fn(u32) -> bool) -> Option<u32> {
+pub(crate) fn last_corrector(g: &Grade, kept: impl Fn(u32) -> bool) -> Option<u32> {
     let correctors = (g.nodes.iter().zip(1u32..))
         .filter(|(d, k)| !d.tool.is_mixer() && kept(*k))
         .map(|(_, k)| k);
@@ -586,7 +586,7 @@ pub(super) fn last_corrector(g: &Grade, kept: impl Fn(u32) -> bool) -> Option<u3
         .or_else(|| (1..=g.last()).rev().find(|k| kept(*k)))
 }
 
-pub(super) fn differences(from: &Corrector, to: &Corrector) -> GradeChange {
+pub(crate) fn differences(from: &Corrector, to: &Corrector) -> GradeChange {
     let mut out = GradeChange::default();
     if from == to {
         return out;

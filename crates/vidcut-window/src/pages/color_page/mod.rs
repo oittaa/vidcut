@@ -1,10 +1,10 @@
-mod graph;
-mod model;
+pub(crate) mod graph;
+pub(crate) mod model;
 mod nodes;
-mod palettes;
-mod qualifiers;
+pub(crate) mod palettes;
+pub(crate) mod qualifiers;
 mod tests;
-mod wheels;
+pub(crate) mod wheels;
 
 pub(crate) use model::Graded;
 pub(crate) use model::Port;

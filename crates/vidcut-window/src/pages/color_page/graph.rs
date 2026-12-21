@@ -20,24 +20,24 @@ use vidcut_project::lookup::grade_mattes;
 use vidcut_project::lookup::grade_mattes::Choices;
 
 #[derive(Clone, Copy)]
-pub(super) struct ShotPlace {
-    pub(super) start: u32,
-    pub(super) stand_in: Option<u32>,
+pub(crate) struct ShotPlace {
+    pub(crate) start: u32,
+    pub(crate) stand_in: Option<u32>,
 }
 
-pub(super) fn place_at(whole: &Grade, layer: usize) -> ShotPlace {
+pub(crate) fn place_at(whole: &Grade, layer: usize) -> ShotPlace {
     ShotPlace {
         start: whole.layer_start(layer),
         stand_in: None,
     }
 }
 
-pub(super) fn shot_node(g: &Grade, n: u32, at: ShotPlace) -> u32 {
+pub(crate) fn shot_node(g: &Grade, n: u32, at: ShotPlace) -> u32 {
     at.stand_in
         .unwrap_or_else(|| at.start + g.stacked_node(1, n))
 }
 
-pub(super) fn shot_of(shots: &NodeShots, g: &Grade, n: u32, at: ShotPlace) -> Shot {
+pub(crate) fn shot_of(shots: &NodeShots, g: &Grade, n: u32, at: ShotPlace) -> Shot {
     let n = shot_node(g, n, at);
     let cell = shots.cells.iter().find(|(k, ..)| *k == n);
     Shot {
@@ -45,7 +45,7 @@ pub(super) fn shot_of(shots: &NodeShots, g: &Grade, n: u32, at: ShotPlace) -> Sh
     }
 }
 
-pub(super) fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
+pub(crate) fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
     let input = |slot: usize, name: String| Inlet {
         slot,
         side: Side::Left,
@@ -174,7 +174,7 @@ pub(super) fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Ti
     out
 }
 
-pub(super) fn wires(g: &Grade) -> Vec<Wire<Port>> {
+pub(crate) fn wires(g: &Grade) -> Vec<Wire<Port>> {
     let dim = Stroke::new(1.5, theme::colors().text_dim);
     let wire = |l: GradeLink, (to, slot): (Port, usize)| Wire {
         from: port(l.node),
@@ -211,7 +211,7 @@ pub(super) fn wires(g: &Grade) -> Vec<Wire<Port>> {
     out
 }
 
-pub(super) fn inlet(g: &Grade, to: Port, slot: usize) -> Option<bool> {
+pub(crate) fn inlet(g: &Grade, to: Port, slot: usize) -> Option<bool> {
     match to {
         Port::Node(n) => Some(match &g.node(n)?.tool {
             GradeTool::KeyMixer { .. } => true,
@@ -224,7 +224,7 @@ pub(super) fn inlet(g: &Grade, to: Port, slot: usize) -> Option<bool> {
     }
 }
 
-pub(super) fn link_of((from, out): (Port, usize)) -> Option<GradeLink> {
+pub(crate) fn link_of((from, out): (Port, usize)) -> Option<GradeLink> {
     let (key, output) = match out {
         KEY_PORT => (true, 0),
         s if s > MATTE_SLOT => (true, u8::try_from(s - MATTE_SLOT).ok()?),
@@ -236,7 +236,7 @@ pub(super) fn link_of((from, out): (Port, usize)) -> Option<GradeLink> {
     })
 }
 
-pub(super) fn gives(g: &Grade, from: Port, key: bool) -> bool {
+pub(crate) fn gives(g: &Grade, from: Port, key: bool) -> bool {
     match (from, key) {
         (Port::Source, false) => true,
         (Port::Node(n), key) => g.node(n).is_some_and(|d| match &d.tool {
@@ -248,7 +248,7 @@ pub(super) fn gives(g: &Grade, from: Port, key: bool) -> bool {
     }
 }
 
-pub(super) fn linked_now(g: &Grade, to: Port, slot: usize) -> Option<GradeLink> {
+pub(crate) fn linked_now(g: &Grade, to: Port, slot: usize) -> Option<GradeLink> {
     match to {
         Port::Node(n) => {
             let d = g.node(n)?;
@@ -263,7 +263,7 @@ pub(super) fn linked_now(g: &Grade, to: Port, slot: usize) -> Option<GradeLink> 
     }
 }
 
-pub(super) fn connect(
+pub(crate) fn connect(
     of: &GradeOf,
     (to, slot): (Port, Option<usize>),
     from: Option<GradeLink>,
@@ -280,7 +280,7 @@ pub(super) fn connect(
     Some(Request::Color(ColorCommand::GradeConnect(cmd)))
 }
 
-pub(super) fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Request> {
+pub(crate) fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Request> {
     let onto = |dst: Port, key: bool| -> Option<Option<usize>> {
         let tool = match dst {
             Port::Node(n) => &g.node(n)?.tool,
@@ -329,12 +329,12 @@ pub(super) fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Reques
     out
 }
 
-pub(super) fn leads(g: &Grade, n: u32) -> bool {
+pub(crate) fn leads(g: &Grade, n: u32) -> bool {
     g.node(n)
         .is_some_and(|d| !matches!(d.tool, GradeTool::Splitter | GradeTool::Combiner))
 }
 
-pub(super) fn grade_pick(mut picked: Vec<u32>, current: Option<u32>) -> (Vec<u32>, bool) {
+pub(crate) fn grade_pick(mut picked: Vec<u32>, current: Option<u32>) -> (Vec<u32>, bool) {
     let Some(c) = current else {
         return (picked, false);
     };
@@ -345,7 +345,7 @@ pub(super) fn grade_pick(mut picked: Vec<u32>, current: Option<u32>) -> (Vec<u32
     (picked, loose)
 }
 
-pub(super) fn node_menu(
+pub(crate) fn node_menu(
     ui: &mut Ui,
     (d, shared, group): (&GradeNode, Option<&[SharedNode]>, bool),
     (keys, mattes): (&Bindings, Option<&Choices>),
@@ -491,7 +491,7 @@ pub(super) fn node_menu(
     }
 }
 
-pub(super) fn add_menu(
+pub(crate) fn add_menu(
     ui: &mut Ui,
     (d, shared, keys): (&GradeNode, Option<&[SharedNode]>, &Bindings),
     pick: &mut impl FnMut(&mut Ui, bool, egui::Button, NodeAct),
@@ -521,7 +521,7 @@ pub(super) fn add_menu(
     });
 }
 
-pub(super) fn matte_menu(
+pub(crate) fn matte_menu(
     ui: &mut Ui,
     (title, now): (&str, Option<MediaId>),
     list: &Choices,
@@ -550,7 +550,7 @@ pub(super) fn matte_menu(
     });
 }
 
-pub(super) fn shared_menu(
+pub(crate) fn shared_menu(
     ui: &mut Ui,
     (d, list, group): (&GradeNode, &[SharedNode], bool),
     pick: &mut impl FnMut(&mut Ui, bool, egui::Button, NodeAct),
@@ -573,7 +573,7 @@ pub(super) fn shared_menu(
     }
 }
 
-pub(super) fn field_menu(
+pub(crate) fn field_menu(
     ui: &mut Ui,
     act: &mut Option<FieldAct>,
     (clip, alpha): (bool, Option<bool>),
