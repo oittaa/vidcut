@@ -6324,10 +6324,9 @@ impl Workspace {
     }
 
     pub(crate) fn retime_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
         if let Some(req) =
             self.timeline
-                .retime_window(&self.live, project.as_deref(), sheet_id, ctx)
+                .retime_window(&self.live, self.snap.project(), sheet_id, ctx)
         {
             self.send_request(req);
         }
@@ -6352,15 +6351,14 @@ impl Workspace {
     }
 
     pub(crate) fn open_fade_dialog(&mut self, sheet_id: &SheetId) {
-        let project = self.project_shared();
-        self.timeline.open_fade_dialog(project.as_deref(), sheet_id);
+        self.timeline
+            .open_fade_dialog(self.snap.project(), sheet_id);
     }
 
     pub(crate) fn transition_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let project = self.project_shared();
         if let Some(req) = self
             .timeline
-            .transition_menu(project.as_deref(), sheet_id, ui)
+            .transition_menu(self.snap.project(), sheet_id, ui)
         {
             self.send_request(req);
         }
@@ -6372,17 +6370,15 @@ impl Workspace {
         showing: Option<(TrackId, i64)>,
         ctx: &egui::Context,
     ) {
-        let project = self.project_shared();
         let out =
             self.timeline
-                .settle_transition_drafts(project.as_deref(), sheet_id, showing, ctx);
+                .settle_transition_drafts(self.snap.project(), sheet_id, showing, ctx);
         self.apply_transition_out(sheet_id, out);
     }
 
     pub(crate) fn transition_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
-        let project = self.project_shared();
         let (shown, out) = self.timeline.transition_form(
-            project.as_deref(),
+            self.snap.project(),
             sheet_id,
             self.snap.timeline.position,
             ui,
@@ -6392,8 +6388,10 @@ impl Workspace {
     }
 
     pub(crate) fn fade_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let project = self.project_shared();
-        if let Some(req) = self.timeline.fade_window(project.as_deref(), sheet_id, ctx) {
+        if let Some(req) = self
+            .timeline
+            .fade_window(self.snap.project(), sheet_id, ctx)
+        {
             self.send_request(req);
         }
     }
