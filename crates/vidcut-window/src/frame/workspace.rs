@@ -122,27 +122,7 @@ const LEVELS: [(&str, Action, f64); 4] = [
     ("Decrease Audio Level 3dB", Action::QuieterBy3, -3.0),
 ];
 
-pub(crate) fn alone(request: &mut Request) {
-    match request {
-        Request::Edit(
-            EditCommand::EditCompound(vidcut_commands::EditCompound { alone, .. })
-            | EditCommand::EditMove(vidcut_commands::EditMove { alone, .. })
-            | EditCommand::EditNudge { alone, .. }
-            | EditCommand::EditTrim(vidcut_commands::EditTrim { alone, .. })
-            | EditCommand::EditRateStretch(vidcut_commands::EditRateStretch { alone, .. })
-            | EditCommand::EditRoll { alone, .. }
-            | EditCommand::EditRollToPlayhead { alone, .. }
-            | EditCommand::EditSlip { alone, .. }
-            | EditCommand::EditSlide { alone, .. }
-            | EditCommand::EditDelete { alone, .. }
-            | EditCommand::EditSplit { alone, .. },
-        ) => *alone = true,
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            commands.iter_mut().for_each(alone);
-        }
-        _ => {}
-    }
-}
+pub(crate) use crate::controls::command::alone;
 
 fn layered(request: &mut Request) {
     match request {
@@ -6354,6 +6334,95 @@ impl Workspace {
             .reframe_tool_button(project.as_deref(), sheet_id, ui, clip)
         {
             self.show_reframe_tool(sheet_id);
+        }
+    }
+
+    pub(crate) fn retime_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        if let Some(req) =
+            self.timeline
+                .retime_window(&self.live, self.snap.project(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn selected_transition(
+        &self,
+        sheet_id: &SheetId,
+    ) -> Option<(
+        crate::panels::timeline::EditSel,
+        vidcut_project::model::Transition,
+    )> {
+        self.timeline.selected_transition(self.project(), sheet_id)
+    }
+
+    pub(crate) fn delete_transition(&self, sheet_id: &SheetId) -> bool {
+        if let Some(req) = self.timeline.delete_transition(self.project(), sheet_id) {
+            self.send_request(req);
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn open_fade_dialog(&mut self, sheet_id: &SheetId) {
+        self.timeline
+            .open_fade_dialog(self.snap.project(), sheet_id);
+    }
+
+    pub(crate) fn transition_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        if let Some(req) = self
+            .timeline
+            .transition_menu(self.snap.project(), sheet_id, ui)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn settle_transition_drafts(
+        &mut self,
+        sheet_id: &SheetId,
+        showing: Option<(TrackId, i64)>,
+        ctx: &egui::Context,
+    ) {
+        let out =
+            self.timeline
+                .settle_transition_drafts(self.snap.project(), sheet_id, showing, ctx);
+        self.apply_transition_out(sheet_id, out);
+    }
+
+    pub(crate) fn transition_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
+        let (shown, out) = self.timeline.transition_form(
+            self.snap.project(),
+            sheet_id,
+            self.snap.timeline.position,
+            ui,
+        );
+        self.apply_transition_out(sheet_id, out);
+        shown
+    }
+
+    pub(crate) fn fade_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        if let Some(req) = self
+            .timeline
+            .fade_window(self.snap.project(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
+
+    fn apply_transition_out(
+        &mut self,
+        sheet_id: &SheetId,
+        out: crate::panels::timeline::fades::TransitionOut,
+    ) {
+        for req in out.send {
+            self.send_request(req);
+        }
+        for req in out.ask {
+            self.send_asking_request(sheet_id, req);
+        }
+        if let Some(f) = out.seek {
+            self.seek(PlayerId::Timeline, f, false);
         }
     }
 }

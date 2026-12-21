@@ -19,7 +19,7 @@ mod dialogs;
 mod drag;
 mod edit_points;
 pub(crate) mod edits;
-mod fades;
+pub(crate) mod fades;
 pub(crate) mod geometry;
 pub(crate) mod gesture;
 mod headers;

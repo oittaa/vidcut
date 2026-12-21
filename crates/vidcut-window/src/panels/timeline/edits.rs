@@ -6,7 +6,7 @@ use vidcut_project::model::{ClipId, Project, TrackId, TrackKind};
 use vidcut_project::time::TimeSpec;
 
 use crate::bridge;
-use crate::frame::workspace;
+use crate::controls::command;
 
 use super::{EditSel, Side, audio_edge, audio_edit_at, ripples};
 use vidcut_project::model::Edge;
@@ -338,7 +338,7 @@ pub(super) fn apply_all(
     let mut commands = commands(trims, ripple);
     if alone {
         for req in &mut commands {
-            workspace::alone(req);
+            command::alone(req);
         }
     }
     bridge::ask().preview(p, &commands)
