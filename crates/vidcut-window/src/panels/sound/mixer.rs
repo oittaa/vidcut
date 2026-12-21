@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::time::Instant;
-use vidcut_commands::GuiPanel;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
@@ -22,7 +21,6 @@ use super::vca_assign::can_assign_vca_strip;
 use crate::controls::number::{Number, slider};
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::automation::Strip;
 use vidcut_project::lookup::buses::send_count;
@@ -177,6 +175,25 @@ fn source_peaks(w: &vidcut_project::waveform::Waveform, a: f64, b: f64) -> Vec<f
         .collect()
 }
 
+fn loudness_ui(snap: &crate::bridge::Snapshot, ui: &mut egui::Ui, height: f32) -> Option<Request> {
+    let reading = (snap.loudness.lock())
+        .unwrap_or_else(|e| e.into_inner())
+        .reading();
+    let (target, scale) = snap.project().map_or(
+        (
+            vidcut_project::loudness::TARGET,
+            vidcut_project::model::LoudnessScale::Ebu9,
+        ),
+        |p| (p.settings.target_loudness, p.settings.loudness_scale),
+    );
+    super::loudness::loudness_meter(
+        ui,
+        height,
+        &reading,
+        (target, scale, snap.loudness_absolute),
+    )
+}
+
 fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> Vec<f32> {
     let n = project_channels(p);
     let fps = p.fps().as_f64();
@@ -292,26 +309,52 @@ fn heard_meters(
     }
 }
 
-impl Workspace {
-    pub(crate) fn solo_clicked(&mut self, r: &egui::Response, t: TrackView<'_>) {
-        if !r.clicked() {
-            return;
-        }
-        let keys = r.ctx.input(|i| i.modifiers);
-        if keys.command && keys.shift {
-            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
-                solo_safe: Some(!t.solo_safe),
-                ..TrackSet::new(t.id.into())
-            })));
-        } else {
-            let exclusive = self.timeline.options().exclusive_solo;
-            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
-                solo: Some(!t.solo),
-                exclusive,
-                ..TrackSet::new(t.id.into())
-            })));
-        }
+pub(super) fn solo_click_request(
+    r: &egui::Response,
+    t: TrackView<'_>,
+    exclusive: bool,
+) -> Option<Request> {
+    if !r.clicked() {
+        return None;
     }
+    let keys = r.ctx.input(|i| i.modifiers);
+    if keys.command && keys.shift {
+        Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+            solo_safe: Some(!t.solo_safe),
+            ..TrackSet::new(t.id.into())
+        })))
+    } else {
+        Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+            solo: Some(!t.solo),
+            exclusive,
+            ..TrackSet::new(t.id.into())
+        })))
+    }
+}
+
+pub(crate) fn solo_clicked_request(
+    r: &egui::Response,
+    t: TrackView<'_>,
+    exclusive: bool,
+) -> Option<Request> {
+    solo_click_request(r, t, exclusive)
+}
+
+#[derive(Default)]
+pub(crate) struct MixerOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) open_insert: Option<(BusOrTrack, usize)>,
+    pub(crate) inspect: Option<TrackId>,
+    pub(crate) open_path: Option<TrackId>,
+    pub(crate) toggle_exclusive_solo: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct MixerEnv<'a> {
+    pub(crate) snap: &'a crate::bridge::Snapshot,
+    pub(crate) exclusive_solo: bool,
+    pub(crate) meters_open: bool,
+    pub(crate) page: Page,
 }
 
 fn loudest(levels: &[f32]) -> f32 {
@@ -325,43 +368,41 @@ fn held_level(prev: Option<(f32, f32)>, level: f32) -> f32 {
     }
 }
 
-impl Workspace {
-    pub(crate) fn timeline_levels(&self, sheet_id: &SheetId) -> TimelineMeters {
-        let Some(p) = self.project() else {
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn timeline_levels(
+        &self,
+        snap: &crate::bridge::Snapshot,
+        sheet_id: &SheetId,
+    ) -> TimelineMeters {
+        let Some(p) = snap.project() else {
             return TimelineMeters {
                 tracks: Vec::new(),
                 mix: Vec::new(),
             };
         };
-        let timeline = &self.snap.timeline;
+        let timeline = &snap.timeline;
         if let Some(levels) = self
-            .sound
             .levels
             .as_ref()
-            .filter(|_| self.snap.viewer == ViewerMode::Timeline && timeline.playing)
+            .filter(|_| snap.viewer == ViewerMode::Timeline && timeline.playing)
         {
             return heard_meters(p, sheet_id, levels);
         }
-        if self.sound.mixer.dragging.is_empty() {
-            return timeline_meters(
-                p,
-                sheet_id,
-                self.snap.timeline.position,
-                &self.snap.waveforms,
-            );
+        if self.mixer.dragging.is_empty() {
+            return timeline_meters(p, sheet_id, snap.timeline.position, &snap.waveforms);
         }
         let mut p = p.clone();
-        let at = self.snap.timeline.position as f64;
+        let at = snap.timeline.position as f64;
         let tracks = p.tracks_mut(sheet_id);
         for i in 0..tracks.len() {
             let key = DragKey::Track(tracks.at(i).id);
-            if let Some(v) = self.sound.mixer.dragging.get(&key) {
+            if let Some(v) = self.mixer.dragging.get(&key) {
                 tracks.head_mut(i).volume_db = *v;
             }
         }
         let vca_ids: Vec<VcaId> = p.vcas().iter().map(|v| v.id).collect();
         for vca in vca_ids {
-            if let Some(&shown) = self.sound.mixer.dragging.get(&DragKey::Vca(vca)) {
+            if let Some(&shown) = self.mixer.dragging.get(&DragKey::Vca(vca)) {
                 let above = p
                     .vca(vca)
                     .map_or(0.0, |v| p.vca_level_at(v.vca, at).volume_db);
@@ -372,37 +413,27 @@ impl Workspace {
                 }
             }
         }
-        timeline_meters(
-            &p,
-            sheet_id,
-            self.snap.timeline.position,
-            &self.snap.waveforms,
-        )
+        timeline_meters(&p, sheet_id, snap.timeline.position, &snap.waveforms)
     }
 
-    fn viewer_channels(&self, sheet_id: &SheetId) -> Vec<f32> {
-        let Some(p) = self.project() else {
+    fn viewer_channels(&self, snap: &crate::bridge::Snapshot, sheet_id: &SheetId) -> Vec<f32> {
+        let Some(p) = snap.project() else {
             return vec![0.0; 2];
         };
         let n = project_channels(p);
-        if self.snap.player(crate::bridge::PlayerId::Timeline).muted {
+        if snap.player(crate::bridge::PlayerId::Timeline).muted {
             return vec![0.0; n];
         }
-        if self.snap.viewer == ViewerMode::Timeline {
-            return self.timeline_levels(sheet_id).mix;
+        if snap.viewer == ViewerMode::Timeline {
+            return self.timeline_levels(snap, sheet_id).mix;
         }
-        if let Some(levels) = self
-            .sound
-            .levels
-            .as_ref()
-            .filter(|_| self.snap.active().playing)
-        {
+        if let Some(levels) = self.levels.as_ref().filter(|_| snap.active().playing) {
             return map_channels(&levels.mix, n);
         }
-        let Some((media, frame)) = self.snap.source_at() else {
+        let Some((media, frame)) = snap.source_at() else {
             return vec![0.0; n];
         };
-        let Some(w) = self.snap.waveforms.get(&media) else {
+        let Some(w) = snap.waveforms.get(&media) else {
             return vec![0.0; n];
         };
         let m = p.media(media);
@@ -412,21 +443,19 @@ impl Workspace {
         map_channels(&source_peaks(w, s, s + 1.0 / fps), n)
     }
 
-    pub(crate) fn viewer_meter_width(&self) -> f32 {
-        let n = self
-            .project()
-            .map_or(2, |p| usize::from(p.settings.channels.max(1)));
+    pub(crate) fn viewer_meter_width(&self, project: Option<&Project>) -> f32 {
+        let n = project.map_or(2, |p| usize::from(p.settings.channels.max(1)));
         meter_column_width(n)
     }
 
     fn hold(&mut self, key: &str, level: f32) -> f32 {
         let now = Instant::now();
-        let prev = self.sound.mixer.holds.get(key).copied();
+        let prev = self.mixer.holds.get(key).copied();
         let age = prev.map(|(_, at)| at.elapsed().as_secs_f32());
         let kept = held_level(prev.map(|(h, _)| (h, age.unwrap_or(0.0))), level);
         let still = prev.is_some_and(|(h, _)| h >= level && age.unwrap_or(0.0) < HOLD_SECS);
         if !still {
-            self.sound.mixer.holds.insert(key.to_string(), (kept, now));
+            self.mixer.holds.insert(key.to_string(), (kept, now));
         }
         kept
     }
@@ -439,8 +468,8 @@ impl Workspace {
             .collect()
     }
 
-    pub(crate) fn keep_meters_live(&self, ctx: &egui::Context, levels: &[f32]) {
-        if self.sound.meters_live(levels, self.snap.timeline.playing) {
+    pub(crate) fn keep_meters_live(&self, ctx: &egui::Context, levels: &[f32], playing: bool) {
+        if self.meters_live(levels, playing) {
             ctx.request_repaint_after(super::METER_FRAME);
         }
     }
@@ -468,16 +497,11 @@ impl Workspace {
         at: Rect,
         t: TrackView<'_>,
         above: f64,
-    ) -> egui::Response {
+    ) -> (egui::Response, Option<Request>) {
+        let mut send = None;
         let key = DragKey::Track(t.id);
         let shown = shown_fader(t.volume_db, above);
-        let mut value = self
-            .sound
-            .mixer
-            .dragging
-            .get(&key)
-            .copied()
-            .unwrap_or(shown);
+        let mut value = self.mixer.dragging.get(&key).copied().unwrap_or(shown);
         let r = ui.put(
             at,
             Number::new(&mut value)
@@ -492,34 +516,34 @@ impl Workspace {
         );
         let value = (value * 10.0).round() / 10.0;
         if r.changed() && r.dragged() {
-            if self.sound.mixer.dragging.get(&key) != Some(&value) {
-                self.send_request(Request::Sound(SoundCommand::MixerPreview {
+            if self.mixer.dragging.get(&key) != Some(&value) {
+                send = Some(Request::Sound(SoundCommand::MixerPreview {
                     strip: t.id.into(),
                     volume_db: value,
                 }));
             }
-            self.sound.mixer.dragging.insert(key.clone(), value);
+            self.mixer.dragging.insert(key.clone(), value);
         } else if r.changed() {
-            self.sound.mixer.dragging.remove(&key);
+            self.mixer.dragging.remove(&key);
             if value != shown {
                 let own = own_fader(value, above);
-                self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                send = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                     volume_db: Some(own),
                     ..TrackSet::new(t.id.into())
                 })));
             }
         }
         if r.drag_stopped()
-            && let Some(v) = self.sound.mixer.dragging.remove(&key)
+            && let Some(v) = self.mixer.dragging.remove(&key)
             && v != shown
         {
             let own = own_fader(v, above);
-            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+            send = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                 volume_db: Some(own),
                 ..TrackSet::new(t.id.into())
             })));
         }
-        r
+        (r, send)
     }
 
     pub(crate) fn vca_fader_field(
@@ -528,16 +552,11 @@ impl Workspace {
         at: Rect,
         v: &Vca,
         above: f64,
-    ) -> egui::Response {
+    ) -> (egui::Response, Option<Request>) {
+        let mut send = None;
         let key = DragKey::Vca(v.id);
         let shown = shown_fader(v.volume_db, above);
-        let mut value = self
-            .sound
-            .mixer
-            .dragging
-            .get(&key)
-            .copied()
-            .unwrap_or(shown);
+        let mut value = self.mixer.dragging.get(&key).copied().unwrap_or(shown);
         let r = ui.put(
             at,
             Number::new(&mut value)
@@ -552,45 +571,49 @@ impl Workspace {
         );
         let value = (value * 10.0).round() / 10.0;
         if r.changed() && r.dragged() {
-            if self.sound.mixer.dragging.get(&key) != Some(&value) {
-                self.send_request(Request::Sound(SoundCommand::MixerPreview {
+            if self.mixer.dragging.get(&key) != Some(&value) {
+                send = Some(Request::Sound(SoundCommand::MixerPreview {
                     strip: v.id.into(),
                     volume_db: value,
                 }));
             }
-            self.sound.mixer.dragging.insert(key.clone(), value);
+            self.mixer.dragging.insert(key.clone(), value);
         } else if r.changed() {
-            self.sound.mixer.dragging.remove(&key);
+            self.mixer.dragging.remove(&key);
             if value != shown {
                 let own = own_fader(value, above);
-                self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                send = Some(Request::Sound(SoundCommand::VcaSet(VcaSet {
                     volume_db: Some(own),
                     ..VcaSet::new(v.id)
                 })));
             }
         }
         if r.drag_stopped()
-            && let Some(val) = self.sound.mixer.dragging.remove(&key)
+            && let Some(val) = self.mixer.dragging.remove(&key)
             && val != shown
         {
             let own = own_fader(val, above);
-            self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+            send = Some(Request::Sound(SoundCommand::VcaSet(VcaSet {
                 volume_db: Some(own),
                 ..VcaSet::new(v.id)
             })));
         }
-        r
+        (r, send)
     }
 
-    pub(crate) fn meter_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        let meters = self.timeline_levels(sheet_id);
+    pub(crate) fn meter_row(
+        &mut self,
+        snap: &crate::bridge::Snapshot,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+    ) -> Option<Request> {
+        let p = snap.project()?;
+        let meters = self.timeline_levels(snap, sheet_id);
         let full = ui.available_height();
         let gap = ui.spacing().item_spacing.y;
         let label = ui.text_style_height(&egui::TextStyle::Small) + gap;
         let height = (full - label).max(1.0);
+        let mut send = None;
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
@@ -600,10 +623,13 @@ impl Workspace {
                 ui.separator();
                 self.labeled_meter(ui, "mix", "Mix", &meters.mix, height);
                 ui.separator();
-                self.loudness_meter(ui, full);
+                if let Some(req) = loudness_ui(snap, ui, full) {
+                    send = Some(req);
+                }
             });
         });
-        self.keep_meters_live(ui.ctx(), &meters.mix);
+        self.keep_meters_live(ui.ctx(), &meters.mix, snap.timeline.playing);
+        send
     }
 
     fn labeled_meter(&mut self, ui: &mut egui::Ui, key: &str, name: &str, level: &[f32], h: f32) {
@@ -616,22 +642,29 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn mixer_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+    pub(crate) fn mixer_panel(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        env: MixerEnv<'_>,
+        isolation: &mut crate::controls::isolation::IsolationUi,
+    ) -> MixerOut {
         profiling::function_scope!();
-        let Some(p) = self.project_shared() else {
-            return;
+        let mut out = MixerOut::default();
+        let Some(p) = env.snap.project() else {
+            return out;
         };
         ui.horizontal(|ui| {
             ui.heading("Mixer");
             ui.label(dim("Mute and solo apply to export too"));
             ui.menu_button(egui_phosphor::regular::DOTS_THREE, |ui| {
-                self.timeline
-                    .option_item(ui, "Exclusive Solo", |o| &mut o.exclusive_solo);
-                if ui
-                    .checkbox(&mut self.sound.mixer.options.vca, "VCA")
-                    .changed()
-                {
-                    super::mixer::save_mixer_options(&self.sound.mixer.options);
+                let mut ex = env.exclusive_solo;
+                if ui.checkbox(&mut ex, "Exclusive Solo").changed() {
+                    out.toggle_exclusive_solo = true;
+                    ui.close();
+                }
+                if ui.checkbox(&mut self.mixer.options.vca, "VCA").changed() {
+                    super::mixer::save_mixer_options(&self.mixer.options);
                     ui.close();
                 }
                 let can_bus = p.compound_path.is_empty();
@@ -640,21 +673,21 @@ impl Workspace {
                     .add_enabled(can_bus, egui::Button::new("Bus Format…"))
                     .clicked()
                 {
-                    self.open_bus_format();
+                    self.open_bus_format(Some(p));
                     ui.close();
                 }
                 if ui
                     .add_enabled(can_bus, egui::Button::new("Bus Assign…"))
                     .clicked()
                 {
-                    let _ = self.open_bus_assign();
+                    let _ = self.open_bus_assign(Some(p));
                     ui.close();
                 }
                 if ui
                     .add_enabled(can_bus, egui::Button::new("VCA Assign…"))
                     .clicked()
                 {
-                    let _ = self.open_vca_assign();
+                    let _ = self.open_vca_assign(Some(p));
                     ui.close();
                 }
             });
@@ -670,21 +703,20 @@ impl Workspace {
             order.extend(p.buses().iter().map(|b| MixerStrip::Bus(b.id)));
             order.extend(p.vcas().iter().map(|v| MixerStrip::Vca(v.id)));
         }
-        self.sound.mixer.selected.retain(|id| order.contains(id));
+        self.mixer.selected.retain(|id| order.contains(id));
         if self
-            .sound
             .mixer
             .last_selected
             .as_ref()
             .is_some_and(|id| !order.contains(id))
         {
-            self.sound.mixer.last_selected = None;
+            self.mixer.last_selected = None;
         }
-        let meters = self.timeline_levels(sheet_id);
+        let meters = self.timeline_levels(env.snap, sheet_id);
         egui::ScrollArea::both().show(ui, |ui| {
             let s = &ui.spacing().scroll;
             let bar = s.bar_inner_margin + s.bar_width + s.bar_outer_margin;
-            let line = ui.cursor().top() + ui.available_height() - bar - self.sound.mixer.rows;
+            let line = ui.cursor().top() + ui.available_height() - bar - self.mixer.rows;
             let mut rows = 0.0f32;
             ui.horizontal_top(|ui| {
                 for t in p.tracks(sheet_id).iter() {
@@ -696,40 +728,44 @@ impl Workspace {
                         .iter()
                         .find(|(id, _)| *id == t.id)
                         .map(|l| l.1.clone())
-                        .unwrap_or_else(|| vec![0.0; project_channels(&p)]);
-                    rows = rows.max(self.strip(ui, &p, sheet_id, t, &level, line, &order));
+                        .unwrap_or_else(|| vec![0.0; project_channels(p)]);
+                    rows = rows.max(self.strip(
+                        ui, p, sheet_id, t, &level, line, &order, env, isolation, &mut out,
+                    ));
                     ui.separator();
                 }
                 if p.compound_path.is_empty() {
                     for i in 0..p.buses().len() {
-                        rows = rows.max(self.bus_strip(ui, &p, sheet_id, i, line, &order));
+                        rows = rows.max(
+                            self.bus_strip(ui, p, sheet_id, i, line, &order, env.snap, &mut out),
+                        );
                         ui.separator();
                     }
                     for v in p.vcas() {
-                        rows = rows.max(self.vca_strip(ui, &p, sheet_id, v, line, &order));
+                        rows = rows.max(
+                            self.vca_strip(ui, p, sheet_id, v, line, &order, env.snap, &mut out),
+                        );
                         ui.separator();
                     }
                 }
                 let (mix, below) = self.master_strip(ui, &meters.mix, line);
                 rows = rows.max(below);
-                if !(self.desk.page == Page::Audio
-                    && self.pages.opened(Page::Audio, GuiPanel::Meters) == Some(true))
-                {
+                if !(env.page == Page::Audio && env.meters_open) {
                     ui.separator();
-                    self.loudness_meter(ui, mix);
+                    if let Some(req) = loudness_ui(env.snap, ui, mix) {
+                        out.send.push(req);
+                    }
                 }
             });
-            if (rows - self.sound.mixer.rows).abs() > 0.5 {
-                self.sound.mixer.rows = rows;
+            if (rows - self.mixer.rows).abs() > 0.5 {
+                self.mixer.rows = rows;
                 ui.ctx().request_discard("the Mixer rows changed");
             }
         });
-        if self
-            .sound
-            .meters_live(&meters.mix, self.snap.timeline.playing)
-        {
+        if self.meters_live(&meters.mix, env.snap.timeline.playing) {
             ui.ctx().request_repaint_after(super::METER_FRAME);
         }
+        out
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -742,12 +778,15 @@ impl Workspace {
         level: &[f32],
         line: f32,
         order: &[MixerStrip],
+        env: MixerEnv<'_>,
+        isolation: &mut crate::controls::isolation::IsolationUi,
+        out: &mut MixerOut,
     ) -> f32 {
         let place = t.place();
         let strip_id = MixerStrip::Track(t.id);
         let rec_id = TrackOrVca::Track(t.id);
         let n = level.len().max(1);
-        let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
+        let now = env.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
         let vca = p.vca_level_at(t.vca, now);
         let auto = |param: vidcut_project::automation::Param| {
             (!p.followed(t).points(param).is_empty()).then(|| Strip::from(t).value_at(param, now))
@@ -755,10 +794,12 @@ impl Workspace {
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
         let pan_auto = auto(Param::Pan);
-        let pass = self.pass_frame();
-        let rec_fader = self.recorded(p, t, Param::Fader);
-        let rec_mute = self.recorded(p, t, Param::Mute);
-        let rec_pan = self.recorded(p, t, Param::Pan);
+        let tl = &env.snap.timeline;
+        let pass = super::recording::pass_frame(tl.playing, tl.speed, tl.position);
+        let rec_key = (env.snap.automation_glide_ms, tl.position);
+        let rec_fader = self.recorded(p, rec_key, t, Param::Fader);
+        let rec_mute = self.recorded(p, rec_key, t, Param::Mute);
+        let rec_pan = self.recorded(p, rec_key, t, Param::Pan);
         let fader_above = match rec_fader.as_ref().is_some_and(|r| r.trim) {
             true => 0.0,
             false => vca.volume_db,
@@ -766,7 +807,7 @@ impl Workspace {
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(n) + STRIP_SPARE_W);
             let name = t.name.clone().unwrap_or_else(|| place.clone());
-            let selected = self.sound.mixer.selected.contains(&strip_id);
+            let selected = self.mixer.selected.contains(&strip_id);
             let header =
                 egui::Button::selectable(selected, RichText::new(&name).strong()).truncate();
             ui.horizontal(|ui| {
@@ -774,27 +815,36 @@ impl Workspace {
                 if r.clicked() {
                     let mods = ui.input(|i| i.modifiers);
                     select_strip(
-                        &mut self.sound.mixer.selected,
-                        &mut self.sound.mixer.last_selected,
+                        &mut self.mixer.selected,
+                        &mut self.mixer.last_selected,
                         order,
                         &strip_id,
                         mods.command,
                         mods.shift,
                     );
-                    if self.sound.mixer.selected.contains(&strip_id) {
-                        self.sound.mixer.picked_track = Some(t.id);
+                    if self.mixer.selected.contains(&strip_id) {
+                        self.mixer.picked_track = Some(t.id);
                         ui.ctx().request_repaint();
                     }
                 }
-                r.context_menu(|ui| self.strip_menu(sheet_id, ui, t));
+                r.context_menu(|ui| {
+                    let res = self.strip_menu(Some(p), sheet_id, ui, t);
+                    if let Some(id) = res.inspect {
+                        out.inspect = Some(id);
+                    }
+                    if let Some(req) = res.send {
+                        out.send.push(req);
+                    }
+                });
                 if p.automation_on() && p.compound_path.is_empty() {
                     let arm = RichText::new("Arm").small();
                     if ui.selectable_label(t.automation_armed, arm).clicked() {
                         let armed = !t.automation_armed;
-                        self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
-                            automation_armed: Some(armed),
-                            ..TrackSet::new(t.id.into())
-                        })));
+                        out.send
+                            .push(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                                automation_armed: Some(armed),
+                                ..TrackSet::new(t.id.into())
+                            })));
                     }
                 }
             });
@@ -813,15 +863,13 @@ impl Workspace {
                 let shown = rec_fader.as_ref().and_then(|r| r.value).or(fader_auto);
                 let held = shown.is_some() || (pass.is_some() && rec_fader.is_some());
                 let own = shown.unwrap_or(t.volume_db);
-                self.fader(ui, f, own, fader_above, bars, held)
+                self.fader(ui, f, own, fader_above, bars, held, out)
             });
             let (value, fader, dragged) = row.inner;
             if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_fader, dragged) {
                 let own = dragged.map(|v| own_fader(v, fader_above));
                 let src = egui::Id::unique(("mixer-fader", &t.id));
-                self.sound
-                    .recording
-                    .hold(src, &rec_id, Param::Fader, now, own);
+                self.recording.hold(src, &rec_id, Param::Fader, now, own);
             }
             let look = (rec_fader.as_ref())
                 .and_then(super::recording::Recorded::color)
@@ -842,7 +890,7 @@ impl Workspace {
                             .clicked()
                         {
                             let to = if on { 0.0 } else { 1.0 };
-                            self.sound.recording.click(&rec_id, Param::Mute, now, to);
+                            self.recording.click(&rec_id, Param::Mute, now, to);
                         }
                     }
                     (None, Some(v)) => {
@@ -854,45 +902,56 @@ impl Workspace {
                     }
                     (None, None) => {
                         if ui.selectable_label(t.muted || vca.muted, "M").clicked() {
-                            self.send_request(Request::Timeline(TimelineCommand::TrackSet(
-                                TrackSet {
+                            out.send
+                                .push(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                                     muted: Some(!t.muted),
                                     ..TrackSet::new(t.id.into())
-                                },
-                            )));
+                                })));
                         }
                     }
                 }
                 let solo = ui.add(solo_look(t, vca, RichText::new("S")));
-                self.solo_clicked(&solo, t);
+                if let Some(req) = solo_click_request(&solo, t, env.exclusive_solo) {
+                    out.send.push(req);
+                }
             });
             let on = crate::controls::isolation::Isolate::Track(t.id);
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
-            self.isolation_controls(sheet_id, ui, on, amount, "Voice Isolation");
-            self.leveler_controls(ui, t);
-            for req in self.sound.ducking_controls(ui, p, sheet_id, t) {
-                self.send_request(req);
+            let (_, reqs) =
+                isolation.controls(Some(p), sheet_id, ui, on, amount, "Voice Isolation");
+            out.send.extend(reqs);
+            if let Some(req) = self.leveler_controls(Some(p), ui, t) {
+                out.send.push(req);
             }
+            out.send.extend(self.ducking_controls(ui, p, sheet_id, t));
             let trim_active = t.polarity || t.trim_db != 0.0;
             if ui
                 .selectable_label(trim_active, RichText::new("Input").small())
                 .on_hover_text("Path Settings")
                 .clicked()
             {
-                let _ = self.open_path_settings(t.id);
+                out.open_path = Some(t.id);
             }
-            self.effects_order_row(ui, Fader::Track(t.id), t.effects_order);
+            self.effects_order_row(ui, Fader::Track(t.id), t.effects_order, out);
             for stage in t.effects_order.stages() {
                 match stage {
-                    StripStage::Fx => self.inserts_row(ui, t),
+                    StripStage::Fx => {
+                        let res = self.inserts_row(ui, t);
+                        if let Some(req) = res.send {
+                            out.send.push(req);
+                        }
+                        if res.open.is_some() {
+                            out.open_insert = res.open;
+                        }
+                    }
                     StripStage::Dy => {
-                        if let Some(req) = self.sound.dynamics_controls(ui, p, t) {
-                            self.send_request(req);
+                        if let Some(req) = self.dynamics_controls(ui, p, t) {
+                            out.send.push(req);
                         }
                     }
                     StripStage::Eq => {
-                        if let Some(req) = self.sound.equalizer_controls(ui, p, t) {
-                            self.send_request(req);
+                        if let Some(req) = self.equalizer_controls(ui, p, t) {
+                            out.send.push(req);
                         }
                     }
                 }
@@ -901,26 +960,25 @@ impl Workspace {
             if let Some(r) = &rec_pan {
                 pan = pan.at(r.value).recording(pass.is_some(), r.color());
             }
-            let (dragged, send) = self.sound.pan_controls(ui, p, pan);
+            let (dragged, send) = self.pan_controls(ui, p, pan);
             if let Some(req) = send {
-                self.send_request(req);
+                out.send.push(req);
             }
             if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_pan, dragged) {
                 let src = egui::Id::unique(("mixer-pan", &t.id));
-                self.sound
-                    .recording
-                    .hold(src, &rec_id, Param::Pan, now, dragged);
+                self.recording.hold(src, &rec_id, Param::Pan, now, dragged);
             }
-            self.outputs_row(ui, p, Fader::Track(t.id), &t.outputs);
-            if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, sheet_id, &strip_id, t.vca);
+            self.outputs_row(ui, p, Fader::Track(t.id), &t.outputs, out);
+            if self.mixer.options.vca {
+                self.vca_row(ui, p, sheet_id, &strip_id, t.vca, out);
             }
-            self.strip_sends_row(ui, p, sheet_id, BusOrTrack::Track(t.id));
+            self.strip_sends_row(ui, p, sheet_id, BusOrTrack::Track(t.id), out);
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fader(
         &mut self,
         ui: &mut egui::Ui,
@@ -929,19 +987,14 @@ impl Workspace {
         above: f64,
         bars: f32,
         held: bool,
+        out: &mut MixerOut,
     ) -> (f64, Rect, Option<Option<f64>>) {
         let key = f.drag_key();
         let current = shown_fader(own, above);
         let grab = ui.make_persistent_id(("held-fader", &key));
         let mut value = match held {
             true => ui.data(|d| d.get_temp::<f64>(grab)).unwrap_or(current),
-            false => self
-                .sound
-                .mixer
-                .dragging
-                .get(&key)
-                .copied()
-                .unwrap_or(current),
+            false => self.mixer.dragging.get(&key).copied().unwrap_or(current),
         };
         ui.spacing_mut().slider_width = bars;
         let under = ui.painter().add(egui::Shape::Noop);
@@ -995,28 +1048,29 @@ impl Workspace {
             return (current, r.rect, hold);
         }
         if knob.double_clicked() {
-            self.sound.mixer.dragging.remove(&key);
+            self.mixer.dragging.remove(&key);
             if current != 0.0 {
-                self.send_request(f.volume_request(own_fader(0.0, above)));
+                out.send.push(f.volume_request(own_fader(0.0, above)));
             }
         } else if m.dragged() || m.changed() {
-            if m.dragged() && self.sound.mixer.dragging.get(&key) != Some(&value) {
-                self.send_request(Request::Sound(SoundCommand::MixerPreview {
+            if m.dragged() && self.mixer.dragging.get(&key) != Some(&value) {
+                out.send.push(Request::Sound(SoundCommand::MixerPreview {
                     strip: f.strip_ref(),
                     volume_db: value,
                 }));
             }
-            self.sound.mixer.dragging.insert(key.clone(), value);
+            self.mixer.dragging.insert(key.clone(), value);
         }
         if (m.drag_stopped() || (m.changed() && !m.dragged()))
-            && let Some(v) = self.sound.mixer.dragging.remove(&key)
+            && let Some(v) = self.mixer.dragging.remove(&key)
             && v != current
         {
-            self.send_request(f.volume_request(own_fader(v, above)));
+            out.send.push(f.volume_request(own_fader(v, above)));
         }
         (value, r.rect, None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn bus_strip(
         &mut self,
         ui: &mut egui::Ui,
@@ -1025,15 +1079,17 @@ impl Workspace {
         i: usize,
         line: f32,
         order: &[MixerStrip],
+        snap: &crate::bridge::Snapshot,
+        out: &mut MixerOut,
     ) -> f32 {
         let buses = p.buses();
         let b = &buses[i];
         let strip_id = MixerStrip::Bus(b.id);
-        let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
+        let now = snap.player(crate::bridge::PlayerId::Timeline).position as f64;
         let vca = p.vca_level_at(b.vca, now);
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
-            let selected = self.sound.mixer.selected.contains(&strip_id);
+            let selected = self.mixer.selected.contains(&strip_id);
             let accent = bus_accent(b);
             let header =
                 egui::Button::selectable(selected, RichText::new(&b.name).strong()).truncate();
@@ -1044,15 +1100,19 @@ impl Workspace {
             if r.clicked() {
                 let mods = ui.input(|i| i.modifiers);
                 select_strip(
-                    &mut self.sound.mixer.selected,
-                    &mut self.sound.mixer.last_selected,
+                    &mut self.mixer.selected,
+                    &mut self.mixer.last_selected,
                     order,
                     &strip_id,
                     mods.command,
                     mods.shift,
                 );
             }
-            r.context_menu(|ui| self.bus_strip_menu(sheet_id, ui, b));
+            r.context_menu(|ui| {
+                if let Some(req) = self.bus_strip_menu(Some(p), sheet_id, ui, b) {
+                    out.send.push(req);
+                }
+            });
             let (number, _) = ui.allocate_exact_size(
                 vec2(
                     ui.available_width(),
@@ -1069,48 +1129,65 @@ impl Workspace {
                     vca.volume_db,
                     bars,
                     false,
+                    out,
                 )
             });
             let (value, fader, _) = row.inner;
             fader_number(ui, number, fader, value, None);
             if ui.selectable_label(b.muted || vca.muted, "M").clicked() {
-                self.send_request(Request::Sound(SoundCommand::BusSet(BusSet {
+                out.send.push(Request::Sound(SoundCommand::BusSet(BusSet {
                     muted: Some(!b.muted),
                     ..BusSet::new(b.id)
                 })));
             }
             ui.label(dim(b.format.title()));
-            self.effects_order_row(ui, Fader::Bus(b.id), b.effects_order);
+            self.effects_order_row(ui, Fader::Bus(b.id), b.effects_order, out);
             if b.effects_order.fx_before_dy() {
-                self.bus_inserts_row(ui, b);
-                if let Some(req) = self.sound.bus_dynamics_controls(ui, p, b) {
-                    self.send_request(req);
+                let res = self.bus_inserts_row(ui, b);
+                if let Some(req) = res.send {
+                    out.send.push(req);
+                }
+                if res.open.is_some() {
+                    out.open_insert = res.open;
+                }
+                if let Some(req) = self.bus_dynamics_controls(ui, p, b) {
+                    out.send.push(req);
                 }
             } else {
-                if let Some(req) = self.sound.bus_dynamics_controls(ui, p, b) {
-                    self.send_request(req);
+                if let Some(req) = self.bus_dynamics_controls(ui, p, b) {
+                    out.send.push(req);
                 }
-                self.bus_inserts_row(ui, b);
+                let res = self.bus_inserts_row(ui, b);
+                if let Some(req) = res.send {
+                    out.send.push(req);
+                }
+                if res.open.is_some() {
+                    out.open_insert = res.open;
+                }
             }
             if !b.outputs.is_empty() || !b.sends.is_empty() {
-                let (_, send) = self
-                    .sound
-                    .pan_controls(ui, p, super::track_pan::PanOf::bus(b));
+                let (_, send) = self.pan_controls(ui, p, super::track_pan::PanOf::bus(b));
                 if let Some(req) = send {
-                    self.send_request(req);
+                    out.send.push(req);
                 }
             }
-            self.outputs_row(ui, p, Fader::Bus(b.id), &b.outputs);
-            if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, sheet_id, &strip_id, b.vca);
+            self.outputs_row(ui, p, Fader::Bus(b.id), &b.outputs, out);
+            if self.mixer.options.vca {
+                self.vca_row(ui, p, sheet_id, &strip_id, b.vca, out);
             }
-            self.strip_sends_row(ui, p, sheet_id, BusOrTrack::Bus(b.id));
+            self.strip_sends_row(ui, p, sheet_id, BusOrTrack::Bus(b.id), out);
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
     }
 
-    fn effects_order_row(&mut self, ui: &mut egui::Ui, f: Fader, current: EffectsOrder) {
+    fn effects_order_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        f: Fader,
+        current: EffectsOrder,
+        out: &mut MixerOut,
+    ) {
         let mut chosen = None;
         ui.menu_button(RichText::new(current.label()).small().monospace(), |ui| {
             for order in EffectsOrder::ALL {
@@ -1129,10 +1206,11 @@ impl Workspace {
             && order != current
             && let Some(req) = f.effects_order_request(order)
         {
-            self.send_request(req);
+            out.send.push(req);
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn vca_strip(
         &mut self,
         ui: &mut egui::Ui,
@@ -1141,10 +1219,12 @@ impl Workspace {
         v: &Vca,
         line: f32,
         order: &[MixerStrip],
+        snap: &crate::bridge::Snapshot,
+        out: &mut MixerOut,
     ) -> f32 {
         let strip_id = MixerStrip::Vca(v.id);
         let rec_id = TrackOrVca::Vca(v.id);
-        let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
+        let now = snap.player(crate::bridge::PlayerId::Timeline).position as f64;
         let above = p.vca_level_at(v.vca, now);
         let auto = |param: Param| {
             (!p.followed_vca(v).points(param).is_empty())
@@ -1152,9 +1232,11 @@ impl Workspace {
         };
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
-        let pass = self.pass_frame();
-        let rec_fader = self.recorded(p, v, Param::Fader);
-        let rec_mute = self.recorded(p, v, Param::Mute);
+        let tl = &snap.timeline;
+        let pass = super::recording::pass_frame(tl.playing, tl.speed, tl.position);
+        let rec_key = (snap.automation_glide_ms, tl.position);
+        let rec_fader = self.recorded(p, rec_key, v, Param::Fader);
+        let rec_mute = self.recorded(p, rec_key, v, Param::Mute);
         let fader_above = match rec_fader.as_ref().is_some_and(|r| r.trim) {
             true => 0.0,
             false => above.volume_db,
@@ -1162,7 +1244,7 @@ impl Workspace {
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
             let name = v.name();
-            let selected = self.sound.mixer.selected.contains(&strip_id);
+            let selected = self.mixer.selected.contains(&strip_id);
             let header =
                 egui::Button::selectable(selected, RichText::new(&name).strong()).truncate();
             ui.horizontal(|ui| {
@@ -1170,8 +1252,8 @@ impl Workspace {
                 if r.clicked() {
                     let mods = ui.input(|i| i.modifiers);
                     select_strip(
-                        &mut self.sound.mixer.selected,
-                        &mut self.sound.mixer.last_selected,
+                        &mut self.mixer.selected,
+                        &mut self.mixer.last_selected,
                         order,
                         &strip_id,
                         mods.command,
@@ -1182,7 +1264,7 @@ impl Workspace {
                     let arm = RichText::new("Arm").small();
                     if ui.selectable_label(v.automation_armed, arm).clicked() {
                         let armed = !v.automation_armed;
-                        self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                        out.send.push(Request::Sound(SoundCommand::VcaSet(VcaSet {
                             automation_armed: Some(armed),
                             ..VcaSet::new(v.id)
                         })));
@@ -1201,15 +1283,13 @@ impl Workspace {
                 let shown = rec_fader.as_ref().and_then(|r| r.value).or(fader_auto);
                 let held = shown.is_some() || (pass.is_some() && rec_fader.is_some());
                 let own = shown.unwrap_or(v.volume_db);
-                self.fader(ui, Fader::Vca(v.id), own, fader_above, bars, held)
+                self.fader(ui, Fader::Vca(v.id), own, fader_above, bars, held, out)
             });
             let (value, fader, dragged) = row.inner;
             if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_fader, dragged) {
                 let own = dragged.map(|val| own_fader(val, fader_above));
                 let src = egui::Id::unique(("mixer-vca-fader", v.id));
-                self.sound
-                    .recording
-                    .hold(src, &rec_id, Param::Fader, now, own);
+                self.recording.hold(src, &rec_id, Param::Fader, now, own);
             }
             let look = (rec_fader.as_ref())
                 .and_then(super::recording::Recorded::color)
@@ -1230,7 +1310,7 @@ impl Workspace {
                             .clicked()
                         {
                             let to = if on { 0.0 } else { 1.0 };
-                            self.sound.recording.click(&rec_id, Param::Mute, now, to);
+                            self.recording.click(&rec_id, Param::Mute, now, to);
                         }
                     }
                     (None, Some(m)) => {
@@ -1242,7 +1322,7 @@ impl Workspace {
                     }
                     (None, None) => {
                         if ui.selectable_label(v.muted || above.muted, "M").clicked() {
-                            self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                            out.send.push(Request::Sound(SoundCommand::VcaSet(VcaSet {
                                 muted: Some(!v.muted),
                                 ..VcaSet::new(v.id)
                             })));
@@ -1256,14 +1336,14 @@ impl Workspace {
                     false => egui::Button::selectable(false, text),
                 };
                 if ui.add(solo).clicked() {
-                    self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                    out.send.push(Request::Sound(SoundCommand::VcaSet(VcaSet {
                         solo: Some(!v.solo),
                         ..VcaSet::new(v.id)
                     })));
                 }
             });
-            if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, sheet_id, &strip_id, v.vca);
+            if self.mixer.options.vca {
+                self.vca_row(ui, p, sheet_id, &strip_id, v.vca, out);
             }
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
@@ -1277,6 +1357,7 @@ impl Workspace {
         sheet_id: &SheetId,
         strip: &MixerStrip,
         on: Option<VcaId>,
+        out: &mut MixerOut,
     ) {
         if !p.compound_path.is_empty() {
             return;
@@ -1291,25 +1372,25 @@ impl Workspace {
             vca_menu(ui, p, strip, &mut chosen, &mut open_assign)
         });
         if open_assign {
-            let _ = self.open_vca_assign();
+            let _ = self.open_vca_assign(Some(p));
         }
         if let Some((vca, alt, ctrl_alt)) = chosen {
-            let targets = vca_assign_targets(
-                p,
-                sheet_id,
-                strip,
-                &self.sound.mixer.selected,
-                vca,
-                alt,
-                ctrl_alt,
-            );
+            let targets =
+                vca_assign_targets(p, sheet_id, strip, &self.mixer.selected, vca, alt, ctrl_alt);
             if let Some(req) = vca_assign_command(&targets, vca) {
-                self.send_request(req);
+                out.send.push(req);
             }
         }
     }
 
-    fn outputs_row(&mut self, ui: &mut egui::Ui, p: &Project, f: Fader, outputs: &[BusId]) {
+    fn outputs_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        f: Fader,
+        outputs: &[BusId],
+        out: &mut MixerOut,
+    ) {
         if !p.compound_path.is_empty() {
             return;
         }
@@ -1341,7 +1422,7 @@ impl Workspace {
                 }
                 ui.separator();
                 if ui.button("Bus Assign…").clicked() {
-                    let _ = self.open_bus_assign();
+                    let _ = self.open_bus_assign(Some(p));
                     ui.close();
                 }
             })
@@ -1351,7 +1432,7 @@ impl Workspace {
         if let Some(outputs) = chosen
             && let Some(req) = f.outputs_request(outputs)
         {
-            self.send_request(req);
+            out.send.push(req);
         }
     }
 
@@ -1361,6 +1442,7 @@ impl Workspace {
         p: &Project,
         sheet_id: &SheetId,
         owner_id: BusOrTrack,
+        out: &mut MixerOut,
     ) {
         if !p.compound_path.is_empty() {
             return;
@@ -1406,7 +1488,7 @@ impl Workspace {
                     open_sends = true;
                 }
                 btn.context_menu(|ui| {
-                    if let Some(a) = self.sound.send_menu(ui, &buses, &owner, s, &mut open_sends) {
+                    if let Some(a) = self.send_menu(ui, &buses, &owner, s, &mut open_sends) {
                         asked = Some(a);
                     }
                 });
@@ -1416,9 +1498,7 @@ impl Workspace {
                 let (menu_btn, _) = egui::containers::menu::MenuButton::new(caret)
                     .config(stays)
                     .ui(ui, |ui| {
-                        if let Some(a) =
-                            self.sound.send_menu(ui, &buses, &owner, s, &mut open_sends)
-                        {
+                        if let Some(a) = self.send_menu(ui, &buses, &owner, s, &mut open_sends) {
                             asked = Some(a);
                         }
                     });
@@ -1434,7 +1514,7 @@ impl Workspace {
                         .config(stays)
                         .ui(ui, |ui| {
                             let ctrl = ui.input(|i| i.modifiers.command);
-                            let mut pending = match &mut self.sound.mixer.pending_sends {
+                            let mut pending = match &mut self.mixer.pending_sends {
                                 Some((tid, list)) if *tid == owner.id => std::mem::take(list),
                                 _ => Vec::new(),
                             };
@@ -1464,36 +1544,34 @@ impl Workspace {
                             }
                             if pending.is_empty() {
                                 if self
-                                    .sound
                                     .mixer
                                     .pending_sends
                                     .as_ref()
                                     .is_some_and(|(tid, _)| *tid == owner.id)
                                 {
-                                    self.sound.mixer.pending_sends = None;
+                                    self.mixer.pending_sends = None;
                                 }
                             } else {
-                                self.sound.mixer.pending_sends = Some((owner.id, pending));
+                                self.mixer.pending_sends = Some((owner.id, pending));
                             }
                         });
                 plus.on_hover_text("Bus Sends");
                 if inner.is_none()
                     && self
-                        .sound
                         .mixer
                         .pending_sends
                         .as_ref()
                         .is_some_and(|(tid, _)| *tid == owner.id)
                 {
-                    self.sound.mixer.pending_sends = None;
+                    self.mixer.pending_sends = None;
                 }
             }
         });
         if open_sends {
-            let _ = self.open_bus_sends(owner.id);
+            let _ = self.open_bus_sends(Some(p), owner.id);
         }
         if let Some(req) = asked {
-            self.send_request(req);
+            out.send.push(req);
         }
     }
 
@@ -1540,12 +1618,19 @@ impl Workspace {
         .rect
     }
 
-    pub(crate) fn viewer_meter(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, rect: Rect) {
-        let level = self.viewer_channels(sheet_id);
+    pub(crate) fn viewer_meter(
+        &mut self,
+        snap: &crate::bridge::Snapshot,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        rect: Rect,
+    ) -> Option<Request> {
+        let mut send = None;
+        let level = self.viewer_channels(snap, sheet_id);
         let held = self.hold_channels("viewer", &level);
         let bar = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 22.0));
         paint_meters(ui.painter(), bar, &level, &held);
-        let muted = self.snap.player(crate::bridge::PlayerId::Timeline).muted;
+        let muted = snap.player(crate::bridge::PlayerId::Timeline).muted;
         let button = Rect::from_min_max(
             pos2(rect.left() - 4.0, rect.bottom() - 20.0),
             rect.max + vec2(4.0, 0.0),
@@ -1555,14 +1640,15 @@ impl Workspace {
             egui::Button::selectable(muted, if muted { "🔇" } else { "🔊" }).small(),
         );
         if r.clicked() {
-            self.send_request(Request::Window(WindowCommand::PlayerMute {
+            send = Some(Request::Window(WindowCommand::PlayerMute {
                 mute: Some(!muted),
             }));
         }
-        let playing = self.snap.active().playing;
-        if self.sound.meters_live(&level, playing) {
+        let playing = snap.active().playing;
+        if self.meters_live(&level, playing) {
             ui.ctx().request_repaint_after(super::METER_FRAME);
         }
+        send
     }
 }
 

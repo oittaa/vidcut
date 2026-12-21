@@ -5119,27 +5119,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn loudness_meter(&mut self, ui: &mut egui::Ui, height: f32) {
-        let reading = (self.snap.loudness.lock())
-            .unwrap_or_else(|e| e.into_inner())
-            .reading();
-        let (target, scale) = self.project().map_or(
-            (
-                vidcut_project::loudness::TARGET,
-                vidcut_project::model::LoudnessScale::Ebu9,
-            ),
-            |p| (p.settings.target_loudness, p.settings.loudness_scale),
-        );
-        if let Some(req) = crate::panels::sound::loudness::loudness_meter(
-            ui,
-            height,
-            &reading,
-            (target, scale, self.snap.loudness_absolute),
-        ) {
-            self.send_request(req);
-        }
-    }
-
     pub(crate) fn pass_frame(&self) -> Option<i64> {
         let t = &self.snap.timeline;
         crate::panels::sound::recording::pass_frame(t.playing, t.speed, t.position)
@@ -5992,61 +5971,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn inserts_row(
-        &mut self,
-        ui: &mut egui::Ui,
-        t: vidcut_project::model::TrackView<'_>,
-    ) {
-        let out = self.sound.inserts_row(ui, t);
-        if let Some(req) = out.send {
-            self.send_request(req);
-        }
-        if let Some((track, n)) = out.open {
-            let _ = self.open_insert(track, n, None);
-        }
-    }
-
-    pub(crate) fn bus_inserts_row(&mut self, ui: &mut egui::Ui, b: &vidcut_project::model::Bus) {
-        let out = self.sound.bus_inserts_row(ui, b);
-        if let Some(req) = out.send {
-            self.send_request(req);
-        }
-        if let Some((track, n)) = out.open {
-            let _ = self.open_insert(track, n, None);
-        }
-    }
-
-    pub(crate) fn strip_menu(
-        &mut self,
-        sheet_id: &SheetId,
-        ui: &mut egui::Ui,
-        t: vidcut_project::model::TrackView<'_>,
-    ) {
-        let project = self.project_shared();
-        let out = self.sound.strip_menu(project.as_deref(), sheet_id, ui, t);
-        if let Some(id) = out.inspect {
-            let _ = self.inspect_audio_track(sheet_id, Some(id), ui.ctx());
-        }
-        if let Some(req) = out.send {
-            self.send_request(req);
-        }
-    }
-
-    pub(crate) fn bus_strip_menu(
-        &mut self,
-        sheet_id: &SheetId,
-        ui: &mut egui::Ui,
-        b: &vidcut_project::model::Bus,
-    ) {
-        let project = self.project_shared();
-        if let Some(req) = self
-            .sound
-            .bus_strip_menu(project.as_deref(), sheet_id, ui, b)
-        {
-            self.send_request(req);
-        }
-    }
-
     pub(crate) fn open_insert(
         &mut self,
         track: vidcut_project::model::BusOrTrack,
@@ -6106,17 +6030,6 @@ impl Workspace {
         self.sound.open_track_leveler(project.as_deref(), id)
     }
 
-    pub(crate) fn leveler_controls(
-        &mut self,
-        ui: &mut egui::Ui,
-        t: vidcut_project::model::TrackView<'_>,
-    ) {
-        let project = self.project_shared();
-        if let Some(req) = self.sound.leveler_controls(project.as_deref(), ui, t) {
-            self.send_request(req);
-        }
-    }
-
     pub(crate) fn audio_track_inspector(
         &mut self,
         ui: &mut egui::Ui,
@@ -6159,6 +6072,124 @@ impl Workspace {
             .sound
             .track_leveler_window(project.as_deref(), sheet_id, ctx)
         {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn solo_clicked(
+        &mut self,
+        r: &egui::Response,
+        t: vidcut_project::model::TrackView<'_>,
+    ) {
+        let exclusive = self.timeline.options().exclusive_solo;
+        if let Some(req) = crate::panels::sound::mixer::solo_clicked_request(r, t, exclusive) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn timeline_levels(
+        &self,
+        sheet_id: &SheetId,
+    ) -> crate::panels::sound::mixer::TimelineMeters {
+        self.sound.timeline_levels(&self.snap, sheet_id)
+    }
+
+    pub(crate) fn viewer_meter_width(&self) -> f32 {
+        self.sound.viewer_meter_width(self.project())
+    }
+
+    pub(crate) fn keep_meters_live(&self, ctx: &egui::Context, levels: &[f32]) {
+        self.sound
+            .keep_meters_live(ctx, levels, self.snap.timeline.playing);
+    }
+
+    pub(crate) fn track_meter(
+        &mut self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        track: &str,
+        level: &[f32],
+    ) {
+        self.sound.track_meter(painter, rect, track, level);
+    }
+
+    pub(crate) fn automated_fader(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: egui::Rect,
+        own: f64,
+        above: f64,
+    ) {
+        self.sound.automated_fader(ui, at, own, above);
+    }
+
+    pub(crate) fn fader_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: egui::Rect,
+        t: vidcut_project::model::TrackView<'_>,
+        above: f64,
+    ) -> egui::Response {
+        let (r, send) = self.sound.fader_field(ui, at, t, above);
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+        r
+    }
+
+    pub(crate) fn vca_fader_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: egui::Rect,
+        v: &vidcut_project::model::Vca,
+        above: f64,
+    ) -> egui::Response {
+        let (r, send) = self.sound.vca_fader_field(ui, at, v, above);
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+        r
+    }
+
+    pub(crate) fn meter_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        if let Some(req) = self.sound.meter_row(&self.snap, sheet_id, ui) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn mixer_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let env = crate::panels::sound::mixer::MixerEnv {
+            snap: &self.snap,
+            exclusive_solo: self.timeline.options().exclusive_solo,
+            meters_open: self
+                .pages
+                .opened(Page::Audio, vidcut_commands::GuiPanel::Meters)
+                == Some(true),
+            page: self.desk.page,
+        };
+        let out = self
+            .sound
+            .mixer_panel(sheet_id, ui, env, self.inspector.isolation_mut());
+        if out.toggle_exclusive_solo {
+            self.timeline
+                .change_options(|o| o.exclusive_solo = !o.exclusive_solo);
+        }
+        if let Some(id) = out.inspect {
+            let _ = self.inspect_audio_track(sheet_id, Some(id), ui.ctx());
+        }
+        if let Some(id) = out.open_path {
+            let _ = self.open_path_settings(id);
+        }
+        if let Some((track, n)) = out.open_insert {
+            let _ = self.open_insert(track, n, None);
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn viewer_meter(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, rect: egui::Rect) {
+        if let Some(req) = self.sound.viewer_meter(&self.snap, sheet_id, ui, rect) {
             self.send_request(req);
         }
     }
