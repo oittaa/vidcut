@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use eframe::egui::{self, RichText};
 use vidcut_settings::shortcuts::{Bindings, Group, SHORTCUTS, Shortcut, key_name};
 
+use crate::controls::dialog::near_center;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::export::near_center;
 
 #[derive(Default)]
 pub(super) struct HelpUi {

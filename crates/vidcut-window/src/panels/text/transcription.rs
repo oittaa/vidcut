@@ -825,7 +825,7 @@ impl Workspace {
     ) {
         let owner = self.desk.main_window;
         let Some(p) = self.project_shared() else {
-            crate::controls::dialog::separate_window(
+            crate::frame::window::separate_window(
                 ctx,
                 &mut t.window,
                 owner,
@@ -1020,583 +1020,568 @@ impl Workspace {
         };
         let mut window = std::mem::take(&mut t.window);
         let bindings = self.snap.bindings.clone();
-        crate::controls::dialog::separate_window(
-            ctx,
-            &mut window,
-            owner,
-            &WINDOW,
-            &mut open,
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                let separate = ui.ctx().viewport_id() != egui::ViewportId::ROOT;
-                if separate && !ui.ctx().egui_wants_keyboard_input() {
-                    t.take_keys(ui.ctx(), &bindings);
-                    if !t.keys.is_empty() {
-                        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-                    }
+        crate::frame::window::separate_window(ctx, &mut window, owner, &WINDOW, &mut open, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let separate = ui.ctx().viewport_id() != egui::ViewportId::ROOT;
+            if separate && !ui.ctx().egui_wants_keyboard_input() {
+                t.take_keys(ui.ctx(), &bindings);
+                if !t.keys.is_empty() {
+                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
-                ui.add(egui::Label::new(RichText::new(&title).strong()).truncate());
-                crate::controls::dialog::form(ui, "transcription-form", |ui| {
-                    crate::controls::dialog::row(ui, "Search", |ui| {
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut t.search)
-                                .hint_text("a word")
-                                .desired_width(150.0),
-                        );
-                        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                            let back = ui.input(|i| i.modifiers.shift);
-                            go = Some(if back { Jump::Previous } else { Jump::Next });
-                            r.request_focus();
-                        }
-                    });
-                    if !needle.is_empty() {
-                        ui.label("");
-                        ui.horizontal_wrapped(|ui| {
-                            let any = !hits.is_empty();
-                            for (label, to) in JUMPS {
-                                if ui.add_enabled(any, egui::Button::new(label)).clicked() {
-                                    go = Some(to);
-                                }
-                            }
-                            match t.found.and_then(|f| hits.iter().position(|&h| h == f)) {
-                                Some(k) => {
-                                    ui.label(format!("{} of {}", k + 1, hits.len()));
-                                }
-                                None if hits.len() == 1 => {
-                                    ui.label("1 match");
-                                }
-                                None if any => {
-                                    ui.label(format!("{} matches", hits.len()));
-                                }
-                                None => crate::controls::dialog::why(ui, "no matches"),
-                            }
-                        });
-                        ui.end_row();
+            }
+            ui.add(egui::Label::new(RichText::new(&title).strong()).truncate());
+            crate::controls::dialog::form(ui, "transcription-form", |ui| {
+                crate::controls::dialog::row(ui, "Search", |ui| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut t.search)
+                            .hint_text("a word")
+                            .desired_width(150.0),
+                    );
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        let back = ui.input(|i| i.modifiers.shift);
+                        go = Some(if back { Jump::Previous } else { Jump::Next });
+                        r.request_focus();
                     }
-                    let transcripts = read
-                        .as_deref()
-                        .map_or(&[][..], |r| r.transcripts.as_slice());
-                    if read.as_ref().is_some_and(|r| r.media.is_some()) && !transcripts.is_empty() {
-                        crate::controls::dialog::row(ui, "Transcript", |ui| {
-                            let main = transcripts.iter().find(|x| x.main).or(transcripts.first());
-                            egui::ComboBox::from_id_salt("transcription-main")
-                                .selected_text(main.map_or("", |m| m.label.as_str()))
-                                .show_ui(ui, |ui| {
-                                    for x in transcripts {
-                                        if ui.selectable_label(x.main, &x.label).clicked()
-                                            && !x.main
-                                        {
-                                            acts.push(Act::Main(x.key.clone()));
-                                        }
-                                    }
-                                });
-                            let others: Vec<&Transcript> =
-                                transcripts.iter().filter(|x| !x.main).collect();
-                            if !others.is_empty() {
-                                ui.menu_button("Remove", |ui| {
-                                    for x in others {
-                                        if ui.button(&x.label).clicked() {
-                                            acts.push(Act::Remove(x.key.clone()));
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            }
-                        });
-                    }
-                    if !found.is_empty() || transcripts.len() > 1 {
-                        crate::controls::dialog::row(ui, "Differences", |ui| {
-                            for (label, to) in JUMPS {
-                                if ui
-                                    .add_enabled(!found.is_empty(), egui::Button::new(label))
-                                    .clicked()
-                                {
-                                    go_difference = Some(to);
-                                }
-                            }
-                            match t.difference.filter(|d| *d < found.len()) {
-                                Some(d) => {
-                                    ui.label(format!("{} of {}", d + 1, found.len()));
-                                }
-                                None if found.len() == 1 => {
-                                    ui.label("1 difference");
-                                }
-                                None if !found.is_empty() => {
-                                    ui.label(format!("{} differences", found.len()));
-                                }
-                                None => crate::controls::dialog::why(ui, "the transcripts agree"),
-                            }
-                        });
-                    }
-                    crate::controls::dialog::row(ui, "Playhead", |ui| {
-                        let mut follow = !t.hold;
-                        if ui.checkbox(&mut follow, "Follow").changed() {
-                            t.hold = !follow;
-                        }
-                    });
-                    crate::controls::dialog::row(ui, "Silences", |ui| {
-                        let silences = items.as_ref().is_some_and(|i| i.iter().any(|x| x.silence));
-                        if ui
-                            .add_enabled(silences, egui::Button::new("Remove Silent Portions"))
-                            .clicked()
-                        {
-                            acts.push(Act::RemoveSilences);
-                        }
-                        if !silences {
-                            crate::controls::dialog::why(ui, "no pause of a second or more");
-                        }
-                    });
-                    crate::controls::dialog::row(ui, "Filler Words", |ui| {
-                        let fillers = items.as_ref().map_or(0, |i| {
-                            i.iter()
-                                .filter(|x| x.filler && !is_left_out(x, &left_out))
-                                .count()
-                        });
-                        if ui
-                            .add_enabled(
-                                fillers > 0,
-                                egui::Button::new(format!("Delete {fillers}")),
-                            )
-                            .clicked()
-                        {
-                            acts.push(Act::Fillers);
-                        }
-                        if t.fillers_in.is_none() && t.detected.is_none() {
-                            crate::controls::dialog::why(ui, "no language known: pick one");
-                        }
-                        let auto = match &t.detected {
-                            Some(code) => format!("Auto: {}", super::speech::language_label(code)),
-                            None => "Auto".to_string(),
-                        };
-                        let chosen = t
-                            .fillers_in
-                            .as_deref()
-                            .map_or_else(|| auto.clone(), super::speech::language_label);
-                        egui::ComboBox::from_id_salt("transcription-fillers")
-                            .selected_text(chosen)
-                            .height(320.0)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut t.fillers_in, None, auto.clone());
-                                for code in vidcut_project::transcript::FILLER_LANGUAGES {
-                                    ui.selectable_value(
-                                        &mut t.fillers_in,
-                                        Some(code.to_string()),
-                                        super::speech::language_label(code),
-                                    );
-                                }
-                            });
-                        if ui.button("Edit…").clicked() {
-                            let language = t
-                                .fillers_in
-                                .clone()
-                                .or_else(|| t.detected.clone())
-                                .unwrap_or_else(|| "en".into());
-                            t.editing = Some(FillerEditor::new(language, Scope::Project));
-                            t.edit_error = None;
-                        }
-                    });
-                    crate::controls::dialog::row(ui, "Speakers", |ui| {
-                        let has_speakers = items
-                            .as_ref()
-                            .is_some_and(|i| i.iter().any(|x| x.who.is_some()));
-                        if ui
-                            .add_enabled(has_speakers, egui::Button::new("Match Speakers"))
-                            .clicked()
-                        {
-                            acts.push(Act::MatchSpeakers);
-                        }
-                        if ui.button("Known Voices…").clicked() {
-                            acts.push(Act::OpenVoices);
-                        }
-                    });
                 });
-                if !missing.is_empty() {
+                if !needle.is_empty() {
+                    ui.label("");
                     ui.horizontal_wrapped(|ui| {
-                        let (text, button) = match shown {
-                            Some(Shown::Timeline) => (
-                                format!(
-                                    "The media of {} isn't transcribed",
-                                    super::speech::listed(
-                                        &missing
-                                            .iter()
-                                            .map(|&m| {
-                                                p.media(m).map_or_else(
-                                                    || m.to_string(),
-                                                    |x| x.name.clone(),
-                                                )
-                                            })
-                                            .collect::<Vec<_>>()
-                                    )
-                                ),
-                                "Transcribe Missing Clips",
-                            ),
-                            _ => ("Not transcribed yet".to_string(), "Transcribe Audio…"),
-                        };
-                        crate::controls::dialog::warn(ui, text);
-                        if ui.button(button).clicked() {
-                            acts.push(Act::Transcribe(missing.clone()));
+                        let any = !hits.is_empty();
+                        for (label, to) in JUMPS {
+                            if ui.add_enabled(any, egui::Button::new(label)).clicked() {
+                                go = Some(to);
+                            }
+                        }
+                        match t.found.and_then(|f| hits.iter().position(|&h| h == f)) {
+                            Some(k) => {
+                                ui.label(format!("{} of {}", k + 1, hits.len()));
+                            }
+                            None if hits.len() == 1 => {
+                                ui.label("1 match");
+                            }
+                            None if any => {
+                                ui.label(format!("{} matches", hits.len()));
+                            }
+                            None => crate::controls::dialog::why(ui, "no matches"),
                         }
                     });
+                    ui.end_row();
                 }
-                if let Some(e) = &error {
-                    crate::controls::dialog::warn(ui, e.clone());
-                }
-                ui.separator();
-                let height = (ui.available_height() - t.footer.max(FOOTER)).max(80.0);
-                let mut placed: Vec<(usize, Rect)> = Vec::new();
-                let mut visible = Rect::NOTHING;
-                let mut spot: Option<Pos2> = None;
-                match &items {
-                    None if shown.is_none() => {
-                        ui.label(dim(
-                            "Open a clip in the Source viewer, or show the timeline",
-                        ));
-                    }
-                    None if have_words => {
-                        ui.label(dim("Reading the words…"));
-                    }
-                    None => {}
-                    Some([]) => {
-                        ui.label(dim("No words were heard"));
-                    }
-                    Some(items) => {
-                        let width = ui.available_width() - 16.0;
-                        let look = Look {
-                            version: t.version,
-                            selection: t.selection,
-                            left_out: left_out.clone(),
-                            hits: hits.clone(),
-                            width: width as i32,
-                        };
-                        let now = playhead.and_then(|f| at_frame(items, f));
-                        if !t.hold && playing && now.is_some() && now != t.followed {
-                            t.scroll_to = now.map(|i| (i, false));
-                        }
-                        t.followed = now;
-                        match &mut t.look {
-                            Some((l, paras)) if *l == look => {
-                                for para in paras.iter_mut() {
-                                    let here = now.filter(|i| para.items.contains(i));
-                                    if para.playhead != here {
-                                        *para = layout(ui, items, para.items.clone(), &look, now);
+                let transcripts = read
+                    .as_deref()
+                    .map_or(&[][..], |r| r.transcripts.as_slice());
+                if read.as_ref().is_some_and(|r| r.media.is_some()) && !transcripts.is_empty() {
+                    crate::controls::dialog::row(ui, "Transcript", |ui| {
+                        let main = transcripts.iter().find(|x| x.main).or(transcripts.first());
+                        egui::ComboBox::from_id_salt("transcription-main")
+                            .selected_text(main.map_or("", |m| m.label.as_str()))
+                            .show_ui(ui, |ui| {
+                                for x in transcripts {
+                                    if ui.selectable_label(x.main, &x.label).clicked() && !x.main {
+                                        acts.push(Act::Main(x.key.clone()));
                                     }
-                                }
-                            }
-                            _ => {
-                                let laid = paragraphs(items)
-                                    .into_iter()
-                                    .map(|r| layout(ui, items, r, &look, now))
-                                    .collect();
-                                t.look = Some((look, laid));
-                            }
-                        }
-                        let paras = &t.look.as_ref().expect("laid out").1;
-                        let everyone = people(items);
-                        egui::ScrollArea::vertical()
-                            .id_salt("transcription-text")
-                            .auto_shrink([false, false])
-                            .max_height(height)
-                            .show(ui, |ui| {
-                                visible = ui.clip_rect();
-                                let mut speaking: Option<&str> = None;
-                                for (k, para) in paras.iter().enumerate() {
-                                    let first = &items[para.items.start];
-                                    if !first.silence {
-                                        let new = first
-                                            .who
-                                            .as_ref()
-                                            .filter(|w| speaking != Some(w.person.as_str()));
-                                        ui.horizontal(|ui| {
-                                            if let (Some(w), Some(heard)) = (new, &first.heard) {
-                                                let naming = Naming {
-                                                    at: k,
-                                                    renaming: &mut t.renaming,
-                                                    text: &mut t.naming,
-                                                };
-                                                speaker_name(
-                                                    ui, w, heard, &everyone, naming, &mut acts,
-                                                );
-                                            }
-                                            ui.label(
-                                                RichText::new(tc(self, first.start))
-                                                    .small()
-                                                    .color(theme::colors().text_dim),
-                                            );
-                                        });
-                                        if let Some(p) = person(first) {
-                                            speaking = Some(p);
-                                        }
-                                    }
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        para.galley.size(),
-                                        Sense::click_and_drag(),
-                                    );
-                                    ui.painter().galley(
-                                        rect.min,
-                                        para.galley.clone(),
-                                        theme::colors().text,
-                                    );
-                                    for [a, b] in &para.dotted {
-                                        let line = [rect.min + a.to_vec2(), rect.min + b.to_vec2()];
-                                        ui.painter().extend(Shape::dotted_line(
-                                            &line,
-                                            theme::colors().accent,
-                                            3.0,
-                                            0.9,
-                                        ));
-                                    }
-                                    if let Some(d) = t.picking.and_then(|n| found.get(n))
-                                        && para.items.contains(&d.first)
-                                    {
-                                        spot = word_spot(para, d.first)
-                                            .map(|p| rect.min + p.to_vec2());
-                                    }
-                                    if let Some((i, center)) = t.scroll_to
-                                        && para.items.contains(&i)
-                                    {
-                                        let align = center.then_some(egui::Align::Center);
-                                        ui.scroll_to_rect(rect, align);
-                                        t.scroll_to = None;
-                                    }
-                                    placed.push((k, rect));
-                                    ui.add_space(if first.silence { 2.0 } else { 6.0 });
                                 }
                             });
-                    }
-                }
-                if let Some(items) = &items
-                    && let Some((_, paras)) = &t.look
-                {
-                    let pointer = ui.input(|i| i.pointer.interact_pos());
-                    let hovered = pointer
-                        .filter(|pos| visible.contains(*pos) && ui.rect_contains_pointer(visible))
-                        .and_then(|pos| {
-                            let (k, rect) = placed.iter().find(|(_, r)| r.contains(pos))?;
-                            Some(hit(&paras[*k], pos - rect.min))
-                        });
-                    let (pressed, down, released) = ui.input(|i| {
-                        (
-                            i.pointer.primary_pressed(),
-                            i.pointer.primary_down(),
-                            i.pointer.primary_released(),
-                        )
+                        let others: Vec<&Transcript> =
+                            transcripts.iter().filter(|x| !x.main).collect();
+                        if !others.is_empty() {
+                            ui.menu_button("Remove", |ui| {
+                                for x in others {
+                                    if ui.button(&x.label).clicked() {
+                                        acts.push(Act::Remove(x.key.clone()));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
                     });
-                    if pressed && let Some(h) = hovered {
-                        t.anchor = Some(h);
-                        t.selection = Some((h, h));
-                        t.dragging = true;
-                        t.moved = false;
-                    }
-                    if t.dragging
-                        && down
-                        && let (Some(a), Some(h)) = (t.anchor, hovered)
-                    {
-                        t.moved |= h != a;
-                        t.selection = Some((a.min(h), a.max(h)));
-                    }
-                    if t.dragging && released {
-                        t.dragging = false;
-                        if let Some((a, _, start, end)) = t.selected(items) {
-                            match t.moved {
-                                false => acts.push(Act::Seek(items[a].end)),
-                                true => acts.push(Act::Marks(start, end)),
-                            }
-                            t.picking = items[a].differs.filter(|_| !t.moved);
-                            if t.picking.is_some() {
-                                t.difference = t.picking;
-                                opened = true;
+                }
+                if !found.is_empty() || transcripts.len() > 1 {
+                    crate::controls::dialog::row(ui, "Differences", |ui| {
+                        for (label, to) in JUMPS {
+                            if ui
+                                .add_enabled(!found.is_empty(), egui::Button::new(label))
+                                .clicked()
+                            {
+                                go_difference = Some(to);
                             }
                         }
-                    }
+                        match t.difference.filter(|d| *d < found.len()) {
+                            Some(d) => {
+                                ui.label(format!("{} of {}", d + 1, found.len()));
+                            }
+                            None if found.len() == 1 => {
+                                ui.label("1 difference");
+                            }
+                            None if !found.is_empty() => {
+                                ui.label(format!("{} differences", found.len()));
+                            }
+                            None => crate::controls::dialog::why(ui, "the transcripts agree"),
+                        }
+                    });
                 }
-                if let Some(n) = t.picking
-                    && let (Some(d), Some(items), Some(at)) = (found.get(n), items, spot)
-                    && visible.contains(at)
-                {
-                    let now = text_of(&items[d.first..=d.last]);
-                    let mut typing = false;
-                    let area = egui::Area::new(egui::Id::unique("transcription-picks"))
-                        .order(egui::Order::Foreground)
-                        .fixed_pos(at + Vec2::new(0.0, 2.0))
-                        .show(ui.ctx(), |ui| {
-                            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                                for (k, pick) in d.picks.iter().enumerate() {
+                crate::controls::dialog::row(ui, "Playhead", |ui| {
+                    let mut follow = !t.hold;
+                    if ui.checkbox(&mut follow, "Follow").changed() {
+                        t.hold = !follow;
+                    }
+                });
+                crate::controls::dialog::row(ui, "Silences", |ui| {
+                    let silences = items.as_ref().is_some_and(|i| i.iter().any(|x| x.silence));
+                    if ui
+                        .add_enabled(silences, egui::Button::new("Remove Silent Portions"))
+                        .clicked()
+                    {
+                        acts.push(Act::RemoveSilences);
+                    }
+                    if !silences {
+                        crate::controls::dialog::why(ui, "no pause of a second or more");
+                    }
+                });
+                crate::controls::dialog::row(ui, "Filler Words", |ui| {
+                    let fillers = items.as_ref().map_or(0, |i| {
+                        i.iter()
+                            .filter(|x| x.filler && !is_left_out(x, &left_out))
+                            .count()
+                    });
+                    if ui
+                        .add_enabled(fillers > 0, egui::Button::new(format!("Delete {fillers}")))
+                        .clicked()
+                    {
+                        acts.push(Act::Fillers);
+                    }
+                    if t.fillers_in.is_none() && t.detected.is_none() {
+                        crate::controls::dialog::why(ui, "no language known: pick one");
+                    }
+                    let auto = match &t.detected {
+                        Some(code) => format!("Auto: {}", super::speech::language_label(code)),
+                        None => "Auto".to_string(),
+                    };
+                    let chosen = t
+                        .fillers_in
+                        .as_deref()
+                        .map_or_else(|| auto.clone(), super::speech::language_label);
+                    egui::ComboBox::from_id_salt("transcription-fillers")
+                        .selected_text(chosen)
+                        .height(320.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut t.fillers_in, None, auto.clone());
+                            for code in vidcut_project::transcript::FILLER_LANGUAGES {
+                                ui.selectable_value(
+                                    &mut t.fillers_in,
+                                    Some(code.to_string()),
+                                    super::speech::language_label(code),
+                                );
+                            }
+                        });
+                    if ui.button("Edit…").clicked() {
+                        let language = t
+                            .fillers_in
+                            .clone()
+                            .or_else(|| t.detected.clone())
+                            .unwrap_or_else(|| "en".into());
+                        t.editing = Some(FillerEditor::new(language, Scope::Project));
+                        t.edit_error = None;
+                    }
+                });
+                crate::controls::dialog::row(ui, "Speakers", |ui| {
+                    let has_speakers = items
+                        .as_ref()
+                        .is_some_and(|i| i.iter().any(|x| x.who.is_some()));
+                    if ui
+                        .add_enabled(has_speakers, egui::Button::new("Match Speakers"))
+                        .clicked()
+                    {
+                        acts.push(Act::MatchSpeakers);
+                    }
+                    if ui.button("Known Voices…").clicked() {
+                        acts.push(Act::OpenVoices);
+                    }
+                });
+            });
+            if !missing.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    let (text, button) = match shown {
+                        Some(Shown::Timeline) => (
+                            format!(
+                                "The media of {} isn't transcribed",
+                                super::speech::listed(
+                                    &missing
+                                        .iter()
+                                        .map(|&m| {
+                                            p.media(m)
+                                                .map_or_else(|| m.to_string(), |x| x.name.clone())
+                                        })
+                                        .collect::<Vec<_>>()
+                                )
+                            ),
+                            "Transcribe Missing Clips",
+                        ),
+                        _ => ("Not transcribed yet".to_string(), "Transcribe Audio…"),
+                    };
+                    crate::controls::dialog::warn(ui, text);
+                    if ui.button(button).clicked() {
+                        acts.push(Act::Transcribe(missing.clone()));
+                    }
+                });
+            }
+            if let Some(e) = &error {
+                crate::controls::dialog::warn(ui, e.clone());
+            }
+            ui.separator();
+            let height = (ui.available_height() - t.footer.max(FOOTER)).max(80.0);
+            let mut placed: Vec<(usize, Rect)> = Vec::new();
+            let mut visible = Rect::NOTHING;
+            let mut spot: Option<Pos2> = None;
+            match &items {
+                None if shown.is_none() => {
+                    ui.label(dim(
+                        "Open a clip in the Source viewer, or show the timeline",
+                    ));
+                }
+                None if have_words => {
+                    ui.label(dim("Reading the words…"));
+                }
+                None => {}
+                Some([]) => {
+                    ui.label(dim("No words were heard"));
+                }
+                Some(items) => {
+                    let width = ui.available_width() - 16.0;
+                    let look = Look {
+                        version: t.version,
+                        selection: t.selection,
+                        left_out: left_out.clone(),
+                        hits: hits.clone(),
+                        width: width as i32,
+                    };
+                    let now = playhead.and_then(|f| at_frame(items, f));
+                    if !t.hold && playing && now.is_some() && now != t.followed {
+                        t.scroll_to = now.map(|i| (i, false));
+                    }
+                    t.followed = now;
+                    match &mut t.look {
+                        Some((l, paras)) if *l == look => {
+                            for para in paras.iter_mut() {
+                                let here = now.filter(|i| para.items.contains(i));
+                                if para.playhead != here {
+                                    *para = layout(ui, items, para.items.clone(), &look, now);
+                                }
+                            }
+                        }
+                        _ => {
+                            let laid = paragraphs(items)
+                                .into_iter()
+                                .map(|r| layout(ui, items, r, &look, now))
+                                .collect();
+                            t.look = Some((look, laid));
+                        }
+                    }
+                    let paras = &t.look.as_ref().expect("laid out").1;
+                    let everyone = people(items);
+                    egui::ScrollArea::vertical()
+                        .id_salt("transcription-text")
+                        .auto_shrink([false, false])
+                        .max_height(height)
+                        .show(ui, |ui| {
+                            visible = ui.clip_rect();
+                            let mut speaking: Option<&str> = None;
+                            for (k, para) in paras.iter().enumerate() {
+                                let first = &items[para.items.start];
+                                if !first.silence {
+                                    let new = first
+                                        .who
+                                        .as_ref()
+                                        .filter(|w| speaking != Some(w.person.as_str()));
                                     ui.horizontal(|ui| {
-                                        let text = match pick.text.is_empty() {
-                                            true => "(no words)",
-                                            false => pick.text.as_str(),
-                                        };
-                                        let label = format!("{}  {text}", k + 1);
-                                        if ui.selectable_label(pick.text == now, label).clicked() {
-                                            acts.push(Act::Pick(n, k));
+                                        if let (Some(w), Some(heard)) = (new, &first.heard) {
+                                            let naming = Naming {
+                                                at: k,
+                                                renaming: &mut t.renaming,
+                                                text: &mut t.naming,
+                                            };
+                                            speaker_name(
+                                                ui, w, heard, &everyone, naming, &mut acts,
+                                            );
                                         }
                                         ui.label(
-                                            RichText::new(&pick.names)
+                                            RichText::new(tc(self, first.start))
                                                 .small()
                                                 .color(theme::colors().text_dim),
                                         );
                                     });
+                                    if let Some(p) = person(first) {
+                                        speaking = Some(p);
+                                    }
                                 }
-                                ui.separator();
-                                typing = ui.button("Edit…").clicked();
-                            });
+                                let (rect, _) = ui.allocate_exact_size(
+                                    para.galley.size(),
+                                    Sense::click_and_drag(),
+                                );
+                                ui.painter().galley(
+                                    rect.min,
+                                    para.galley.clone(),
+                                    theme::colors().text,
+                                );
+                                for [a, b] in &para.dotted {
+                                    let line = [rect.min + a.to_vec2(), rect.min + b.to_vec2()];
+                                    ui.painter().extend(Shape::dotted_line(
+                                        &line,
+                                        theme::colors().accent,
+                                        3.0,
+                                        0.9,
+                                    ));
+                                }
+                                if let Some(d) = t.picking.and_then(|n| found.get(n))
+                                    && para.items.contains(&d.first)
+                                {
+                                    spot = word_spot(para, d.first).map(|p| rect.min + p.to_vec2());
+                                }
+                                if let Some((i, center)) = t.scroll_to
+                                    && para.items.contains(&i)
+                                {
+                                    let align = center.then_some(egui::Align::Center);
+                                    ui.scroll_to_rect(rect, align);
+                                    t.scroll_to = None;
+                                }
+                                placed.push((k, rect));
+                                ui.add_space(if first.silence { 2.0 } else { 6.0 });
+                            }
                         });
-                    if typing {
+                }
+            }
+            if let Some(items) = &items
+                && let Some((_, paras)) = &t.look
+            {
+                let pointer = ui.input(|i| i.pointer.interact_pos());
+                let hovered = pointer
+                    .filter(|pos| visible.contains(*pos) && ui.rect_contains_pointer(visible))
+                    .and_then(|pos| {
+                        let (k, rect) = placed.iter().find(|(_, r)| r.contains(pos))?;
+                        Some(hit(&paras[*k], pos - rect.min))
+                    });
+                let (pressed, down, released) = ui.input(|i| {
+                    (
+                        i.pointer.primary_pressed(),
+                        i.pointer.primary_down(),
+                        i.pointer.primary_released(),
+                    )
+                });
+                if pressed && let Some(h) = hovered {
+                    t.anchor = Some(h);
+                    t.selection = Some((h, h));
+                    t.dragging = true;
+                    t.moved = false;
+                }
+                if t.dragging
+                    && down
+                    && let (Some(a), Some(h)) = (t.anchor, hovered)
+                {
+                    t.moved |= h != a;
+                    t.selection = Some((a.min(h), a.max(h)));
+                }
+                if t.dragging && released {
+                    t.dragging = false;
+                    if let Some((a, _, start, end)) = t.selected(items) {
+                        match t.moved {
+                            false => acts.push(Act::Seek(items[a].end)),
+                            true => acts.push(Act::Marks(start, end)),
+                        }
+                        t.picking = items[a].differs.filter(|_| !t.moved);
+                        if t.picking.is_some() {
+                            t.difference = t.picking;
+                            opened = true;
+                        }
+                    }
+                }
+            }
+            if let Some(n) = t.picking
+                && let (Some(d), Some(items), Some(at)) = (found.get(n), items, spot)
+                && visible.contains(at)
+            {
+                let now = text_of(&items[d.first..=d.last]);
+                let mut typing = false;
+                let area = egui::Area::new(egui::Id::unique("transcription-picks"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(at + Vec2::new(0.0, 2.0))
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            for (k, pick) in d.picks.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    let text = match pick.text.is_empty() {
+                                        true => "(no words)",
+                                        false => pick.text.as_str(),
+                                    };
+                                    let label = format!("{}  {text}", k + 1);
+                                    if ui.selectable_label(pick.text == now, label).clicked() {
+                                        acts.push(Act::Pick(n, k));
+                                    }
+                                    ui.label(
+                                        RichText::new(&pick.names)
+                                            .small()
+                                            .color(theme::colors().text_dim),
+                                    );
+                                });
+                            }
+                            ui.separator();
+                            typing = ui.button("Edit…").clicked();
+                        });
+                    });
+                if typing {
+                    t.typing = Some(Typing {
+                        media: d.media,
+                        stream: d.stream,
+                        start: d.start,
+                        end: d.end,
+                        text: now,
+                        focus: true,
+                    });
+                    t.picking = None;
+                } else if area.response.clicked_elsewhere() && !opened {
+                    t.picking = None;
+                }
+            }
+            let footer_top = ui.cursor().top();
+            ui.separator();
+            let selected = items.as_ref().and_then(|i| t.selected(i));
+            ui.horizontal_wrapped(|ui| match (&items, selected) {
+                (Some(items), Some((a, b, start, end))) => {
+                    let words = items[a..=b].iter().filter(|i| !i.silence).count();
+                    ui.label(format!(
+                        "{words} word(s), {} – {} ({})",
+                        tc(self, start),
+                        tc(self, end - 1),
+                        match &shown {
+                            Some(Shown::Media(_)) => tc(self, end - start),
+                            _ => self.src_tc(end - start),
+                        }
+                    ));
+                }
+                _ => {
+                    ui.label(dim(
+                        "Click a word to go there; drag over words to mark them.",
+                    ));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                let any = selected.is_some();
+                let button = |ui: &mut egui::Ui, label: &str| {
+                    ui.add_enabled(any, egui::Button::new(label)).clicked()
+                };
+                match shown {
+                    Some(Shown::Timeline) => {
+                        if button(ui, "Cut") {
+                            acts.push(Act::Cut);
+                        }
+                        let pasted = self.snap.clipboard > 0;
+                        if ui.add_enabled(pasted, egui::Button::new("Paste")).clicked() {
+                            acts.push(Act::Paste);
+                        }
+                        if button(ui, "Delete") {
+                            acts.push(Act::Delete);
+                        }
+                        if button(ui, "Add Marker") {
+                            acts.push(Act::Marker);
+                        }
+                    }
+                    Some(Shown::Media(_)) => {
+                        if button(ui, "Delete") {
+                            acts.push(Act::Delete);
+                        }
+                        if button(ui, "Undelete") {
+                            acts.push(Act::Undelete);
+                        }
+                        ui.separator();
+                        for (label, method) in [
+                            ("Place on Top", "edit.place_on_top"),
+                            ("Insert", "edit.insert"),
+                            ("Append", "edit.append"),
+                        ] {
+                            if button(ui, label) {
+                                acts.push(Act::Edit(method));
+                            }
+                        }
+                        ui.separator();
+                        if button(ui, "Create Subclip") {
+                            acts.push(Act::Subclip);
+                        }
+                        if button(ui, "Add Marker") {
+                            acts.push(Act::Marker);
+                        }
+                    }
+                    None => {}
+                }
+                if button(ui, "Copy") {
+                    acts.push(Act::Copy);
+                }
+                if !any {
+                    crate::controls::dialog::why(ui, "select words first");
+                }
+                let one_file = selected.zip(items).and_then(|((a, b, _, _), items)| {
+                    let mut heard = items[a..=b].iter().filter_map(|i| i.heard.as_ref());
+                    let first = heard.next()?;
+                    let mut end = first.file.1;
+                    for h in heard {
+                        if (h.media, h.stream) != (first.media, first.stream) {
+                            return None;
+                        }
+                        end = end.max(h.file.1);
+                    }
+                    let spoken = items[a..=b].iter().any(|i| i.who.is_some());
+                    Some((first.clone(), end, text_of(&items[a..=b]), spoken))
+                });
+                if let Some((first, end, text, spoken)) = one_file {
+                    if ui.button("Edit").clicked() {
                         t.typing = Some(Typing {
-                            media: d.media,
-                            stream: d.stream,
-                            start: d.start,
-                            end: d.end,
-                            text: now,
+                            media: first.media,
+                            stream: first.stream,
+                            start: first.file.0,
+                            end,
+                            text,
                             focus: true,
                         });
                         t.picking = None;
-                    } else if area.response.clicked_elsewhere() && !opened {
-                        t.picking = None;
                     }
-                }
-                let footer_top = ui.cursor().top();
-                ui.separator();
-                let selected = items.as_ref().and_then(|i| t.selected(i));
-                ui.horizontal_wrapped(|ui| match (&items, selected) {
-                    (Some(items), Some((a, b, start, end))) => {
-                        let words = items[a..=b].iter().filter(|i| !i.silence).count();
-                        ui.label(format!(
-                            "{words} word(s), {} – {} ({})",
-                            tc(self, start),
-                            tc(self, end - 1),
-                            match &shown {
-                                Some(Shown::Media(_)) => tc(self, end - start),
-                                _ => self.src_tc(end - start),
-                            }
-                        ));
-                    }
-                    _ => {
-                        ui.label(dim(
-                            "Click a word to go there; drag over words to mark them.",
-                        ));
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    let any = selected.is_some();
-                    let button = |ui: &mut egui::Ui, label: &str| {
-                        ui.add_enabled(any, egui::Button::new(label)).clicked()
-                    };
-                    match shown {
-                        Some(Shown::Timeline) => {
-                            if button(ui, "Cut") {
-                                acts.push(Act::Cut);
-                            }
-                            let pasted = self.snap.clipboard > 0;
-                            if ui.add_enabled(pasted, egui::Button::new("Paste")).clicked() {
-                                acts.push(Act::Paste);
-                            }
-                            if button(ui, "Delete") {
-                                acts.push(Act::Delete);
-                            }
-                            if button(ui, "Add Marker") {
-                                acts.push(Act::Marker);
-                            }
-                        }
-                        Some(Shown::Media(_)) => {
-                            if button(ui, "Delete") {
-                                acts.push(Act::Delete);
-                            }
-                            if button(ui, "Undelete") {
-                                acts.push(Act::Undelete);
-                            }
-                            ui.separator();
-                            for (label, method) in [
-                                ("Place on Top", "edit.place_on_top"),
-                                ("Insert", "edit.insert"),
-                                ("Append", "edit.append"),
-                            ] {
-                                if button(ui, label) {
-                                    acts.push(Act::Edit(method));
+                    if let (true, Some(items)) = (spoken, items) {
+                        ui.menu_button("Assign To", |ui| {
+                            for (person, name) in people(items) {
+                                if ui.button(name).clicked() {
+                                    acts.push(Act::Assign(first.clone(), end, person));
                                 }
                             }
-                            ui.separator();
-                            if button(ui, "Create Subclip") {
-                                acts.push(Act::Subclip);
-                            }
-                            if button(ui, "Add Marker") {
-                                acts.push(Act::Marker);
-                            }
-                        }
-                        None => {}
+                        });
                     }
-                    if button(ui, "Copy") {
-                        acts.push(Act::Copy);
+                }
+            });
+            let mut cancel = false;
+            if let Some(typing) = &mut t.typing {
+                ui.horizontal(|ui| {
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut typing.text)
+                            .desired_width((ui.available_width() - 150.0).max(120.0)),
+                    );
+                    if typing.focus {
+                        field.request_focus();
+                        typing.focus = false;
                     }
-                    if !any {
-                        crate::controls::dialog::why(ui, "select words first");
-                    }
-                    let one_file = selected.zip(items).and_then(|((a, b, _, _), items)| {
-                        let mut heard = items[a..=b].iter().filter_map(|i| i.heard.as_ref());
-                        let first = heard.next()?;
-                        let mut end = first.file.1;
-                        for h in heard {
-                            if (h.media, h.stream) != (first.media, first.stream) {
-                                return None;
-                            }
-                            end = end.max(h.file.1);
-                        }
-                        let spoken = items[a..=b].iter().any(|i| i.who.is_some());
-                        Some((first.clone(), end, text_of(&items[a..=b]), spoken))
-                    });
-                    if let Some((first, end, text, spoken)) = one_file {
-                        if ui.button("Edit").clicked() {
-                            t.typing = Some(Typing {
-                                media: first.media,
-                                stream: first.stream,
-                                start: first.file.0,
-                                end,
-                                text,
-                                focus: true,
-                            });
-                            t.picking = None;
-                        }
-                        if let (true, Some(items)) = (spoken, items) {
-                            ui.menu_button("Assign To", |ui| {
-                                for (person, name) in people(items) {
-                                    if ui.button(name).clicked() {
-                                        acts.push(Act::Assign(first.clone(), end, person));
-                                    }
-                                }
-                            });
-                        }
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    let ready = !typing.text.trim().is_empty();
+                    cancel = ui.button("Cancel").clicked();
+                    if ui.add_enabled(ready, egui::Button::new("Change")).clicked()
+                        || (enter && ready)
+                    {
+                        acts.push(Act::Retype);
                     }
                 });
-                let mut cancel = false;
-                if let Some(typing) = &mut t.typing {
-                    ui.horizontal(|ui| {
-                        let field = ui.add(
-                            egui::TextEdit::singleline(&mut typing.text)
-                                .desired_width((ui.available_width() - 150.0).max(120.0)),
-                        );
-                        if typing.focus {
-                            field.request_focus();
-                            typing.focus = false;
-                        }
-                        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                        let ready = !typing.text.trim().is_empty();
-                        cancel = ui.button("Cancel").clicked();
-                        if ui.add_enabled(ready, egui::Button::new("Change")).clicked()
-                            || (enter && ready)
-                        {
-                            acts.push(Act::Retype);
-                        }
-                    });
-                }
-                if cancel {
-                    t.typing = None;
-                }
-                t.footer = (ui.cursor().top() - footer_top).ceil();
-                over = ui.ui_contains_pointer() && !separate;
-                self.filler_words_window(ctx, t, &p.settings.fillers, &preferred);
-                self.subclip_window(ctx, "Create Subclip", false, &mut t.subclip);
-            },
-        );
+            }
+            if cancel {
+                t.typing = None;
+            }
+            t.footer = (ui.cursor().top() - footer_top).ceil();
+            over = ui.ui_contains_pointer() && !separate;
+            self.filler_words_window(ctx, t, &p.settings.fillers, &preferred);
+            self.subclip_window(ctx, "Create Subclip", false, &mut t.subclip);
+        });
         t.window = window;
         if let (Some(to), Some(items)) = (go, &items)
             && !hits.is_empty()

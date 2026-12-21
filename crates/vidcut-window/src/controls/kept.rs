@@ -16,7 +16,6 @@ use vidcut_base::lru::Lru;
 
 use crate::bridge::Snapshot;
 use crate::bridge::Spot;
-use crate::frame::workspace::Workspace;
 
 const REFRESH: f64 = 0.25;
 const SPEAK: f64 = 0.1;
@@ -357,131 +356,143 @@ fn others(ctx: &Context, layer: LayerId) -> usize {
     })
 }
 
-impl Workspace {
-    pub(crate) fn kept(
-        &mut self,
-        ui: &mut egui::Ui,
-        name: &'static str,
-        own: impl Hash,
-        draw: impl FnOnce(&mut Self, &mut egui::Ui),
-    ) {
-        let id = Id::unique(("kept", name));
-        if self.desk.kept.used.contains(&id) {
-            ui.scope(|ui| draw(self, ui));
-            return;
-        }
-        self.desk.kept.used.push(id);
-        ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
-            if ui.ctx().viewport_id() != ViewportId::ROOT || ui.is_sizing_pass() {
-                return draw(self, ui);
-            }
-            let mut key = DefaultHasher::new();
-            own.hash(&mut key);
-            self.desk.kept.edition.hash(&mut key);
-            let ctx = ui.ctx().clone();
-            let spoken = ctx.viewport(|v| v.this_pass.accesskit_state.is_some());
-            (ui.layer_id(), ui.is_enabled(), ui.is_visible()).hash(&mut key);
-            (bits(ui.max_rect()), bits(ui.clip_rect()), bits(ui.cursor())).hash(&mut key);
-            (ctx.pixels_per_point().to_bits(), ctx.input(|i| i.modifiers)).hash(&mut key);
-            let key = key.finish();
-            let node = ui.unique_id().accesskit_id();
-            let tiles = self.desk.tiles.as_ref();
-            let held = |panel: &&Panel| tiles.is_none_or(|t| t.show_again(&panel.tiles));
-            match self.desk.kept.unchanged(&ctx, id, key, spoken).filter(held) {
-                Some(panel) => {
-                    panel.show(ui);
-                    if spoken {
-                        ctx.with_plugin(|nodes: &mut Nodes| nodes.back.push(node));
-                    }
-                }
-                None => {
-                    let was = self.desk.kept.panels.remove(&id).map(|(_, p)| p);
-                    if let Some(panel) = self.draw_kept(ui, key, draw) {
-                        let told = match spoken {
-                            true => panel.drawn,
-                            false => was.map_or(f64::NEG_INFINITY, |p| p.told),
-                        };
-                        self.desk.kept.panels.insert(id, Panel { told, ..panel });
-                        if spoken {
-                            ctx.with_plugin(|nodes: &mut Nodes| nodes.drawn.push(node));
-                        }
-                    }
-                }
-            }
-        });
+pub(crate) fn kept_in<W>(
+    ws: &mut W,
+    kept: impl Fn(&mut W) -> &mut Kept,
+    split: impl Fn(&mut W) -> (&mut Kept, Option<&dyn crate::bridge::Strips>),
+    ui: &mut egui::Ui,
+    name: &'static str,
+    own: impl Hash,
+    draw: impl FnOnce(&mut W, &mut egui::Ui),
+) {
+    let id = Id::unique(("kept", name));
+    if kept(ws).used.contains(&id) {
+        ui.scope(|ui| draw(ws, ui));
+        return;
     }
-
-    fn draw_kept(
-        &mut self,
-        ui: &mut egui::Ui,
-        key: u64,
-        draw: impl FnOnce(&mut Self, &mut egui::Ui),
-    ) -> Option<Panel> {
+    kept(ws).used.push(id);
+    ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+        if ui.ctx().viewport_id() != ViewportId::ROOT || ui.is_sizing_pass() {
+            return draw(ws, ui);
+        }
+        let mut key = DefaultHasher::new();
+        own.hash(&mut key);
+        kept(ws).edition.hash(&mut key);
         let ctx = ui.ctx().clone();
-        let asked = self.desk.kept.asked.clone().filter(|_| !self.desk.kept.off);
-        let Some(asked) = asked else {
-            draw(self, ui);
-            return None;
-        };
-        let layer = ui.layer_id();
-        let first = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).count());
-        let beside = others(&ctx, layer);
-        let pictures = self.desk.tiles.as_ref().map_or((0, 0), |t| t.wanted());
-        let before = asked.take();
-        let under = ctx.graphics_mut(|g| std::mem::take(g.entry(layer)));
-        draw(self, ui);
-        let drawn = ctx.graphics_mut(|g| std::mem::replace(g.entry(layer), under));
-        let delay = asked.least.fetch_min(before, Relaxed);
-        let mut layers = GraphicLayers::default();
-        *layers.entry(layer) = drawn;
-        let shapes = layers.drain(&[layer], &Default::default());
-        let widgets: Vec<WidgetRect> = ctx.viewport(|v| {
-            let all = v.this_pass.widgets.get_layer(layer);
-            all.skip(first).copied().collect()
-        });
-        let focus = ctx.memory(|m| m.focused());
-        let area = (widgets.iter().filter(|w| w.interact_rect.is_positive()))
-            .fold(ui.min_rect(), |all, w| all.union(w.interact_rect))
-            .expand(ui.style().interaction.interact_radius);
-        let keeps = delay > 0
-            && others(&ctx, layer) == beside
-            && self.desk.tiles.as_ref().map_or(0, |t| t.wanted().0) == pictures.0
-            && !ctx.will_discard()
-            && !touched(&ctx, area)
-            && !widgets.iter().any(|w| Some(w.id) == focus);
-        if !keeps {
-            ctx.graphics_mut(|g| put_back(g.entry(layer), shapes));
-            return None;
-        }
-        let pieces = ctx.tessellate(shapes, ctx.pixels_per_point());
-        let mut panel = Panel {
-            key,
-            area,
-            size: ui.min_rect(),
-            shapes: joined(pieces, ui.clip_rect()),
-            textures: Vec::new(),
-            widgets,
-            tiles: (self.desk.tiles.as_ref()).map_or_else(Vec::new, |t| t.shown_after(pictures.1)),
-            told: f64::NEG_INFINITY,
-            drawn: self.desk.kept.now,
-            wake: after(self.desk.kept.now, delay),
-        };
-        panel.paint(&ctx, layer);
-        (panel.widgets)
-            .retain(|w| w.enabled && w.sense.interactive() && w.interact_rect.is_positive());
-        panel.textures = (panel.shapes.iter())
-            .filter_map(|(_, shape)| match shape {
-                Shape::Mesh(mesh) => Some(mesh.texture_id),
-                _ => None,
+        let spoken = ctx.viewport(|v| v.this_pass.accesskit_state.is_some());
+        (ui.layer_id(), ui.is_enabled(), ui.is_visible()).hash(&mut key);
+        (bits(ui.max_rect()), bits(ui.clip_rect()), bits(ui.cursor())).hash(&mut key);
+        (ctx.pixels_per_point().to_bits(), ctx.input(|i| i.modifiers)).hash(&mut key);
+        let key = key.finish();
+        let node = ui.unique_id().accesskit_id();
+        let found = {
+            let (k, tiles) = split(ws);
+            let held = |panel: &&Panel| tiles.is_none_or(|t| t.show_again(&panel.tiles));
+            k.unchanged(&ctx, id, key, spoken).filter(held).map(|p| {
+                p.show(ui);
             })
-            .filter(|t| *t != TextureId::default())
-            .collect();
-        let own = panel
-            .textures
-            .iter()
-            .all(|t| matches!(t, TextureId::Managed(_)));
-        own.then_some(panel)
+        };
+        match found {
+            Some(()) => {
+                if spoken {
+                    ctx.with_plugin(|nodes: &mut Nodes| nodes.back.push(node));
+                }
+            }
+            None => {
+                let was = kept(ws).panels.remove(&id).map(|(_, p)| p);
+                if let Some(panel) = draw_kept(ws, &kept, &split, ui, key, draw) {
+                    let told = match spoken {
+                        true => panel.drawn,
+                        false => was.map_or(f64::NEG_INFINITY, |p| p.told),
+                    };
+                    kept(ws).panels.insert(id, Panel { told, ..panel });
+                    if spoken {
+                        ctx.with_plugin(|nodes: &mut Nodes| nodes.drawn.push(node));
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn draw_kept<W>(
+    ws: &mut W,
+    kept: &impl Fn(&mut W) -> &mut Kept,
+    split: &impl Fn(&mut W) -> (&mut Kept, Option<&dyn crate::bridge::Strips>),
+    ui: &mut egui::Ui,
+    key: u64,
+    draw: impl FnOnce(&mut W, &mut egui::Ui),
+) -> Option<Panel> {
+    let ctx = ui.ctx().clone();
+    let asked = {
+        let k = kept(ws);
+        k.asked.clone().filter(|_| !k.off)
+    };
+    let Some(asked) = asked else {
+        draw(ws, ui);
+        return None;
+    };
+    let layer = ui.layer_id();
+    let first = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).count());
+    let beside = others(&ctx, layer);
+    let pictures = split(ws).1.map_or((0, 0), |t| t.wanted());
+    let before = asked.take();
+    let under = ctx.graphics_mut(|g| std::mem::take(g.entry(layer)));
+    draw(ws, ui);
+    let drawn = ctx.graphics_mut(|g| std::mem::replace(g.entry(layer), under));
+    let delay = asked.least.fetch_min(before, Relaxed);
+    let mut layers = GraphicLayers::default();
+    *layers.entry(layer) = drawn;
+    let shapes = layers.drain(&[layer], &Default::default());
+    let widgets: Vec<WidgetRect> = ctx.viewport(|v| {
+        let all = v.this_pass.widgets.get_layer(layer);
+        all.skip(first).copied().collect()
+    });
+    let focus = ctx.memory(|m| m.focused());
+    let area = (widgets.iter().filter(|w| w.interact_rect.is_positive()))
+        .fold(ui.min_rect(), |all, w| all.union(w.interact_rect))
+        .expand(ui.style().interaction.interact_radius);
+    let keeps = delay > 0
+        && others(&ctx, layer) == beside
+        && split(ws).1.map_or(0, |t| t.wanted().0) == pictures.0
+        && !ctx.will_discard()
+        && !touched(&ctx, area)
+        && !widgets.iter().any(|w| Some(w.id) == focus);
+    if !keeps {
+        ctx.graphics_mut(|g| put_back(g.entry(layer), shapes));
+        return None;
     }
+    let pieces = ctx.tessellate(shapes, ctx.pixels_per_point());
+    let shown_after = split(ws)
+        .1
+        .map_or_else(Vec::new, |t| t.shown_after(pictures.1));
+    let now = kept(ws).now;
+    let mut panel = Panel {
+        key,
+        area,
+        size: ui.min_rect(),
+        shapes: joined(pieces, ui.clip_rect()),
+        textures: Vec::new(),
+        widgets,
+        tiles: shown_after,
+        told: f64::NEG_INFINITY,
+        drawn: now,
+        wake: after(now, delay),
+    };
+    panel.paint(&ctx, layer);
+    (panel.widgets).retain(|w| w.enabled && w.sense.interactive() && w.interact_rect.is_positive());
+    panel.textures = (panel.shapes.iter())
+        .filter_map(|(_, shape)| match shape {
+            Shape::Mesh(mesh) => Some(mesh.texture_id),
+            _ => None,
+        })
+        .filter(|t| *t != TextureId::default())
+        .collect();
+    let own = panel
+        .textures
+        .iter()
+        .all(|t| matches!(t, TextureId::Managed(_)));
+    own.then_some(panel)
 }
 
 impl Panel {

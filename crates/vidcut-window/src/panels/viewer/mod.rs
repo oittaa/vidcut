@@ -77,11 +77,7 @@ enum Drag {
     },
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct Picture {
-    pub(crate) texture: Option<egui::TextureId>,
-    pub(crate) has_frame: bool,
-}
+pub(crate) use crate::controls::video::Picture;
 
 #[derive(Default)]
 pub(crate) struct ViewerUi {

@@ -19,10 +19,11 @@ use vidcut_settings::shortcuts::{
 };
 
 use crate::controls::dialog;
+use crate::controls::dialog::near_center;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::export::{Ask, Picked, near_center};
+use crate::panels::export::{Ask, Picked};
 
 #[derive(Clone)]
 struct Capture {
@@ -723,7 +724,7 @@ impl Workspace {
         let mut window = std::mem::take(&mut state.keys_window);
         let mut open = true;
         let hold = state.key_sets.drafting();
-        let (close, asked) = crate::controls::dialog::held_window(
+        let (close, asked) = crate::frame::window::held_window(
             ctx,
             &mut window,
             owner,

@@ -472,7 +472,7 @@ impl Workspace {
         let mut cancel = false;
         let owner = self.desk.main_window;
         let mut window = std::mem::take(&mut self.pool.sync_clips.window);
-        dialog::separate_window(ctx, &mut window, owner, &WINDOW, &mut open, |ui| {
+        crate::frame::window::separate_window(ctx, &mut window, owner, &WINDOW, &mut open, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             self.sync_clips_pictures(ui, &p);
             self.sync_clips_bar(ui, &p);

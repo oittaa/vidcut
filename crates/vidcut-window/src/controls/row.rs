@@ -1,7 +1,5 @@
 use eframe::egui;
 
-use crate::frame::workspace::Workspace;
-
 pub(crate) struct Row<'a, T> {
     pub left: &'a [T],
     pub fill: Option<(T, egui::Align)>,
@@ -67,17 +65,17 @@ struct Run<'a, T> {
 }
 
 impl<T: Copy> Run<'_, T> {
-    fn draw<F, M>(
+    fn draw<W, F, M>(
         &self,
-        ws: &mut Workspace,
+        ws: &mut W,
         ui: &mut egui::Ui,
         places: impl Iterator<Item = Option<usize>>,
         draw: &mut F,
         menu: &M,
     ) -> Option<u8>
     where
-        F: FnMut(&mut Workspace, &mut egui::Ui, T) -> egui::Response,
-        M: Fn(&mut Workspace, &mut egui::Ui, &mut F),
+        F: FnMut(&mut W, &mut egui::Ui, T) -> egui::Response,
+        M: Fn(&mut W, &mut egui::Ui, &mut F),
     {
         let mut last = None;
         for p in places {
@@ -97,86 +95,84 @@ impl<T: Copy> Run<'_, T> {
     }
 }
 
-impl Workspace {
-    pub(crate) fn fit_row<T: Copy + PartialEq>(
-        &mut self,
-        ui: &mut egui::Ui,
-        row: Row<T>,
-        mut draw: impl FnMut(&mut Self, &mut egui::Ui, T) -> egui::Response,
-    ) {
-        let gap = ui.spacing().item_spacing.x;
-        let items: Vec<T> = row.left.iter().chain(row.right).copied().collect();
-        let mut sizer = ui.new_child(egui::UiBuilder::new().sizing_pass().invisible());
-        let slots: Vec<Slot> = items
-            .iter()
-            .enumerate()
-            .map(|(k, &i)| Slot {
-                width: draw(self, &mut sizer, i).rect.width() + gap,
-                group: (row.group)(i),
-                right: k >= row.left.len(),
+pub(crate) fn fit_row<W, T: Copy + PartialEq>(
+    ws: &mut W,
+    ui: &mut egui::Ui,
+    row: Row<T>,
+    mut draw: impl FnMut(&mut W, &mut egui::Ui, T) -> egui::Response,
+) {
+    let gap = ui.spacing().item_spacing.x;
+    let items: Vec<T> = row.left.iter().chain(row.right).copied().collect();
+    let mut sizer = ui.new_child(egui::UiBuilder::new().sizing_pass().invisible());
+    let slots: Vec<Slot> = items
+        .iter()
+        .enumerate()
+        .map(|(k, &i)| Slot {
+            width: draw(ws, &mut sizer, i).rect.width() + gap,
+            group: (row.group)(i),
+            right: k >= row.left.len(),
+        })
+        .collect();
+    let sep = sizer.separator().rect.width() + gap;
+    let more = more_button(&mut sizer, |_| {}).rect.width() + gap;
+    let leaving: Vec<usize> = row
+        .leaving
+        .iter()
+        .filter_map(|l| items.iter().position(|i| i == l))
+        .collect();
+    let room = ui.available_width();
+    let gone = &leaving[..hidden(room, more, sep, &slots, &leaving)];
+    let squeezed = need(more, sep, &slots, gone) > room;
+    let run = Run {
+        items: &items,
+        slots: &slots,
+        first: gone.first().copied().unwrap_or_default(),
+    };
+    let id = ui.unique_id();
+    let menu = |ws: &mut W, ui: &mut egui::Ui, draw: &mut _| {
+        let scope = egui::UiBuilder::new().scope_id(id.with("more"));
+        ui.scope_builder(scope, |ui| {
+            more_button(ui, |ui| {
+                let hidden = (0..items.len()).filter(|k| gone.contains(k)).map(Some);
+                run.draw(ws, ui, hidden, draw, &|_, _, _| {});
             })
-            .collect();
-        let sep = sizer.separator().rect.width() + gap;
-        let more = more_button(&mut sizer, |_| {}).rect.width() + gap;
-        let leaving: Vec<usize> = row
-            .leaving
-            .iter()
-            .filter_map(|l| items.iter().position(|i| i == l))
-            .collect();
-        let room = ui.available_width();
-        let gone = &leaving[..hidden(room, more, sep, &slots, &leaving)];
-        let squeezed = need(more, sep, &slots, gone) > room;
-        let run = Run {
-            items: &items,
-            slots: &slots,
-            first: gone.first().copied().unwrap_or_default(),
-        };
-        let id = ui.unique_id();
-        let menu = |ws: &mut Self, ui: &mut egui::Ui, draw: &mut _| {
-            let scope = egui::UiBuilder::new().scope_id(id.with("more"));
-            ui.scope_builder(scope, |ui| {
-                more_button(ui, |ui| {
-                    let hidden = (0..items.len()).filter(|k| gone.contains(k)).map(Some);
-                    run.draw(ws, ui, hidden, draw, &|_, _, _| {});
-                })
-            });
-        };
-        let last = run.draw(
-            self,
-            ui,
-            places(&slots, gone, false).into_iter(),
-            &mut draw,
-            &menu,
-        );
-        let right = places(&slots, gone, true);
-        if let Some((fill, align)) = row.fill {
-            let mut room = ui.available_width() - width(more, sep, &slots, gone, &right);
-            if last.is_some_and(|g| g != (row.group)(fill)) && room > sep {
-                ui.separator();
-                room -= sep;
-            }
-            if room > gap {
-                let size = egui::vec2(room - gap, ui.spacing().interact_size.y);
-                let layout = match align {
-                    egui::Align::Max => egui::Layout::right_to_left(egui::Align::Center),
-                    _ => egui::Layout::left_to_right(egui::Align::Center),
-                };
-                ui.allocate_ui_with_layout(size, layout, |ui| {
-                    ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                    draw(self, ui, fill)
-                });
-            }
+        });
+    };
+    let last = run.draw(
+        ws,
+        ui,
+        places(&slots, gone, false).into_iter(),
+        &mut draw,
+        &menu,
+    );
+    let right = places(&slots, gone, true);
+    if let Some((fill, align)) = row.fill {
+        let mut room = ui.available_width() - width(more, sep, &slots, gone, &right);
+        if last.is_some_and(|g| g != (row.group)(fill)) && room > sep {
+            ui.separator();
+            room -= sep;
         }
-        if squeezed {
-            run.draw(self, ui, right.into_iter(), &mut draw, &menu);
-        } else {
-            let layout = egui::UiBuilder::new()
-                .scope_id(id.with("right"))
-                .layout(egui::Layout::right_to_left(egui::Align::Center));
-            ui.scope_builder(layout, |ui| {
-                run.draw(self, ui, right.into_iter().rev(), &mut draw, &menu);
+        if room > gap {
+            let size = egui::vec2(room - gap, ui.spacing().interact_size.y);
+            let layout = match align {
+                egui::Align::Max => egui::Layout::right_to_left(egui::Align::Center),
+                _ => egui::Layout::left_to_right(egui::Align::Center),
+            };
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
+                draw(ws, ui, fill)
             });
         }
+    }
+    if squeezed {
+        run.draw(ws, ui, right.into_iter(), &mut draw, &menu);
+    } else {
+        let layout = egui::UiBuilder::new()
+            .scope_id(id.with("right"))
+            .layout(egui::Layout::right_to_left(egui::Align::Center));
+        ui.scope_builder(layout, |ui| {
+            run.draw(ws, ui, right.into_iter().rev(), &mut draw, &menu);
+        });
     }
 }
 
