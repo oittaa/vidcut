@@ -12,7 +12,6 @@ use crate::controls::dialog;
 use crate::controls::text::Hear;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 
 const LISTED: usize = 200;
 
@@ -94,11 +93,17 @@ fn errors(e: RetimeErrors) -> String {
     )
 }
 
-impl Workspace {
-    fn result(&self, sheet_id: &SheetId, ui: &mut egui::Ui, v: &SubtitlesRetimeAnswer) {
+impl crate::panels::timeline::TimelineView {
+    fn retime_result(
+        &self,
+        project: &Project,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        v: &SubtitlesRetimeAnswer,
+    ) {
         let c = &v.correction;
         let sections = &c.plan.sections;
-        let fps = self.fps().as_f64().max(1.0);
+        let fps = project.fps().as_f64().max(1.0);
         let colors = theme::colors();
         egui::Frame::new()
             .fill(colors.faint)
@@ -116,7 +121,10 @@ impl Workspace {
                 if sections.len() > 1 {
                     for s in sections {
                         let from = (s.from * fps).round() as i64;
-                        dialog::note(ui, format!("{} from {}", secs(s.offset), self.tc(from)));
+                        dialog::note(
+                            ui,
+                            format!("{} from {}", secs(s.offset), project.timecode(from)),
+                        );
                     }
                 }
                 if let Some(s) = plan_speed(&c.plan) {
@@ -134,11 +142,17 @@ impl Workspace {
                 }
                 egui::CollapsingHeader::new("Details")
                     .id_salt("retime-details")
-                    .show(ui, |ui| self.details(sheet_id, ui, v));
+                    .show(ui, |ui| self.retime_details(project, sheet_id, ui, v));
             });
     }
 
-    fn details(&self, sheet_id: &SheetId, ui: &mut egui::Ui, v: &SubtitlesRetimeAnswer) {
+    fn retime_details(
+        &self,
+        project: &Project,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        v: &SubtitlesRetimeAnswer,
+    ) {
         if let Some(s) = &v.speech {
             let mut line = format!("Speech: {}", secs(s.offset));
             if let Some(sp) = speed(s.speed, s.ratio.as_deref()) {
@@ -180,9 +194,6 @@ impl Workspace {
         if unmatched.is_empty() {
             return;
         }
-        let Some(p) = self.project_shared() else {
-            return;
-        };
         egui::CollapsingHeader::new(format!("{} didn't match", unmatched.len()))
             .id_salt("retime-unmatched")
             .show(ui, |ui| {
@@ -190,7 +201,7 @@ impl Workspace {
                     .max_height(160.0)
                     .show(ui, |ui| {
                         for &id in unmatched.iter().take(LISTED) {
-                            let Some(c) = p
+                            let Some(c) = project
                                 .subtitles(sheet_id)
                                 .iter()
                                 .flat_map(|t| t.cues.iter())
@@ -199,7 +210,7 @@ impl Workspace {
                                 continue;
                             };
                             let text = vidcut_project::subtitles::plain(&c.text).replace('\n', " ");
-                            ui.label(format!("{}  {text}", self.tc(c.start)));
+                            ui.label(format!("{}  {text}", project.timecode(c.start)));
                         }
                         if unmatched.len() > LISTED {
                             ui.label(dim(format!("and {} more", unmatched.len() - LISTED)));
@@ -208,16 +219,16 @@ impl Workspace {
             });
     }
 
-    pub(crate) fn retime_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.timeline.retime.take() else {
-            return;
-        };
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        let Some(at) = p.subtitle_index_of(sheet_id, d.track) else {
-            return;
-        };
+    pub(crate) fn retime_window(
+        &mut self,
+        live: &bridge::Bridge,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let mut d = self.retime.take()?;
+        let p = project?;
+        let at = p.subtitle_index_of(sheet_id, d.track)?;
         if let Some((key, ask)) = &d.asked
             && let Some(result) = ask.take()
         {
@@ -245,7 +256,7 @@ impl Workspace {
             ui.add_enabled_ui(d.asked.is_none(), |ui| {
                 dialog::form(ui, "retime-form", |ui| {
                     dialog::row(ui, "Track", |ui| ui.label(&name));
-                    d.heard = dialog::row(ui, "Hear", |ui| d.hear.ui(ui, &p, sheet_id));
+                    d.heard = dialog::row(ui, "Hear", |ui| d.hear.ui(ui, p, sheet_id));
                     dialog::row(ui, "Words", |ui| {
                         ui.checkbox(&mut d.words, "Match Words Too");
                     });
@@ -269,7 +280,7 @@ impl Workspace {
                 }
                 (_, Some(v), false) => {
                     let v = v.clone();
-                    self.result(sheet_id, ui, &v);
+                    self.retime_result(p, sheet_id, ui, &v);
                 }
                 _ => {}
             }
@@ -293,20 +304,21 @@ impl Workspace {
             });
         });
         if find {
-            let dry = d.command(&p, sheet_id, !needs.is_empty());
+            let dry = d.command(p, sheet_id, !needs.is_empty());
             d.found = None;
             d.error = None;
-            d.asked = Some((d.key(), Ask::send_request_dry(&self.live, ctx, dry)));
+            d.asked = Some((d.key(), Ask::send_request_dry(live, ctx, dry)));
         }
         if apply {
-            self.send_request(d.command(&p, sheet_id, false));
-        } else if open && !cancel {
-            self.timeline.retime = Some(d);
+            Some(d.command(p, sheet_id, false))
+        } else {
+            if open && !cancel {
+                self.retime = Some(d);
+            }
+            None
         }
     }
-}
 
-impl crate::panels::timeline::TimelineView {
     pub(super) fn open_retime(&mut self, track: SubtitleTrackId) {
         self.retime = Some(Retime {
             track,

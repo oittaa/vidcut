@@ -745,9 +745,6 @@ panels/timeline/drag.rs impl_workspace
 panels/timeline/drag.rs upward
 panels/timeline/edit_index.rs impl_workspace
 panels/timeline/edit_index.rs upward
-panels/timeline/edits.rs upward
-panels/timeline/fades.rs impl_workspace
-panels/timeline/fades.rs upward
 panels/timeline/flags.rs upward
 panels/timeline/headers.rs impl_workspace
 panels/timeline/headers.rs upward
@@ -764,8 +761,6 @@ panels/timeline/paint.rs upward
 panels/timeline/pane.rs cross:pool
 panels/timeline/pane.rs impl_workspace
 panels/timeline/pane.rs upward
-panels/timeline/retime.rs impl_workspace
-panels/timeline/retime.rs upward
 panels/timeline/stacked.rs impl_workspace
 panels/timeline/stacked.rs upward
 panels/timeline/tools.rs cross:viewer
