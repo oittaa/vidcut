@@ -5439,7 +5439,6 @@ dependencies = [
  "rustfft",
  "tempfile",
  "vidcut-ai",
- "vidcut-base",
  "vidcut-log",
  "vidcut-media",
  "vidcut-plan",

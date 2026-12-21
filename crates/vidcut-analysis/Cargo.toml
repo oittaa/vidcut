@@ -7,7 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-vidcut-base.workspace = true
 vidcut-system.workspace = true
 vidcut-log.workspace = true
 vidcut-project.workspace = true
