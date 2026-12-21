@@ -1311,7 +1311,8 @@ impl Inspector {
         }
         self.settle_tabs(&chosen, &sounds);
         let shared = env.actions.project;
-        if env.track_dialog_open || self.pinned.is_some() {
+        let track_open = env.track_dialog_open && !out.close_track_form && !out.close_forms;
+        if track_open || self.pinned.is_some() {
             self.audio_track = None;
         }
         if let Some(id) = self.audio_track
