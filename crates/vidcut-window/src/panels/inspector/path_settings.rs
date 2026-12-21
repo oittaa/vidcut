@@ -6,10 +6,10 @@ use vidcut_commands::{AnyTrackRef, Request, TimelineCommand, TrackSet};
 use vidcut_project::fader::TRIM_DB;
 
 use crate::controls::dialog;
+use crate::controls::kept::landing;
 use crate::controls::number::Number;
 use crate::frame::workspace::Workspace;
 use crate::panels::sound::equalizer::Draft;
-use crate::panels::timeline::tools::landing;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct PathSettingsUi {

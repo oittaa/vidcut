@@ -1,6 +1,6 @@
 use crate::bridge::KeyframesState;
 use crate::bridge::PlayerId;
-use crate::panels::inspector::Shape as Frame;
+use crate::controls::keyframe::Shape as Frame;
 use vidcut_project::model::SheetId;
 
 use crate::controls::number::slider;

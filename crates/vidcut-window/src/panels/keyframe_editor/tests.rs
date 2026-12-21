@@ -6,7 +6,7 @@ mod suite {
     use serde_json::json;
 
     use crate::bridge::Picked;
-    use crate::panels::inspector::Shape as Frame;
+    use crate::controls::keyframe::Shape as Frame;
     use vidcut_commands::ClipRef;
     use vidcut_commands::HolderRef;
     use vidcut_commands::KeyframeFilter;

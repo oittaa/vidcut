@@ -1,9 +1,9 @@
 use crate::bridge::PlayerId;
+use crate::controls::keyframe::Shape as Frame;
 use crate::controls::keyframe::key_diamond;
 use crate::controls::number::slider;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::inspector::Shape as Frame;
 use eframe::egui;
 use eframe::egui::Align;
 use eframe::egui::Align2;

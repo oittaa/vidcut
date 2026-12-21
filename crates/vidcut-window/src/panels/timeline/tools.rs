@@ -413,16 +413,7 @@ impl DynamicTarget {
     }
 }
 
-const LANDING: std::time::Duration = std::time::Duration::from_secs(1);
-
-pub(crate) fn landing<T: PartialEq>(
-    at: T,
-    since: std::time::Duration,
-    from: T,
-    position: T,
-) -> Option<T> {
-    (position == from && since < LANDING).then_some(at)
-}
+pub(crate) use crate::controls::kept::landing;
 
 pub(crate) fn faster(speed: f64, dir: f64, step: f64) -> f64 {
     if speed * dir > 0.0 {

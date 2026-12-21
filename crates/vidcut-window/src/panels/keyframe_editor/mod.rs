@@ -11,5 +11,3 @@ pub(crate) use model::Editor;
 pub(crate) use model::KeyCmd;
 pub(crate) use model::Nudge;
 use model::WINDOW;
-pub(crate) use model::add_speed_key_why;
-pub(crate) use model::takes_speed;

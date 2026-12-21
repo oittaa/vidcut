@@ -11,8 +11,8 @@ use vidcut_project::place::OnFrame;
 use vidcut_project::time::TimeSpec;
 
 use crate::bridge::ask;
+use crate::controls::kept::landing;
 use crate::frame::workspace::Workspace;
-use crate::panels::timeline::tools::landing;
 use crate::panels::viewer::placing::{Overlay, overlay_button, topmost};
 use vidcut_project::lookup::picture::has_picture;
 

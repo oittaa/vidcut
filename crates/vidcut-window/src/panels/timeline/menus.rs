@@ -573,9 +573,9 @@ impl Workspace {
             self.open_speed_dialog(sheet_id);
             ui.close();
         }
-        if crate::panels::keyframe_editor::takes_speed(self.project(), &c) {
+        if crate::controls::keyframe::takes_speed(self.project(), &c) {
             let play = self.snap.timeline.position;
-            let why = crate::panels::keyframe_editor::add_speed_key_why(&[c], play);
+            let why = crate::controls::keyframe::add_speed_key_why(&[c], play);
             let r = ui.add_enabled(why.is_none(), egui::Button::new("Add Speed Point"));
             let r = match why {
                 Some(why) => r.on_disabled_hover_text(why),

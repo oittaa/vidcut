@@ -23,6 +23,11 @@ const UNTOLD: f64 = 5.0;
 const STIRRED: u8 = 2;
 const MOST: usize = 32;
 const NEVER: u64 = u64::MAX;
+pub(crate) const LANDING: Duration = Duration::from_secs(1);
+
+pub(crate) fn landing<T: PartialEq>(at: T, since: Duration, from: T, position: T) -> Option<T> {
+    (position == from && since < LANDING).then_some(at)
+}
 
 struct Panel {
     key: u64,

@@ -1,9 +1,9 @@
+use crate::controls::keyframe::Shape as Frame;
 use crate::controls::labels::ease_label;
 use crate::controls::number::slider;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::panels::inspector::Shape as Frame;
 use eframe::egui;
 use eframe::egui::{
     Align, Color32, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, pos2, vec2,

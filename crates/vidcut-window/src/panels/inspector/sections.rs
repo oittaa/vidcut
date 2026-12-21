@@ -2,11 +2,11 @@ use crate::bridge;
 use crate::bridge::Model;
 use crate::bridge::PlayerId;
 use crate::controls::dialog;
+use crate::controls::kept::landing;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
 use crate::panels::inspector::isolation::{Isolate, heard};
 use crate::panels::timeline::SpeedDialog;
-use crate::panels::timeline::tools::landing;
 use crate::panels::viewer::placing::{Overlay, target};
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText};
@@ -1407,7 +1407,7 @@ impl Workspace {
                     let at = self.snap.timeline.position;
                     speed_section(sheet_id, ui, state, (&paced, at), ripple, &mut acts);
                 } else if tab == Tab::Video
-                    && !crate::panels::keyframe_editor::takes_speed(Some(p), &first)
+                    && !crate::controls::keyframe::takes_speed(Some(p), &first)
                 {
                     shut_group(ui, "Speed");
                 }
