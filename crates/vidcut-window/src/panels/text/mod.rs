@@ -75,6 +75,29 @@ impl TextUi {
         }
     }
 
+    pub(crate) fn filler_words_tick(&mut self) -> bool {
+        self.transcription.filler_words_tick()
+    }
+
+    pub(crate) fn filler_words_parts(
+        &mut self,
+    ) -> (Option<&mut fillers::FillerEditor>, Option<&str>, bool) {
+        self.transcription.filler_words_parts()
+    }
+
+    pub(crate) fn close_filler_words(&mut self) {
+        self.transcription.close_filler_words();
+    }
+
+    pub(crate) fn save_filler_words(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        ctx: &egui::Context,
+        change: fillers::Change,
+    ) {
+        self.transcription.save_filler_words(live, ctx, change);
+    }
+
     pub(crate) fn track_dialog_open(&self) -> bool {
         self.track_dialog.is_some()
     }

@@ -1701,6 +1701,7 @@ pub(crate) enum ExportDialog {
     ReRender,
     ReplaceQueue { existing: Vec<String> },
     AddReplace { existing: Vec<String>, rename: bool },
+    PresetOverwrite { message: String },
 }
 
 pub(crate) enum ExportDialogReply {
@@ -1711,6 +1712,7 @@ pub(crate) enum ExportDialogReply {
     ReRender(Option<bool>),
     ReplaceQueue(bool),
     AddReplace(AddChoice),
+    PresetOverwrite(bool),
 }
 
 impl super::ExportUi {
@@ -1746,6 +1748,13 @@ impl super::ExportUi {
             return Some(ExportDialog::AddReplace {
                 existing: s.existing.clone(),
                 rename: !s.params.per_clip,
+            });
+        }
+        if let Some(r) = &self.render
+            && let Some(PresetTransfer::ConfirmOverwrite { message, .. }) = &r.preset_io
+        {
+            return Some(ExportDialog::PresetOverwrite {
+                message: message.clone(),
             });
         }
         None
@@ -1813,6 +1822,25 @@ impl super::ExportUi {
             }
             ExportDialogReply::DuplicatePathsOk => {
                 self.duplicate_paths = false;
+            }
+            ExportDialogReply::PresetOverwrite(yes) => {
+                if let Some(r) = &mut self.render
+                    && let Some(PresetTransfer::ConfirmOverwrite { path, .. }) = r.preset_io.take()
+                    && yes
+                {
+                    r.preset_io = Some(PresetTransfer::Importing {
+                        ask: Ask::send_request(
+                            live,
+                            ctx,
+                            Request::Project(ProjectCommand::PresetsImport {
+                                path: path.clone(),
+                                name: None,
+                                overwrite: true,
+                            }),
+                        ),
+                        path,
+                    });
+                }
             }
             ExportDialogReply::ReRender(choice) => {
                 if let Some(QueueStep::ReRender { jobs }) = self.queue.take() {

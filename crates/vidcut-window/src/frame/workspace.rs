@@ -5790,6 +5790,8 @@ impl Workspace {
         self.motion_prompt(&ctx);
         self.ducking_windows(sheet_id, &ctx);
         self.track_dynamics_window(sheet_id, &ctx);
+        self.grade_keys_dynamics_window(sheet_id, &ctx);
+        self.gallery_windows(&ctx);
         self.path_settings_window(sheet_id, &ctx);
         self.bus_assign_window(sheet_id, &ctx);
         self.vca_assign_window(sheet_id, &ctx);
@@ -5798,6 +5800,7 @@ impl Workspace {
         self.track_pan_window(sheet_id, &ctx);
         self.track_leveler_window(sheet_id, &ctx);
         self.transcription_window(sheet_id, &ctx);
+        self.filler_words_window(&ctx);
         self.voices_window(&ctx);
         self.clip_info_window(&ctx);
         self.cache_manager_window(&ctx);
@@ -6832,6 +6835,186 @@ impl Workspace {
         };
         if clicked {
             self.add_grade_key(sheet_id, vidcut_project::model::GradeKeyKind::Static);
+        }
+    }
+
+    fn grade_keys_dynamics_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let Some((mut start, mut end)) = self.color.grade_keys().dynamics_prompt() else {
+            return;
+        };
+        let mut open = true;
+        let (mut ok, mut cancel) = (false, false);
+        crate::controls::dialog::window(ctx, "Dynamic Attributes", &mut open, |ui| {
+            crate::controls::dialog::form(ui, "dynamics-form", |ui| {
+                crate::controls::dialog::row(ui, "Start", |ui| {
+                    ui.add(crate::controls::number::slider(
+                        &mut start,
+                        0..=vidcut_project::grade_keys::LAST_PROFILE,
+                    ));
+                });
+                crate::controls::dialog::row(ui, "End", |ui| {
+                    ui.add(crate::controls::number::slider(
+                        &mut end,
+                        0..=vidcut_project::grade_keys::LAST_PROFILE,
+                    ));
+                });
+            });
+            crate::panels::color::grade_keys::dynamics_curve(ui, start, end);
+            crate::controls::dialog::footer(ui, |ui| {
+                ok = crate::controls::dialog::main_button(ui, "OK", true);
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if ok {
+            let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+            let play_tc = self.tc(self.snap.timeline.position);
+            let mut keys = std::mem::take(self.color.grade_keys_mut());
+            let reply = {
+                let view = self.grade_keys_view(sheet_id, shown, &play_tc, keys.mode);
+                keys.apply_dynamics(&view, start, end)
+            };
+            *self.color.grade_keys_mut() = keys;
+            self.apply_grade_keys_reply(reply);
+        } else if open && !cancel {
+            self.color.grade_keys_mut().set_dynamics(start, end);
+        } else {
+            self.color.grade_keys_mut().cancel_dynamics();
+        }
+    }
+
+    fn gallery_windows(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        if let Some(name) = self
+            .color
+            .gallery_mut()
+            .remove_album_prompt(&p, &self.snap.powergrades)
+        {
+            let (mut open, mut delete, mut cancel) = (true, false, false);
+            crate::controls::dialog::window(ctx, "Remove Album", &mut open, |ui| {
+                ui.label(format!("Delete {name} and its stills?"));
+                crate::controls::dialog::footer(ui, |ui| {
+                    delete = crate::controls::dialog::main_button(ui, "Delete", true);
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+            if delete {
+                if let Some(req) = self.color.gallery_mut().answer_remove_album(true) {
+                    self.send_request(req);
+                }
+            } else if !open || cancel {
+                self.color.gallery_mut().answer_remove_album(false);
+            }
+        }
+        let mut use_labels = p.settings.use_labels_on_still_export;
+        let has_lut = p.settings.viewer_lut_file().is_some();
+        let (mut open, mut export, mut cancel, mut labels_changed) = (true, false, false, false);
+        let mut drawn = false;
+        if let Some(dlg) = self.color.gallery_mut().export_stills_mut() {
+            drawn = true;
+            let title = match dlg.with_display_lut {
+                true => "Export With Display LUT",
+                false => "Export Stills",
+            };
+            crate::controls::dialog::window(ctx, title, &mut open, |ui| {
+                crate::controls::dialog::form(ui, "export-stills-form", |ui| {
+                    crate::controls::dialog::row(ui, "Folder", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut dlg.folder).desired_width(210.0));
+                        if let Some(picked) = &dlg.picking_folder
+                            && let Some(got) = picked.take()
+                        {
+                            dlg.picking_folder = None;
+                            if let Some(dir) = got {
+                                dlg.folder = dir.to_string_lossy().into_owned();
+                            }
+                        }
+                        if ui.button("Browse").clicked() {
+                            dlg.picking_folder = Some(crate::controls::ask::Picked::folder(
+                                ui.ctx(),
+                                "Export Folder",
+                            ));
+                        }
+                    });
+                    crate::controls::dialog::row(ui, "Format", |ui| {
+                        crate::controls::dialog::pick(
+                            ui,
+                            "still-export-format",
+                            &mut dlg.format,
+                            vidcut_project::model::StillFormat::ALL,
+                            |fmt| fmt.label(),
+                        );
+                    });
+                    crate::controls::dialog::row(ui, "Prefix", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut dlg.prefix).desired_width(210.0));
+                    });
+                    crate::controls::dialog::row(ui, "Labels", |ui| {
+                        labels_changed = ui
+                            .checkbox(&mut use_labels, "Use Labels on Still Export")
+                            .clicked();
+                    });
+                });
+                if dlg.with_display_lut && !has_lut {
+                    crate::controls::dialog::note(ui, "No Display LUT Selected");
+                }
+                let ready = !dlg.folder.trim().is_empty();
+                crate::controls::dialog::footer(ui, |ui| {
+                    export = crate::controls::dialog::main_button(ui, "Export", ready);
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        }
+        if drawn {
+            if labels_changed {
+                self.send_request(Request::Project(ProjectCommand::ProjectSet(
+                    vidcut_commands::ProjectSet {
+                        use_labels_on_still_export: Some(use_labels),
+                        ..Default::default()
+                    },
+                )));
+            }
+            if export {
+                if let Some(req) = self.color.gallery_mut().finish_export_stills(true) {
+                    self.send_request(req);
+                }
+            } else if !open || cancel {
+                self.color.gallery_mut().finish_export_stills(false);
+            }
+        }
+    }
+
+    fn filler_words_window(&mut self, ctx: &egui::Context) {
+        if self.text.filler_words_tick() {
+            self.reread_preferences(ctx);
+        }
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        let preferred = self.snap.fillers.clone();
+        let mut open = true;
+        let mut change = None;
+        let mut shown = false;
+        if let (Some(e), error, saving) = self.text.filler_words_parts() {
+            shown = true;
+            let error = error.map(str::to_owned);
+            crate::controls::dialog::window(ctx, "Filler Words", &mut open, |ui| {
+                change = crate::panels::text::fillers::editor(
+                    ui,
+                    e,
+                    Some(&p.settings.fillers),
+                    &preferred,
+                    saving,
+                );
+                if let Some(error) = error {
+                    crate::controls::dialog::warn(ui, error);
+                }
+            });
+        }
+        if shown && !open {
+            self.text.close_filler_words();
+        }
+        if let Some(change) = change {
+            self.text.save_filler_words(&self.live, ctx, change);
         }
     }
 

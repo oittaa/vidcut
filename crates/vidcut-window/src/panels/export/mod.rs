@@ -2113,40 +2113,7 @@ impl ExportUi {
                 }
             },
             PresetTransfer::ConfirmOverwrite { path, message } => {
-                let mut choice = None;
-                let modal =
-                    egui::Modal::new(egui::Id::unique("preset-import-overwrite")).show(ctx, |ui| {
-                        ui.set_width(crate::controls::dialog::WIDTH);
-                        ui.heading("Replace Existing Preset?");
-                        ui.add(egui::Label::new(&message).wrap());
-                        crate::controls::dialog::footer(ui, |ui| {
-                            if crate::controls::dialog::main_button(ui, "Replace", true) {
-                                choice = Some(true);
-                            }
-                            if ui.button("Cancel").clicked() {
-                                choice = Some(false);
-                            }
-                        });
-                    });
-                if choice.is_none() && escape_cancels(ctx, &modal) {
-                    choice = Some(false);
-                }
-                match choice {
-                    None => Some(PresetTransfer::ConfirmOverwrite { path, message }),
-                    Some(false) => None,
-                    Some(true) => Some(PresetTransfer::Importing {
-                        ask: Ask::send_request(
-                            live,
-                            ctx,
-                            Request::Project(ProjectCommand::PresetsImport {
-                                path: path.clone(),
-                                name: None,
-                                overwrite: true,
-                            }),
-                        ),
-                        path,
-                    }),
-                }
+                Some(PresetTransfer::ConfirmOverwrite { path, message })
             }
             PresetTransfer::PickExport(p, name) => match p.take() {
                 None => Some(PresetTransfer::PickExport(p, name)),

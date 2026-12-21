@@ -30,6 +30,9 @@ pub(crate) fn show(ctx: &egui::Context, dialog: &ExportDialog) -> Option<ExportD
         ExportDialog::AddReplace { existing, rename } => {
             ask_add_replace(ctx, existing, *rename).map(ExportDialogReply::AddReplace)
         }
+        ExportDialog::PresetOverwrite { message } => {
+            ask_preset_overwrite(ctx, message).map(ExportDialogReply::PresetOverwrite)
+        }
     }
 }
 
@@ -210,6 +213,27 @@ fn ask_replace(ctx: &egui::Context, existing: &[String]) -> Option<bool> {
         answer = Some(false);
     }
     answer
+}
+
+fn ask_preset_overwrite(ctx: &egui::Context, message: &str) -> Option<bool> {
+    let mut choice = None;
+    let modal = egui::Modal::new(egui::Id::unique("preset-import-overwrite")).show(ctx, |ui| {
+        ui.set_width(crate::controls::dialog::WIDTH);
+        ui.heading("Replace Existing Preset?");
+        ui.add(egui::Label::new(message).wrap());
+        crate::controls::dialog::footer(ui, |ui| {
+            if crate::controls::dialog::main_button(ui, "Replace", true) {
+                choice = Some(true);
+            }
+            if ui.button("Cancel").clicked() {
+                choice = Some(false);
+            }
+        });
+    });
+    if choice.is_none() && escape_cancels(ctx, &modal) {
+        choice = Some(false);
+    }
+    choice
 }
 
 fn focus_once(ctx: &egui::Context, key: &str, button: &egui::Response) {
