@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use crate::bridge::{self, Fonts};
 use eframe::egui::{
-    self, Align, Color32, ColorImage, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
-    TextStyle, TextureHandle, TextureId, TextureOptions, vec2,
+    self, Align, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextStyle,
+    TextureHandle, TextureId, TextureOptions, vec2,
 };
 use vidcut_base::lru::Uncapped;
 use vidcut_commands::Page;
@@ -13,8 +13,8 @@ use vidcut_project::letters::Sprite;
 use vidcut_project::model::{Clip, ClipId, Project, SheetKey, Title, TitleAlign, TitleKind};
 use vidcut_settings::looks::{Look, Styled};
 
-use super::look_tiles::{Tiles, Took};
 use crate::controls::fonts::shown_fonts;
+use crate::controls::look_tiles::{Tiles, Took, picture};
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::panels::library::{
@@ -40,7 +40,6 @@ pub(super) const KINDS: [(&str, TitleKind, Option<TitleAlign>); 5] = [
 const CARD_WIDTH: f32 = 150.0;
 const RENDER_WIDTH: u32 = 320;
 const THUMB_HEIGHT: u32 = 90;
-const BACKDROP: [u8; 3] = [30, 30, 32];
 const STEPS: f64 = 60.0;
 const KEPT: usize = 256;
 
@@ -103,45 +102,6 @@ pub(super) fn templates(looks: &[Look]) -> Vec<Template> {
         _ => None,
     });
     kinds.chain(looks).collect()
-}
-
-pub(super) fn picture<'a>(
-    sprites: impl IntoIterator<Item = &'a Sprite>,
-    (w, h): (u32, u32),
-    dy: i32,
-) -> ColorImage {
-    let (w, h) = (w as usize, h as usize);
-    let mut rgba = vec![0u8; w * h * 4];
-    for px in rgba.as_chunks_mut::<4>().0 {
-        px[..3].copy_from_slice(&BACKDROP);
-        px[3] = 255;
-    }
-    for s in sprites {
-        for sy in 0..s.height as i32 {
-            let y = s.y + dy + sy;
-            if y < 0 || y >= h as i32 {
-                continue;
-            }
-            for sx in 0..s.width as i32 {
-                let x = s.x + sx;
-                if x < 0 || x >= w as i32 {
-                    continue;
-                }
-                let p = s.rgba[(sy as usize) * s.width as usize + sx as usize];
-                let a = p[3].clamp(0.0, 1.0);
-                if a <= 0.0 {
-                    continue;
-                }
-                let at = (y as usize * w + x as usize) * 4;
-                for c in 0..3 {
-                    let under = f32::from(rgba[at + c]) / 255.0;
-                    let v = p[c] * a + under * (1.0 - a);
-                    rgba[at + c] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-                }
-            }
-        }
-    }
-    ColorImage::from_rgba_unmultiplied([w, h], &rgba)
 }
 
 fn scrolled(sprite: Option<&Sprite>, h: u32, fraction: f64) -> i32 {

@@ -1,7 +1,6 @@
 pub(crate) mod effect_browser;
 mod effects_search;
 mod generator_browser;
-pub(crate) mod look_tiles;
 pub(crate) mod luts;
 pub(crate) mod title_browser;
 pub(crate) mod transition_browser;

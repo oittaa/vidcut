@@ -5,11 +5,51 @@ use vidcut_project::letters::Sprite;
 use vidcut_project::model::{SubtitleOutline, SubtitleStyle};
 use vidcut_settings::looks::{Look, Styled};
 
-use super::title_browser::picture;
 use crate::bridge::{self, Fonts};
 use crate::controls::dialog;
 use crate::controls::fonts::shown_fonts;
 use crate::controls::theme;
+
+const BACKDROP: [u8; 3] = [30, 30, 32];
+
+pub(crate) fn picture<'a>(
+    sprites: impl IntoIterator<Item = &'a vidcut_project::letters::Sprite>,
+    (w, h): (u32, u32),
+    dy: i32,
+) -> egui::ColorImage {
+    let (w, h) = (w as usize, h as usize);
+    let mut rgba = vec![0u8; w * h * 4];
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px[..3].copy_from_slice(&BACKDROP);
+        px[3] = 255;
+    }
+    for s in sprites {
+        for sy in 0..s.height as i32 {
+            let y = s.y + dy + sy;
+            if y < 0 || y >= h as i32 {
+                continue;
+            }
+            for sx in 0..s.width as i32 {
+                let x = s.x + sx;
+                if x < 0 || x >= w as i32 {
+                    continue;
+                }
+                let p = s.rgba[(sy as usize) * s.width as usize + sx as usize];
+                let a = p[3].clamp(0.0, 1.0);
+                if a <= 0.0 {
+                    continue;
+                }
+                let at = (y as usize * w + x as usize) * 4;
+                for c in 0..3 {
+                    let under = f32::from(rgba[at + c]) / 255.0;
+                    let v = p[c] * a + under * (1.0 - a);
+                    rgba[at + c] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+            }
+        }
+    }
+    egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba)
+}
 
 const SAMPLE: &str = "say it";
 const SAMPLE_WORDS: [i64; 2] = [0, 10];

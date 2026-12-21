@@ -3648,6 +3648,80 @@ impl Workspace {
             self.live.preview(crate::bridge::Preview::FreeTitle(None));
         }
     }
+
+    pub(crate) fn voices_window(&mut self, ctx: &egui::Context) {
+        let reply = self
+            .text
+            .voices_window(&self.live, ctx, self.snap.project.is_some());
+        for req in reply.send {
+            self.send_request(req);
+        }
+        if reply.open_jobs {
+            self.export.open_jobs();
+        }
+    }
+
+    fn apply_speech_reply(&mut self, reply: crate::panels::text::speech::SpeechReply) {
+        for req in reply.send {
+            self.send_request(req);
+        }
+        if reply.open_jobs {
+            self.export.open_jobs();
+        }
+    }
+
+    pub(crate) fn open_speech(&mut self) {
+        if self.text.open_speech(self.snap.project.is_some()) {
+            self.inspector.reread_looks();
+        }
+    }
+
+    pub(crate) fn open_transcribe(&mut self, media: Vec<MediaId>) {
+        if self
+            .text
+            .open_transcribe(self.snap.project.is_some(), media)
+        {
+            self.inspector.reread_looks();
+        }
+    }
+
+    pub(crate) fn time_words(
+        &mut self,
+        sheet_id: &SheetId,
+        track: vidcut_project::model::SubtitleTrackId,
+    ) {
+        let reply = self.text.time_words(self.snap.project(), sheet_id, track);
+        self.apply_speech_reply(reply);
+    }
+
+    pub(crate) fn update_word_timings(
+        &mut self,
+        sheet_id: &SheetId,
+        track: vidcut_project::model::SubtitleTrackId,
+        cue: CueId,
+    ) {
+        let reply = self
+            .text
+            .update_word_timings(self.snap.project(), sheet_id, track, cue);
+        self.apply_speech_reply(reply);
+    }
+
+    pub(crate) fn speech_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let looks = match self.text.speech_open() && self.snap.project.is_some() {
+            true => self
+                .inspector
+                .looks(vidcut_settings::looks::LookKind::Subtitles),
+            false => &[],
+        };
+        let reply = self.text.speech_window(
+            self.snap.project(),
+            sheet_id,
+            &self.snap.transcribed,
+            looks,
+            ctx,
+        );
+        self.apply_speech_reply(reply);
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
