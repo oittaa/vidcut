@@ -9085,7 +9085,7 @@ impl Workspace {
             project,
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9098,6 +9098,9 @@ impl Workspace {
     fn apply_export_out(&mut self, out: crate::panels::export::ExportOut) {
         for req in out.send {
             self.send_request(req);
+        }
+        if let Some(ctx) = out.refresh_presets {
+            self.export.refresh_presets(&ctx, &self.live);
         }
         if let Some(path) = out.remember_exports {
             self.desk
@@ -9127,7 +9130,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9148,7 +9151,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9165,7 +9168,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9186,7 +9189,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9203,7 +9206,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9220,7 +9223,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9248,25 +9251,25 @@ impl Workspace {
     pub(crate) fn export_mark(&self, is_in: bool) {
         let project = self.project_shared();
         let env = self.export_env(project.as_deref());
-        for req in self.export.export_mark(is_in, &env) {
-            self.send_request(req);
-        }
+        self.send_requests(self.export.export_mark(is_in, &env), None);
     }
 
     pub(crate) fn mark_in_out_frame(&self, is_in: bool, value: i64) {
         let project = self.project_shared();
         let env = self.export_env(project.as_deref());
-        for req in crate::panels::export::ExportUi::mark_in_out_frame(is_in, value, &env) {
-            self.send_request(req);
-        }
+        self.send_requests(
+            crate::panels::export::ExportUi::mark_in_out_frame(is_in, value, &env),
+            None,
+        );
     }
 
     pub(crate) fn set_marks_request(&self, marks: vidcut_commands::TimelineCommand) {
         let project = self.project_shared();
         let env = self.export_env(project.as_deref());
-        for req in crate::panels::export::ExportUi::set_marks_request(&env, marks) {
-            self.send_request(req);
-        }
+        self.send_requests(
+            crate::panels::export::ExportUi::set_marks_request(&env, marks),
+            None,
+        );
     }
 
     pub(crate) fn export_clear_marks(&self, sheet_id: &SheetId) {
@@ -9283,7 +9286,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9312,7 +9315,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9332,7 +9335,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9354,7 +9357,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9386,7 +9389,7 @@ impl Workspace {
                         project: project.as_deref(),
                         project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
                         project_folder: self.project_folder(),
-                        exports_folder: self.export_folder(),
+                        folders: &self.desk.folders,
                         jobs: &self.snap.jobs,
                         viewer: self.snap.viewer,
                         timeline_pos: self.snap.timeline.position,
@@ -9459,7 +9462,7 @@ impl Workspace {
                         project: project.as_deref(),
                         project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
                         project_folder: self.project_folder(),
-                        exports_folder: self.export_folder(),
+                        folders: &self.desk.folders,
                         jobs: &self.snap.jobs,
                         viewer: self.snap.viewer,
                         timeline_pos: self.snap.timeline.position,

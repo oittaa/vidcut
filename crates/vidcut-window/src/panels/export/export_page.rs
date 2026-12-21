@@ -337,7 +337,7 @@ impl super::ExportUi {
                         ui.close();
                     }
                     if ui.button("Import Preset…").clicked() {
-                        let (dialogs, folder) = (env.pickers, env.exports_folder.clone());
+                        let (dialogs, folder) = (env.pickers, env.exports_folder());
                         d.preset_io = Some(PresetTransfer::PickImport(Picked::ask(
                             &ctx,
                             dialogs.pick_file("Import Preset", &folder, &["toml"]),
@@ -345,7 +345,7 @@ impl super::ExportUi {
                         ui.close();
                     }
                     if ui.button("Export Preset…").clicked() {
-                        let (dialogs, folder) = (env.pickers, env.exports_folder.clone());
+                        let (dialogs, folder) = (env.pickers, env.exports_folder());
                         let file = format!("{}.toml", d.preset);
                         let name = d.preset.clone();
                         d.preset_io = Some(PresetTransfer::PickExport(
@@ -365,7 +365,7 @@ impl super::ExportUi {
                             .push(Request::Project(ProjectCommand::PresetsDelete {
                                 name: d.preset.clone(),
                             }));
-                        self.refresh_presets(&ctx, live);
+                        out.refresh_presets = Some(ctx.clone());
                         ui.close();
                     }
                     ui.separator();
@@ -597,7 +597,7 @@ impl super::ExportUi {
                 plan_and_command(ui, &mut d, project.as_deref());
             });
         if browse {
-            let (dialogs, folder) = (env.pickers, env.exports_folder.clone());
+            let (dialogs, folder) = (env.pickers, env.exports_folder());
             d.picking = Some(Picked::ask(
                 &ctx,
                 dialogs.pick_folder("Render Location", &folder),
@@ -753,9 +753,7 @@ impl super::ExportUi {
                 )));
             }
         }
-        if !commands.is_empty() {
-            out.send.extend(commands);
-        }
+        out.push_batch(commands);
         self.editing = Some(job.id);
         self.selected = vec![job.id];
         Ok(())
