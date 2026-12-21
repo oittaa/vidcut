@@ -1,6 +1,6 @@
 use eframe::egui::{self, RichText};
 use vidcut_commands::{
-    ClipRef, HolderRef, KeyframesAdd, KeyframesPick, KeyframesSet, OneOrMany, Page, PictureChange,
+    ClipRef, HolderRef, KeyframesAdd, KeyframesPick, KeyframesSet, OneOrMany, PictureChange,
     PictureCommand, Request, TitlesAdd, TitlesChange,
 };
 use vidcut_project::effect_keys::Keyed;
@@ -15,14 +15,12 @@ use vidcut_settings::looks::{LookKind, Styled, TitleLook};
 
 use super::looks::{Parts, Picker, ShapeFields, TextFields, Usual, kept_plain, plain};
 use crate::bridge;
-use crate::bridge::PlayerId;
 use crate::controls::ask::Ask;
-use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
-use crate::panels::inspector::{KeyClick, key_buttons, link_toggle, mark, next_key};
-use crate::panels::text::subtitles::{
+use crate::controls::fonts::{
     cached_font_choices, filled, font_list, kept_number, percent, swatch,
 };
+use crate::controls::theme::dim;
+use crate::panels::inspector::{Inspector, KeyClick, key_buttons, link_toggle, mark, next_key};
 
 #[derive(Debug, Default)]
 struct LineFields {
@@ -493,13 +491,37 @@ fn commands(d: &TitleDialog, sends: Vec<Request>) -> Vec<Request> {
     fade.into_iter().chain(sends).collect()
 }
 
-impl Workspace {
+#[derive(Default)]
+pub(crate) struct TitleOut {
+    pub(crate) batches: Vec<Vec<Request>>,
+    pub(crate) seek: Option<i64>,
+    pub(crate) say: Option<String>,
+    pub(crate) title_landing: Option<(ClipId, Title)>,
+    pub(crate) sync_preview: bool,
+    pub(crate) open_title: Option<ClipId>,
+}
+
+impl TitleOut {
+    fn push_one(&mut self, req: Request) {
+        self.batches.push(vec![req]);
+    }
+
+    fn push_batch(&mut self, reqs: impl IntoIterator<Item = Request>) {
+        let reqs: Vec<Request> = reqs.into_iter().collect();
+        if !reqs.is_empty() {
+            self.batches.push(reqs);
+        }
+    }
+}
+
+impl Inspector {
     fn title_changes(
         &self,
+        p: Option<&vidcut_project::model::Project>,
         sheet_id: &SheetId,
         d: &TitleDialog,
     ) -> Option<(ClipId, Vec<Request>, Title)> {
-        let c = self.project()?.clip(sheet_id, d.clip)?;
+        let c = p?.clip(sheet_id, d.clip)?;
         let stored = sampled_at(c, c.title()?, d.at);
         let t = title_of(d, &stored).ok()?;
         let sends = commands(d, changes(d.clip, &t, &stored, d.at));
@@ -507,12 +529,13 @@ impl Workspace {
     }
 
     fn title_key(
-        &mut self,
+        &self,
         c: Timed<&Clip>,
         t: &Title,
         (v, line): (PictureValue, Option<LowerThirdLine>),
         click: KeyClick,
         at: i64,
+        out: &mut TitleOut,
     ) {
         let high = t.upper_view();
         let view = if line == Some(LowerThirdLine::Upper) {
@@ -528,16 +551,17 @@ impl Workspace {
             return;
         };
         let param = line.map_or(text, |l| text.for_line(l));
-        self.key_click(times, (c.id, param), click, at);
+        self.key_click(times, (c.id, param), click, at, out);
     }
 
     fn title_style_key(
-        &mut self,
+        &self,
         c: Timed<&Clip>,
         t: &Title,
         v: EffectValue,
         click: KeyClick,
         at: i64,
+        out: &mut TitleOut,
     ) {
         let Some(param) = KeyParam::of_style(v) else {
             return;
@@ -545,16 +569,17 @@ impl Workspace {
         let times = Keyed::keys_of(t, v)
             .iter()
             .map(|k| c.key_time(k.frame).round() as i64);
-        self.key_click(times, (c.id, param), click, at);
+        self.key_click(times, (c.id, param), click, at, out);
     }
 
     fn title_group_key(
-        &mut self,
+        &self,
         c: Timed<&Clip>,
         t: &Title,
         (vs, line): (&[PictureValue], Option<LowerThirdLine>),
         click: KeyClick,
         at: i64,
+        out: &mut TitleOut,
     ) {
         let high = t.upper_view();
         let view = if line == Some(LowerThirdLine::Upper) {
@@ -570,30 +595,32 @@ impl Workspace {
                 Some((param, key_times(c, view.keys_of(*v))))
             })
             .collect();
-        self.group_click(&c, items, click, at);
+        self.group_click(&c, items, click, at, out);
     }
 
     fn title_style_group(
-        &mut self,
+        &self,
         c: Timed<&Clip>,
         t: &Title,
         vs: &[EffectValue],
         click: KeyClick,
         at: i64,
+        out: &mut TitleOut,
     ) {
         let items = vs
             .iter()
             .filter_map(|v| Some((KeyParam::of_style(*v)?, key_times(c, Keyed::keys_of(t, *v)))))
             .collect();
-        self.group_click(&c, items, click, at);
+        self.group_click(&c, items, click, at, out);
     }
 
     fn group_click(
-        &mut self,
+        &self,
         c: &Clip,
         items: Vec<(KeyParam, Vec<i64>)>,
         click: KeyClick,
         at: i64,
+        out: &mut TitleOut,
     ) {
         let pick = |p: KeyParam| KeyframesPick {
             clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))),
@@ -610,49 +637,40 @@ impl Workspace {
             KeyClick::Step(dir) => {
                 let times = items.iter().flat_map(|(_, times)| times.iter().copied());
                 if let Some(to) = next_key(times, at, dir) {
-                    self.seek(PlayerId::Timeline, to, false);
+                    out.seek = Some(to);
                 }
             }
             KeyClick::Toggle if keyed.is_empty() => {
-                let cmds = items
-                    .into_iter()
-                    .map(|(p, _)| {
-                        let mut cmd =
-                            KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))));
-                        cmd.param = p;
-                        cmd.at = Some(TimeSpec::Frames(at));
-                        Request::Picture(PictureCommand::KeyframesAdd(cmd))
-                    })
-                    .collect();
-                self.send_requests(cmds, None);
+                out.push_batch(items.into_iter().map(|(p, _)| {
+                    let mut cmd =
+                        KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))));
+                    cmd.param = p;
+                    cmd.at = Some(TimeSpec::Frames(at));
+                    Request::Picture(PictureCommand::KeyframesAdd(cmd))
+                }));
             }
             KeyClick::Toggle => {
-                let cmds = keyed
-                    .into_iter()
-                    .map(|p| Request::Picture(PictureCommand::KeyframesRemove { target: pick(p) }))
-                    .collect();
-                self.send_requests(cmds, None);
+                out.push_batch(keyed.into_iter().map(|p| {
+                    Request::Picture(PictureCommand::KeyframesRemove { target: pick(p) })
+                }));
             }
             KeyClick::Ease(e) => {
-                let cmds = keyed
-                    .into_iter()
-                    .map(|p| {
-                        let mut cmd = KeyframesSet::new(pick(p));
-                        cmd.ease = Some(e);
-                        Request::Picture(PictureCommand::KeyframesSet(cmd))
-                    })
-                    .collect();
-                self.send_requests(cmds, None);
+                out.push_batch(keyed.into_iter().map(|p| {
+                    let mut cmd = KeyframesSet::new(pick(p));
+                    cmd.ease = Some(e);
+                    Request::Picture(PictureCommand::KeyframesSet(cmd))
+                }));
             }
         }
     }
 
     fn key_click(
-        &mut self,
+        &self,
         times: impl Iterator<Item = i64>,
         (clip, param): (ClipId, KeyParam),
         click: KeyClick,
         at: i64,
+        out: &mut TitleOut,
     ) {
         let holder = OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip)));
         let target = KeyframesPick {
@@ -664,7 +682,7 @@ impl Workspace {
         match click {
             KeyClick::Step(dir) => {
                 if let Some(to) = next_key(times, at, dir) {
-                    self.seek(PlayerId::Timeline, to, false);
+                    out.seek = Some(to);
                 }
             }
             KeyClick::Toggle => {
@@ -676,96 +694,102 @@ impl Workspace {
                     cmd.at = Some(TimeSpec::Frames(at));
                     Request::Picture(PictureCommand::KeyframesAdd(cmd))
                 };
-                self.send_request(req);
+                out.push_one(req);
             }
             KeyClick::Ease(e) => {
                 let mut cmd = KeyframesSet::new(target);
                 cmd.ease = Some(e);
-                self.send_request(Request::Picture(PictureCommand::KeyframesSet(cmd)));
+                out.push_one(Request::Picture(PictureCommand::KeyframesSet(cmd)));
             }
         }
     }
 
-    pub(crate) fn add_title(&mut self, ctx: &egui::Context) {
+    pub(crate) fn add_title(
+        &mut self,
+        live: &bridge::Bridge,
+        ctx: &egui::Context,
+        timeline_pos: i64,
+        edit_page: bool,
+    ) {
         let mut cmd = TitlesAdd::new("Basic Title");
-        cmd.at = Some(TimeSpec::Frames(self.snap.timeline.position));
-        cmd.gap = self.desk.page == Page::Edit;
-        self.inspector.adding_title = Some(Ask::send_request(
-            &self.live,
+        cmd.at = Some(TimeSpec::Frames(timeline_pos));
+        cmd.gap = edit_page;
+        self.adding_title = Some(Ask::send_request(
+            live,
             ctx,
             Request::Picture(PictureCommand::TitlesAdd(cmd)),
         ));
     }
 
-    pub(crate) fn open_title(&mut self, sheet_id: &SheetId, id: ClipId) {
-        self.show_title(sheet_id, id, true);
-    }
-
-    pub(crate) fn show_title(&mut self, sheet_id: &SheetId, id: ClipId, focus: bool) {
-        self.open_inspector();
-        self.inspect_title(sheet_id, id, focus);
-    }
-
-    pub(crate) fn retype_title(&mut self, sheet_id: &SheetId, text: String) {
-        let Some(mut d) = self.inspector.title_dialog.take() else {
+    pub(crate) fn retype_title(
+        &mut self,
+        p: Option<&vidcut_project::model::Project>,
+        sheet_id: &SheetId,
+        text: String,
+    ) {
+        let Some(mut d) = self.title_dialog.take() else {
             return;
         };
         d.text = text;
         d.dirty = true;
         d.typed = true;
-        let stored = self
-            .project()
+        let stored = p
             .and_then(|p| p.clip(sheet_id, d.clip))
             .and_then(|c| Some(sampled_at(c, c.title()?, d.at)));
         if let Some(s) = stored {
             d.shown = title_of(&d, &s).ok().filter(|t| *t != s);
         }
-        self.inspector.title_dialog = Some(d);
+        self.title_dialog = Some(d);
     }
 
-    pub(super) fn inspect_title(&mut self, sheet_id: &SheetId, id: ClipId, focus: bool) {
-        if self.inspector.pinned.is_some_and(|p| p != id) {
-            return;
-        }
-        self.close_cue_form(sheet_id);
-        self.close_track_form();
-        self.inspector_saw_selection(sheet_id);
-        if let Some(d) = &mut self.inspector.title_dialog
+    pub(crate) fn open_title_dialog(
+        &mut self,
+        id: ClipId,
+        found: Option<&Title>,
+        size: [f64; 2],
+        focus: bool,
+    ) {
+        if let Some(d) = &mut self.title_dialog
             && d.clip == id
         {
             d.focus |= focus;
             return;
         }
-        self.close_title_form(sheet_id);
-        let found = self.stored_title(sheet_id, id);
-        self.inspector.looks.reread();
-        let size = self.project().map_or([1.0, 1.0], |p| {
-            [f64::from(p.width()), f64::from(p.height())]
-        });
-        let mut d = TitleDialog::new(id, found.as_ref(), size);
+        self.looks.reread();
+        let mut d = TitleDialog::new(id, found, size);
         d.focus = focus;
-        self.inspector.title_dialog = Some(d);
+        self.title_dialog = Some(d);
     }
 
-    pub(crate) fn close_title_form(&mut self, sheet_id: &SheetId) {
+    pub(crate) fn close_title_form(
+        &mut self,
+        p: Option<&vidcut_project::model::Project>,
+        sheet_id: &SheetId,
+    ) -> TitleOut {
+        let mut out = TitleOut::default();
         if let Some((clip, sends, t)) = self
-            .inspector
             .title_dialog
             .take()
             .filter(|d| d.dirty)
-            .and_then(|d| self.title_changes(sheet_id, &d))
+            .and_then(|d| self.title_changes(p, sheet_id, &d))
         {
-            self.send_requests(sends, None);
-            self.title_landing(sheet_id, clip, &t);
+            out.push_batch(sends);
+            out.title_landing = Some((clip, t));
         }
+        out
     }
 
-    pub(crate) fn commit_title_form(&mut self, sheet_id: &SheetId, passed: Vec<String>) {
-        let Some(mut d) = self.inspector.title_dialog.take() else {
-            return;
+    pub(crate) fn commit_title_form(
+        &mut self,
+        p: Option<&vidcut_project::model::Project>,
+        sheet_id: &SheetId,
+        passed: Vec<String>,
+    ) -> TitleOut {
+        let mut out = TitleOut::default();
+        let Some(mut d) = self.title_dialog.take() else {
+            return out;
         };
-        let stored = self
-            .project()
+        let stored = p
             .and_then(|p| p.clip(sheet_id, d.clip))
             .and_then(|c| Some(sampled_at(c, c.title()?, d.at)));
         if d.dirty
@@ -775,7 +799,7 @@ impl Workspace {
             let mut sent = false;
             for text in passed {
                 if text != s.text {
-                    self.send_request(Request::Picture(PictureCommand::TitlesSet {
+                    out.push_one(Request::Picture(PictureCommand::TitlesSet {
                         clip: ClipRef::Id(d.clip),
                         at: Some(TimeSpec::Frames(d.at)),
                         change: Box::new(TitlesChange {
@@ -790,51 +814,66 @@ impl Workspace {
             let sends = commands(&d, changes(d.clip, &t, &s, d.at));
             d.fade = None;
             if !sends.is_empty() {
-                self.send_requests(sends, None);
+                out.push_batch(sends);
                 sent = true;
             }
             if sent {
-                self.title_landing(sheet_id, d.clip, &t);
+                out.title_landing = Some((d.clip, t));
             } else {
                 d.loaded = false;
             }
             d.dirty = false;
             d.error.clear();
         }
-        self.inspector.title_dialog = Some(d);
+        self.title_dialog = Some(d);
+        out
     }
 
-    pub(crate) fn title_tick(&mut self, sheet_id: &SheetId) {
-        if let Some(result) = self.inspector.adding_title.as_ref().and_then(Ask::take) {
-            self.inspector.adding_title = None;
+    pub(crate) fn title_tick(&mut self) -> TitleOut {
+        let mut out = TitleOut {
+            sync_preview: true,
+            ..Default::default()
+        };
+        if let Some(result) = self.adding_title.as_ref().and_then(Ask::take) {
+            self.adding_title = None;
             match result {
                 Ok(r) => {
                     if let vidcut_commands::Answer::Picture(
                         vidcut_commands::PictureAnswer::TitlesAdd(a),
                     ) = r.result
                     {
-                        self.open_title(sheet_id, a.clip);
+                        out.open_title = Some(a.clip);
                     }
                 }
-                Err(e) => self.say(format!("Add Title: {}", e.message)),
+                Err(e) => out.say = Some(format!("Add Title: {}", e.message)),
             }
         }
-        self.sync_title_preview(sheet_id);
+        out
     }
 
-    pub(super) fn title_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
-        let Some(mut d) = self.inspector.title_dialog.take() else {
-            return false;
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn title_form(
+        &mut self,
+        p: Option<&vidcut_project::model::Project>,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        live: &bridge::Bridge,
+        position: i64,
+        tc: &dyn Fn(i64) -> String,
+        src_tc: &dyn Fn(i64) -> String,
+    ) -> (bool, TitleOut) {
+        let mut title_out = TitleOut::default();
+        let Some(mut d) = self.title_dialog.take() else {
+            return (false, title_out);
         };
         let fonts = cached_font_choices(ui.ctx());
-        let Some(p) = self.project_shared() else {
-            return false;
+        let Some(p) = p else {
+            return (false, title_out);
         };
         let found = p.find_clip(sheet_id, d.clip).and_then(|(t, c)| {
             let clip = p.tracks(sheet_id).at(t).clips.at(c);
             Some((p.tracks(sheet_id).at(t), clip, clip.clip.title()?))
         });
-        let position = self.snap.timeline.position;
         if !d.dirty {
             d.at = position;
         }
@@ -846,7 +885,7 @@ impl Workspace {
                 d.from = Some(t.clone());
                 d.shown = None;
             }
-            None if d.loaded => return false,
+            None if d.loaded => return (false, title_out),
             _ => {}
         }
         let mut changed = false;
@@ -855,9 +894,9 @@ impl Workspace {
             Some((track, clip, _)) => ui.label(dim(format!(
                 "{}   {} – {}   ({})",
                 track.place(),
-                self.tc(clip.start),
-                self.tc(clip.end()),
-                self.src_tc(clip.duration)
+                tc(clip.start),
+                tc(clip.end()),
+                src_tc(clip.duration)
             ))),
             None => ui.label(dim("Adding…")),
         };
@@ -867,11 +906,15 @@ impl Workspace {
             let mut picker = d.picker.take().unwrap_or_else(|| {
                 Picker::new(
                     LookKind::Titles,
-                    self.inspector.looks.of(LookKind::Titles),
+                    self.looks.of(LookKind::Titles),
                     &Styled::Titles(TitleLook::of(s, opacity)),
                 )
             });
-            if let Some(Styled::Titles(l)) = self.look_picker(ui, &mut picker, current) {
+            let (picked_look, said) = self.look_picker(ui, live, &mut picker, current);
+            if said.is_some() {
+                title_out.say = said;
+            }
+            if let Some(Styled::Titles(l)) = picked_look {
                 d.load(&l.on(&d.text));
                 if l.opacity.unwrap_or(1.0) != opacity.unwrap_or(1.0) {
                     d.fade = Some(l.opacity.unwrap_or(1.0));
@@ -1128,7 +1171,7 @@ impl Workspace {
         changed |= std::mem::take(&mut d.typed);
         d.dirty |= changed;
         if d.dirty
-            && self.inspector.inspector_commits()
+            && self.inspector_commits()
             && let Some(s) = stored.as_ref()
         {
             match title_of(&d, s) {
@@ -1138,8 +1181,8 @@ impl Workspace {
                     if sends.is_empty() {
                         d.loaded = false;
                     } else {
-                        self.send_requests(sends, None);
-                        self.title_landing(sheet_id, d.clip, &t);
+                        title_out.push_batch(sends);
+                        title_out.title_landing = Some((d.clip, t));
                     }
                     d.dirty = false;
                     d.error.clear();
@@ -1166,20 +1209,20 @@ impl Workspace {
         if let Some((_, clip, t)) = found {
             for ((vs, line), click) in clicks {
                 match vs.as_slice() {
-                    [v] => self.title_key(clip, t, (*v, line), click, frame),
-                    _ => self.title_group_key(clip, t, (&vs, line), click, frame),
+                    [v] => self.title_key(clip, t, (*v, line), click, frame, &mut title_out),
+                    _ => self.title_group_key(clip, t, (&vs, line), click, frame, &mut title_out),
                 }
             }
             for (vs, click) in style_clicks {
                 match vs.as_slice() {
-                    [v] => self.title_style_key(clip, t, *v, click, frame),
-                    _ => self.title_style_group(clip, t, &vs, click, frame),
+                    [v] => self.title_style_key(clip, t, *v, click, frame, &mut title_out),
+                    _ => self.title_style_group(clip, t, &vs, click, frame, &mut title_out),
                 }
             }
         }
-        self.inspector.title_dialog = Some(d);
-        self.sync_title_preview(sheet_id);
-        true
+        self.title_dialog = Some(d);
+        title_out.sync_preview = true;
+        (true, title_out)
     }
 }
 

@@ -66,7 +66,7 @@ const PLAYHEAD: Color32 = Color32::from_rgb(230, 60, 60);
 const TOOLS: f32 = 30.0;
 const TRANSPORT: f32 = 36.0;
 const SETTLE: f64 = 2.0;
-const VIEWER_NAMES: [&str; 2] = ["Left Viewer", "Right Viewer"];
+pub(crate) use crate::controls::node_view::{stored_composition, view_keys, view_on_menu};
 const ACTIVE_VIEWER: Color32 = Color32::from_rgb(200, 40, 40);
 const TITLE: f32 = 24.0;
 const VIEWER_GAP: f32 = 4.0;
@@ -774,36 +774,6 @@ fn tile(n: &Node, viewed: &[Option<String>; 2]) -> Tile<String> {
     }
 }
 
-pub(crate) fn view_keys(b: &vidcut_settings::shortcuts::Bindings) -> [String; 3] {
-    [Action::ClearViewers, Action::ViewLeft, Action::ViewRight]
-        .map(|a| b.first(a).unwrap_or_default())
-}
-
-pub(crate) fn view_on_menu(
-    ui: &mut egui::Ui,
-    keys: &[String; 3],
-    viewed: &[Option<String>; 2],
-    name: &str,
-) -> Option<Option<usize>> {
-    let mut picked = None;
-    ui.menu_button("View On", |ui| {
-        let on = [0, 1].map(|i| viewed[i].as_deref() == Some(name));
-        let rows = [
-            (None, "None", false),
-            (Some(0), VIEWER_NAMES[0], on[0]),
-            (Some(1), VIEWER_NAMES[1], on[1]),
-        ];
-        for ((side, text, checked), key) in rows.into_iter().zip(keys) {
-            let button = egui::Button::selectable(checked, text).shortcut_text(key.as_str());
-            if ui.add(button).clicked() {
-                picked = Some(side);
-                ui.close();
-            }
-        }
-    });
-    picked
-}
-
 fn default_input(d: &Node, s: &Node) -> Option<NodeInput> {
     let inputs = shown_inputs(d);
     let mask = inputs.clone().find(|i| !i.carries_picture());
@@ -869,13 +839,6 @@ fn linked(comp: &Composition, clip: ClipId, l: &Link<String>) -> Vec<Request> {
         }
     }
     out
-}
-
-pub(crate) fn stored_composition(c: &Clip) -> Composition {
-    c.picture
-        .as_ref()
-        .and_then(|p| p.composition.clone())
-        .unwrap_or_else(Composition::plain)
 }
 
 fn plus(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {

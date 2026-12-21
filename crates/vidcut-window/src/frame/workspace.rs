@@ -8073,6 +8073,167 @@ impl Workspace {
             self.trigger_change_speed(sheet_id);
         }
     }
+
+    pub(crate) fn look_picker(
+        &mut self,
+        ui: &mut egui::Ui,
+        picker: &mut crate::panels::inspector::looks::Picker,
+        current: Result<vidcut_settings::looks::Styled, String>,
+    ) -> Option<vidcut_settings::looks::Styled> {
+        let (picked, said) = self.inspector.look_picker(ui, &self.live, picker, current);
+        if let Some(msg) = said {
+            self.say(msg);
+        }
+        picked
+    }
+
+    fn apply_title_out(
+        &mut self,
+        sheet_id: &SheetId,
+        out: crate::panels::inspector::titles::TitleOut,
+    ) {
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+        for batch in out.batches {
+            self.send_requests(batch, None);
+        }
+        if let Some(to) = out.seek {
+            self.seek(PlayerId::Timeline, to, false);
+        }
+        if let Some((clip, t)) = out.title_landing {
+            self.title_landing(sheet_id, clip, &t);
+        }
+        if let Some(clip) = out.open_title {
+            self.open_title(sheet_id, clip);
+        }
+        if out.sync_preview {
+            self.sync_title_preview(sheet_id);
+        }
+    }
+
+    pub(crate) fn add_title(&mut self, ctx: &egui::Context) {
+        self.inspector.add_title(
+            &self.live,
+            ctx,
+            self.snap.timeline.position,
+            self.desk.page == Page::Edit,
+        );
+    }
+
+    pub(crate) fn open_title(&mut self, sheet_id: &SheetId, id: ClipId) {
+        self.show_title(sheet_id, id, true);
+    }
+
+    pub(crate) fn show_title(&mut self, sheet_id: &SheetId, id: ClipId, focus: bool) {
+        self.open_inspector();
+        self.inspect_title(sheet_id, id, focus);
+    }
+
+    pub(crate) fn retype_title(&mut self, sheet_id: &SheetId, text: String) {
+        let p = self.project_shared();
+        self.inspector.retype_title(p.as_deref(), sheet_id, text);
+    }
+
+    pub(crate) fn inspect_title(&mut self, sheet_id: &SheetId, id: ClipId, focus: bool) {
+        if self.inspector.pinned_clip().is_some_and(|p| p != id) {
+            return;
+        }
+        self.close_cue_form(sheet_id);
+        self.close_track_form();
+        self.inspector_saw_selection(sheet_id);
+        if self
+            .inspector
+            .title_dialog()
+            .as_ref()
+            .is_some_and(|d| d.clip() == id)
+        {
+            self.inspector
+                .open_title_dialog(id, None, [1.0, 1.0], focus);
+            return;
+        }
+        self.close_title_form(sheet_id);
+        let found = self.stored_title(sheet_id, id);
+        let size = self.project().map_or([1.0, 1.0], |p| {
+            [f64::from(p.width()), f64::from(p.height())]
+        });
+        self.inspector
+            .open_title_dialog(id, found.as_ref(), size, focus);
+    }
+
+    pub(crate) fn close_title_form(&mut self, sheet_id: &SheetId) {
+        let p = self.project_shared();
+        let out = self.inspector.close_title_form(p.as_deref(), sheet_id);
+        self.apply_title_out(sheet_id, out);
+    }
+
+    pub(crate) fn commit_title_form(&mut self, sheet_id: &SheetId, passed: Vec<String>) {
+        let p = self.project_shared();
+        let out = self
+            .inspector
+            .commit_title_form(p.as_deref(), sheet_id, passed);
+        self.apply_title_out(sheet_id, out);
+    }
+
+    pub(crate) fn title_tick(&mut self, sheet_id: &SheetId) {
+        let out = self.inspector.title_tick();
+        self.apply_title_out(sheet_id, out);
+    }
+
+    pub(crate) fn title_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
+        let p = self.snap.project();
+        let pos = self.snap.timeline.position;
+        let default_fps = vidcut_project::time::Rational::new(24, 1).unwrap();
+        let tc = |f: i64| match p {
+            Some(p) => p.timecode(f),
+            None => vidcut_project::time::format_timecode(f, default_fps, 0, false),
+        };
+        let src_tc = |f: i64| match p {
+            Some(p) => p.length_timecode(f),
+            None => vidcut_project::time::format_timecode(f, default_fps, 0, false),
+        };
+        let (shown, out) = self
+            .inspector
+            .title_form(p, sheet_id, ui, &self.live, pos, &tc, &src_tc);
+        self.apply_title_out(sheet_id, out);
+        shown
+    }
+
+    pub(crate) fn node_inspector(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let running = self.tracks_running();
+        let env = crate::panels::inspector::node_panel::NodePanelEnv {
+            project: project.as_deref(),
+            timeline_colors: self.timeline_colors(),
+            effects_clip: self.effects_clip(),
+            color_nodes: self.color.nodes(),
+            color_picked: self.color.picked(),
+            color_element: self.color.element(),
+            page_at: self.page_at(sheet_id),
+            viewed: self.viewers_now(sheet_id),
+            bindings: &self.snap.bindings,
+            tracks_running: &running,
+        };
+        let out = self.inspector.node_inspector(sheet_id, ui, &env);
+        for req in out.send {
+            self.send_request(req);
+        }
+        for (reqs, model) in out.ask {
+            self.ask_request(reqs, model);
+        }
+        if let Some((at, fast, speed)) = out.page_ask {
+            self.page_ask(at, fast, speed);
+        }
+        if let Some((name, side)) = out.view_on {
+            self.view_on(sheet_id, &name, side);
+        }
+    }
+
+    pub(crate) fn clip_image_picks_tick(&mut self) {
+        for req in self.inspector.clip_image_picks_tick() {
+            self.send_request(req);
+        }
+    }
 }
 
 fn edit_icon_btn(ui: &mut egui::Ui, glyph: &str, name: &str, size: f32) -> bool {

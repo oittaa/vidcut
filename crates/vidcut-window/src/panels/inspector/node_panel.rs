@@ -4,7 +4,6 @@ use crate::controls::dialog;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText, vec2};
 use egui_phosphor::regular::{
@@ -981,7 +980,7 @@ pub(super) fn node_header(
         });
     });
     header.response.container_context_menu(|ui| {
-        if let Some(side) = crate::pages::effects_page::view_on_menu(ui, view.0, view.1, &n.name) {
+        if let Some(side) = crate::controls::node_view::view_on_menu(ui, view.0, view.1, &n.name) {
             acts.push(Act::ViewOn(side));
         }
     });
@@ -1007,42 +1006,68 @@ impl Inspector {
     }
 }
 
-impl Workspace {
-    pub(crate) fn node_inspector(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        self.inspector.marks.clear();
-        self.inspector.timeline = self.timeline_colors();
-        let Some(p) = self.project_shared() else {
-            return;
+pub(crate) struct NodePanelEnv<'a> {
+    pub(crate) project: Option<&'a vidcut_project::model::Project>,
+    pub(crate) timeline_colors: vidcut_project::model::TimelineSpace,
+    pub(crate) effects_clip: Option<ClipId>,
+    pub(crate) color_nodes: &'a [String],
+    pub(crate) color_picked: Option<&'a str>,
+    pub(crate) color_element: u8,
+    pub(crate) page_at: i64,
+    pub(crate) viewed: [Option<String>; 2],
+    pub(crate) bindings: &'a vidcut_settings::shortcuts::Bindings,
+    pub(crate) tracks_running: &'a [vidcut_commands::JobId],
+}
+
+#[derive(Default)]
+pub(crate) struct NodePanelOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) ask: Vec<(Vec<Request>, Model)>,
+    pub(crate) page_ask: Option<(Option<i64>, bool, Option<f64>)>,
+    pub(crate) view_on: Option<(String, Option<usize>)>,
+}
+
+impl Inspector {
+    pub(crate) fn node_inspector(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        env: &NodePanelEnv<'_>,
+    ) -> NodePanelOut {
+        let mut out = NodePanelOut::default();
+        self.marks.clear();
+        self.timeline = env.timeline_colors;
+        let Some(p) = env.project else {
+            return out;
         };
-        let clip = self
-            .effects_clip()
+        let clip = env
+            .effects_clip
             .and_then(|id| p.clip(sheet_id, id).map(Timed::cloned));
         let Some(clip) = clip else {
             ui.label(dim("No clip at the playhead"));
-            return;
+            return out;
         };
-        let mut comp = crate::pages::effects_page::stored_composition(&clip);
-        vidcut_project::text_modifiers::tag_clip_context(&mut comp, &p, &clip);
-        self.inspector.typed_text_plus(&mut comp, clip.id);
-        let picked: Vec<usize> = self
-            .color
-            .nodes()
+        let mut comp = crate::controls::node_view::stored_composition(&clip);
+        vidcut_project::text_modifiers::tag_clip_context(&mut comp, p, &clip);
+        self.typed_text_plus(&mut comp, clip.id);
+        let picked: Vec<usize> = env
+            .color_nodes
             .iter()
             .filter_map(|name| comp.index(name))
             .collect();
         if picked.is_empty() {
             ui.label(dim("Select a node"));
-            return;
+            return out;
         }
-        let at = self.page_at(sheet_id);
-        let active_name = self.color.picked().map(str::to_owned);
+        let at = env.page_at;
+        let active_name = env.color_picked.map(str::to_owned);
         let text_selection = active_name
             .as_deref()
-            .and_then(|name| self.inspector.text_plus_selection(clip.id, name));
+            .and_then(|name| self.text_plus_selection(clip.id, name));
         let sight = Sight {
             trackers: hooks(&comp),
             pixels: {
-                let (w, h) = vidcut_project::composition::composition_size(&p, &clip);
+                let (w, h) = vidcut_project::composition::composition_size(p, &clip);
                 [w, h].map(f64::from)
             },
             frame: at,
@@ -1053,7 +1078,7 @@ impl Workspace {
             let n = &comp.nodes[k];
             for v in n.values() {
                 let m = frame_mark(n.keys_of(v), at);
-                self.inspector.marks.push((node_slot(k), None, v, m));
+                self.marks.push((node_slot(k), None, v, m));
             }
             if let Some(stop_keys) = n.tool.stop_keys() {
                 let m = KeyMark {
@@ -1061,8 +1086,7 @@ impl Workspace {
                     prev: stop_keys.iter().any(|key| key.frame < at),
                     next: stop_keys.iter().any(|key| key.frame > at),
                 };
-                self.inspector
-                    .marks
+                self.marks
                     .push((node_slot(k), None, EffectValue::Gradient, m));
             }
             if let Tool::TextPlus(t) = &n.tool {
@@ -1070,35 +1094,30 @@ impl Workspace {
                     for v in s.values() {
                         let m = frame_mark(s.keys_of(v), at);
                         let part = (node_slot(k), Some(Part::Element(s.element)), v, m);
-                        self.inspector.marks.push(part);
+                        self.marks.push(part);
                     }
                 }
-                super::text_modifiers::modifier_marks(
-                    &mut self.inspector.marks,
-                    node_slot(k),
-                    t,
-                    at,
-                );
+                super::text_modifiers::modifier_marks(&mut self.marks, node_slot(k), t, at);
             }
             if let Tool::Tracker(t) = &n.tool {
                 for (p, pattern) in (1..).zip(&t.patterns) {
                     for v in pattern.values() {
                         let m = frame_mark(pattern.keys_of(v), at);
                         let part = (node_slot(k), Some(Part::Pattern(p)), v, m);
-                        self.inspector.marks.push(part);
+                        self.marks.push(part);
                     }
                 }
             }
         }
-        let active = self.color.picked().map(str::to_owned);
+        let active = env.color_picked.map(str::to_owned);
         let open = active.is_some();
         let shown: Vec<Node> = picked
             .iter()
             .map(|&k| comp.nodes[k].sampled(source))
             .collect();
-        let element = self.color.element();
-        let viewed = self.viewers_now(sheet_id);
-        let keys = crate::pages::effects_page::view_keys(&self.snap.bindings);
+        let element = env.color_element;
+        let viewed = &env.viewed;
+        let keys = crate::controls::node_view::view_keys(env.bindings);
         let mut all: Vec<Vec<Act>> = Vec::new();
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])
@@ -1107,7 +1126,7 @@ impl Workspace {
                     let mut acts = Vec::new();
                     let on = active.as_deref() == Some(n.name.as_str());
                     let slot = node_slot(k);
-                    node_header(ui, (slot, n), (on, open, (&keys, &viewed)), &mut acts);
+                    node_header(ui, (slot, n), (on, open, (&keys, viewed)), &mut acts);
                     if open && n.tool.tracker().is_some() {
                         let node = &comp.nodes[k];
                         ui.add_enabled_ui(!n.locked, |ui| {
@@ -1117,10 +1136,12 @@ impl Workspace {
                                 (clip.view(), &comp),
                                 node,
                                 (slot, &mut acts),
+                                env,
+                                &mut out,
                             );
                         });
                     } else if open {
-                        let i = &self.inspector;
+                        let i = &*self;
                         let stored = &comp.nodes[k];
                         let pictured = comp.mask_picture(stored).is_some();
                         ui.add_enabled_ui(!n.locked, |ui| {
@@ -1136,33 +1157,37 @@ impl Workspace {
                 }
             });
         for ((&k, n), acts) in picked.iter().zip(&shown).zip(all) {
-            self.node_acts(sheet_id, acts, &clip, (&comp.nodes[k], n));
+            self.node_acts(acts, &clip, (&comp.nodes[k], n), env, &mut out);
         }
+        out
     }
 
-    pub(super) fn tracker_section(
+    #[allow(clippy::too_many_arguments)]
+    fn tracker_section(
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         (clip, comp): (Timed<&Clip>, &Composition),
         node: &Node,
         (slot, acts): (usize, &mut Vec<Act>),
+        env: &NodePanelEnv<'_>,
+        out: &mut NodePanelOut,
     ) {
         let Some(t) = node.tool.tracker() else {
             return;
         };
-        let Some(p) = self.project_shared() else {
+        let Some(p) = env.project else {
             return;
         };
-        let frames = vidcut_project::composition::Frames::of(&p, clip);
-        let at = self.page_at(sheet_id);
+        let frames = vidcut_project::composition::Frames::of(p, clip);
+        let at = env.page_at;
         let moving = lookup::motion::takes(&clip);
-        let running = self.tracks_running();
+        let running = env.tracks_running;
         let on: Vec<usize> = (0..t.patterns.len())
             .filter(|&k| t.patterns[k].enabled)
             .collect();
         let mine = |c: &ClipId, n: &String| *c == clip.id && *n == node.name;
-        let mut kept_pick = (self.inspector.pattern_picked.as_ref())
+        let mut kept_pick = (self.pattern_picked.as_ref())
             .filter(|(c, n, _)| mine(c, n))
             .map_or(0, |x| x.2);
         let mut pick = kept_pick.min(t.patterns.len().saturating_sub(1));
@@ -1191,15 +1216,15 @@ impl Workspace {
             on.iter().map(one).collect()
         };
         let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        let mut naming = self.inspector.naming.take();
-        let i = &self.inspector;
+        let mut naming = self.naming.take();
+        let i = &*self;
         let kept = t.find.unwrap_or_default();
         let subject = kept.subject.unwrap_or_default();
         let model = kept.model.unwrap_or_default().for_subject(subject);
         let side = bridge::ask().find_side(subject, model);
         let better = kept.size.is_some_and(|s| s > side);
         let mut find = kept;
-        let mut open = self.inspector.find_open;
+        let mut open = self.find_open;
         let mut sends: Vec<Request> = Vec::new();
         let mut tracks: Vec<Request> = Vec::new();
         let mut stop = false;
@@ -1589,22 +1614,20 @@ impl Workspace {
         if find != kept {
             acts.push(node_set(slot, |c| c.find = Some(find)));
         }
-        self.inspector.naming = naming;
+        self.naming = naming;
         let kept_pick = kept_pick.min(t.patterns.len());
-        self.inspector.pattern_picked = Some((clip.id, node.name.clone(), kept_pick));
-        self.inspector.find_open = open;
-        for request in sends {
-            self.send_request(request);
-        }
+        self.pattern_picked = Some((clip.id, node.name.clone(), kept_pick));
+        self.find_open = open;
+        out.send.extend(sends);
         if let Some(at) = go {
-            self.send_request(Request::Window(WindowCommand::GuiPageTime {
+            out.send.push(Request::Window(WindowCommand::GuiPageTime {
                 at: Some(at),
                 fast: false,
                 speed: None,
             }));
         }
         if stop {
-            self.inspector.stopping = Some(true);
+            self.stopping = Some(true);
         }
         if !tracks.is_empty() {
             let point = |req: &Request| {
@@ -1618,27 +1641,26 @@ impl Workspace {
                 kind == Some(PatternKind::Point)
             };
             let (points, models): (Vec<_>, Vec<_>) = tracks.into_iter().partition(point);
-            for req in points {
-                self.send_request(req);
-            }
+            out.send.extend(points);
             if !models.is_empty() {
-                self.ask_request(models, Model::Tracker);
+                out.ask.push((models, Model::Tracker));
             }
             if let Some(at) = stepped {
-                self.page_ask(Some(at), false, None);
+                out.page_ask = Some((Some(at), false, None));
             }
         }
         if let Some(found) = asked {
-            self.ask_request(vec![found], Model::Finder(subject, model));
+            out.ask.push((vec![found], Model::Finder(subject, model)));
         }
     }
 
-    pub(super) fn node_acts(
+    fn node_acts(
         &mut self,
-        sheet_id: &SheetId,
         acts: Vec<Act>,
         clip: &Clip,
         (stored, shown): (&Node, &Node),
+        env: &NodePanelEnv<'_>,
+        out: &mut NodePanelOut,
     ) {
         let held_on = |i: &Inspector, owner: egui::Id, f: Key| {
             i.held
@@ -1648,7 +1670,7 @@ impl Workspace {
         for act in acts {
             match act {
                 Act::Hold(owner, field, value) => {
-                    self.inspector.held = Some(Held {
+                    self.held = Some(Held {
                         owner,
                         field,
                         value,
@@ -1660,7 +1682,6 @@ impl Workspace {
                 }
                 Act::Drag(owner, field, value) => {
                     if let Some(h) = self
-                        .inspector
                         .held
                         .as_mut()
                         .filter(|h| h.field == field && h.owner == owner)
@@ -1670,27 +1691,21 @@ impl Workspace {
                 }
                 Act::Land(owner, field) => {
                     let held = self
-                        .inspector
                         .held
                         .take_if(|h| h.field == field && h.owner == owner && h.dragging);
                     if let Some(h) = held.filter(|h| h.value != h.from) {
-                        self.put_node(sheet_id, field, h.value, clip, shown);
+                        self.put_node(env.page_at, field, h.value, clip, shown, out);
                     }
                 }
                 Act::Put(field, value) => {
-                    if self
-                        .inspector
-                        .held
-                        .as_ref()
-                        .is_some_and(|h| h.field == field)
-                    {
-                        self.inspector.held = None;
+                    if self.held.as_ref().is_some_and(|h| h.field == field) {
+                        self.held = None;
                     }
-                    self.put_node(sheet_id, field, value, clip, shown);
+                    self.put_node(env.page_at, field, value, clip, shown, out);
                 }
                 Act::Edit(owner, field, value) => {
-                    if !held_on(&self.inspector, owner, field) {
-                        self.inspector.held = Some(Held {
+                    if !held_on(self, owner, field) {
+                        self.held = Some(Held {
                             owner,
                             field,
                             value,
@@ -1702,9 +1717,9 @@ impl Workspace {
                     }
                 }
                 Act::Release(owner, field) => {
-                    let mine = self.inspector.held.as_ref();
+                    let mine = self.held.as_ref();
                     if mine.is_some_and(|h| h.field == field && h.owner == owner && !h.dragging) {
-                        self.inspector.held = None;
+                        self.held = None;
                     }
                 }
                 Act::EffectSet(_, change) => {
@@ -1713,28 +1728,29 @@ impl Workspace {
                         values: change.values,
                         ..NodeChange::default()
                     };
-                    self.send_node_set(sheet_id, clip, stored, change);
+                    self.send_node_set(env.page_at, clip, stored, change, out);
                 }
                 Act::NodeSet(_, change) => {
-                    self.send_node_set(sheet_id, clip, stored, *change);
+                    self.send_node_set(env.page_at, clip, stored, *change, out);
                 }
                 Act::Tint(_, _, to) => {
                     let color = to.map(|c| f64::from(c) / 255.0);
                     let mut change = NodeChange::default();
                     change.values.color = Some(color.to_vec());
-                    self.send_node_set(sheet_id, clip, stored, change);
+                    self.send_node_set(env.page_at, clip, stored, change, out);
                 }
                 Act::Toggle(f) => {
                     if let Some(v) = node_value_of(f) {
                         let mut cmd = CompKey::new(ClipRef::Id(clip.id), stored.name.clone());
-                        cmd.frame = Some(self.page_at(sheet_id));
+                        cmd.frame = Some(env.page_at);
                         cmd.value = (!matches!(
                             (part_of(f), v),
                             (Some(Part::Modifier(_)), EffectValue::Gradient)
                         ))
                         .then_some(v);
                         let cmd = part_key(f, cmd);
-                        self.send_request(Request::Picture(PictureCommand::CompKey(cmd)));
+                        out.send
+                            .push(Request::Picture(PictureCommand::CompKey(cmd)));
                     }
                 }
                 Act::KeyEase(f, ease) => {
@@ -1745,11 +1761,12 @@ impl Workspace {
                         )
                     {
                         let mut cmd = CompKey::new(ClipRef::Id(clip.id), stored.name.clone());
-                        cmd.frame = Some(self.page_at(sheet_id));
+                        cmd.frame = Some(env.page_at);
                         cmd.value = Some(v);
                         cmd.ease = Some(ease);
                         let cmd = part_key(f, cmd);
-                        self.send_request(Request::Picture(PictureCommand::CompKey(cmd)));
+                        out.send
+                            .push(Request::Picture(PictureCommand::CompKey(cmd)));
                     }
                 }
                 Act::Step(f, dir) => {
@@ -1795,8 +1812,8 @@ impl Workspace {
                             .map_or_else(Vec::new, |ks| ks.iter().map(|k| k.frame).collect()),
                         _ => stored.keys_of(v).iter().map(|k| k.frame).collect(),
                     };
-                    if let Some(t) = next_key(times.into_iter(), self.page_at(sheet_id), dir) {
-                        self.send_request(Request::Window(WindowCommand::GuiPageTime {
+                    if let Some(t) = next_key(times.into_iter(), env.page_at, dir) {
+                        out.send.push(Request::Window(WindowCommand::GuiPageTime {
                             at: Some(t),
                             fast: false,
                             speed: None,
@@ -1804,37 +1821,38 @@ impl Workspace {
                     }
                 }
                 Act::NodeReset => {
-                    self.send_request(Request::Picture(PictureCommand::CompReset {
+                    out.send.push(Request::Picture(PictureCommand::CompReset {
                         clip: ClipRef::Id(clip.id),
                         node: stored.name.clone(),
                     }));
                 }
-                Act::ViewOn(side) => self.view_on(sheet_id, &stored.name, side),
+                Act::ViewOn(side) => out.view_on = Some((stored.name.clone(), side)),
                 Act::NodeActive => {
-                    let mut nodes = self.color.nodes().to_vec();
+                    let mut nodes = env.color_nodes.to_vec();
                     nodes.retain(|x| *x != stored.name);
                     nodes.push(stored.name.clone());
-                    self.send_request(Request::Window(WindowCommand::GuiNodes(GuiNodes {
-                        nodes,
-                        ..GuiNodes::default()
-                    })));
+                    out.send
+                        .push(Request::Window(WindowCommand::GuiNodes(GuiNodes {
+                            nodes,
+                            ..GuiNodes::default()
+                        })));
                 }
                 Act::Element(e) => {
-                    let nodes = self.color.nodes().to_vec();
-                    self.send_request(Request::Window(WindowCommand::GuiNodes(GuiNodes {
-                        nodes,
-                        element: Some(e),
-                        ..GuiNodes::default()
-                    })));
+                    let nodes = env.color_nodes.to_vec();
+                    out.send
+                        .push(Request::Window(WindowCommand::GuiNodes(GuiNodes {
+                            nodes,
+                            element: Some(e),
+                            ..GuiNodes::default()
+                        })));
                 }
                 Act::PickClipImage(element, picked) => {
-                    self.inspector
-                        .picking_clip_images
+                    self.picking_clip_images
                         .push(super::controls::PickingClipImage {
                             clip: clip.id,
                             node: stored.name.clone(),
                             element,
-                            frame: self.page_at(sheet_id),
+                            frame: env.page_at,
                             picked,
                         });
                 }
@@ -1843,10 +1861,11 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn clip_image_picks_tick(&mut self) {
-        for item in std::mem::take(&mut self.inspector.picking_clip_images) {
+    pub(crate) fn clip_image_picks_tick(&mut self) -> Vec<Request> {
+        let mut send = Vec::new();
+        for item in std::mem::take(&mut self.picking_clip_images) {
             match item.picked.take() {
-                None => self.inspector.picking_clip_images.push(item),
+                None => self.picking_clip_images.push(item),
                 Some(None) => {}
                 Some(Some(path)) => {
                     let mut change = NodeChange {
@@ -1854,7 +1873,7 @@ impl Workspace {
                         ..NodeChange::default()
                     };
                     change.image_file = Some(path);
-                    self.send_request(Request::Picture(PictureCommand::CompSet {
+                    send.push(Request::Picture(PictureCommand::CompSet {
                         clip: ClipRef::Id(item.clip),
                         node: item.node,
                         frame: Some(item.frame),
@@ -1863,30 +1882,33 @@ impl Workspace {
                 }
             }
         }
+        send
     }
 
-    pub(super) fn send_node_set(
-        &mut self,
-        sheet_id: &SheetId,
+    fn send_node_set(
+        &self,
+        page_at: i64,
         clip: &Clip,
         node: &Node,
         change: NodeChange,
+        out: &mut NodePanelOut,
     ) {
-        self.send_request(Request::Picture(PictureCommand::CompSet {
+        out.send.push(Request::Picture(PictureCommand::CompSet {
             clip: ClipRef::Id(clip.id),
             node: node.name.clone(),
-            frame: Some(self.page_at(sheet_id)),
+            frame: Some(page_at),
             change: Box::new(change),
         }));
     }
 
-    pub(super) fn put_node(
-        &mut self,
-        sheet_id: &SheetId,
+    fn put_node(
+        &self,
+        page_at: i64,
         field: Key,
         value: f64,
         clip: &Clip,
         shown: &Node,
+        out: &mut NodePanelOut,
     ) {
         let mut change = NodeChange::default();
         match field {
@@ -1981,7 +2003,7 @@ impl Workspace {
             }
             _ => return,
         }
-        self.send_node_set(sheet_id, clip, shown, change);
+        self.send_node_set(page_at, clip, shown, change, out);
     }
 }
 
