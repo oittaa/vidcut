@@ -4,6 +4,7 @@ pub(crate) mod dialog;
 pub(crate) mod drag;
 pub(crate) mod folders;
 pub(crate) mod fonts;
+pub(crate) mod grade_target;
 pub(crate) mod grid;
 pub(crate) mod kept;
 pub(crate) mod keyframe;

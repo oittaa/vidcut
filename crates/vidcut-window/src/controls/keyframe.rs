@@ -29,3 +29,30 @@ pub(crate) fn diamond(painter: &egui::Painter, at: Pos2, r: f32, color: Color32)
 pub(crate) fn dot(painter: &egui::Painter, at: Pos2, r: f32, color: Color32) {
     painter.circle_filled(at, r, color);
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum KeyCmd {
+    Add,
+    Delete,
+    DeleteAll,
+}
+
+impl KeyCmd {
+    pub(crate) const ALL: [KeyCmd; 3] = [KeyCmd::Add, KeyCmd::Delete, KeyCmd::DeleteAll];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            KeyCmd::Add => "Add Keyframe",
+            KeyCmd::Delete => "Delete Keyframe",
+            KeyCmd::DeleteAll => "Delete All Keyframes",
+        }
+    }
+
+    pub(crate) fn action(self) -> Option<vidcut_settings::shortcuts::Action> {
+        match self {
+            KeyCmd::Add => Some(vidcut_settings::shortcuts::Action::AddKeyframe),
+            KeyCmd::Delete => Some(vidcut_settings::shortcuts::Action::DeleteKeyframe),
+            KeyCmd::DeleteAll => None,
+        }
+    }
+}

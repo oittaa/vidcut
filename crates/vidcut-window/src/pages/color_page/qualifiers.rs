@@ -1,8 +1,8 @@
 use crate::panels::color::grade_windows;
 use egui::{Color32, Sense, Ui, Vec2};
 use vidcut_commands::{
-    ClipRef, GradeClipTarget, GradeGroupTarget, GradeKeysTarget, GradeMaskTarget, GradeNodeChange,
-    GradeTarget, GradeTargets, GradeTimelineTarget, GradeWindowChange, OneOrMany, PrimariesView,
+    ClipRef, GradeClipTarget, GradeGroupTarget, GradeNodeChange, GradeTarget, GradeTargets,
+    GradeTimelineTarget, GradeWindowChange, OneOrMany, PrimariesView,
 };
 use vidcut_project::model::{
     Corrector, Grade, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MatteNode, MorphMode,
@@ -1126,37 +1126,11 @@ pub(crate) fn grade_timeline_target(of: &GradeOf) -> Option<GradeTimelineTarget>
     }
 }
 
-pub(crate) fn grade_keys_target(of: &GradeOf) -> Option<GradeKeysTarget> {
-    match of {
-        GradeOf::Clip(id, layer) => Some(GradeKeysTarget {
-            clip: Some(ClipRef::Id(*id)),
-            layer: (*layer > 1).then_some(*layer),
-            ..Default::default()
-        }),
-        GradeOf::Group(..) => None,
-        GradeOf::Timeline => Some(GradeKeysTarget {
-            timeline: true,
-            ..Default::default()
-        }),
-    }
-}
-
 pub(crate) fn grade_clip_target(of: &GradeOf) -> Option<GradeClipTarget> {
     match of {
         GradeOf::Clip(id, layer) => Some(GradeClipTarget {
             clip: Some(ClipRef::Id(*id)),
             layer: (*layer > 1).then_some(*layer),
-        }),
-        GradeOf::Group(..) | GradeOf::Timeline => None,
-    }
-}
-
-pub(crate) fn grade_mask_target(of: &GradeOf, node: u32) -> Option<GradeMaskTarget> {
-    match of {
-        GradeOf::Clip(id, layer) => Some(GradeMaskTarget {
-            clip: Some(ClipRef::Id(*id)),
-            layer: (*layer > 1).then_some(*layer),
-            node: Some(node),
         }),
         GradeOf::Group(..) | GradeOf::Timeline => None,
     }
