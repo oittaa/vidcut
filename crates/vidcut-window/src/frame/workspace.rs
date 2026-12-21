@@ -8561,27 +8561,20 @@ impl Workspace {
         at: usize,
         t: &vidcut_project::model::SubtitleTrack,
     ) {
+        if self.inspector.is_pinned() {
+            return;
+        }
+        self.open_inspector();
+        self.close_forms(sheet_id);
+        self.inspector_saw_selection(sheet_id);
+        self.inspector.reread_looks();
         let project = self.project_shared();
-        let pinned = self.inspector.is_pinned();
         let looks = self
             .inspector
             .looks(vidcut_settings::looks::LookKind::Subtitles)
             .to_vec();
-        let out = self
-            .text
-            .open_track_dialog(project.as_deref(), at, t, pinned, &looks);
-        if out.open_inspector {
-            self.open_inspector();
-        }
-        if out.close_forms {
-            self.close_forms(sheet_id);
-        }
-        if out.inspector_saw_selection {
-            self.inspector_saw_selection(sheet_id);
-        }
-        if out.reread_looks {
-            self.inspector.reread_looks();
-        }
+        self.text
+            .open_track_dialog(project.as_deref(), at, t, &looks);
     }
 
     pub(crate) fn sync_subtitles(&mut self, sheet_id: &SheetId) {
@@ -8594,19 +8587,12 @@ impl Workspace {
         let project = self.project_shared();
         let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
         let project_folder = self.project_folder();
-        let media_folder = self.desk.folders.get(crate::controls::folders::Kind::Media);
-        let exports_folder = self
-            .desk
-            .folders
-            .get(crate::controls::folders::Kind::Exports);
-        let (import_bin, _) = self.import_from();
         let env = crate::panels::text::subtitles::SubtitlesEnv {
             project: project.as_ref(),
             project_path,
             project_folder,
-            media_folder,
-            exports_folder,
-            import_bin,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -8635,19 +8621,12 @@ impl Workspace {
         let project = self.project_shared();
         let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
         let project_folder = self.project_folder();
-        let media_folder = self.desk.folders.get(crate::controls::folders::Kind::Media);
-        let exports_folder = self
-            .desk
-            .folders
-            .get(crate::controls::folders::Kind::Exports);
-        let (import_bin, _) = self.import_from();
         let env = crate::panels::text::subtitles::SubtitlesEnv {
             project: project.as_ref(),
             project_path,
             project_folder,
-            media_folder,
-            exports_folder,
-            import_bin,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -8677,19 +8656,12 @@ impl Workspace {
         let project = self.project_shared();
         let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
         let project_folder = self.project_folder();
-        let media_folder = self.desk.folders.get(crate::controls::folders::Kind::Media);
-        let exports_folder = self
-            .desk
-            .folders
-            .get(crate::controls::folders::Kind::Exports);
-        let (import_bin, _) = self.import_from();
         let env = crate::panels::text::subtitles::SubtitlesEnv {
             project: project.as_ref(),
             project_path,
             project_folder,
-            media_folder,
-            exports_folder,
-            import_bin,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -8709,12 +8681,8 @@ impl Workspace {
             project: project.as_ref(),
             project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
             project_folder: self.project_folder(),
-            media_folder: self.desk.folders.get(crate::controls::folders::Kind::Media),
-            exports_folder: self
-                .desk
-                .folders
-                .get(crate::controls::folders::Kind::Exports),
-            import_bin: None,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -8735,12 +8703,8 @@ impl Workspace {
             project: project.as_ref(),
             project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
             project_folder: self.project_folder(),
-            media_folder: self.desk.folders.get(crate::controls::folders::Kind::Media),
-            exports_folder: self
-                .desk
-                .folders
-                .get(crate::controls::folders::Kind::Exports),
-            import_bin: None,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -9087,9 +9051,8 @@ impl Workspace {
     }
 
     pub(crate) fn delete_all_window(&mut self, ctx: &egui::Context) {
-        for req in self.keys.delete_all_window(ctx) {
-            self.send_request(req);
-        }
+        let reqs = self.keys.delete_all_window(ctx);
+        self.send_requests(reqs, None);
     }
 
     pub(crate) fn key_own_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {

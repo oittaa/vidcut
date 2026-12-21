@@ -761,9 +761,8 @@ pub(crate) struct SubtitlesEnv<'a> {
     pub(crate) project: Option<&'a std::sync::Arc<Project>>,
     pub(crate) project_path: Option<&'a std::path::Path>,
     pub(crate) project_folder: Option<PathBuf>,
-    pub(crate) media_folder: Option<PathBuf>,
-    pub(crate) exports_folder: Option<PathBuf>,
-    pub(crate) import_bin: Option<String>,
+    pub(crate) folders: &'a crate::controls::folders::Folders,
+    pub(crate) pool_bin: &'a str,
     pub(crate) timeline_pos: i64,
     pub(crate) dropped: i64,
     pub(crate) inspector_pinned: bool,
@@ -1030,17 +1029,8 @@ impl super::TextUi {
         project: Option<&Project>,
         at: usize,
         t: &SubtitleTrack,
-        pinned: bool,
         looks: &[vidcut_settings::looks::Look],
-    ) -> SubtitlesOut {
-        let mut out = SubtitlesOut::default();
-        if pinned {
-            return out;
-        }
-        out.open_inspector = true;
-        out.close_forms = true;
-        out.inspector_saw_selection = true;
-        out.reread_looks = true;
+    ) {
         let styled = Styled::Subtitles(SubtitleLook {
             style: t.style.clone(),
             ..SubtitleLook::default()
@@ -1074,7 +1064,6 @@ impl super::TextUi {
         };
         d.load(&t.style);
         self.track_dialog = Some(d);
-        out
     }
 
     pub(crate) fn sync_subtitles(
@@ -1999,8 +1988,8 @@ impl super::TextUi {
 
     pub(crate) fn import_subtitle(&mut self, ctx: &egui::Context, env: &SubtitlesEnv<'_>) {
         let folder = env
-            .media_folder
-            .clone()
+            .folders
+            .get(crate::controls::folders::Kind::Media)
             .or_else(|| env.project_folder.clone())
             .unwrap_or_else(|| PathBuf::from("."));
         self.files = Some(Files::PickImport(Picked::ask(
@@ -2036,8 +2025,8 @@ impl super::TextUi {
         let file = format!("{stem}_{}.srt", t.display_name(ti));
         let id = t.id;
         let folder = env
-            .exports_folder
-            .clone()
+            .folders
+            .get(crate::controls::folders::Kind::Exports)
             .or_else(|| env.project_folder.clone())
             .unwrap_or_else(|| PathBuf::from("."));
         self.files = Some(Files::PickExport(
@@ -2067,7 +2056,7 @@ impl super::TextUi {
                 Some(None) => None,
                 Some(Some(path)) => {
                     out.remember_media = Some(path.clone());
-                    let bin = env.import_bin.clone();
+                    let bin = (!env.pool_bin.is_empty()).then(|| env.pool_bin.to_string());
                     let request = Request::Media(MediaCommand::MediaAdd(MediaAdd {
                         bin,
                         ..MediaAdd::new(vec![path.clone()])
