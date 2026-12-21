@@ -21,7 +21,6 @@ vidcut-engine.workspace = true
 vidcut-window.workspace = true
 vidcut-storage.workspace = true
 vidcut-media.workspace = true
-vidcut-draw.workspace = true
 vidcut-play.workspace = true
 serde_json.workspace = true
 ctrlc.workspace = true

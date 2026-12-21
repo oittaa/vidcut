@@ -215,9 +215,9 @@ dep_err=$(
       may["vidcut-ai"] = "base|log|system|project|plan|media" # plan: step 25
       may["vidcut-draw"] = "base|log|system|project|plan|media"
       may["vidcut-render"] = "base|log|system|project|plan|media|plugins|ai|draw"
-      may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw|render" # ai, draw: steps 24, 25
+      may["vidcut-play"] = "base|log|system|project|plan|media|ai|render" # ai: step 25
       may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: step 26
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|draw|render|play"
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-plugins"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
       no["vidcut-render"] = "eframe|egui|clap|toml|cpal|ffmpeg-next"
@@ -254,6 +254,19 @@ sqlite_err=$(
 if [[ -n "$sqlite_err" ]]; then
   echo "rusqlite must only be used in vidcut-storage:" >&2
   printf '%s\n' "$sqlite_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "only vidcut-render uses vidcut-draw"
+draw_err=$(
+  LC_ALL=C awk '
+    FILENAME == "crates/vidcut-render/Cargo.toml" { next }
+    /^[ \t]*vidcut-draw[ \t.=]/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }
+  ' crates/*/Cargo.toml
+)
+if [[ -n "$draw_err" ]]; then
+  echo "vidcut-draw must only be used in vidcut-render:" >&2
+  printf '%s\n' "$draw_err" | sed 's/^/  /' >&2
   exit 1
 fi
 

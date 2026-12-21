@@ -424,7 +424,7 @@ impl AvEnv {
             .map_or(0, |d| d.as_nanos() as i64);
         if vidcut_project::folder::is_font(&canonical) {
             let bytes = vidcut_media::files::read_font(&canonical).map_err(Error::media)?;
-            let font = vidcut_draw::burn::probe_font(&canonical, bytes).map_err(Error::media)?;
+            let font = vidcut_render::burn::probe_font(&canonical, bytes).map_err(Error::media)?;
             let format = canonical
                 .extension()
                 .and_then(|s| s.to_str())
@@ -566,7 +566,7 @@ impl AvEnv {
         };
         let finish = Finish {
             filter: p.resize_filter(),
-            fonts: crate::font_set(&crate::present_fonts(p)),
+            fonts: vidcut_render::font_set(&crate::present_fonts(p)),
             ..Default::default()
         };
         rows.iter()
@@ -1082,7 +1082,7 @@ impl AvEnv {
             false => {
                 let gpu = self.gpu_acceleration();
                 AutoResult::Neural(
-                    vidcut_draw::auto_color::balance(w, h, &pixels, gpu).map_err(av_error)?,
+                    vidcut_render::auto_color::balance(w, h, &pixels, gpu).map_err(av_error)?,
                 )
             }
         };
@@ -1275,7 +1275,7 @@ impl AvEnv {
         let plan = &plan;
         let key = format!(
             "{}-{}-{frame}",
-            vidcut_draw::lens::name(),
+            vidcut_render::lens::name(),
             Self::plan_digest(plan)?
         );
         let source = media.first().map(|m| m.path.clone()).unwrap_or_default();

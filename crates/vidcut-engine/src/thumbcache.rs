@@ -20,7 +20,7 @@ pub(crate) fn thumbs_variant(media: &Media, look: &str) -> String {
 }
 
 pub(crate) fn load_thumbs(origin: &Origin, variant: &str) -> Option<(Vec<Image>, Vec<f64>)> {
-    vidcut_draw::thumbs::from_bytes(origin.check(&thumbs::read(origin, variant)?)?)
+    vidcut_render::thumbs::from_bytes(origin.check(&thumbs::read(origin, variant)?)?)
 }
 
 pub(crate) fn has_thumbs(origin: &Origin, variant: &str) -> bool {
@@ -33,7 +33,7 @@ pub(crate) fn store_thumbs(
     images: &[Image],
     times: &[f64],
 ) -> bool {
-    vidcut_draw::thumbs::to_bytes(images, times)
+    vidcut_render::thumbs::to_bytes(images, times)
         .is_ok_and(|bytes| thumbs::write(origin, variant, &origin.stamp(&bytes)).is_ok())
 }
 
@@ -44,7 +44,7 @@ pub(crate) fn tile_variant(height: u32, block: i64, look: &str) -> String {
 }
 
 fn decode_tiles(origin: &Origin, bytes: &[u8]) -> Option<Vec<(i64, Image)>> {
-    let (images, frames) = vidcut_draw::thumbs::from_bytes(origin.check(bytes)?)?;
+    let (images, frames) = vidcut_render::thumbs::from_bytes(origin.check(bytes)?)?;
     Some(frames.into_iter().map(|f| f as i64).zip(images).collect())
 }
 
@@ -64,7 +64,7 @@ fn encode_tiles(
     all.sort_by_key(|(f, _)| *f);
     let (frames, images): (Vec<f64>, Vec<Image>) =
         all.into_iter().map(|(f, i)| (f as f64, i)).unzip();
-    let bytes = vidcut_draw::thumbs::to_bytes(&images, &frames).ok()?;
+    let bytes = vidcut_render::thumbs::to_bytes(&images, &frames).ok()?;
     Some(origin.stamp(&bytes))
 }
 

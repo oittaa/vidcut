@@ -5,12 +5,12 @@ use vidcut_bridge::{
     CopiedStats, DecodingStats, KeptStats, LayerMade, MadeStats, PictureStats, PlaybackStats,
     PlayerStats, RetimeStats, SoundStats, UpscaleStats, ViewerStats,
 };
-use vidcut_draw::screen::{Made, Upscaled};
 use vidcut_media::card::Layout;
 use vidcut_media::color::Matrix;
 use vidcut_plan::render::BLACK;
 use vidcut_play::player::{self as engine, PlaysOn};
 use vidcut_project::model::{Hdr, Retime, Upscale, hex};
+use vidcut_render::screen::{Made, Upscaled};
 
 pub(crate) fn player(engine: &engine::Player, viewer: Option<ViewerStats>) -> PlayerStats {
     let s = engine.stats();
@@ -126,7 +126,7 @@ pub(crate) fn player(engine: &engine::Player, viewer: Option<ViewerStats>) -> Pl
     }
 }
 
-fn made(picture: &vidcut_draw::screen::Picture) -> Option<MadeStats> {
+fn made(picture: &vidcut_render::screen::Picture) -> Option<MadeStats> {
     let origins: Vec<_> = std::iter::once(picture.origin())
         .chain(picture.over().iter().map(|o| o.picture.origin()))
         .collect();
@@ -150,7 +150,7 @@ fn made(picture: &vidcut_draw::screen::Picture) -> Option<MadeStats> {
     })
 }
 
-fn layer(origin: &vidcut_draw::screen::Origin) -> LayerMade {
+fn layer(origin: &vidcut_render::screen::Origin) -> LayerMade {
     let secs = origin.when.elapsed().as_secs_f64();
     layer_made(origin.made, origin.upscaled, Some(secs))
 }

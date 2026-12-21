@@ -3,10 +3,10 @@ use std::time::Instant;
 use vidcut_bridge::{CellFrame, CellLook, Counts, Target, Wake};
 use vidcut_project::model::SheetId;
 
-use vidcut_draw::screen::{Drawn, Screen, Shown};
 use vidcut_plan::render::{Placed, RenderPlan, VideoPiece};
 use vidcut_play::player::{Config, ManualOutput, Player};
 use vidcut_project::model::{ClipId, Media, Project, TimelineSpace};
+use vidcut_render::screen::{Drawn, Screen, Shown};
 
 use super::ViewerHandle;
 

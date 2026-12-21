@@ -337,7 +337,7 @@ pub(super) fn make_thumbs(
         return Ok(false);
     }
     let lut = lut
-        .map(crate::load_lut)
+        .map(vidcut_render::load_lut)
         .transpose()
         .map_err(|e| e.to_string())?;
     let input = vidcut_media::decode::Input::of_media(media);
@@ -351,9 +351,9 @@ pub(super) fn make_thumbs(
     );
     let (images, times) = match media.sequence.as_ref().map(|s| s.count) {
         Some(pictures) => {
-            vidcut_draw::thumbs::filmstrip_pictures(&input, pictures, count, w, h, decoder, look)
+            vidcut_render::thumbs::filmstrip_pictures(&input, pictures, count, w, h, decoder, look)
         }
-        None => vidcut_draw::thumbs::filmstrip(&input, count, w, h, decoder, look),
+        None => vidcut_render::thumbs::filmstrip(&input, count, w, h, decoder, look),
     }
     .map_err(|e| e.to_string())?;
     Ok(!images.is_empty() && crate::thumbcache::store_thumbs(&origin, &variant, &images, &times))

@@ -21,7 +21,6 @@ vidcut-project.workspace = true
 vidcut-plan.workspace = true
 vidcut-media.workspace = true
 vidcut-ai.workspace = true
-vidcut-draw.workspace = true
 vidcut-render.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -73,7 +73,7 @@ pub fn run(
     let mut drawn = None;
     let mut rows = Vec::new();
     let codings = [Some(hdr.unwrap_or(Hdr::Pq)), None];
-    let sharp = vidcut_draw::screen::kernel(Some(Sharpness::Medium));
+    let sharp = vidcut_render::screen::kernel(Some(Sharpness::Medium));
     for coding in codings {
         let space = vidcut_project::model::TimelineSpace::from_hdr(coding);
         let form = (Depth::Sixteen, space);
@@ -199,7 +199,7 @@ pub fn pictures(
             .collect::<Result<Vec<_>>>()?,
         false => Vec::new(),
     };
-    let sharp = vidcut_draw::screen::kernel(Some(Sharpness::Medium));
+    let sharp = vidcut_render::screen::kernel(Some(Sharpness::Medium));
     let classic = bytes(&rgb_picture(
         &mut drawn,
         &small[k],
@@ -245,7 +245,7 @@ fn decoded(clip: &Clip, count: usize) -> Result<Vec<frame::Video>> {
 }
 
 fn draw_all(
-    drawn: &mut Option<vidcut_draw::make::Single>,
+    drawn: &mut Option<vidcut_render::make::Single>,
     frames: &[frame::Video],
     path: &Path,
     size: (u32, u32),
@@ -1168,7 +1168,7 @@ fn check_macos_clip(report: &mut dyn Write, clip: &Clip) -> Result<()> {
 fn check_macos_retime(
     report: &mut dyn Write,
     dir: &Path,
-    drawn: &mut Option<vidcut_draw::make::Single>,
+    drawn: &mut Option<vidcut_render::make::Single>,
     path: &Path,
 ) -> Result<()> {
     use vidcut_media::card::held::Depth;
@@ -1823,7 +1823,7 @@ fn check_float_clips(report: &mut dyn Write, dir: &Path) -> Result<()> {
 
         let small_size = (320_u32, 180_u32);
         let inner: Vec<usize> = (2..count - 2).collect();
-        let sharp = vidcut_draw::screen::kernel(Some(Sharpness::Medium));
+        let sharp = vidcut_render::screen::kernel(Some(Sharpness::Medium));
         let mut down_drawn = None;
         let small_full = draw_all(
             &mut down_drawn,

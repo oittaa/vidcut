@@ -4,13 +4,13 @@ use std::time::{Duration, Instant};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::{Error, Result};
-use vidcut_draw::screen::scope::{LARGEST, SMALLEST, marks};
-use vidcut_draw::screen::{Screen, Shown, drawing};
 use vidcut_media::card::Offscreen;
 use vidcut_play::player::{Config, ManualOutput, Player};
 use vidcut_project::playback::SubtitleView;
 use vidcut_project::time::TimeSpec;
 use vidcut_project::{Project, lookup};
+use vidcut_render::screen::scope::{LARGEST, SMALLEST, marks};
+use vidcut_render::screen::{Screen, Shown, drawing};
 use vidcut_settings::preferences::Scope;
 
 const WAIT: Duration = Duration::from_secs(60);
@@ -53,7 +53,7 @@ impl Frame {
         let mut plan = vidcut_plan::render::flatten_video(p, sheet_id, t, t + 1)?;
         plan.fonts = crate::present_fonts(p);
         if let Some(lut) = &plan.output_lut {
-            crate::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
+            vidcut_render::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
         }
         let config = Config {
             audio_scrubbing: false,
@@ -97,7 +97,7 @@ impl Frame {
             true => shown
                 .scales
                 .iter()
-                .map(|&k| vidcut_draw::screen::kernel(k))
+                .map(|&k| vidcut_render::screen::kernel(k))
                 .collect(),
             false => Vec::new(),
         };
@@ -190,7 +190,7 @@ pub(crate) fn scope(
     let size = scope_size(scope, size)?;
     let frame = Frame::of(p, sheet_id, at, None, hardware)?;
     let gpu = drawing(&frame.offscreen);
-    let lut = p.settings.scopes_lut_file().map(crate::load_lut);
+    let lut = p.settings.scopes_lut_file().map(vidcut_render::load_lut);
     let lut = lut.transpose().map_err(|e| Error::invalid(e.to_string()))?;
     let mut screen = Screen::new();
     screen.set_scopes_lut(lut);
@@ -224,7 +224,7 @@ pub(crate) fn scope(
     })
 }
 
-fn layer(picture: &vidcut_draw::screen::Picture) -> vidcut_commands::FrameRenderLayer {
+fn layer(picture: &vidcut_render::screen::Picture) -> vidcut_commands::FrameRenderLayer {
     vidcut_commands::FrameRenderLayer {
         layout: format!("{:?}", picture.layout()),
         held_in: picture.gpu().map_or("memory".into(), |k| format!("{k:?}")),

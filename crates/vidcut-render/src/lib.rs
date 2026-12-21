@@ -7,6 +7,52 @@ pub mod subtitles;
 pub mod titles;
 pub mod video;
 
+pub mod screen {
+    pub use vidcut_draw::screen::{
+        Decoder, Drawn, Gpu, Lut, Made, Origin, Over, Picture, Sampling, Screen, ShotsShown, Shown,
+        Upscaled, WipeOverlay, WipeStill, drawing, filled, kernel, wipe_still_from_floats,
+    };
+
+    pub mod scope {
+        pub use vidcut_draw::screen::scope::{LARGEST, SMALLEST, marks};
+    }
+}
+
+pub mod burn {
+    pub use vidcut_draw::burn::{
+        Arrangement, FontSet, Painted, backing_box, paint, probe_font, text_plus_letters, title,
+        title_letters,
+    };
+}
+
+pub mod thumbs {
+    pub use vidcut_draw::thumbs::{filmstrip, filmstrip_pictures, from_bytes, to_bytes};
+}
+
+pub mod light {
+    pub use vidcut_draw::light::{
+        LightCache, Lights, Meter, Span, made_level, made_shots, set_cache,
+    };
+}
+
+pub mod auto_color {
+    pub use vidcut_draw::auto_color::balance;
+}
+
+pub mod lens {
+    pub use vidcut_draw::lens::{estimate_luma, luma_of, name, working};
+}
+
+pub mod codes {
+    pub use vidcut_draw::codes::rgba;
+}
+
+pub mod make {
+    #[cfg(feature = "dev-tools")]
+    pub use vidcut_draw::make::Single;
+    pub use vidcut_draw::make::{Fitting, Maker};
+}
+
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
