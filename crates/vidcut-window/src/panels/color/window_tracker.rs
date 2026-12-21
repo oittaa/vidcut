@@ -1,15 +1,13 @@
 use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
 use vidcut_commands::{
-    ClipRef, ColorCommand, ExportCommand, GradeWindowTrackRun, JobId, JobKind, Request,
-    WindowCommand,
+    ClipRef, ColorCommand, ExportCommand, GradeWindowTrackRun, JobId, Request, WindowCommand,
 };
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, TrackWay, WindowFind};
 use vidcut_project::time::TimeSpec;
 
 use super::tracker_graph::{Boxed, COLORS};
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_settings::shortcuts::Action;
 
@@ -74,28 +72,31 @@ pub(crate) enum TrackGo {
 
 use vidcut_project::lookup::grade_windows::trackable;
 
-impl Workspace {
-    fn window_tracks_running(&self) -> Vec<JobId> {
-        let jobs = self.snap.jobs.iter();
-        let tracks = jobs.filter(|j| j.unfinished() && j.kind == JobKind::WindowTrack);
-        tracks.map(|j| j.id).collect()
-    }
+pub(crate) struct TrackerBodyOut {
+    pub(crate) go: Option<TrackGo>,
+    pub(crate) seek: Option<Request>,
+}
 
-    pub(crate) fn tracker_body(
+impl TrackerPalette {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn body(
         &mut self,
-        sheet_id: &SheetId,
         ui: &mut Ui,
+        project: Option<&vidcut_project::model::Project>,
+        sheet_id: &SheetId,
         grade: &Grade,
+        window_index: usize,
+        running: bool,
         (of, n, frame): (&GradeOf, u32, i64),
-    ) {
+    ) -> TrackerBodyOut {
         if !matches!(of, GradeOf::Clip(..)) {
             ui.label("Clip Grades Only");
-            return;
+            return TrackerBodyOut {
+                go: None,
+                seek: None,
+            };
         }
-        let running = !self.window_tracks_running().is_empty();
-        let tracker = &mut self.color.tracker;
-        let can =
-            !running && tracker.finds.contains(&true) && trackable(grade, n, self.color.window);
+        let can = !running && self.finds.contains(&true) && trackable(grade, n, window_index);
         let mut go = None;
         ui.horizontal(|ui| {
             for (face, name, act, on) in [
@@ -137,72 +138,68 @@ impl Workspace {
                 }
             }
             ui.separator();
-            for ((on, name), color) in tracker.finds.iter_mut().zip(FINDS).zip(COLORS) {
+            for ((on, name), color) in self.finds.iter_mut().zip(FINDS).zip(COLORS) {
                 ui.checkbox(on, RichText::new(name).color(color));
             }
             ui.separator();
             crate::controls::dialog::switch(ui, |ui| {
                 for (frame, text) in [(false, "Clip"), (true, "Frame")] {
-                    let on = tracker.frame_mode == frame;
+                    let on = self.frame_mode == frame;
                     if ui.selectable_label(on, text).clicked() {
-                        tracker.frame_mode = frame;
+                        self.frame_mode = frame;
                     }
                 }
             });
         });
-        self.tracker_graph(sheet_id, ui, grade, (of, n, frame));
-        if let Some(g) = go {
-            self.window_track_go(sheet_id, g);
-        }
+        let seek = self.graph(ui, project, sheet_id, grade, window_index, (of, n, frame));
+        TrackerBodyOut { go, seek }
     }
 
-    pub(crate) fn tracker_menu(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
+    pub(crate) fn menu(
+        ui: &mut Ui,
+        bindings: &vidcut_settings::shortcuts::Bindings,
+    ) -> Option<TrackGo> {
         for (action, go, text) in TRACK_KEYS {
-            let key = self.snap.bindings.first(action).unwrap_or_default();
+            let key = bindings.first(action).unwrap_or_default();
             if ui.add(egui::Button::new(text).shortcut_text(key)).clicked() {
-                self.window_track_go(sheet_id, go);
                 ui.close();
+                return Some(go);
             }
         }
+        None
     }
 
-    pub(crate) fn window_track_go(&mut self, sheet_id: &SheetId, go: TrackGo) {
+    pub(crate) fn track_go_requests(
+        &self,
+        go: TrackGo,
+        running_jobs: &[JobId],
+        clip_span: Option<(i64, i64)>,
+        position: i64,
+        (of, n, window_index, stored): (&GradeOf, u32, usize, &Grade),
+    ) -> Result<Vec<Request>, Option<&'static str>> {
         if go == TrackGo::Stop {
-            for id in self.window_tracks_running() {
-                self.send_request(Request::Export(ExportCommand::JobsCancel { job: id }));
-            }
-            return;
+            return Ok(running_jobs
+                .iter()
+                .map(|&job| Request::Export(ExportCommand::JobsCancel { job }))
+                .collect());
         }
-        if !self.window_tracks_running().is_empty() {
-            return;
+        if !running_jobs.is_empty() {
+            return Err(None);
         }
-        let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
-            return;
+        let GradeOf::Clip(id, layer) = of else {
+            return Err(None);
         };
-        let Some(n) = self.color.current_grade_node(&stored) else {
-            return;
-        };
-        let GradeOf::Clip(id, layer) = &of else {
-            return;
-        };
-        let i = self.color.window;
-        if !trackable(&stored, n, i) {
-            self.say("Turn On a Window of the Current Node First");
-            return;
+        if !trackable(stored, n, window_index) {
+            return Err(Some("Turn On a Window of the Current Node First"));
         }
-        let finds = self.color.tracker.chosen();
+        let finds = self.chosen();
         if finds.is_empty() {
-            self.say("Choose What the Track Finds");
-            return;
+            return Err(Some("Choose What the Track Finds"));
         }
-        let Some((start, end)) = self
-            .project()
-            .and_then(|p| p.clip(sheet_id, *id))
-            .map(|c| (c.start, c.end() - 1))
-        else {
-            return;
+        let Some((start, end)) = clip_span else {
+            return Err(None);
         };
-        let at = self.snap.timeline.position.clamp(start, end);
+        let at = position.clamp(start, end);
         let (way, length, then) = match go {
             TrackGo::Forward => (TrackWay::Forward, None, end),
             TrackGo::Reverse => (TrackWay::Backward, None, start),
@@ -212,18 +209,20 @@ impl Workspace {
                 (TrackWay::Backward, Some(1), (at - 1).max(start))
             }
         };
-        let mut cmd = GradeWindowTrackRun::new(n, i);
+        let mut cmd = GradeWindowTrackRun::new(n, window_index);
         cmd.clip = Some(ClipRef::Id(*id));
         cmd.layer = (*layer > 1).then_some(*layer);
         cmd.at = Some(TimeSpec::Frames(at));
         cmd.way = way;
         cmd.length = length;
         cmd.finds = Some(finds);
-        self.send_request(Request::Color(ColorCommand::GradeWindowTrackRun(cmd)));
-        self.send_request(Request::Window(WindowCommand::PlayerSeek {
-            at: TimeSpec::Frames(then),
-            viewer: None,
-            fast: false,
-        }));
+        Ok(vec![
+            Request::Color(ColorCommand::GradeWindowTrackRun(cmd)),
+            Request::Window(WindowCommand::PlayerSeek {
+                at: TimeSpec::Frames(then),
+                viewer: None,
+                fast: false,
+            }),
+        ])
     }
 }

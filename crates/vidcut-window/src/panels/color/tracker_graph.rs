@@ -8,8 +8,7 @@ use vidcut_project::time::TimeSpec;
 use super::magic_mask::{clip_frames, ruler};
 use crate::controls::number::slider;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
-use crate::pages::color_page::grade_timeline_target;
+use crate::panels::color::window_tracker::TrackerPalette;
 use vidcut_project::lookup::grade::GradeOf;
 
 pub(crate) const COLORS: [Color32; 5] = [
@@ -144,83 +143,100 @@ pub(crate) fn tracker_options(
     out
 }
 
-impl Workspace {
-    fn tracker_picked(&self, grade: &Grade, (of, n): (&GradeOf, u32)) -> Option<[i64; 2]> {
-        let i = self.color.window;
-        let boxed = (self.color.tracker.boxed.as_ref()).filter(|b| b.on == (of.clone(), n, i))?;
-        let track = window(grade, n, i)?.track.as_ref()?;
-        let height = self.project().map_or(1.0, |p| p.frame_size()[1]);
+fn grade_timeline_target(of: &GradeOf) -> Option<vidcut_commands::GradeTimelineTarget> {
+    match of {
+        GradeOf::Clip(id, layer) => Some(vidcut_commands::GradeTimelineTarget {
+            clip: Some(vidcut_commands::ClipRef::Id(*id)),
+            layer: (*layer > 1).then_some(*layer),
+            timeline: false,
+        }),
+        GradeOf::Group(..) => None,
+        GradeOf::Timeline => Some(vidcut_commands::GradeTimelineTarget {
+            timeline: true,
+            ..Default::default()
+        }),
+    }
+}
+
+impl TrackerPalette {
+    fn picked_range(
+        &self,
+        height: f64,
+        grade: &Grade,
+        window_index: usize,
+        (of, n): (&GradeOf, u32),
+    ) -> Option<[i64; 2]> {
+        let boxed = (self.boxed.as_ref()).filter(|b| b.on == (of.clone(), n, window_index))?;
+        let track = window(grade, n, window_index)?.track.as_ref()?;
         picked(track, boxed, height)
     }
 
-    pub(crate) fn tracker_state(
+    pub(crate) fn state(
         &self,
+        height: f64,
         grade: &Grade,
+        window_index: usize,
         (of, n, frame): (&GradeOf, u32, i64),
     ) -> (bool, bool, bool) {
-        let w = window(grade, n, self.color.window);
+        let w = window(grade, n, window_index);
         let open = grade.node(n).is_some_and(|d| !d.locked) && w.is_some();
         let has = w.is_some_and(|w| w.track.is_some() || !w.moves.is_empty());
         let keyed = w.is_some_and(|w| w.moves.iter().any(|m| m.frame == frame));
-        let boxed = self.tracker_picked(grade, (of, n)).is_some();
+        let boxed = self
+            .picked_range(height, grade, window_index, (of, n))
+            .is_some();
         (open && has, open && boxed, open && keyed)
     }
 
-    pub(crate) fn tracker_option_act(
+    pub(crate) fn option_act(
         &mut self,
+        height: f64,
+        window_index: usize,
+        position: i64,
         (of, grade): (&GradeOf, &Grade),
         n: u32,
         act: TrackerOption,
-    ) {
-        self.color.graded = None;
-        let Some(target) = grade_timeline_target(of) else {
-            return;
-        };
-        let window = self.color.window;
+    ) -> Option<Request> {
+        let target = grade_timeline_target(of)?;
         let req = match act {
             TrackerOption::Reset => Request::Color(ColorCommand::GradeWindowTrackClear {
                 target,
                 node: n,
-                window,
+                window: window_index,
                 frames: None,
             }),
             TrackerOption::Clear => {
-                let Some(frames) = self.tracker_picked(grade, (of, n)) else {
-                    return;
-                };
-                self.color.tracker.boxed = None;
+                let frames = self.picked_range(height, grade, window_index, (of, n))?;
+                self.boxed = None;
                 Request::Color(ColorCommand::GradeWindowTrackClear {
                     target,
                     node: n,
-                    window,
+                    window: window_index,
                     frames: Some(frames),
                 })
             }
             TrackerOption::DeleteKey => Request::Color(ColorCommand::GradeWindowMoveRemove {
                 target,
                 node: n,
-                window,
-                at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+                window: window_index,
+                at: Some(TimeSpec::Frames(position)),
             }),
         };
-        self.send_request(req);
+        Some(req)
     }
 
-    pub(crate) fn tracker_graph(
+    pub(crate) fn graph(
         &mut self,
-        sheet_id: &SheetId,
         ui: &mut Ui,
+        project: Option<&vidcut_project::model::Project>,
+        sheet_id: &SheetId,
         grade: &Grade,
+        window_index: usize,
         (of, n, frame): (&GradeOf, u32, i64),
-    ) {
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        let Some(c) = of.clip().and_then(|id| p.clip(sheet_id, id)) else {
-            return;
-        };
-        let i = self.color.window;
-        let w = window(grade, n, i);
+    ) -> Option<Request> {
+        let p = project?;
+        let c = of.clip().and_then(|id| p.clip(sheet_id, id))?;
+        let w = window(grade, n, window_index);
         let track = w.and_then(|w| w.track.as_ref());
         let keys: Vec<i64> = w.map_or(Vec::new(), |w| w.moves.iter().map(|m| m.frame).collect());
         let height = p.frame_size()[1];
@@ -234,24 +250,23 @@ impl Workspace {
                 ui.label(RichText::new(text).color(COLORS[k]));
             }
         });
-        let on = (of.clone(), n, i);
-        let tracker = &mut self.color.tracker;
-        if tracker.boxed.as_ref().is_some_and(|b| b.on != on) {
-            tracker.boxed = None;
+        let on = (of.clone(), n, window_index);
+        if self.boxed.as_ref().is_some_and(|b| b.on != on) {
+            self.boxed = None;
         }
         let (lo, hi) = clip_frames(c);
         let (lo, hi) = track
             .map(ends)
             .map_or((lo, hi), |(a, b)| (lo.min(a), hi.max(b)));
         let all = (hi - lo + 1).max(1);
-        let shown = ((all as f32 / tracker.wide).ceil() as i64).clamp(1, all);
+        let shown = ((all as f32 / self.wide).ceil() as i64).clamp(1, all);
         let first = (frame - shown / 2).clamp(lo, (hi - shown + 1).max(lo));
         let width = (ui.available_width() - SLIDER).max(LEAST_WIDTH);
         let mut seek = None;
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 let span = (first, first + shown - 1);
-                let (rule, to) = ruler(ui, width, (&p, &c), span, (frame, PARTS, 0.0));
+                let (rule, to) = ruler(ui, width, (p, &c), span, (frame, PARTS, 0.0));
                 seek = to;
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(width, GRAPH), Sense::click_and_drag());
@@ -259,7 +274,7 @@ impl Workspace {
                     rect,
                     lo: first,
                     count: shown as f64,
-                    scale: f64::from(tracker.tall) / track.map_or(1.0, |t| range(t, height)),
+                    scale: f64::from(self.tall) / track.map_or(1.0, |t| range(t, height)),
                 };
                 let painter = ui.painter();
                 for f in keys.iter().filter(|f| (span.0..=span.1).contains(*f)) {
@@ -268,22 +283,22 @@ impl Workspace {
                 }
                 let origin = ui.input(|i| i.pointer.press_origin());
                 if resp.drag_started() {
-                    tracker.from = origin.map(|o| view.at(o));
+                    self.from = origin.map(|o| view.at(o));
                 }
                 if resp.dragged()
-                    && let (Some(from), Some(to)) = (tracker.from, resp.interact_pointer_pos())
+                    && let (Some(from), Some(to)) = (self.from, resp.interact_pointer_pos())
                 {
                     let corners = [from, view.at(to)];
-                    tracker.boxed = Some(Boxed {
+                    self.boxed = Some(Boxed {
                         on: on.clone(),
                         corners,
                     });
                 }
                 if resp.drag_stopped() {
-                    tracker.from = None;
+                    self.from = None;
                 }
                 if resp.clicked() {
-                    tracker.boxed = None;
+                    self.boxed = None;
                 }
                 let painter = ui.painter_at(rect);
                 painter.rect_filled(rect, 0.0, BACK);
@@ -300,7 +315,7 @@ impl Workspace {
                             .collect();
                         painter.add(Shape::line(line, Stroke::new(CURVE, *color)));
                     }
-                    if let Some(boxed) = &tracker.boxed {
+                    if let Some(boxed) = &self.boxed {
                         for (f, v) in &values {
                             for u in v.iter().filter(|u| boxed.holds([*f as f64, **u])) {
                                 let at = Pos2::new(view.x(*f as f64), view.y(*u));
@@ -309,7 +324,7 @@ impl Workspace {
                         }
                     }
                 }
-                if let Some(boxed) = &tracker.boxed {
+                if let Some(boxed) = &self.boxed {
                     let [a, b] = boxed.corners;
                     let corner = |[f, v]: [f64; 2]| Pos2::new(view.x(f), view.y(v));
                     let line = Stroke::new(1.0, BOX);
@@ -327,7 +342,7 @@ impl Workspace {
             });
             ui.scope(|ui| {
                 ui.spacing_mut().slider_width = GRAPH;
-                let tall = slider(&mut tracker.tall, 1.0..=MOST)
+                let tall = slider(&mut self.tall, 1.0..=MOST)
                     .vertical()
                     .logarithmic(true)
                     .show_value(false);
@@ -336,17 +351,18 @@ impl Workspace {
         });
         ui.scope(|ui| {
             ui.spacing_mut().slider_width = width;
-            let wide = slider(&mut tracker.wide, 1.0..=MOST)
+            let wide = slider(&mut self.wide, 1.0..=MOST)
                 .logarithmic(true)
                 .show_value(false);
             ui.add(wide).on_hover_text("Time Zoom");
         });
-        if let Some(t) = seek.and_then(|f| super::magic_mask::time_of(&p, sheet_id, of, f)) {
-            self.send_request(Request::Window(WindowCommand::PlayerSeek {
-                at: TimeSpec::Frames(t),
-                viewer: None,
-                fast: false,
-            }));
-        }
+        seek.and_then(|f| super::magic_mask::time_of(p, sheet_id, of, f))
+            .map(|t| {
+                Request::Window(WindowCommand::PlayerSeek {
+                    at: TimeSpec::Frames(t),
+                    viewer: None,
+                    fast: false,
+                })
+            })
     }
 }

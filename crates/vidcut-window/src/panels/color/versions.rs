@@ -5,7 +5,6 @@ use vidcut_project::model::{Clip, ClipId, GradeVersion, Project, VersionKind};
 use vidcut_project::model::{ColorGroupId, SheetId};
 
 use crate::controls::dialog;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::grade_versions::{fresh_name, remote};
 use vidcut_project::lookup::group_versions;
 
@@ -196,20 +195,17 @@ pub(crate) fn version_items(
     item(ui, true, "Use Remote Grades", VersionAct::Use(remote), act);
 }
 
-impl Workspace {
-    pub(crate) fn version_act(
+impl Versions {
+    pub(crate) fn act(
         &mut self,
+        project: Option<&Project>,
         sheet_id: &SheetId,
         act: VersionAct,
         (clip, clips): (ClipId, Vec<ClipId>),
-    ) {
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        let Some(c) = p.clip(sheet_id, clip) else {
-            return;
-        };
-        let l = listed(&p, &c);
+    ) -> Option<Request> {
+        let p = project?;
+        let c = p.clip(sheet_id, clip)?;
+        let l = listed(p, &c);
         let naming = |kind: VersionKind, version: Option<usize>, text: String| Naming {
             group: None,
             clips: clips.clone(),
@@ -222,31 +218,29 @@ impl Workspace {
         let clip_refs = |list: &[ClipId]| -> OneOrMany<ClipRef> {
             OneOrMany::Many(list.iter().copied().map(ClipRef::Id).collect())
         };
-        match act {
+        let req = match act {
             VersionAct::Create(kind) => {
                 let text = fresh_name(l.of(kind).into_iter());
-                self.color.versions.naming = Some(naming(kind, None, text));
+                self.naming = Some(naming(kind, None, text));
+                return None;
             }
             VersionAct::Rename(kind, n) => {
                 let text = (l.of(kind).get(n - 1))
                     .map(|v| v.shown(n))
                     .unwrap_or_default();
-                self.color.versions.naming = Some(naming(kind, Some(n), text));
+                self.naming = Some(naming(kind, Some(n), text));
+                return None;
             }
-            VersionAct::Load(kind, version) => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionLoad {
-                    clips: clip_refs(&clips),
-                    version,
-                    kind: Some(kind),
-                }))
-            }
-            VersionAct::Delete(kind, version) => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionRemove {
-                    clips: clip_refs(&clips),
-                    version: Some(version),
-                    kind: Some(kind),
-                }))
-            }
+            VersionAct::Load(kind, version) => Request::Color(ColorCommand::GradeVersionLoad {
+                clips: clip_refs(&clips),
+                version,
+                kind: Some(kind),
+            }),
+            VersionAct::Delete(kind, version) => Request::Color(ColorCommand::GradeVersionRemove {
+                clips: clip_refs(&clips),
+                version: Some(version),
+                kind: Some(kind),
+            }),
             VersionAct::Flag(kind, version, key, on) => {
                 let mut cmd = GradeVersionSet::new(clip_refs(&clips), version);
                 cmd.kind = Some(kind);
@@ -254,37 +248,33 @@ impl Workspace {
                     VersionFlag::RenderDisabled => cmd.render_disabled = Some(on),
                     VersionFlag::FlatPass => cmd.flat_pass = Some(on),
                 }
-                self.send_request(Request::Color(ColorCommand::GradeVersionSet(cmd)));
+                Request::Color(ColorCommand::GradeVersionSet(cmd))
             }
-            VersionAct::ToLocal(version) => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionToLocal {
-                    clips: clip_refs(&clips),
-                    version: Some(version),
-                }))
-            }
-            VersionAct::DeleteAll(kind) => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionRemove {
-                    clips: clip_refs(&clips),
-                    version: None,
-                    kind,
-                }))
-            }
-            VersionAct::DeleteUnused => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionRemoveUnused {
-                    clips: clip_refs(&clips),
-                }))
-            }
-            VersionAct::Use(kind) => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionUse { kind }))
-            }
-            VersionAct::Copy(to) => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionCopy { to }))
-            }
-        }
+            VersionAct::ToLocal(version) => Request::Color(ColorCommand::GradeVersionToLocal {
+                clips: clip_refs(&clips),
+                version: Some(version),
+            }),
+            VersionAct::DeleteAll(kind) => Request::Color(ColorCommand::GradeVersionRemove {
+                clips: clip_refs(&clips),
+                version: None,
+                kind,
+            }),
+            VersionAct::DeleteUnused => Request::Color(ColorCommand::GradeVersionRemoveUnused {
+                clips: clip_refs(&clips),
+            }),
+            VersionAct::Use(kind) => Request::Color(ColorCommand::GradeVersionUse { kind }),
+            VersionAct::Copy(to) => Request::Color(ColorCommand::GradeVersionCopy { to }),
+        };
+        Some(req)
     }
 
-    pub(crate) fn name_group_version(&mut self, group: ColorGroupId, version: Option<usize>) {
-        let Some(g) = self.project().and_then(|p| p.color_group(group)) else {
+    pub(crate) fn name_group(
+        &mut self,
+        project: Option<&Project>,
+        group: ColorGroupId,
+        version: Option<usize>,
+    ) {
+        let Some(g) = project.and_then(|p| p.color_group(group)) else {
             return;
         };
         let v = group_versions::listed(g);
@@ -292,7 +282,7 @@ impl Workspace {
             Some(n) => (v.list.get(n - 1)).map_or_else(String::new, |x| x.name.clone()),
             None => group_versions::fresh_name(&v.list),
         };
-        self.color.versions.naming = Some(Naming {
+        self.naming = Some(Naming {
             group: Some(group),
             clips: Vec::new(),
             kind: VersionKind::Local,
@@ -303,13 +293,15 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn version_name_window(&mut self, ctx: &egui::Context) {
-        let names = (self.project())
+    pub(crate) fn name_window(
+        &mut self,
+        project: Option<&Project>,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let names = project
             .map(|p| p.settings.version_names.clone())
             .unwrap_or_default();
-        let Some(n) = &mut self.color.versions.naming else {
-            return;
-        };
+        let n = self.naming.as_mut()?;
         let title = match (&n.group, n.version) {
             (Some(_), _) => "Group Version Name",
             (None, Some(_)) => "Version Name",
@@ -317,7 +309,7 @@ impl Workspace {
         };
         let show_options = n.version.is_none() && n.group.is_none();
         let only = &mut n.first_mark_only;
-        let Some(ok) = dialog::name_window(
+        let ok = dialog::name_window(
             ctx,
             dialog::NamePrompt {
                 title,
@@ -350,50 +342,46 @@ impl Workspace {
                     });
                 }
             },
-        ) else {
-            return;
-        };
-        let Some(n) = self.color.versions.naming.take() else {
-            return;
-        };
+        )?;
+        let n = self.naming.take()?;
         if !ok {
-            return;
+            return None;
         }
         let name = n.text.trim();
         if let Some(group) = n.group {
-            match n.version {
-                Some(version) => {
-                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionRename {
-                        group,
-                        version,
-                        name: name.to_owned(),
-                    }))
-                }
-                None => self.send_request(Request::Color(ColorCommand::ColorGroupVersionAdd {
+            return Some(match n.version {
+                Some(version) => Request::Color(ColorCommand::ColorGroupVersionRename {
+                    group,
+                    version,
+                    name: name.to_owned(),
+                }),
+                None => Request::Color(ColorCommand::ColorGroupVersionAdd {
                     group,
                     name: Some(name.to_owned()),
-                })),
-            }
-            return;
+                }),
+            });
         }
         let clips = OneOrMany::Many(n.clips.into_iter().map(ClipRef::Id).collect());
-        match n.version {
-            Some(version) => self.send_request(Request::Color(ColorCommand::GradeVersionRename {
+        Some(match n.version {
+            Some(version) => Request::Color(ColorCommand::GradeVersionRename {
                 clips,
                 version,
                 name: name.to_owned(),
                 kind: Some(n.kind),
-            })),
-            None => self.send_request(Request::Color(ColorCommand::GradeVersionAdd {
+            }),
+            None => Request::Color(ColorCommand::GradeVersionAdd {
                 clips,
                 name: Some(name.to_owned()),
                 first_mark_only: n.first_mark_only,
                 kind: Some(n.kind),
-            })),
-        }
+            }),
+        })
     }
 
-    pub(crate) fn grade_version_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+    pub(crate) fn menu(
+        ui: &mut egui::Ui,
+        bindings: &vidcut_settings::shortcuts::Bindings,
+    ) -> Option<vidcut_settings::shortcuts::Action> {
         use vidcut_settings::shortcuts::Action;
         for (action, text) in [
             (Action::GradeVersionPrevious, "Previous Version"),
@@ -401,79 +389,72 @@ impl Workspace {
             (Action::GradeVersionAdd, "Add Version"),
             (Action::GradeVersionDefault, "Default Version"),
         ] {
-            let key = self.snap.bindings.first(action).unwrap_or_default();
+            let key = bindings.first(action).unwrap_or_default();
             let button = egui::Button::new(text).shortcut_text(key);
             if ui.add(button).clicked() {
-                self.grade_version_key(sheet_id, action);
                 ui.close();
+                return Some(action);
             }
         }
+        None
     }
 
-    pub(crate) fn grade_version_key(
-        &mut self,
-        sheet_id: &SheetId,
+    pub(crate) fn key_request(
+        group: Option<ColorGroupId>,
+        clips: Vec<ClipId>,
         action: vidcut_settings::shortcuts::Action,
-    ) {
+    ) -> Option<Request> {
         use vidcut_settings::shortcuts::Action;
-        if let Some(group) =
-            (self.shown_level(sheet_id).group()).and_then(|_| self.color_group(sheet_id))
-        {
-            match action {
+        if let Some(group) = group {
+            return match action {
                 Action::GradeVersionPrevious => {
-                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionPrevious {
+                    Some(Request::Color(ColorCommand::ColorGroupVersionPrevious {
                         group,
-                    }));
+                    }))
                 }
                 Action::GradeVersionNext => {
-                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionNext {
+                    Some(Request::Color(ColorCommand::ColorGroupVersionNext {
                         group,
-                    }));
+                    }))
                 }
                 Action::GradeVersionAdd => {
-                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionAdd {
+                    Some(Request::Color(ColorCommand::ColorGroupVersionAdd {
                         group,
                         name: None,
-                    }));
+                    }))
                 }
                 Action::GradeVersionDefault => {
-                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionLoad {
+                    Some(Request::Color(ColorCommand::ColorGroupVersionLoad {
                         group,
                         version: 1,
                     }))
                 }
-                _ => {}
-            }
-            return;
+                _ => None,
+            };
         }
-        let clips = self.strip_targets();
         if clips.is_empty() {
-            return;
+            return None;
         }
         let clips = OneOrMany::Many(clips.into_iter().map(ClipRef::Id).collect());
         match action {
             Action::GradeVersionPrevious => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionPrevious { clips }));
+                Some(Request::Color(ColorCommand::GradeVersionPrevious { clips }))
             }
             Action::GradeVersionNext => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionNext { clips }))
+                Some(Request::Color(ColorCommand::GradeVersionNext { clips }))
             }
-            Action::GradeVersionAdd => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionAdd {
-                    clips,
-                    name: None,
-                    first_mark_only: false,
-                    kind: None,
-                }))
-            }
-            Action::GradeVersionDefault => {
-                self.send_request(Request::Color(ColorCommand::GradeVersionLoad {
-                    clips,
-                    version: 1,
-                    kind: None,
-                }));
-            }
-            _ => {}
+            Action::GradeVersionAdd => Some(Request::Color(ColorCommand::GradeVersionAdd {
+                clips,
+                name: None,
+                first_mark_only: false,
+                kind: None,
+            })),
+            Action::GradeVersionDefault => Some(Request::Color(ColorCommand::GradeVersionLoad {
+                clips,
+                version: 1,
+                kind: None,
+            })),
+            _ => None,
         }
     }
 }

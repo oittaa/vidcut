@@ -3722,6 +3722,248 @@ impl Workspace {
         );
         self.apply_speech_reply(reply);
     }
+
+    pub(crate) fn open_registers(&mut self, mode: crate::panels::color::registers::RegisterMode) {
+        if self.desk.page == Page::Export {
+            return;
+        }
+        self.send_request(Request::Project(ProjectCommand::RegistersList {
+            scope: None,
+        }));
+        self.color.registers = Some(crate::panels::color::registers::RegistersDialog::new(mode));
+    }
+
+    pub(crate) fn registers_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let Some(mut d) = self.color.registers.take() else {
+            return;
+        };
+        let slots = match d.scope {
+            vidcut_commands::RegisterScope::Project => &self.snap.registers.project,
+            vidcut_commands::RegisterScope::Global => &self.snap.registers.global,
+        };
+        let source_clip = self
+            .snap
+            .selection
+            .clips
+            .iter()
+            .find(|&&id| {
+                self.project()
+                    .is_some_and(|p| p.clip(sheet_id, id).is_some_and(|c| c.video))
+            })
+            .or(self.snap.selection.clips.first())
+            .copied()
+            .or_else(|| self.valid_pinned_clip(sheet_id));
+        let env = crate::panels::color::registers::RegistersEnv {
+            slots,
+            source_clip,
+            targets: &self.snap.selection.clips,
+            project_open: self.snap.project.is_some(),
+            can_apply: self.snap.project.is_some() && self.desk.page != Page::Export,
+        };
+        let (keep, send) = d.show(ctx, &env);
+        for req in send {
+            self.send_request(req);
+        }
+        if keep {
+            self.color.registers = Some(d);
+        }
+    }
+
+    fn window_tracks_running(&self) -> Vec<vidcut_commands::JobId> {
+        self.snap
+            .jobs
+            .iter()
+            .filter(|j| j.unfinished() && j.kind == vidcut_commands::JobKind::WindowTrack)
+            .map(|j| j.id)
+            .collect()
+    }
+
+    pub(crate) fn tracker_state(
+        &self,
+        grade: &vidcut_project::model::Grade,
+        (of, n, frame): (&vidcut_project::lookup::grade::GradeOf, u32, i64),
+    ) -> (bool, bool, bool) {
+        let height = self.project().map_or(1.0, |p| p.frame_size()[1]);
+        self.color
+            .tracker
+            .state(height, grade, self.color.window, (of, n, frame))
+    }
+
+    pub(crate) fn tracker_option_act(
+        &mut self,
+        (of, grade): (
+            &vidcut_project::lookup::grade::GradeOf,
+            &vidcut_project::model::Grade,
+        ),
+        n: u32,
+        act: crate::panels::color::tracker_graph::TrackerOption,
+    ) {
+        self.color.graded = None;
+        let height = self.snap.project().map_or(1.0, |p| p.frame_size()[1]);
+        let req = self.color.tracker.option_act(
+            height,
+            self.color.window,
+            self.snap.timeline.position,
+            (of, grade),
+            n,
+            act,
+        );
+        if let Some(req) = req {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn tracker_body(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        grade: &vidcut_project::model::Grade,
+        (of, n, frame): (&vidcut_project::lookup::grade::GradeOf, u32, i64),
+    ) {
+        let running = !self.window_tracks_running().is_empty();
+        let out = self.color.tracker.body(
+            ui,
+            self.snap.project(),
+            sheet_id,
+            grade,
+            self.color.window,
+            running,
+            (of, n, frame),
+        );
+        if let Some(req) = out.seek {
+            self.send_request(req);
+        }
+        if let Some(g) = out.go {
+            self.window_track_go(sheet_id, g);
+        }
+    }
+
+    pub(crate) fn tracker_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        if let Some(go) =
+            crate::panels::color::window_tracker::TrackerPalette::menu(ui, &self.snap.bindings)
+        {
+            self.window_track_go(sheet_id, go);
+        }
+    }
+
+    pub(crate) fn window_track_go(
+        &mut self,
+        sheet_id: &SheetId,
+        go: crate::panels::color::window_tracker::TrackGo,
+    ) {
+        let running = self.window_tracks_running();
+        if go == crate::panels::color::window_tracker::TrackGo::Stop {
+            let empty = vidcut_project::model::Grade::default();
+            for req in self
+                .color
+                .tracker
+                .track_go_requests(
+                    go,
+                    &running,
+                    None,
+                    self.snap.timeline.position,
+                    (
+                        &vidcut_project::lookup::grade::GradeOf::Timeline,
+                        0,
+                        0,
+                        &empty,
+                    ),
+                )
+                .unwrap_or_default()
+            {
+                self.send_request(req);
+            }
+            return;
+        }
+        let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
+            return;
+        };
+        let Some(n) = self.color.current_grade_node(&stored) else {
+            return;
+        };
+        let clip_span = of.clip().and_then(|id| {
+            self.snap
+                .project()
+                .and_then(|p| p.clip(sheet_id, id))
+                .map(|c| (c.start, c.end() - 1))
+        });
+        match self.color.tracker.track_go_requests(
+            go,
+            &running,
+            clip_span,
+            self.snap.timeline.position,
+            (&of, n, self.color.window, &stored),
+        ) {
+            Ok(reqs) => {
+                for req in reqs {
+                    self.send_request(req);
+                }
+            }
+            Err(Some(msg)) => self.say(msg),
+            Err(None) => {}
+        }
+    }
+
+    pub(crate) fn version_act(
+        &mut self,
+        sheet_id: &SheetId,
+        act: crate::panels::color::versions::VersionAct,
+        clips: (ClipId, Vec<ClipId>),
+    ) {
+        let req = self
+            .color
+            .versions
+            .act(self.snap.project(), sheet_id, act, clips);
+        if let Some(req) = req {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn name_group_version(
+        &mut self,
+        group: vidcut_project::model::ColorGroupId,
+        version: Option<usize>,
+    ) {
+        self.color
+            .versions
+            .name_group(self.snap.project(), group, version);
+    }
+
+    pub(crate) fn version_name_window(&mut self, ctx: &egui::Context) {
+        let req = self.color.versions.name_window(self.snap.project(), ctx);
+        if let Some(req) = req {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn grade_version_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        if let Some(action) =
+            crate::panels::color::versions::Versions::menu(ui, &self.snap.bindings)
+        {
+            self.grade_version_key(sheet_id, action);
+        }
+    }
+
+    pub(crate) fn grade_version_key(
+        &mut self,
+        sheet_id: &SheetId,
+        action: vidcut_settings::shortcuts::Action,
+    ) {
+        let group = self
+            .shown_level(sheet_id)
+            .group()
+            .and_then(|_| self.color_group(sheet_id));
+        let clips = if group.is_some() {
+            Vec::new()
+        } else {
+            self.strip_targets()
+        };
+        if let Some(req) =
+            crate::panels::color::versions::Versions::key_request(group, clips, action)
+        {
+            self.send_request(req);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
