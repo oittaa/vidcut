@@ -5,9 +5,9 @@ use std::time::Instant;
 use vidcut_base::lru::{ByBytes, Uncapped};
 
 use super::plan::Id;
-use vidcut_draw::screen::Picture;
 use vidcut_media::error::Result;
 use vidcut_media::memory::{self, GB, Keeper};
+use vidcut_render::screen::Picture;
 use vidcut_render::{TitleKey, TitlePictures, TitleStore};
 
 const TITLES_PART: usize = 2;
@@ -585,8 +585,8 @@ mod tests {
 
     use super::{Kind, Store};
     use crate::player::plan::Id;
-    use vidcut_draw::screen::{Over, Picture};
     use vidcut_media::ffmpeg::{format::Pixel, frame};
+    use vidcut_render::screen::{Over, Picture};
 
     fn on_gpu() -> Picture {
         let mut f = frame::Video::empty();

@@ -13,7 +13,6 @@ use vidcut_commands::{
     ExportOutputReport, ExportSubtitleFile, PlannedBypass, PlannedEncoder, PlannedMoreOutput,
     PlannedOutput, PlannedPasses, SubtitleStreamInfo, TimelineExportOutput,
 };
-use vidcut_draw::light::{Lights, Span};
 use vidcut_edit::editor::{media_context, source_context};
 use vidcut_edit::ops::grade_versions;
 use vidcut_interop::otio::{self, Locations};
@@ -37,6 +36,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::{TimeContext, TimeSpec};
 use vidcut_render::audio::Unheard;
+use vidcut_render::light::{Lights, Span};
 use vidcut_render::renderer::Finish;
 use vidcut_render::video::Sizes;
 use vidcut_settings::looks::checked_name;
@@ -478,11 +478,11 @@ pub(crate) fn timeline(
             notes,
         });
     };
-    let fonts = crate::font_set(&crate::present_fonts(p));
+    let fonts = vidcut_render::font_set(&crate::present_fonts(p));
     let family = fonts.usual_family();
     let drawn = |t: &vidcut_project::model::Title| otio::titles::Drawn {
         family: family.clone(),
-        backing: vidcut_draw::burn::backing_box(&fonts, t, p.width(), p.height()),
+        backing: vidcut_render::burn::backing_box(&fonts, t, p.width(), p.height()),
     };
     let doc = otio::export_drawn(p, sheet_id, name, span, locations, &drawn)?;
     let text =
@@ -2311,7 +2311,7 @@ fn choose_output(
                 if measured {
                     m.measured = Measured::Failed;
                 } else {
-                    todo.extend(Span::of(piece, fps, crate::piece_stamp(piece)));
+                    todo.extend(Span::of(piece, fps, vidcut_render::piece_stamp(piece)));
                 }
             }
         }
@@ -2503,7 +2503,7 @@ fn choose_once(
             if !videos.iter().any(|v| engine::makes_hdr10plus(v, &meta)) {
                 continue;
             }
-            if let Some(span) = Span::of(piece, fps, crate::piece_stamp(piece))
+            if let Some(span) = Span::of(piece, fps, vidcut_render::piece_stamp(piece))
                 && !matches!(
                     lights.analysis(&span, false, None, None, &mut |_| {}),
                     Ok(Some(_))
@@ -3359,7 +3359,7 @@ pub(crate) fn frame(
         lut: lut.as_deref(),
         grade: grade.as_ref(),
         filter,
-        fonts: crate::font_set(&crate::present_fonts(p)),
+        fonts: vidcut_render::font_set(&crate::present_fonts(p)),
     };
     let sizes = Sizes {
         drawn: size,

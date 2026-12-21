@@ -130,7 +130,7 @@ pub(crate) fn probed_metadata<'a>(
     control: &'a RenderControl,
 ) -> impl FnMut(&VideoPiece) -> PieceMeta + 'a {
     let mut probe = probed_files(decoder);
-    let lights = vidcut_draw::light::Lights::default();
+    let lights = vidcut_render::light::Lights::default();
     move |piece| {
         let mut m = probe(piece);
         m.measured = measured_light(&lights, piece, fps, v, &m, true, decoder, Some(control));
@@ -167,7 +167,7 @@ fn needs_light(v: &VideoSettings, m: &PieceMeta) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 pub fn measured_light(
-    lights: &vidcut_draw::light::Lights,
+    lights: &vidcut_render::light::Lights,
     piece: &VideoPiece,
     fps: Rational,
     v: &VideoSettings,
@@ -320,10 +320,10 @@ pub fn output_hdr10plus_shots(
         "vidcut-draw",
         worker::DRAW_AHEAD,
         move |mut ready: Inbox<(i64, video::Ready)>| {
-            vidcut_draw::light::made_shots(&ranges_for_worker, |give| {
+            vidcut_render::light::made_shots(&ranges_for_worker, |give| {
                 while let Some((j, item)) = ready.recv()? {
                     let (mut f, _) = painter.draw(item)?;
-                    vidcut_draw::screen::filled(&mut f)?;
+                    vidcut_render::screen::filled(&mut f)?;
                     if !give((j, f)) {
                         return Ok(false);
                     }
@@ -384,10 +384,10 @@ pub fn output_light(
         "vidcut-draw",
         worker::DRAW_AHEAD,
         move |mut ready: Inbox<video::Ready>| {
-            vidcut_draw::light::made_level(|give| {
+            vidcut_render::light::made_level(|give| {
                 while let Some(item) = ready.recv()? {
                     let (mut f, _) = painter.draw(item)?;
-                    vidcut_draw::screen::filled(&mut f)?;
+                    vidcut_render::screen::filled(&mut f)?;
                     if !give(f) {
                         return Ok(false);
                     }
@@ -1165,7 +1165,7 @@ fn first_run(
         move |mut pictures: Inbox<(i64, frame::Video)>| {
             let mut p = ffmpeg::Packet::empty();
             while let Some((j, mut f)) = pictures.recv()? {
-                vidcut_draw::screen::filled(&mut f)?;
+                vidcut_render::screen::filled(&mut f)?;
                 vidcut_media::copies::to_encoder(&f, kind);
                 encoder
                     .send_frame(&f)
@@ -1303,7 +1303,7 @@ struct Feed {
     hdr10plus: bool,
     hdr10plus_shots: Option<Vec<ShotHdr10Plus>>,
     dolby_vision: Option<DvFeed>,
-    meter: Option<vidcut_draw::light::Meter>,
+    meter: Option<vidcut_render::light::Meter>,
 }
 
 impl Feed {
@@ -1318,11 +1318,11 @@ impl Feed {
             None => true,
         };
         if !lit || !carried {
-            vidcut_draw::screen::filled(&mut f)?;
+            vidcut_render::screen::filled(&mut f)?;
             vidcut_media::cuda::share::wait_for(&f)?;
             let light = self
                 .meter
-                .get_or_insert_with(vidcut_draw::light::Meter::default)
+                .get_or_insert_with(vidcut_render::light::Meter::default)
                 .measure(&f)?;
             if !lit {
                 light.hdr10plus().attach(&mut f)?;
@@ -1341,7 +1341,7 @@ impl Feed {
             .and_then(|_| vidcut_media::dovi::rpu_from_frame(&f));
         let mut f = match &self.vaapi {
             Some(hw) if !vidcut_media::hw::on_gpu(&f) => {
-                vidcut_draw::screen::filled(&mut f)?;
+                vidcut_render::screen::filled(&mut f)?;
                 hw.upload(&f)?
             }
             _ => f,
@@ -1649,7 +1649,7 @@ impl VideoOut {
             waiting.insert(j, rpu);
         }
         let clock = Instant::now();
-        let (gpu, copy) = vidcut_draw::screen::filled(&mut f)?;
+        let (gpu, copy) = vidcut_render::screen::filled(&mut f)?;
         vidcut_media::cuda::share::wait_for(&f)?;
         spent.draws += clock.elapsed();
         spent.gpu += gpu;
@@ -3347,7 +3347,7 @@ mod tests {
     #[test]
     fn made_shots_aggregates_per_shot_hdr10plus_independently() {
         let ranges = [(0i64, 2i64), (2i64, 4i64)];
-        let measured = vidcut_draw::light::made_shots(&ranges, |give| {
+        let measured = vidcut_render::light::made_shots(&ranges, |give| {
             for (j, val) in [(0, 0.2f32), (1, 0.2), (2, 0.75), (3, 0.75)] {
                 if !give((j, pq_rgb(val))) {
                     return Ok(false);

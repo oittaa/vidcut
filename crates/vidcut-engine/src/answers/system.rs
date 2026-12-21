@@ -39,7 +39,7 @@ impl System for Answers {
         shown: (TimelineSpace, Scopes),
         size: (u32, u32),
     ) -> Vec<Mark> {
-        vidcut_draw::screen::scope::marks(scope, shown, size)
+        vidcut_render::screen::scope::marks(scope, shown, size)
     }
 
     fn auto_colors(&self, p: &Project, sheet_id: &SheetId) -> TimelineSpace {

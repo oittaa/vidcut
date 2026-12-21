@@ -810,7 +810,7 @@ fn decode_ffmpeg_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
             path.display()
         )));
     }
-    let rgba = (vidcut_draw::codes::rgba(&frame)?.into_iter())
+    let rgba = (vidcut_render::codes::rgba(&frame)?.into_iter())
         .flat_map(|[r, g, b, _]| [r, g, b, 1.0])
         .collect();
     Ok((frame.width(), frame.height(), rgba))

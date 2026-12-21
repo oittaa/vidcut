@@ -29,9 +29,9 @@ use clock::{Heard, Markers};
 use plan::Plan;
 use ring::Ring;
 use store::Share;
-use vidcut_draw::screen::{Decoder, Made, Picture, Sampling, Shown};
 use vidcut_media::error::{Error, Result};
 use vidcut_media::memory::{GB, system_memory};
+use vidcut_render::screen::{Decoder, Made, Picture, Sampling, Shown};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
@@ -1475,12 +1475,12 @@ mod tests {
 
     use super::plan::Plan;
     use super::{Config, Kept, Made, ManualOutput, Picture, Player, Presenter, Sampling, store};
-    use vidcut_draw::screen::Origin;
     use vidcut_media::ffmpeg::{format::Pixel, frame};
     use vidcut_plan::render::{RenderPlan, VideoPiece};
     use vidcut_project::export::Copied;
     use vidcut_project::model::Retime;
     use vidcut_project::time::Rational;
+    use vidcut_render::screen::Origin;
 
     #[test]
     fn a_frame_copied_down_for_a_player_shows_in_its_stats() {

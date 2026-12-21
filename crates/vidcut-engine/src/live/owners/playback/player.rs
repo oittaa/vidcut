@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use vidcut_draw::screen::Decoder;
 use vidcut_plan::render::{RenderPlan, VideoPiece};
 use vidcut_play::player::{self as engine, AudioOutput, PacedOutput, Played, PlaysOn};
+use vidcut_render::screen::Decoder;
 
 use crate::live::draw::ViewerHandle;
 use vidcut_bridge::{PlayerId, PlayerSnap};

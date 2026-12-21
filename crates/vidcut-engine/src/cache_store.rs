@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use vidcut_ai::models::{DownloadWriter, ModelStore, UploadGuard};
 use vidcut_ai::speech_api::ReplyCache;
-use vidcut_draw::light::LightCache;
 use vidcut_media::hw::DecoderTestStore;
 use vidcut_plan::render_cache::{Key, ListedMeta, MetaStore, is_cache_video};
 use vidcut_play::render_cache::{RenderTarget, VideoMetaStore};
@@ -10,6 +9,7 @@ use vidcut_plugins::CatalogStore;
 use vidcut_project::masks::MaskCache;
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::render_cache::MadeRecord;
+use vidcut_render::light::LightCache;
 use vidcut_storage::cache;
 use vidcut_storage::cache_db::CacheDb;
 use vidcut_storage::models;
@@ -272,7 +272,7 @@ pub(crate) fn ready() {
     vidcut_play::render_cache::set_meta_store(&RENDER_META);
     vidcut_render::set_made_store(&RENDER_META);
     vidcut_play::player::register_title_store();
-    vidcut_draw::light::set_cache(&LIGHT_CACHE);
+    vidcut_render::light::set_cache(&LIGHT_CACHE);
     vidcut_project::masks::set_cache(&MASK_CACHE);
     vidcut_ai::models::set_store(&MODEL_STORE);
 }

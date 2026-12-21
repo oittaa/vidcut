@@ -15,15 +15,15 @@ use crate::live::{Msg, OfflineKey, Presented, WipeKey, WipeRequest};
 use vidcut_base::lru::{ByBytes, Lru};
 use vidcut_base::{Error, ErrorCode};
 use vidcut_commands::ViewerBackground;
-use vidcut_draw::screen::{
-    self, Gpu, Lut, Screen, ShotsShown, WipeOverlay, WipeStill, wipe_still_from_floats,
-};
 use vidcut_media::card::Gate;
 use vidcut_media::hw::GpuPictures;
 use vidcut_plan::render::{Placed, VideoPiece};
 use vidcut_play::player::Player;
 use vidcut_project::model::{GroupRow, MediaId, Project, TimelineSpace};
 use vidcut_project::playback;
+use vidcut_render::screen::{
+    self, Gpu, Lut, Screen, ShotsShown, WipeOverlay, WipeStill, wipe_still_from_floats,
+};
 use vidcut_settings::preferences::Scope;
 
 type Engine = Arc<Player>;
@@ -307,7 +307,7 @@ impl MonitorLuts {
                 *shown = Some(lut.clone());
                 continue;
             }
-            match crate::load_lut(path) {
+            match vidcut_render::load_lut(path) {
                 Ok(lut) => {
                     self.kept.insert(stamp, lut.clone());
                     *shown = Some(lut);
@@ -705,7 +705,7 @@ fn composite_viewer_background(image: &mut Image, bg: ViewerBackground) {
     }
 }
 
-fn how(shown: &vidcut_draw::screen::Shown, screen: &Screen) -> &'static str {
+fn how(shown: &vidcut_render::screen::Shown, screen: &Screen) -> &'static str {
     let p = &shown.picture;
     match (p.gpu(), p.held()) {
         (None, false) => "uploaded",
@@ -725,7 +725,7 @@ fn backend_name(backend: wgpu::Backend) -> String {
     }
 }
 
-fn drew(shown: Option<&vidcut_draw::screen::Shown>, screen: &Screen) -> String {
+fn drew(shown: Option<&vidcut_render::screen::Shown>, screen: &Screen) -> String {
     let Some(s) = shown else {
         return "nothing".into();
     };

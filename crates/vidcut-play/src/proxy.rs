@@ -7,11 +7,11 @@ use vidcut_project::render_cache::{CacheCodec, ProxyCodec};
 
 use crate::export::encode::{self, Availability, Pass, Passes, Upload, VideoEncoder};
 use crate::export::worker::{self, Inbox, Worker};
-use vidcut_draw::make::{Fitting, Maker};
 use vidcut_media::decode::{Input, VideoReader, ffmpeg_rate};
 use vidcut_media::error::{Context, Error, Result};
 use vidcut_media::ffmpeg::{self, encoder, ffi, format, frame};
 use vidcut_media::route::{Place, Went};
+use vidcut_render::make::{Fitting, Maker};
 use vidcut_render::video::{Drawer, Handoff, Sizes, VideoFrames};
 
 const KEYFRAMES: u32 = 60;
@@ -697,7 +697,7 @@ pub(crate) enum Failed {
     Encoding(Error),
 }
 
-pub(crate) type Origins = Vec<Option<vidcut_draw::screen::Origin>>;
+pub(crate) type Origins = Vec<Option<vidcut_render::screen::Origin>>;
 
 pub(crate) fn encode_plan(
     (plan, start, layer, alpha): (&vidcut_plan::render::RenderPlan, i64, Option<usize>, bool),
@@ -820,7 +820,7 @@ impl Encoding {
         }) = pictures.recv()?
         {
             self.durations.insert(pts, dur);
-            vidcut_draw::screen::filled(&mut picture)?;
+            vidcut_render::screen::filled(&mut picture)?;
             vidcut_media::cuda::share::wait_for(&picture)?;
             vidcut_media::copies::to_encoder(&picture, self.kind);
             self.encoder
@@ -997,7 +997,7 @@ impl<'a> Writer<'a> {
         unsafe { (*picture.as_mut_ptr()).duration = dur };
         let mut picture = match &self.upload {
             Some(up) if Place::of(&picture) == Place::Memory => {
-                vidcut_draw::screen::filled(&mut picture)?;
+                vidcut_render::screen::filled(&mut picture)?;
                 up.upload(&picture)?
             }
             _ => picture,
@@ -1080,8 +1080,8 @@ fn encode_into(
                     w => w,
                 });
             }
-            let picture = vidcut_draw::screen::Picture::new(made, rotation, None, None)
-                .with_sampling(vidcut_draw::screen::Sampling::Rounded);
+            let picture = vidcut_render::screen::Picture::new(made, rotation, None, None)
+                .with_sampling(vidcut_render::screen::Sampling::Rounded);
             let picture = std::sync::Arc::new(picture);
             let space = vidcut_project::model::TimelineSpace::from_hdr(target);
             let out = drawer.frame(

@@ -9,7 +9,7 @@ use vidcut_project::time::Rational;
 
 use super::lock;
 
-use vidcut_draw::burn::FontSet;
+use vidcut_render::burn::FontSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Id {
@@ -219,11 +219,11 @@ pub(crate) struct Plan {
     luts: Stamps,
     pictures: Pictures,
     pub(crate) samples: i64,
-    output_lut: OnceLock<Result<Option<vidcut_draw::screen::Lut>, String>>,
+    output_lut: OnceLock<Result<Option<vidcut_render::screen::Lut>, String>>,
 }
 
 impl Plan {
-    pub(crate) fn output_lut(&self) -> &Result<Option<vidcut_draw::screen::Lut>, String> {
+    pub(crate) fn output_lut(&self) -> &Result<Option<vidcut_render::screen::Lut>, String> {
         self.output_lut.get_or_init(|| {
             let path = self.head().output_lut.as_deref();
             let lut = path.map(vidcut_render::load_lut).transpose();

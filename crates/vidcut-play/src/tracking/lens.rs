@@ -4,8 +4,8 @@ use std::time::Instant;
 use vidcut_plan::render::RenderPlan;
 
 use super::{Reader, Shown, going};
-use vidcut_draw::lens::{estimate_luma, luma_of, working};
 use vidcut_media::error::{Error, Result};
+use vidcut_render::lens::{estimate_luma, luma_of, working};
 
 pub fn measure(
     plan: &RenderPlan,
