@@ -5437,6 +5437,147 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    pub(crate) fn clip_info_window(&mut self, ctx: &egui::Context) {
+        if !self.pool.clip_info_open() {
+            return;
+        }
+        let chosen = self.chosen_media();
+        if let Some(req) = self.pool.clip_info_window(
+            self.snap.project(),
+            chosen,
+            &self.snap.transcribed,
+            &self.live,
+            ctx,
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn new_compound_rate(&self) -> (vidcut_project::time::Rational, bool) {
+        crate::panels::pool::compound::new_compound_rate(self.project())
+    }
+
+    pub(crate) fn compound_window_tick(&mut self, ctx: &egui::Context) {
+        if let Some(req) = self.pool.compound_window_tick(&self.snap.pool.bin, ctx) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn multicam_window_tick(&mut self, ctx: &egui::Context) {
+        let out = self
+            .pool
+            .multicam_window_tick(&self.snap.pool.bin, &self.live, ctx);
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+        if let Some(req) = out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn compound_tc_window_tick(&mut self, ctx: &egui::Context) {
+        if let Some(req) = self.pool.compound_tc_window_tick(ctx) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn import_from(&self) -> (Option<String>, PathBuf) {
+        let bin = Some(self.snap.pool.bin.clone()).filter(|b| !b.is_empty());
+        let folder = self
+            .desk
+            .folders
+            .get(crate::controls::folders::Kind::Media)
+            .or_else(|| self.project_folder())
+            .unwrap_or_default();
+        (bin, folder)
+    }
+
+    pub(crate) fn import_folder(&mut self) {
+        if self.project().is_none() {
+            return;
+        }
+        let Some(ctx) = self.pool.import_ctx() else {
+            return;
+        };
+        let (bin, folder) = self.import_from();
+        let fut = self
+            .desk
+            .pickers
+            .pick_folder("Import Media Folder", &folder);
+        self.pool
+            .push_folder_pick(bin, crate::controls::ask::Picked::ask(&ctx, fut));
+    }
+
+    pub(crate) fn import_media(&mut self) {
+        if self.project().is_none() {
+            return;
+        }
+        let Some(ctx) = self.pool.import_ctx() else {
+            return;
+        };
+        let (bin, folder) = self.import_from();
+        let filters = crate::panels::pool::import::media_filters();
+        let filters: Vec<(&str, &[&str])> = filters
+            .iter()
+            .map(|(name, types)| (*name, types.as_slice()))
+            .collect();
+        let fut = self
+            .desk
+            .pickers
+            .pick_files("Import Media", &folder, &filters);
+        self.pool
+            .push_files_pick(bin, None, crate::controls::ask::PickedFiles::ask(&ctx, fut));
+    }
+
+    pub(crate) fn import_matte(&mut self, of: Option<vidcut_project::model::MediaId>) {
+        if self.project().is_none() {
+            return;
+        }
+        let Some(ctx) = self.pool.import_ctx() else {
+            return;
+        };
+        let (bin, folder) = self.import_from();
+        let (title, bin) = match of {
+            Some(_) => ("Add Clip Matte", None),
+            None => ("Add Timeline Matte", bin),
+        };
+        let types = crate::panels::pool::import::matte_types();
+        let filters: [(&str, &[&str]); 1] = [("video and images", &types)];
+        let fut = self.desk.pickers.pick_files(title, &folder, &filters);
+        self.pool.push_files_pick(
+            bin,
+            Some(vidcut_project::model::Matte { of }),
+            crate::controls::ask::PickedFiles::ask(&ctx, fut),
+        );
+    }
+
+    pub(crate) fn take_dropped(&mut self, ctx: &egui::Context) {
+        self.pool.take_dropped(
+            self.snap.project.is_some(),
+            &self.snap.pool.bin,
+            &self.live,
+            ctx,
+        );
+    }
+
+    pub(crate) fn drop_hint(&self, ctx: &egui::Context, pool: egui::Rect) {
+        self.pool.drop_hint(self.project().is_some(), ctx, pool);
+    }
+
+    pub(crate) fn import_window(&mut self, ctx: &egui::Context) {
+        let has_project = self.snap.project.is_some();
+        let fps = self.fps();
+        let env = crate::panels::pool::import::ImportEnv {
+            has_project,
+            fps,
+            folders: &mut self.desk.folders,
+            live: &self.live,
+        };
+        for req in self.pool.import_window(&self.snap.pool.bin, env, ctx) {
+            self.send_request(req);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

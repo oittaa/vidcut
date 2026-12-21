@@ -8,7 +8,6 @@ use vidcut_project::time::format_timecode;
 
 use crate::controls::ask::Ask;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 
 #[derive(Default)]
 pub(super) struct ClipInfo {
@@ -244,7 +243,12 @@ fn stream_rows(s: &StreamDetails) -> Vec<(String, String)> {
     rows
 }
 
-fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Section> {
+fn sections(
+    p: &vidcut_project::model::Project,
+    transcribed: &std::collections::HashSet<MediaId>,
+    m: &Media,
+    read: Option<&MediaDetails>,
+) -> Vec<Section> {
     let mut file = vec![
         ("Name".to_string(), m.name.clone()),
         ("Path".into(), m.path.display().to_string()),
@@ -372,7 +376,7 @@ fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Sect
         if v.alpha {
             rows.push(("Alpha Mode".into(), m.alpha_mode.title().into()));
         }
-        if let Some(p) = app.project_shared().filter(|_| !m.upscale.is_off()) {
+        if !m.upscale.is_off() {
             rows.push((
                 "Upscale".into(),
                 crate::controls::upscale::described(vidcut_project::model::upscale_of(
@@ -399,7 +403,7 @@ fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Sect
     if let Some(px) = &m.proxy {
         vidcut.push(("Proxy".to_string(), format!("{}×{}", px.width, px.height)));
     }
-    if app.snap.transcribed.contains(&m.id) {
+    if transcribed.contains(&m.id) {
         vidcut.push(("Transcript".into(), "its words are kept with it".into()));
     }
     if let Some(f) = &m.fingerprint {
@@ -423,14 +427,21 @@ fn as_text(sections: &[Section]) -> String {
     s
 }
 
-impl Workspace {
-    fn note_field(&mut self, ui: &mut egui::Ui, m: &Media, key: &'static str, now: &str) {
-        let mut text = match &self.pool.clip_info.typing {
+impl crate::panels::pool::PoolUi {
+    fn note_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &Media,
+        key: &'static str,
+        now: &str,
+    ) -> Option<Request> {
+        let mut text = match &self.clip_info.typing {
             Some((id, field, draft)) if *id == m.id && *field == key => draft.clone(),
             _ => now.to_string(),
         };
         let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(160.0));
         let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut send = None;
         if field.lost_focus() && !cancelled && text != now {
             let mut set = MediaSet::new(OneOrMany::One(m.id));
             match key {
@@ -443,53 +454,56 @@ impl Workspace {
                 "comment" => set.comment = Some(text.clone()),
                 _ => {}
             }
-            self.send_request(Request::Media(MediaCommand::MediaSet(set)));
+            send = Some(Request::Media(MediaCommand::MediaSet(set)));
         }
         if field.has_focus() {
-            self.pool.clip_info.typing = Some((m.id, key, text));
+            self.clip_info.typing = Some((m.id, key, text));
         } else if self
-            .pool
             .clip_info
             .typing
             .as_ref()
             .is_some_and(|(id, field, _)| *id == m.id && *field == key)
         {
-            self.pool.clip_info.typing = None;
+            self.clip_info.typing = None;
         }
+        send
     }
 
-    pub(crate) fn clip_info_window(&mut self, ctx: &egui::Context) {
-        if !self.pool.clip_info.open {
-            return;
+    pub(crate) fn clip_info_window(
+        &mut self,
+        project: Option<&vidcut_project::model::Project>,
+        chosen: Option<MediaId>,
+        transcribed: &std::collections::HashSet<MediaId>,
+        live: &bridge::Bridge,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        if !self.clip_info.open {
+            return None;
         }
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        let id = self.pool.clip_info.media.or_else(|| self.chosen_media());
+        let p = project?;
+        let id = self.clip_info.media.or(chosen);
         let m = id.and_then(|id| p.media(id)).cloned();
         if let Some(m) = &m {
             let fresh = self
-                .pool
                 .clip_info
                 .read
                 .as_ref()
                 .is_some_and(|(r, _)| *r == m.id);
             let asking = self
-                .pool
                 .clip_info
                 .asked
                 .as_ref()
                 .is_some_and(|(a, _)| *a == m.id);
             if !fresh && !asking && m.subtitles.is_none() && !m.is_font() {
                 let ask = Ask::send_request(
-                    &self.live,
+                    live,
                     ctx,
                     Request::Media(MediaCommand::MediaDetails { media: m.id }),
                 );
-                self.pool.clip_info.asked = Some((m.id, ask));
+                self.clip_info.asked = Some((m.id, ask));
             }
         }
-        if let Some((id, ask)) = &self.pool.clip_info.asked
+        if let Some((id, ask)) = &self.clip_info.asked
             && let Some(answer) = ask.take()
         {
             let read = answer.map_err(|e| e.message).and_then(|r| match r.result {
@@ -498,21 +512,22 @@ impl Workspace {
                 }
                 _ => Err("unexpected media details answer".into()),
             });
-            self.pool.clip_info.read = Some((*id, read));
-            self.pool.clip_info.asked = None;
+            self.clip_info.read = Some((*id, read));
+            self.clip_info.asked = None;
         }
         let mut open = true;
+        let mut send = None;
         crate::controls::dialog::tool_window(ctx, "Clip Info", &mut open, [520.0, 620.0], |ui| {
             let Some(m) = &m else {
                 crate::controls::dialog::note(ui, "Select a clip in Media");
                 return;
             };
-            let read = match &self.pool.clip_info.read {
+            let read = match &self.clip_info.read {
                 Some((id, r)) if *id == m.id => Some(r),
                 _ => None,
             };
             let details = read.and_then(|r| r.as_ref().ok());
-            let all = sections(self, m, details);
+            let all = sections(p, transcribed, m, details);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&m.name).strong());
                 if ui.button("Copy").clicked() {
@@ -542,7 +557,9 @@ impl Workspace {
                                     ui.label(dim(k));
                                     match NOTE_ROWS.iter().find(|(row, _)| *row == k) {
                                         Some(&(_, key)) if title == "File" => {
-                                            self.note_field(ui, m, key, v);
+                                            if let Some(req) = self.note_field(ui, m, key, v) {
+                                                send = Some(req);
+                                            }
                                         }
                                         _ => {
                                             ui.add(egui::Label::new(v).wrap());
@@ -555,12 +572,15 @@ impl Workspace {
                 });
         });
         if !open {
-            self.pool.clip_info.open = false;
+            self.clip_info.open = false;
         }
+        send
     }
-}
 
-impl crate::panels::pool::PoolUi {
+    pub(crate) fn clip_info_open(&self) -> bool {
+        self.clip_info.open
+    }
+
     pub(crate) fn open_clip_info(&mut self, media: Option<MediaId>) {
         self.clip_info.media = media;
         self.clip_info.open = true;

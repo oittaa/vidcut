@@ -736,12 +736,6 @@ panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
 panels/pool/clip_filter.rs cross:timeline
-panels/pool/clip_info.rs impl_workspace
-panels/pool/clip_info.rs upward
-panels/pool/compound.rs impl_workspace
-panels/pool/compound.rs upward
-panels/pool/import.rs impl_workspace
-panels/pool/import.rs upward
 panels/pool/mod.rs cross:library
 panels/pool/mod.rs cross:timeline
 panels/pool/mod.rs impl_workspace

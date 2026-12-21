@@ -5,12 +5,11 @@ use std::sync::{Arc, Mutex};
 use eframe::egui;
 use vidcut_commands::{MediaAdd, MediaCommand, ProjectCommand, Request};
 use vidcut_project::folder::{FONT_TYPES, IMAGE_TYPES, MEDIA_TYPES, SUBTITLE_TYPES, is_image};
-use vidcut_project::model::{ImageSequence, Matte, MediaId};
+use vidcut_project::model::{ImageSequence, Matte};
 use vidcut_project::time::Rational;
 
 use crate::controls::dialog::escape_cancels;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 
 fn filters() -> [(&'static str, Vec<&'static str>); 5] {
     [
@@ -192,100 +191,61 @@ fn request(choice: &Choice) -> Result<Request, String> {
     }))
 }
 
-impl Workspace {
-    pub(crate) fn import_from(&self) -> (Option<String>, PathBuf) {
-        let bin = Some(self.snap.pool.bin.clone()).filter(|b| !b.is_empty());
-        let folder = self
-            .desk
-            .folders
-            .get(crate::controls::folders::Kind::Media)
-            .or_else(|| self.project_folder())
-            .unwrap_or_default();
-        (bin, folder)
+pub(crate) struct ImportEnv<'a> {
+    pub(crate) has_project: bool,
+    pub(crate) fps: Rational,
+    pub(crate) folders: &'a mut crate::controls::folders::Folders,
+    pub(crate) live: &'a crate::bridge::Bridge,
+}
+
+impl crate::panels::pool::PoolUi {
+    pub(crate) fn import_ctx(&self) -> Option<egui::Context> {
+        self.import.ctx.clone()
     }
 
-    pub(crate) fn import_folder(&mut self) {
-        if self.project().is_none() {
+    pub(crate) fn push_folder_pick(
+        &mut self,
+        bin: Option<String>,
+        picked: crate::controls::ask::Picked,
+    ) {
+        self.import.picking_folder.push((bin, picked));
+    }
+
+    pub(crate) fn push_files_pick(
+        &mut self,
+        bin: Option<String>,
+        matte: Option<Matte>,
+        picked: crate::controls::ask::PickedFiles,
+    ) {
+        let to = Target { bin, matte };
+        self.import.picking_files.push((to, picked));
+    }
+
+    fn import_dropped(
+        &mut self,
+        has_project: bool,
+        bin: &str,
+        live: &crate::bridge::Bridge,
+        paths: Vec<PathBuf>,
+    ) {
+        if !has_project {
             return;
         }
-        let Some(ctx) = self.pool.import.ctx.clone() else {
+        let Some(ctx) = self.import.ctx.clone() else {
             return;
         };
-        let (bin, folder) = self.import_from();
-        let fut = self
-            .desk
-            .pickers
-            .pick_folder("Import Media Folder", &folder);
-        self.pool
-            .import
-            .picking_folder
-            .push((bin, crate::controls::ask::Picked::ask(&ctx, fut)));
+        let bin = (!bin.is_empty()).then(|| bin.to_string());
+        let pending = live.scan_dropped(paths, crate::controls::video::wake(&ctx));
+        self.import.scanning_drop.push((bin, pending));
     }
 
-    pub(crate) fn import_media(&mut self) {
-        if self.project().is_none() {
-            return;
-        }
-        let Some(ctx) = self.pool.import.ctx.clone() else {
-            return;
-        };
-        let (bin, folder) = self.import_from();
-        let filters = filters();
-        let filters: Vec<(&str, &[&str])> = filters
-            .iter()
-            .map(|(name, types)| (*name, types.as_slice()))
-            .collect();
-        let fut = self
-            .desk
-            .pickers
-            .pick_files("Import Media", &folder, &filters);
-        let to = Target { bin, matte: None };
-        self.pool
-            .import
-            .picking_files
-            .push((to, crate::controls::ask::PickedFiles::ask(&ctx, fut)));
-    }
-
-    pub(super) fn import_matte(&mut self, of: Option<MediaId>) {
-        if self.project().is_none() {
-            return;
-        }
-        let Some(ctx) = self.pool.import.ctx.clone() else {
-            return;
-        };
-        let (bin, folder) = self.import_from();
-        let (title, bin) = match of {
-            Some(_) => ("Add Clip Matte", None),
-            None => ("Add Timeline Matte", bin),
-        };
-        let to = Target {
-            bin,
-            matte: Some(Matte { of }),
-        };
-        let types = [MEDIA_TYPES, IMAGE_TYPES].concat();
-        let filters: [(&str, &[&str]); 1] = [("video and images", &types)];
-        let fut = self.desk.pickers.pick_files(title, &folder, &filters);
-        self.pool
-            .import
-            .picking_files
-            .push((to, crate::controls::ask::PickedFiles::ask(&ctx, fut)));
-    }
-
-    fn import_dropped(&mut self, paths: Vec<PathBuf>) {
-        if self.project().is_none() {
-            return;
-        }
-        let Some(ctx) = self.pool.import.ctx.clone() else {
-            return;
-        };
-        let (bin, _) = self.import_from();
-        let pending = self
-            .live
-            .scan_dropped(paths, crate::controls::video::wake(&ctx));
-        self.pool.import.scanning_drop.push((bin, pending));
-    }
-
-    pub(crate) fn take_dropped(&mut self, ctx: &egui::Context) {
+    pub(crate) fn take_dropped(
+        &mut self,
+        has_project: bool,
+        bin: &str,
+        live: &crate::bridge::Bridge,
+        ctx: &egui::Context,
+    ) {
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -294,16 +254,16 @@ impl Workspace {
                 .collect()
         });
         if !dropped.is_empty() {
-            self.pool.import.dropped.extend(dropped);
+            self.import.dropped.extend(dropped);
             ctx.request_repaint_of(egui::ViewportId::ROOT);
-        } else if !self.pool.import.dropped.is_empty() {
-            let paths = std::mem::take(&mut self.pool.import.dropped);
-            self.import_dropped(paths);
+        } else if !self.import.dropped.is_empty() {
+            let paths = std::mem::take(&mut self.import.dropped);
+            self.import_dropped(has_project, bin, live, paths);
         }
     }
 
-    pub(crate) fn drop_hint(&self, ctx: &egui::Context, pool: egui::Rect) {
-        if self.project().is_none() || ctx.input(|i| i.raw.hovered_files.is_empty()) {
+    pub(crate) fn drop_hint(&self, has_project: bool, ctx: &egui::Context, pool: egui::Rect) {
+        if !has_project || ctx.input(|i| i.raw.hovered_files.is_empty()) {
             return;
         }
         let painter = ctx.layer_painter(egui::LayerId::new(
@@ -329,19 +289,21 @@ impl Workspace {
         );
     }
 
-    fn picked_folder(&mut self, f: PickedFolder) {
+    fn picked_folder(
+        &mut self,
+        folders: &mut crate::controls::folders::Folders,
+        fps: Rational,
+        f: PickedFolder,
+    ) -> Option<Request> {
         let parent = f.path.parent().unwrap_or(&f.path);
-        self.desk
-            .folders
-            .remember(crate::controls::folders::Kind::Media, parent);
+        folders.remember(crate::controls::folders::Kind::Media, parent);
         if f.runs.is_empty() {
-            self.send_request(Request::Media(MediaCommand::MediaAddFolder {
+            return Some(Request::Media(MediaCommand::MediaAddFolder {
                 path: f.path,
                 bin: f.bin,
                 sequence: false,
                 fps: None,
             }));
-            return;
         }
         let runs = f
             .runs
@@ -352,7 +314,7 @@ impl Workspace {
                 file,
             })
             .collect();
-        self.pool.import.choice = Some(Choice {
+        self.import.choice = Some(Choice {
             runs,
             others: Vec::new(),
             files: Vec::new(),
@@ -362,86 +324,92 @@ impl Workspace {
                 matte: None,
             },
             sequences: true,
-            fps: self.fps().decimal(),
+            fps: fps.decimal(),
             error: None,
         });
+        None
     }
 
-    fn picked_files(&mut self, files: Vec<PathBuf>, to: Target) {
-        self.desk
-            .folders
-            .remember(crate::controls::folders::Kind::Media, &files[0]);
+    fn picked_files(
+        &mut self,
+        folders: &mut crate::controls::folders::Folders,
+        fps: Rational,
+        files: Vec<PathBuf>,
+        to: Target,
+    ) -> Option<Request> {
+        folders.remember(crate::controls::folders::Kind::Media, &files[0]);
         let (runs, others) = runs(&files);
         if runs.is_empty() {
-            self.send_request(Request::Media(MediaCommand::MediaAdd(to.media_add(files))));
-            return;
+            return Some(Request::Media(MediaCommand::MediaAdd(to.media_add(files))));
         }
-        self.pool.import.choice = Some(Choice {
+        self.import.choice = Some(Choice {
             runs,
             others,
             files,
             folder: None,
             to,
             sequences: true,
-            fps: self.fps().decimal(),
+            fps: fps.decimal(),
             error: None,
         });
+        None
     }
 
-    pub(crate) fn import_window(&mut self, ctx: &egui::Context) {
-        self.pool.import.ctx = Some(ctx.clone());
-        self.take_dropped(ctx);
-        for (bin, picked) in std::mem::take(&mut self.pool.import.picking_folder) {
+    pub(crate) fn import_window(
+        &mut self,
+        bin: &str,
+        env: ImportEnv<'_>,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        self.import.ctx = Some(ctx.clone());
+        self.take_dropped(env.has_project, bin, env.live, ctx);
+        for (bin, picked) in std::mem::take(&mut self.import.picking_folder) {
             match picked.take() {
-                None => self.pool.import.picking_folder.push((bin, picked)),
+                None => self.import.picking_folder.push((bin, picked)),
                 Some(None) => {}
                 Some(Some(path)) => {
-                    let pending = self
+                    let pending = env
                         .live
                         .read_folder_bg(path.clone(), crate::controls::video::wake(ctx));
-                    self.pool.import.reading_folder.push((path, bin, pending));
+                    self.import.reading_folder.push((path, bin, pending));
                 }
             }
         }
-        for (to, picked) in std::mem::take(&mut self.pool.import.picking_files) {
+        for (to, picked) in std::mem::take(&mut self.import.picking_files) {
             match picked.take() {
-                None => self.pool.import.picking_files.push((to, picked)),
+                None => self.import.picking_files.push((to, picked)),
                 Some(files) if !files.is_empty() => {
-                    push(&self.pool.import.picks, Some(ctx), Pick::Files(files, to));
+                    push(&self.import.picks, Some(ctx), Pick::Files(files, to));
                 }
                 Some(_) => {}
             }
         }
-        for (path, bin, pending) in std::mem::take(&mut self.pool.import.reading_folder) {
+        for (path, bin, pending) in std::mem::take(&mut self.import.reading_folder) {
             match pending.take() {
-                None => self.pool.import.reading_folder.push((path, bin, pending)),
+                None => self.import.reading_folder.push((path, bin, pending)),
                 Some(runs) => {
                     push(
-                        &self.pool.import.picks,
+                        &self.import.picks,
                         Some(ctx),
                         Pick::Folder(PickedFolder { path, bin, runs }),
                     );
                 }
             }
         }
-        for (bin, pending) in std::mem::take(&mut self.pool.import.scanning_drop) {
+        for (bin, pending) in std::mem::take(&mut self.import.scanning_drop) {
             match pending.take() {
-                None => self.pool.import.scanning_drop.push((bin, pending)),
+                None => self.import.scanning_drop.push((bin, pending)),
                 Some(scan) => {
                     if !scan.files.is_empty() {
                         let to = Target {
                             bin: bin.clone(),
                             matte: None,
                         };
-                        push(
-                            &self.pool.import.picks,
-                            Some(ctx),
-                            Pick::Files(scan.files, to),
-                        );
+                        push(&self.import.picks, Some(ctx), Pick::Files(scan.files, to));
                     }
                     for (path, runs) in scan.folders {
                         push(
-                            &self.pool.import.picks,
+                            &self.import.picks,
                             Some(ctx),
                             Pick::Folder(PickedFolder {
                                 path,
@@ -453,22 +421,30 @@ impl Workspace {
                 }
             }
         }
-        while self.pool.import.choice.is_none() {
+        let mut send = Vec::new();
+        while self.import.choice.is_none() {
             let pick = self
-                .pool
                 .import
                 .picks
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .pop_front();
             match pick {
-                Some(Pick::Folder(f)) => self.picked_folder(f),
-                Some(Pick::Files(files, to)) => self.picked_files(files, to),
+                Some(Pick::Folder(f)) => {
+                    if let Some(req) = self.picked_folder(env.folders, env.fps, f) {
+                        send.push(req);
+                    }
+                }
+                Some(Pick::Files(files, to)) => {
+                    if let Some(req) = self.picked_files(env.folders, env.fps, files, to) {
+                        send.push(req);
+                    }
+                }
                 None => break,
             }
         }
-        let Some(choice) = self.pool.import.choice.as_mut() else {
-            return;
+        let Some(choice) = self.import.choice.as_mut() else {
+            return send;
         };
         let mut done = None;
         let modal = egui::Modal::new(egui::Id::unique("import-numbered-images")).show(ctx, |ui| {
@@ -509,16 +485,25 @@ impl Workspace {
         match done {
             Some(true) => match request(choice) {
                 Ok(request) => {
-                    self.send_request(request);
-                    self.pool.import.choice = None;
+                    send.push(request);
+                    self.import.choice = None;
                 }
                 Err(message) => choice.error = Some(message),
             },
-            Some(false) => self.pool.import.choice = None,
+            Some(false) => self.import.choice = None,
             None => {}
         }
-        if self.pool.import.choice.is_none() {
+        if self.import.choice.is_none() {
             ctx.request_repaint();
         }
+        send
     }
+}
+
+pub(crate) fn media_filters() -> [(&'static str, Vec<&'static str>); 5] {
+    filters()
+}
+
+pub(crate) fn matte_types() -> Vec<&'static str> {
+    [MEDIA_TYPES, IMAGE_TYPES].concat()
 }
