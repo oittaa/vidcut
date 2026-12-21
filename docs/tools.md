@@ -238,7 +238,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - On another GPU, vidcut runs each dispatch of that pass again on its own and waits for it. The time is the wait on the CPU, with the time to send the dispatch.
   - The time in the model then also holds this second run. The line of the pass names the method.
 
-**GPU encoders:** `cargo run -p vidcut-play --example encoders` makes a test encode with each GPU encoder (NVENC, VAAPI, AMF, QSV) on each GPU. It does not use the cache.
+**GPU encoders:** `cargo run -p vidcut-export --example encoders` makes a test encode with each GPU encoder (NVENC, VAAPI, AMF, QSV) on each GPU. It does not use the cache.
 
 **Other FFmpeg versions:** `scripts/ffmpeg-check.sh [TARGET…]` (Docker) runs `scripts/check.sh full` against the checkout, in a container for each target. Then it prints a summary.
 
@@ -279,7 +279,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
 - One worker at a time decodes beside the player, as timeline tiles do.
 - It prints the presents that showed the previous picture, the tiles and job frames each second, the maximum thread count and the peak memory.
 
-**Media inspection** (`crates/vidcut-media/examples/`, and `tiles` and `passes` in `crates/vidcut-play/examples/`):
+**Media inspection** (`crates/vidcut-media/examples/`, `tiles` in `crates/vidcut-play/examples/`, and `passes` in `crates/vidcut-export/examples/`):
 
 - `read_barcode FILE...`: the barcode index in images or video.
 - `packets FILE [FROM TO]`: video packets in decode order, with pts, dts and keyframe flags.
@@ -379,7 +379,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - `VIDCUT_LOG=debug,ffmpeg=info` writes what vidcut decodes and draws, and why.
   - The messages of FFmpeg come from the part `ffmpeg`. Those of transcribe.cpp and ggml come from `transcribe_cpp`.
   - A crash is written to the log from the part `panic`.
-  - The debug line of `vidcut_play::export` comes at the end of each export. It tells where the time of the frames went, in seconds.
+  - The debug line of `vidcut_export::export` comes at the end of each export. It tells where the time of the frames went, in seconds.
     - On the export thread: decoding, mixing the sound, and waiting for the draw thread.
     - On the draw thread: waiting for frames, drawing, GPU uploads, and waiting for the encoder's thread.
     - The drawing has four parts: the decoded picture in, the draw, waiting for a free output buffer, and the encoder's planes.
