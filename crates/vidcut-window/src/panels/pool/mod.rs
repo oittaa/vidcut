@@ -7,7 +7,7 @@ pub(crate) mod marks;
 pub(crate) mod relink;
 pub(crate) mod subclip;
 pub(crate) mod sync_bin;
-mod sync_clips;
+pub(crate) mod sync_clips;
 pub(crate) mod timelines;
 
 use crate::bridge;
@@ -21,25 +21,22 @@ use eframe::egui::{
     pos2, vec2,
 };
 use vidcut_commands::{
-    EditCommand, EditDissolve, EditOverwrite, EditRemoveTransition, Envelope, MediaCommand,
-    MediaSet, OneOrMany, Page, PoolMode, PoolSet, PoolSort, ProjectCommand, ProjectSet, Request,
-    SelectionSet, SourceParams, SubtitlesCommand, SubtitlesImport, TimelineCommand, TimelineRef,
-    TimelineSet, ViewerLoad, ViewerMode, WindowCommand,
+    EditCommand, EditOverwrite, Envelope, MediaCommand, MediaSet, OneOrMany, Page, PoolMode,
+    PoolSet, PoolSort, ProjectCommand, ProjectSet, Request, SelectionSet, SourceParams,
+    SubtitlesCommand, SubtitlesImport, TimelineCommand, TimelineRef, TimelineSet, ViewerLoad,
+    ViewerMode, WindowCommand,
 };
 use vidcut_project::model::{
-    Compound, CompoundTarget, Course, Media, MediaId, PictureTransition, PoolItemId, Project,
-    SmoothMode, SmoothProcess, TimelineId,
+    Compound, CompoundTarget, Media, MediaId, PoolItemId, Project, TimelineId,
 };
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use crate::bridge::PoolView;
-use crate::controls::labels::LeftTab;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::controls::theme::fit;
 use crate::controls::tiles;
-use crate::frame::workspace::Workspace;
 use crate::panels::pool::clip_info::scene_shot_take;
 use vidcut_project::lookup;
 
@@ -170,9 +167,6 @@ const LIST_COLUMNS: [&str; 10] = [
 const LIST_GAP: Vec2 = Vec2::new(12.0, 4.0);
 const STRIP_HEIGHT: f32 = 54.0;
 const HEADER: f32 = 20.0;
-const EDIT_ICONS: f32 = 11.0;
-const EDIT_ICON: f32 = 16.0;
-const EDIT_ICON_GAP: f32 = 4.0;
 const CARD_HEIGHT: f32 = 96.0;
 const CARD_LEAST_WIDTH: f32 = 300.0;
 const CARD_MARGIN: f32 = 6.0;
@@ -731,39 +725,109 @@ fn proxy_state(m: &Media, lost: bool) -> Option<ProxyState> {
     })
 }
 
-impl Workspace {
-    pub(crate) fn pool_takes_keys(&self) -> bool {
-        self.pool.focus
-            && match self.desk.page {
-                Page::Audio => self.pages.opened(Page::Audio, GuiPanel::Media) == Some(true),
-                Page::Effects | Page::Export => false,
-                Page::Edit => self
-                    .pages
-                    .edit()
-                    .visible(crate::pages::edit_page::EditLeft::Media),
-                Page::Cut | Page::Color => self.desk.left == LeftTab::Pool,
-            }
+pub(crate) struct PoolEnv<'a> {
+    pub(crate) live: &'a bridge::Bridge,
+    pub(crate) snap: &'a bridge::Snapshot,
+    pub(crate) page: Page,
+    pub(crate) tiles: Option<&'a dyn bridge::Strips>,
+    pub(crate) waveform_style: vidcut_commands::WaveformStyle,
+    pub(crate) dragged_bin: Option<&'a str>,
+    pub(crate) dragging_media: bool,
+    pub(crate) timeline_colors: vidcut_project::model::TimelineSpace,
+    pub(crate) timelines_env: timelines::TimelinesEnv<'a>,
+}
+
+pub(crate) type DragMediaItem = (MediaId, (i64, i64));
+pub(crate) type DragMedia = (DragMediaItem, Vec<DragMediaItem>, usize, Pos2);
+pub(crate) type DragStream = (DragMediaItem, Option<u32>, Pos2);
+
+#[derive(Default)]
+pub(crate) struct PoolOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) ask: Vec<Request>,
+    pub(crate) batches: Vec<(Vec<Request>, Option<String>)>,
+    pub(crate) import_media: bool,
+    pub(crate) import_folder: bool,
+    pub(crate) import_matte: Option<Option<MediaId>>,
+    pub(crate) relink_missing: bool,
+    pub(crate) relink_one: Vec<MediaId>,
+    pub(crate) open_sync_clips: bool,
+    pub(crate) open_sync_group: Option<vidcut_project::model::SyncGroupId>,
+    pub(crate) open_new_timeline: bool,
+    pub(crate) open_new_timeline_with: Option<Vec<vidcut_commands::TimelineSource>>,
+    pub(crate) open_timeline: Option<TimelineId>,
+    pub(crate) open_timeline_source: Option<TimelineId>,
+    pub(crate) unhighlight: bool,
+    pub(crate) drag_compound: Option<((TimelineId, bool), String, i64, Pos2)>,
+    pub(crate) drag_bin: Option<(String, Pos2)>,
+    pub(crate) drag_media: Option<DragMedia>,
+    pub(crate) drag_stream: Option<DragStream>,
+    pub(crate) drag_title: Option<(Project, crate::controls::title::Template, Pos2)>,
+    pub(crate) drag_subtitle: Option<(MediaId, Pos2)>,
+    pub(crate) add_title_template: Option<crate::controls::title::Template>,
+    pub(crate) open_edit_subclip: Option<MediaId>,
+    pub(crate) open_transcribe: Option<Vec<MediaId>>,
+}
+
+impl PoolOut {
+    fn merge_timelines(&mut self, t: timelines::TimelinesOut) {
+        self.send.extend(t.send);
+        if t.open_timeline.is_some() {
+            self.open_timeline = t.open_timeline;
+        }
+        if t.open_timeline_source.is_some() {
+            self.open_timeline_source = t.open_timeline_source;
+        }
+        self.unhighlight |= t.unhighlight;
+        if t.drag_compound.is_some() {
+            self.drag_compound = t.drag_compound;
+        }
+    }
+}
+
+fn format_src_tc(p: Option<&Project>, frames: i64) -> String {
+    match p {
+        Some(p) => p.length_timecode(frames),
+        None => vidcut_project::time::format_timecode(
+            frames,
+            vidcut_project::time::Rational::new(24, 1).unwrap(),
+            0,
+            false,
+        ),
+    }
+}
+
+impl PoolUi {
+    pub(crate) fn focused(&self) -> bool {
+        self.focus
     }
 
-    pub(crate) fn pool_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+    pub(crate) fn pool_panel_body(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        env: &PoolEnv<'_>,
+        offline_menu: &mut dyn FnMut(&mut egui::Ui, TimelineId),
+    ) -> PoolOut {
         profiling::function_scope!();
-        if self.pool.focus {
+        let mut out = PoolOut::default();
+        if self.focus {
             let top = ui.max_rect();
             let line = egui::Rect::from_min_size(top.min, egui::vec2(top.width(), 2.0));
             ui.painter().rect_filled(line, 0.0, theme::colors().accent);
         }
-        self.pool.hover = None;
-        let prev_pool_hover = self.pool.hovered_media.take();
-        self.pool.bins.targets.clear();
-        self.pool.bins.area = Some(ui.max_rect());
+        self.hover = None;
+        let prev_pool_hover = self.hovered_media.take();
+        self.bins.targets.clear();
+        self.bins.area = Some(ui.max_rect());
         let press = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_pressed()));
-        let snap = self.snap.clone();
+        let snap = env.snap;
         let project = snap.project();
         let search_id = egui::Id::unique("pool-search");
-        if !ui.ctx().memory(|m| m.has_focus(search_id)) && self.pool.search != snap.pool.search {
-            self.pool.search = snap.pool.search.clone();
+        if !ui.ctx().memory(|m| m.has_focus(search_id)) && self.search != snap.pool.search {
+            self.search = snap.pool.search.clone();
         }
-        let live = self.live.clone();
+        let live = env.live.clone();
         let search = |ui: &mut egui::Ui, text: &mut String| {
             let r = ui.add(
                 egui::TextEdit::singleline(text)
@@ -797,18 +861,19 @@ impl Workspace {
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, open, name));
                 if r.clicked() {
                     match folder {
-                        true => self.import_folder(),
-                        false => self.import_media(),
+                        true => out.import_folder = true,
+                        false => out.import_media = true,
                     }
                 }
             }
             if let Some(p) = project {
                 let mut on = p.settings.use_proxies;
                 if ui.checkbox(&mut on, "Proxies").changed() {
-                    self.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
-                        use_proxies: Some(on),
-                        ..ProjectSet::default()
-                    })));
+                    out.send
+                        .push(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                            use_proxies: Some(on),
+                            ..ProjectSet::default()
+                        })));
                 }
             }
             let missing = snap.missing.len();
@@ -820,7 +885,7 @@ impl Workspace {
                     )
                     .clicked()
             {
-                self.relink_missing(ui.ctx());
+                out.relink_missing = true;
             }
             let on = snap.pool.view == PoolMode::Metadata;
             let cards = egui::Button::selectable(
@@ -830,7 +895,7 @@ impl Workspace {
             let cards = ui.add(cards).on_hover_text("Metadata");
             cards.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Metadata"));
             if cards.clicked() && !on {
-                self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                out.send.push(Request::Media(MediaCommand::PoolSet(PoolSet {
                     view: Some(PoolMode::Metadata),
                     ..PoolSet::default()
                 })));
@@ -842,43 +907,43 @@ impl Workspace {
             ] {
                 let on = snap.pool.view == mode;
                 if ui.selectable_label(on, name).clicked() && !on {
-                    self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                    out.send.push(Request::Media(MediaCommand::PoolSet(PoolSet {
                         view: Some(mode),
                         ..PoolSet::default()
                     })));
                 }
             }
             let tag = egui::Button::selectable(
-                self.pool.metadata_strip,
+                self.metadata_strip,
                 RichText::new(egui_phosphor::regular::TAG).size(14.0),
             );
             if ui.add(tag).clicked() {
-                self.pool.show_metadata_strip(!self.pool.metadata_strip);
+                self.show_metadata_strip(!self.metadata_strip);
             }
             let sync = egui::Button::new(
                 RichText::new(egui_phosphor::regular::ARROWS_CLOCKWISE).size(14.0),
             );
             if ui.add(sync).on_hover_text("Sync Clips").clicked() {
-                self.open_sync_clips(ui.ctx());
+                out.open_sync_clips = true;
             }
             if ui.available_width() >= 120.0 {
-                search(ui, &mut self.pool.search);
+                search(ui, &mut self.search);
             } else {
                 search_below = true;
             }
         });
         if search_below {
-            search(ui, &mut self.pool.search);
+            search(ui, &mut self.search);
         }
         if let Some(p) = project {
-            self.bin_bar(ui, p);
-            if self.pool.metadata_strip {
-                self.metadata_strip(ui, p);
+            self.bin_bar(ui, p, env, &mut out);
+            if self.metadata_strip {
+                self.metadata_strip(ui, p, env);
             }
         }
         ui.separator();
         let view = &snap.pool;
-        let searching = !self.pool.search.is_empty();
+        let searching = !self.search.is_empty();
         let (folders, media): (Vec<String>, Vec<&Media>) = match project {
             Some(p) => (
                 p.bins
@@ -886,14 +951,14 @@ impl Workspace {
                     .filter(|b| !searching && parent(b) == view.bin)
                     .cloned()
                     .collect(),
-                shown_media(p, view, &self.pool.search),
+                shown_media(p, view, &self.search),
             ),
             None => Default::default(),
         };
         if let Some(p) = project {
-            (self.pool.bins.open).retain(|&id| can_expand(p, id));
+            (self.bins.open).retain(|&id| can_expand(p, id));
         }
-        let open = &self.pool.bins.open;
+        let open = &self.bins.open;
         let media: Vec<&Media> = match (project, snap.pool.view) {
             (Some(p), PoolMode::List) => (media.into_iter())
                 .flat_map(|m| {
@@ -903,10 +968,10 @@ impl Workspace {
                 .collect(),
             _ => media,
         };
-        self.pool.bins.order = media.iter().map(|m| m.id).collect();
+        self.bins.order = media.iter().map(|m| m.id).collect();
         let above = ui.cursor().min.y - ui.max_rect().min.y;
-        self.pool.least = above + LIST_LEAST + self.pool.buttons;
-        let height = (ui.available_height() - self.pool.buttons).max(0.0);
+        self.least = above + LIST_LEAST + self.buttons;
+        let height = (ui.available_height() - self.buttons).max(0.0);
         let scroll = match snap.pool.view {
             PoolMode::List => egui::ScrollArea::both(),
             _ => egui::ScrollArea::vertical().horizontal_scroll_offset(0.0),
@@ -924,33 +989,42 @@ impl Workspace {
                 if let Some(p) = project {
                     background.context_menu(|ui| {
                         if ui.button("New Bin").clicked() {
-                            self.send_request(Request::Media(MediaCommand::BinsAdd {
+                            out.send.push(Request::Media(MediaCommand::BinsAdd {
                                 path: new_bin(p, &view.bin),
                             }));
                             ui.close();
                         }
                         if ui.button("Create New Timeline…").clicked() {
-                            self.open_new_timeline(sheet_id);
+                            out.open_new_timeline = true;
                             ui.close();
                         }
                         if ui.button("Import Media…").clicked() {
-                            self.import_media();
+                            out.import_media = true;
                             ui.close();
                         }
                         if ui.button("Import Media Folder…").clicked() {
-                            self.import_folder();
+                            out.import_folder = true;
                             ui.close();
                         }
                         if ui.button("Add Timeline Matte…").clicked() {
-                            self.import_matte(None);
+                            out.import_matte = Some(None);
                             ui.close();
                         }
                     });
                 }
                 let mut items = false;
                 if let Some(p) = project {
-                    items = self.pooled_timelines(ui, p, sheet_id, &view.bin);
-                    items |= self.pooled_compounds(ui, p, sheet_id, &view.bin);
+                    let (has_tl, tl_out) = self.pooled_timelines(
+                        ui,
+                        p,
+                        sheet_id,
+                        &view.bin,
+                        &env.timelines_env,
+                        offline_menu,
+                    );
+                    out.merge_timelines(tl_out);
+                    items = has_tl;
+                    items |= self.pooled_compounds(ui, p, sheet_id, &view.bin, env, &mut out);
                 }
                 if folders.is_empty() && media.is_empty() && !items {
                     ui.add_space(20.0);
@@ -967,7 +1041,7 @@ impl Workspace {
                                 None => "No media yet. Use `vidcut media add FILE…`".to_string(),
                             }));
                             if ui.button("Import Media…").clicked() {
-                                self.import_media();
+                                out.import_media = true;
                             }
                         }
                     });
@@ -975,28 +1049,29 @@ impl Workspace {
                 }
                 let Some(p) = project else { return };
                 match snap.pool.view {
-                    PoolMode::Thumbnail => self.grid(ui, viewport, p, sheet_id, &folders, &media),
-                    PoolMode::Filmstrip => self.strips(ui, viewport, p, sheet_id, &folders, &media),
-                    PoolMode::List => self.list(ui, viewport, p, sheet_id, &folders, &media),
-                    PoolMode::Metadata => self.cards(ui, viewport, p, sheet_id, &folders, &media),
+                    PoolMode::Thumbnail => {
+                        self.grid(ui, viewport, p, sheet_id, &folders, &media, env, &mut out)
+                    }
+                    PoolMode::Filmstrip => {
+                        self.strips(ui, viewport, p, sheet_id, &folders, &media, env, &mut out)
+                    }
+                    PoolMode::List => {
+                        self.list(ui, viewport, p, sheet_id, &folders, &media, env, &mut out)
+                    }
+                    PoolMode::Metadata => {
+                        self.cards(ui, viewport, p, sheet_id, &folders, &media, env, &mut out)
+                    }
                 }
-                self.pool_box(ui, &background, &media);
+                self.pool_box(ui, &background, &media, env, &mut out);
             });
         if let Some(pos) = press {
-            self.pool.focus = shown.inner_rect.contains(pos);
+            self.focus = shown.inner_rect.contains(pos);
         }
-        let top = ui.cursor().top();
-        ui.separator();
-        self.edit_buttons(sheet_id, ui);
-        let buttons = ui.cursor().top() - top;
-        if (buttons - self.pool.buttons).abs() > 0.5 {
-            self.pool.buttons = buttons;
+        self.rename_bin_window(ui.ctx(), &mut out);
+        if self.hovered_media != prev_pool_hover {
             ui.ctx().request_repaint();
         }
-        self.rename_bin_window(ui.ctx());
-        if self.pool.hovered_media != prev_pool_hover {
-            ui.ctx().request_repaint();
-        }
+        out
     }
 
     fn pooled_compounds(
@@ -1005,8 +1080,10 @@ impl Workspace {
         p: &Project,
         sheet_id: &SheetId,
         bin: &str,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
     ) -> bool {
-        let needle = self.pool.search.to_lowercase();
+        let needle = self.search.to_lowercase();
         let shown: Vec<_> = p
             .pool_compounds()
             .filter(|k| match needle.is_empty() {
@@ -1016,23 +1093,21 @@ impl Workspace {
             .collect();
         let frame = ui.ctx().cumulative_frame_nr();
         if self
-            .pool
             .compound_click
             .as_ref()
             .is_some_and(|c| c.frame + 1 < frame || !shown.iter().any(|k| k.id == c.id))
         {
-            self.pool.compound_click = None;
+            self.compound_click = None;
         }
-        if let Some(c) = &mut self.pool.compound_click {
+        if let Some(c) = &mut self.compound_click {
             c.frame = frame;
         }
         if self
-            .pool
             .compound_rename
             .as_ref()
             .is_some_and(|e| !shown.iter().any(|k| k.id == e.id))
         {
-            self.pool.compound_rename = None;
+            self.compound_rename = None;
         }
         if shown.is_empty() {
             return false;
@@ -1044,13 +1119,8 @@ impl Workspace {
         let mut on_name = false;
         ui.horizontal_wrapped(|ui| {
             for k in shown {
-                if self
-                    .pool
-                    .compound_rename
-                    .as_ref()
-                    .is_some_and(|e| e.id == k.id)
-                {
-                    self.compound_name_field(ui, k);
+                if self.compound_rename.as_ref().is_some_and(|e| e.id == k.id) {
+                    self.compound_name_field(ui, k, out);
                     continue;
                 }
                 let on = open_id == Some(k.id);
@@ -1064,7 +1134,7 @@ impl Workspace {
                     ),
                     false => format!("{}  {length}", k.name),
                 };
-                let picked = self.pool.bins.selected_compounds.contains(&k.id);
+                let picked = self.bins.selected_compounds.contains(&k.id);
                 let r = ui
                     .selectable_label(on || picked, label)
                     .interact(Sense::click_and_drag());
@@ -1072,58 +1142,59 @@ impl Workspace {
                     on_name = true;
                     let cmd = ui.input(|i| i.modifiers.command);
                     if cmd {
-                        if let Some(i) = self
-                            .pool
-                            .bins
-                            .selected_compounds
-                            .iter()
-                            .position(|x| *x == k.id)
+                        if let Some(i) =
+                            self.bins.selected_compounds.iter().position(|x| *x == k.id)
                         {
-                            self.pool.bins.selected_compounds.remove(i);
+                            self.bins.selected_compounds.remove(i);
                         } else {
-                            self.pool.bins.selected_compounds.push(k.id);
+                            self.bins.selected_compounds.push(k.id);
                         }
                     } else {
-                        self.pool.bins.selected_timelines.clear();
-                        self.pool.bins.selected_compounds = vec![k.id];
-                        self.pool.compound_name_clicked(ui, k, frame);
+                        self.bins.selected_timelines.clear();
+                        self.bins.selected_compounds = vec![k.id];
+                        self.compound_name_clicked(ui, k, frame);
                     }
                 }
                 if r.double_clicked() {
-                    self.pool.compound_click = None;
-                    self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
-                        compound: Some(TimelineRef::Id(k.id)),
-                        ..ViewerLoad::default()
-                    })));
+                    self.compound_click = None;
+                    out.send
+                        .push(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                            compound: Some(TimelineRef::Id(k.id)),
+                            ..ViewerLoad::default()
+                        })));
                 }
                 if r.drag_started()
                     && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
                 {
-                    self.pool.compound_click = None;
+                    self.compound_click = None;
                     let (a, b) =
                         lookup::compound::host_span(p, k, lookup::compound::marked(p, sheet_id, k));
-                    self.timeline
-                        .start_compound_drag((k.id, false), &k.name, b - a, press);
+                    out.drag_compound = Some(((k.id, false), k.name.clone(), b - a, press));
                 }
                 r.context_menu(|ui| {
                     if ui.button("Open in Viewer").clicked() {
-                        self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
-                            compound: Some(TimelineRef::Id(k.id)),
-                            ..ViewerLoad::default()
-                        })));
+                        out.send
+                            .push(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                                compound: Some(TimelineRef::Id(k.id)),
+                                ..ViewerLoad::default()
+                            })));
                         ui.close();
                     }
                     if ui.button("Open in Timeline").clicked() {
-                        self.send_request(Request::Edit(EditCommand::CompoundOpen {
+                        out.send.push(Request::Edit(EditCommand::CompoundOpen {
                             clip: None,
                             compound: Some(TimelineRef::Id(k.id)),
                         }));
                         ui.close();
                     }
                     if ui.button("Create Timeline Using Selected Clips…").clicked() {
-                        let clips = self
-                            .selected_timeline_sources(Some(timelines::Clicked::Compound(k.id)));
-                        self.open_new_timeline_with(sheet_id, clips);
+                        let clips = self.selected_timeline_sources(
+                            env.snap.project(),
+                            &env.snap.pool,
+                            &env.snap.selection.media,
+                            Some(timelines::Clicked::Compound(k.id)),
+                        );
+                        out.open_new_timeline_with = Some(clips);
                         ui.close();
                     }
                     ui.separator();
@@ -1132,7 +1203,7 @@ impl Workspace {
                             compound: Some(TimelineRef::Id(k.id)),
                             ..SourceParams::default()
                         };
-                        self.send_request(Request::Edit(EditCommand::EditAppend {
+                        out.send.push(Request::Edit(EditCommand::EditAppend {
                             source,
                             keep_marks: true,
                             across: false,
@@ -1140,14 +1211,15 @@ impl Workspace {
                         ui.close();
                     }
                     if ui.button("Place at Playhead").clicked() {
-                        let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
+                        let at = env.snap.player(crate::bridge::PlayerId::Timeline).position;
                         let mut place = EditOverwrite {
                             at: Some(TimeSpec::Frames(at)),
                             use_marks: false,
                             ..EditOverwrite::default()
                         };
                         place.source.compound = Some(TimelineRef::Id(k.id));
-                        self.send_request(Request::Edit(EditCommand::EditOverwrite(place)));
+                        out.send
+                            .push(Request::Edit(EditCommand::EditOverwrite(place)));
                         ui.close();
                     }
                     let marked = !k.contents().marks.is_empty();
@@ -1155,7 +1227,7 @@ impl Workspace {
                         .add_enabled(marked, egui::Button::new("Clear In and Out"))
                         .clicked()
                     {
-                        self.send_request(Request::Media(MediaCommand::MediaMarksClear {
+                        out.send.push(Request::Media(MediaCommand::MediaMarksClear {
                             media: None,
                             compound: Some(TimelineRef::Id(k.id)),
                             timeline: None,
@@ -1172,7 +1244,7 @@ impl Workspace {
                             k.sheet.start_tc,
                             drop,
                         );
-                        self.pool.compound_tc =
+                        self.compound_tc =
                             Some(crate::panels::pool::compound::CompoundStartTc::new(
                                 k.id,
                                 &k.name,
@@ -1184,34 +1256,35 @@ impl Workspace {
                     }
                     ui.separator();
                     if ui.button("Delete").clicked() {
-                        self.send_request(Request::Media(MediaCommand::MediaCompoundRemove {
-                            compound: k.id,
-                        }));
+                        out.send
+                            .push(Request::Media(MediaCommand::MediaCompoundRemove {
+                                compound: k.id,
+                            }));
                         ui.close();
                     }
                 });
             }
         });
         if !on_name && ui.input(|i| i.pointer.primary_clicked()) {
-            self.pool.compound_click = None;
+            self.compound_click = None;
         }
         ui.separator();
         true
     }
 
-    fn compound_name_field(&mut self, ui: &mut egui::Ui, k: &Compound) {
-        let Some(mut edit) = self.pool.compound_rename.take() else {
+    fn compound_name_field(&mut self, ui: &mut egui::Ui, k: &Compound, out: &mut PoolOut) {
+        let Some(mut edit) = self.compound_rename.take() else {
             return;
         };
         let field = ui.add(egui::TextEdit::singleline(&mut edit.text).desired_width(160.0));
         if edit.focus {
             field.request_focus();
             edit.focus = false;
-            self.pool.compound_rename = Some(edit);
+            self.compound_rename = Some(edit);
             return;
         }
         if field.has_focus() {
-            self.pool.compound_rename = Some(edit);
+            self.compound_rename = Some(edit);
             return;
         }
         if !field.lost_focus() {
@@ -1220,7 +1293,7 @@ impl Workspace {
         let name = edit.text.trim();
         let keep = !ui.input(|i| i.key_pressed(egui::Key::Escape));
         if keep && !name.is_empty() && name != k.name {
-            self.send_request(Request::Edit(EditCommand::CompoundSet {
+            out.send.push(Request::Edit(EditCommand::CompoundSet {
                 clip: None,
                 compound: Some(TimelineRef::Id(k.id)),
                 name: Some(name.to_string()),
@@ -1229,17 +1302,24 @@ impl Workspace {
         }
     }
 
-    fn pool_box(&mut self, ui: &egui::Ui, background: &egui::Response, media: &[&Media]) {
+    fn pool_box(
+        &mut self,
+        ui: &egui::Ui,
+        background: &egui::Response,
+        media: &[&Media],
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
+    ) {
         let content = ui.max_rect().min;
         if background.drag_started_by(egui::PointerButton::Primary)
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
-            self.pool.bins.boxing = Some(Boxing {
+            self.bins.boxing = Some(Boxing {
                 from: press - content,
                 toggle: ui.input(|i| i.modifiers.command),
             });
         }
-        let Some(Boxing { from, toggle }) = self.pool.bins.boxing else {
+        let Some(Boxing { from, toggle }) = self.bins.boxing else {
             return;
         };
         let Some(pos) = ui.input(|i| i.pointer.latest_pos()) else {
@@ -1250,30 +1330,33 @@ impl Workspace {
             crate::controls::theme::marquee(ui.painter(), rect);
             return;
         }
-        self.pool.bins.boxing = None;
+        self.bins.boxing = None;
         if background.drag_stopped() {
             let inside = media
                 .iter()
-                .zip(&self.pool.bins.places)
+                .zip(&self.bins.places)
                 .filter(|(_, place)| place.intersects(rect))
                 .map(|(m, _)| m.id)
                 .collect();
-            let selection = boxed(&self.snap.selection.media, inside, toggle);
-            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
-                SelectionSet {
-                    media: Some(OneOrMany::Many(selection)),
-                    ..SelectionSet::default()
-                },
-            )));
+            let selection = boxed(&env.snap.selection.media, inside, toggle);
+            out.send
+                .push(Request::Timeline(TimelineCommand::SelectionSet(
+                    SelectionSet {
+                        media: Some(OneOrMany::Many(selection)),
+                        ..SelectionSet::default()
+                    },
+                )));
         }
     }
 
-    pub(crate) fn chosen_media(&self) -> Option<MediaId> {
-        chosen(self.pool.clicked, &self.snap.selection.media)
+    pub(crate) fn chosen_media(&self, selected: &[MediaId]) -> Option<MediaId> {
+        chosen(self.clicked, selected)
     }
 
-    fn metadata_strip(&mut self, ui: &mut egui::Ui, p: &Project) {
-        let m = self.chosen_media().and_then(|id| p.media(id).cloned());
+    fn metadata_strip(&mut self, ui: &mut egui::Ui, p: &Project, env: &PoolEnv<'_>) {
+        let m = self
+            .chosen_media(&env.snap.selection.media)
+            .and_then(|id| p.media(id).cloned());
         egui::Frame::new()
             .fill(theme::colors().panel_dark)
             .inner_margin(egui::Margin::symmetric(6, 4))
@@ -1286,7 +1369,7 @@ impl Workspace {
                 };
                 ui.horizontal(|ui| {
                     if ui.small_button(egui_phosphor::regular::INFO).clicked() {
-                        self.pool.open_clip_info(Some(m.id));
+                        self.open_clip_info(Some(m.id));
                     }
                     ui.label(RichText::new(elide(&m.name, 48)).strong());
                 });
@@ -1305,8 +1388,8 @@ impl Workspace {
             });
     }
 
-    fn bin_bar(&mut self, ui: &mut egui::Ui, p: &Project) {
-        let view = self.snap.pool.clone();
+    fn bin_bar(&mut self, ui: &mut egui::Ui, p: &Project, env: &PoolEnv<'_>, out: &mut PoolOut) {
+        let view = env.snap.pool.clone();
         let mut levels = vec![("Master".to_string(), String::new())];
         for name in view.bin.split('/').filter(|s| !s.is_empty()) {
             let at = join(&levels[levels.len() - 1].1, name);
@@ -1326,13 +1409,13 @@ impl Workspace {
         };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            self.fit_row(ui, row, |ws, ui, item| match item {
+            crate::controls::row::fit_row(self, ui, row, |pool, ui, item| match item {
                 BinBar::Bins => {
                     ui.menu_button("Bins", |ui| {
                         for (path, depth) in bin_list(p) {
                             let text = format!("{}{}", "    ".repeat(depth), bin_name(&path));
                             if ui.selectable_label(view.bin == path, text).clicked() {
-                                ws.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                                out.send.push(Request::Media(MediaCommand::PoolSet(PoolSet {
                                     bin: Some(path),
                                     ..PoolSet::default()
                                 })));
@@ -1341,7 +1424,7 @@ impl Workspace {
                         }
                         ui.separator();
                         if ui.button("New Bin").clicked() {
-                            ws.send_request(Request::Media(MediaCommand::BinsAdd {
+                            out.send.push(Request::Media(MediaCommand::BinsAdd {
                                 path: new_bin(p, &view.bin),
                             }));
                             ui.close();
@@ -1363,10 +1446,10 @@ impl Workspace {
                         };
                         let r = ui.add(egui::Button::new(text).frame(false).truncate());
                         if !ui.is_sizing_pass() {
-                            ws.drop_highlight(ui, r.rect, at);
+                            pool.drop_highlight(ui, r.rect, at, env);
                         }
                         if r.clicked() && !here {
-                            ws.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                            out.send.push(Request::Media(MediaCommand::PoolSet(PoolSet {
                                 bin: Some(at.clone()),
                                 ..PoolSet::default()
                             })));
@@ -1399,7 +1482,7 @@ impl Workspace {
                         })
                         .response;
                     if sort != view.sort {
-                        ws.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                        out.send.push(Request::Media(MediaCommand::PoolSet(PoolSet {
                             sort: Some(sort),
                             ..PoolSet::default()
                         })));
@@ -1410,7 +1493,7 @@ impl Workspace {
                     let arrow = if view.descending { "⬇" } else { "⬆" };
                     let r = ui.small_button(arrow);
                     if r.clicked() {
-                        ws.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                        out.send.push(Request::Media(MediaCommand::PoolSet(PoolSet {
                             descending: Some(!view.descending),
                             ..PoolSet::default()
                         })));
@@ -1421,21 +1504,19 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn bin_drag_label(&self) -> Option<String> {
-        self.timeline
-            .dragged_bin()
-            .map(|path| elide(leaf(path), 30))
+    pub(crate) fn bin_drag_label(&self, dragged_bin: Option<&str>) -> Option<String> {
+        dragged_bin.map(|path| elide(leaf(path), 30))
     }
 
-    fn drop_highlight(&mut self, ui: &egui::Ui, rect: Rect, bin: &str) {
-        self.pool.bins.targets.push((rect, bin.to_string()));
+    fn drop_highlight(&mut self, ui: &egui::Ui, rect: Rect, bin: &str, env: &PoolEnv<'_>) {
+        self.bins.targets.push((rect, bin.to_string()));
         let over = ui
             .input(|i| i.pointer.latest_pos())
             .is_some_and(|p| rect.contains(p));
-        let show = if let Some(from) = self.timeline.dragged_bin() {
+        let show = if let Some(from) = env.dragged_bin {
             bin_drop_to(from, bin).is_some()
         } else {
-            self.timeline.dragging_media()
+            env.dragging_media
         };
         if over && show {
             ui.painter().rect_stroke(
@@ -1447,6 +1528,7 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn grid(
         &mut self,
         ui: &mut egui::Ui,
@@ -1455,6 +1537,8 @@ impl Workspace {
         sheet_id: &SheetId,
         folders: &[String],
         media: &[&Media],
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
     ) {
         let origin = ui.cursor().min;
         let per_row = per_row(ui.available_width());
@@ -1471,8 +1555,8 @@ impl Workspace {
             for k in row * per_row..((row + 1) * per_row).min(count) {
                 let rect = place(k);
                 match k.checked_sub(folders.len()) {
-                    None => self.folder_tile(ui, rect, p, &folders[k]),
-                    Some(i) => self.tile(sheet_id, ui, rect, media[i]),
+                    None => self.folder_tile(ui, rect, p, &folders[k], env, out),
+                    Some(i) => self.tile(sheet_id, ui, rect, media[i], env, out),
                 }
             }
         }
@@ -1486,12 +1570,13 @@ impl Workspace {
             .flat_map(cells)
             .copied()
             .collect();
-        self.preload(ui.ctx(), &seen, &near, TILE);
-        self.pool.bins.places = (folders.len()..count).map(place).collect();
+        self.preload(env, ui.ctx(), &seen, &near, TILE);
+        self.bins.places = (folders.len()..count).map(place).collect();
         let size = vec2(per_row.min(count) as f32, rows as f32) * step - Vec2::splat(TILE_GAP);
         ui.expand_to_include_rect(Rect::from_min_size(origin, size));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn strips(
         &mut self,
         ui: &mut egui::Ui,
@@ -1500,9 +1585,11 @@ impl Workspace {
         sheet_id: &SheetId,
         folders: &[String],
         media: &[&Media],
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
     ) {
         for b in folders {
-            self.folder_row(ui, p, sheet_id, b);
+            self.folder_row(ui, p, sheet_id, b, env, out);
         }
         let origin = ui.cursor().min;
         let size = vec2(ui.available_width(), STRIP_HEIGHT + HEADER);
@@ -1512,8 +1599,8 @@ impl Workspace {
             |i: usize| Rect::from_min_size(origin + vec2(0.0, i as f32 * (size.y + gap)), size);
         let visible = shown(viewport.y_range(), top, size.y + gap, media.len());
         for i in visible.clone() {
-            self.filmstrip(sheet_id, ui, place(i), media[i]);
-            self.pool_thumbs(media[i], true);
+            self.filmstrip(sheet_id, ui, place(i), media[i], env, out);
+            self.pool_thumbs(env, media[i], true);
         }
         for i in shown(
             near_view(viewport.y_range()),
@@ -1522,17 +1609,25 @@ impl Workspace {
             media.len(),
         ) {
             if !visible.contains(&i) {
-                self.preload_strip(ui.ctx(), media[i], size.x);
+                self.preload_strip(env, ui.ctx(), media[i], size.x);
             }
         }
-        self.pool.bins.places = (0..media.len()).map(place).collect();
+        self.bins.places = (0..media.len()).map(place).collect();
         if !media.is_empty() {
             let height = media.len() as f32 * (size.y + gap) - gap;
             ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(size.x, height)));
         }
     }
 
-    fn folder_tile(&mut self, ui: &mut egui::Ui, rect: Rect, p: &Project, path: &str) {
+    fn folder_tile(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        p: &Project,
+        path: &str,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
+    ) {
         let resp = ui.interact(
             rect,
             ui.scope_id().with(("bin", path)),
@@ -1559,16 +1654,26 @@ impl Workspace {
                 color,
             );
         }
-        self.drop_highlight(ui, picture, path);
+        self.drop_highlight(ui, picture, path, env);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, leaf(path)));
-        self.bin_interaction(&resp, path);
+        self.bin_interaction(&resp, path, out);
     }
 
-    fn folder_row(&mut self, ui: &mut egui::Ui, p: &Project, sheet_id: &SheetId, path: &str) {
+    fn folder_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        path: &str,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
+    ) {
         let count = p.pool_media().filter(|m| within(&m.bin, path)).count();
-        let used = self
-            .project_shared()
-            .map(|proj| self.pool.bins.usage_map(sheet_id, &proj))
+        let used = env
+            .snap
+            .project
+            .as_ref()
+            .map(|p| self.bins.usage_map(sheet_id, &p.project))
             .unwrap_or_default();
         let used_clips: usize = p
             .pool_media()
@@ -1584,34 +1689,34 @@ impl Workspace {
             format!("📁 {}   {count} clip(s)", elide(leaf(path), 60))
         };
         let r = ui.selectable_label(false, label).interact(Sense::drag());
-        self.drop_highlight(ui, r.rect, path);
-        self.bin_interaction(&r, path);
+        self.drop_highlight(ui, r.rect, path, env);
+        self.bin_interaction(&r, path, out);
     }
 
-    fn bin_interaction(&mut self, resp: &egui::Response, path: &str) {
+    fn bin_interaction(&mut self, resp: &egui::Response, path: &str, out: &mut PoolOut) {
         if resp.drag_started()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
-            self.timeline.start_bin_drag(path, press);
+            out.drag_bin = Some((path.to_string(), press));
             resp.ctx.request_repaint();
             return;
         }
         if resp.double_clicked() {
-            self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+            out.send.push(Request::Media(MediaCommand::PoolSet(PoolSet {
                 bin: Some(path.to_string()),
                 ..PoolSet::default()
             })));
         }
         resp.context_menu(|ui| {
             if ui.button("Open").clicked() {
-                self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                out.send.push(Request::Media(MediaCommand::PoolSet(PoolSet {
                     bin: Some(path.to_string()),
                     ..PoolSet::default()
                 })));
                 ui.close();
             }
             if ui.button("Rename Bin…").clicked() {
-                self.pool.bins.rename = Some(Rename {
+                self.bins.rename = Some(Rename {
                     path: path.to_string(),
                     name: leaf(path).to_string(),
                     focus: true,
@@ -1620,7 +1725,7 @@ impl Workspace {
                 ui.close();
             }
             if ui.button("Delete Bin").clicked() {
-                self.send_request(Request::Media(MediaCommand::BinsRemove {
+                out.send.push(Request::Media(MediaCommand::BinsRemove {
                     path: path.to_string(),
                 }));
                 ui.close();
@@ -1628,8 +1733,8 @@ impl Workspace {
         });
     }
 
-    fn rename_bin_window(&mut self, ctx: &egui::Context) {
-        let Some(r) = &mut self.pool.bins.rename else {
+    fn rename_bin_window(&mut self, ctx: &egui::Context, out: &mut PoolOut) {
+        let Some(r) = &mut self.bins.rename else {
             return;
         };
         let Some(apply) = crate::controls::dialog::name_window(
@@ -1650,19 +1755,21 @@ impl Workspace {
         if apply && !name.is_empty() {
             let to = join(parent(&r.path), name);
             if r.new {
-                self.send_request(Request::Media(MediaCommand::BinsAdd { path: to }));
+                out.send
+                    .push(Request::Media(MediaCommand::BinsAdd { path: to }));
             } else if to != r.path {
                 let path = r.path.clone();
-                self.send_request(Request::Media(MediaCommand::BinsRename { path, to }));
+                out.send
+                    .push(Request::Media(MediaCommand::BinsRename { path, to }));
             }
         }
-        self.pool.bins.rename = None;
+        self.bins.rename = None;
     }
 
-    pub(crate) fn new_bin(&mut self) {
-        if let Some(p) = self.project() {
-            let path = new_bin(p, &self.snap.pool.bin);
-            self.pool.bins.rename = Some(Rename {
+    pub(crate) fn new_bin(&mut self, project: Option<&Project>, bin: &str) {
+        if let Some(p) = project {
+            let path = new_bin(p, bin);
+            self.bins.rename = Some(Rename {
                 name: leaf(&path).to_string(),
                 path,
                 focus: true,
@@ -1671,6 +1778,7 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn tile_picture(
         &mut self,
         ui: &egui::Ui,
@@ -1679,12 +1787,13 @@ impl Workspace {
         m: &Media,
         frames: i64,
         hovered_frame: Option<i64>,
+        env: &PoolEnv<'_>,
     ) {
         painter.rect_filled(picture, CornerRadius::same(3), theme::colors().track);
         if let Some(f) = hovered_frame {
-            self.pool.hover = Some(crate::panels::pool::PoolHover::Media(
+            self.hover = Some(crate::panels::pool::PoolHover::Media(
                 m.id,
-                self.clip_frame(m, f),
+                self.clip_frame(m, f, env),
             ));
         }
         match m.aspect() {
@@ -1696,9 +1805,9 @@ impl Workspace {
                 let shown = hovered_frame
                     .and_then(|f| {
                         let f = scrub_frame(f, frames, picture.width());
-                        self.pool_picture(ui.ctx(), m, f, r.height(), 0)
+                        self.pool_picture(env, ui.ctx(), m, f, r.height(), 0)
                     })
-                    .or_else(|| self.pool_picture(ui.ctx(), m, poster, r.height(), 0));
+                    .or_else(|| self.pool_picture(env, ui.ctx(), m, poster, r.height(), 0));
                 match shown {
                     Some(shown) => {
                         tiles::paint(&shown, painter, r, Color32::WHITE);
@@ -1706,22 +1815,31 @@ impl Workspace {
                     None => no_pictures(painter, picture, m),
                 }
             }
-            None if ui.is_rect_visible(picture) => self.sound(painter, picture, m),
+            None if ui.is_rect_visible(picture) => self.sound(env, painter, picture, m),
             None => no_pictures(painter, picture, m),
         }
-        marks(painter, picture, self.project(), m, frames, hovered_frame);
+        marks(
+            painter,
+            picture,
+            env.snap.project(),
+            m,
+            frames,
+            hovered_frame,
+        );
         if let Some(color) = m.color.as_deref().and_then(theme::clip_color) {
             painter.circle_filled(picture.right_bottom() + vec2(-9.0, -11.0), 4.5, color);
         }
     }
 
-    fn clip_frame(&self, m: &Media, f: i64) -> i64 {
-        self.project().map_or(f, |p| p.clip_frame_at(m, f as f64))
+    fn clip_frame(&self, m: &Media, f: i64, env: &PoolEnv<'_>) -> i64 {
+        env.snap
+            .project()
+            .map_or(f, |p| p.clip_frame_at(m, f as f64))
     }
 
-    fn tile_time(&self, m: &Media, hovered: Option<i64>) -> String {
-        let Some(p) = self.project() else {
-            return self.src_tc(hovered.unwrap_or(0));
+    fn tile_time(&self, m: &Media, hovered: Option<i64>, env: &PoolEnv<'_>) -> String {
+        let Some(p) = env.snap.project() else {
+            return format_src_tc(env.snap.project(), hovered.unwrap_or(0));
         };
         let f = match hovered {
             Some(f) => p.clip_frame_at(m, f as f64),
@@ -1730,15 +1848,16 @@ impl Workspace {
         p.clip_timecode(m, f)
     }
 
-    fn cues_text(&self, m: &Media) -> Option<String> {
+    fn cues_text(&self, m: &Media, env: &PoolEnv<'_>) -> Option<String> {
         if let Some(f) = &m.font {
             return Some(format!("{} · {}", f.family, f.style));
         }
-        let (s, p) = (m.subtitles.as_ref()?, self.project()?);
-        let length = self.src_tc(subtitle_frames(p, m));
+        let (s, p) = (m.subtitles.as_ref()?, env.snap.project()?);
+        let length = format_src_tc(env.snap.project(), subtitle_frames(p, m));
         Some(format!("{} cues · {length}", s.cues))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn cards(
         &mut self,
         ui: &mut egui::Ui,
@@ -1747,9 +1866,11 @@ impl Workspace {
         sheet_id: &SheetId,
         folders: &[String],
         media: &[&Media],
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
     ) {
         for b in folders {
-            self.folder_row(ui, p, sheet_id, b);
+            self.folder_row(ui, p, sheet_id, b, env, out);
         }
         let origin = ui.cursor().min;
         let top = origin.y - ui.max_rect().top();
@@ -1760,9 +1881,9 @@ impl Workspace {
             CARD_HEIGHT,
         );
         let step = size + Vec2::splat(TILE_GAP);
-        let sort = self.snap.pool.sort;
+        let sort = env.snap.pool.sort;
         let clusters: Vec<Option<String>> = media.iter().map(|m| cluster(sort, m)).collect();
-        self.pool.bins.places.clear();
+        self.bins.places.clear();
         let mut y = 0.0;
         let mut first = 0;
         let (mut seen, mut near): (Vec<&Media>, Vec<&Media>) = (Vec::new(), Vec::new());
@@ -1793,21 +1914,29 @@ impl Workspace {
                     continue;
                 }
                 for i in cells {
-                    self.card(sheet_id, ui, place(i), media[first + i]);
+                    self.card(sheet_id, ui, place(i), media[first + i], env, out);
                     seen.push(media[first + i]);
                 }
             }
-            self.pool.bins.places.extend((0..run.len()).map(place));
+            self.bins.places.extend((0..run.len()).map(place));
             first += run.len();
             y += rows as f32 * step.y;
         }
-        self.preload(ui.ctx(), &seen, &near, CARD_PICTURE);
+        self.preload(env, ui.ctx(), &seen, &near, CARD_PICTURE);
         if y > 0.0 {
             ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(width, y - TILE_GAP)));
         }
     }
 
-    fn card(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, rect: Rect, m: &Media) {
+    fn card(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        m: &Media,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
+    ) {
         let resp = ui.interact(
             rect,
             ui.scope_id().with(("media", &m.id)),
@@ -1816,19 +1945,19 @@ impl Workspace {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::same(3), ui.visuals().faint_bg_color);
         let picture = Rect::from_min_size(rect.min + Vec2::splat(CARD_MARGIN), CARD_PICTURE);
-        let frames = self.project().map_or(0, |p| p.media_frames(m));
+        let frames = env.snap.project().map_or(0, |p| p.media_frames(m));
         let hovered_frame = resp
             .hover_pos()
             .filter(|pos| picture.contains(*pos))
             .map(|pos| frame_at(picture, pos.x, frames));
-        self.tile_picture(ui, &painter, picture, m, frames, hovered_frame);
-        self.outline(&painter, rect, m);
-        self.badges(&painter, picture, m);
+        self.tile_picture(ui, &painter, picture, m, frames, hovered_frame, env);
+        self.outline(env, &painter, rect, m);
+        self.badges(env, &painter, picture, m);
         let start = m.info.timecode.as_ref().map_or_else(
-            || self.src_tc(0),
+            || format_src_tc(env.snap.project(), 0),
             crate::panels::pool::clip_info::start_label,
         );
-        let title = main_description(self.snap.pool.sort, m, &start);
+        let title = main_description(env.snap.pool.sort, m, &start);
         let left = picture.right() + CARD_MARGIN;
         let room = rect.right() - CARD_MARGIN - left;
         let at = |y: f32| rect.top() + y;
@@ -1845,7 +1974,7 @@ impl Workspace {
         }
         let row = |y: f32, cells: &[String]| card_row(&painter, x, at(y + 4.0), cells, dim);
         let name = m.name.clone();
-        match self.cues_text(m) {
+        match self.cues_text(m, env) {
             Some(cues) => {
                 row(CARD_LINES[0], &[cues]);
                 row(CARD_LINES[2], &[name]);
@@ -1860,10 +1989,18 @@ impl Workspace {
                 row(CARD_LINES[2], &[name, note(&m.comment)]);
             }
         }
-        self.media_interaction(sheet_id, &resp, m);
+        self.media_interaction(sheet_id, &resp, m, env, out);
     }
 
-    fn tile(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, rect: Rect, m: &Media) {
+    fn tile(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        m: &Media,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
+    ) {
         let resp = ui.interact(
             rect,
             ui.scope_id().with(("media", &m.id)),
@@ -1871,11 +2008,11 @@ impl Workspace {
         );
         let picture = Rect::from_min_size(rect.min, TILE);
         let painter = ui.painter_at(rect);
-        let frames = self.project().map_or(0, |p| p.media_frames(m));
+        let frames = env.snap.project().map_or(0, |p| p.media_frames(m));
         let hovered_frame = resp.hover_pos().map(|pos| frame_at(picture, pos.x, frames));
-        self.tile_picture(ui, &painter, picture, m, frames, hovered_frame);
-        self.outline(&painter, picture, m);
-        self.badges(&painter, picture, m);
+        self.tile_picture(ui, &painter, picture, m, frames, hovered_frame, env);
+        self.outline(env, &painter, picture, m);
+        self.badges(env, &painter, picture, m);
         let label = |pos: Pos2, text: String, color: Color32| {
             painter.text(
                 pos,
@@ -1891,14 +2028,14 @@ impl Workspace {
             theme::colors().text,
         );
         let second = self
-            .cues_text(m)
-            .unwrap_or_else(|| self.tile_time(m, hovered_frame));
+            .cues_text(m, env)
+            .unwrap_or_else(|| self.tile_time(m, hovered_frame, env));
         label(
             Pos2::new(picture.left(), picture.bottom() + 16.0),
             second,
             theme::colors().text_dim,
         );
-        self.media_interaction(sheet_id, &resp, m);
+        self.media_interaction(sheet_id, &resp, m, env, out);
         if resp.hovered() || ui.rect_contains_pointer(picture) {
             let at = Rect::from_min_size(
                 picture.right_bottom() + vec2(-40.0, -22.0),
@@ -1908,12 +2045,20 @@ impl Workspace {
                 .put(at, egui::Button::new(egui_phosphor::regular::INFO).small())
                 .clicked()
             {
-                self.pool.open_clip_info(Some(m.id));
+                self.open_clip_info(Some(m.id));
             }
         }
     }
 
-    fn filmstrip(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, rect: Rect, m: &Media) {
+    fn filmstrip(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        m: &Media,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
+    ) {
         let width = rect.width();
         let resp = ui.interact(
             rect,
@@ -1923,12 +2068,12 @@ impl Workspace {
         let header = Rect::from_min_size(rect.min, vec2(width, HEADER - 2.0));
         let film = Rect::from_min_max(Pos2::new(rect.left(), header.bottom() + 2.0), rect.max);
         let painter = ui.painter_at(rect);
-        let frames = self.project().map_or(0, |p| p.media_frames(m));
+        let frames = env.snap.project().map_or(0, |p| p.media_frames(m));
         let hovered_frame = resp.hover_pos().map(|pos| frame_at(film, pos.x, frames));
         if let Some(f) = hovered_frame {
-            self.pool.hover = Some(crate::panels::pool::PoolHover::Media(
+            self.hover = Some(crate::panels::pool::PoolHover::Media(
                 m.id,
-                self.clip_frame(m, f),
+                self.clip_frame(m, f, env),
             ));
         }
         if let Some(color) = m.color.as_deref().and_then(theme::clip_color) {
@@ -1936,8 +2081,8 @@ impl Workspace {
         }
         let font = egui::FontId::proportional(12.0);
         let time = self
-            .cues_text(m)
-            .unwrap_or_else(|| self.tile_time(m, hovered_frame));
+            .cues_text(m, env)
+            .unwrap_or_else(|| self.tile_time(m, hovered_frame, env));
         let time = painter.layout_no_wrap(time, font.clone(), theme::colors().text_dim);
         let room = ((width - time.size().x - 16.0) / 6.5).max(3.0) as usize;
         let name = painter.layout_no_wrap(elide(&m.name, room), font, theme::colors().text);
@@ -1976,7 +2121,9 @@ impl Workspace {
                         film.min + vec2(i as f32 * w, 0.0),
                         vec2(w, film.height()),
                     );
-                    if let Some(shown) = self.pool_picture(ui.ctx(), m, f, r.height(), within[i]) {
+                    if let Some(shown) =
+                        self.pool_picture(env, ui.ctx(), m, f, r.height(), within[i])
+                    {
                         tiles::paint(&shown, &painter, r, Color32::WHITE);
                         drawn = true;
                     }
@@ -1985,35 +2132,28 @@ impl Workspace {
                     no_pictures(&painter, film, m);
                 }
             }
-            None => self.sound(&painter, film, m),
+            None => self.sound(env, &painter, film, m),
         }
-        marks(&painter, film, self.project(), m, frames, hovered_frame);
-        self.outline(&painter, film, m);
-        self.badges(&painter, film, m);
-        self.media_interaction(sheet_id, &resp, m);
+        marks(&painter, film, env.snap.project(), m, frames, hovered_frame);
+        self.outline(env, &painter, film, m);
+        self.badges(env, &painter, film, m);
+        self.media_interaction(sheet_id, &resp, m, env, out);
     }
 
     fn pool_picture(
         &self,
+        env: &PoolEnv<'_>,
         ctx: &egui::Context,
         m: &Media,
         frame: i64,
         px: f32,
         within: i64,
     ) -> Option<bridge::Picture> {
-        tile_picture(
-            self.desk.tiles.as_deref()?,
-            ctx,
-            self.project()?,
-            m,
-            frame,
-            px,
-            within,
-        )
+        tile_picture(env.tiles?, ctx, env.snap.project()?, m, frame, px, within)
     }
 
-    fn pool_ahead(&self, ctx: &egui::Context, m: &Media, frame: i64, px: f32) {
-        let (Some(p), Some(t)) = (self.project(), self.desk.tiles.as_ref()) else {
+    fn pool_ahead(&self, env: &PoolEnv<'_>, ctx: &egui::Context, m: &Media, frame: i64, px: f32) {
+        let (Some(p), Some(t)) = (env.snap.project(), env.tiles) else {
             return;
         };
         if let Some((key, width)) = tile_key(ctx, m, frame, px) {
@@ -2021,63 +2161,65 @@ impl Workspace {
         }
     }
 
-    fn pool_thumbs(&self, m: &Media, shows: bool) {
-        if let (Some(p), Some(t)) = (self.project(), self.desk.tiles.as_ref())
-            && self.snap.thumbs.contains(&m.id)
+    fn pool_thumbs(&self, env: &PoolEnv<'_>, m: &Media, shows: bool) {
+        if let (Some(p), Some(t)) = (env.snap.project(), env.tiles)
+            && env.snap.thumbs.contains(&m.id)
         {
             t.thumbs(p, m, shows);
         }
     }
 
-    fn preload(&self, ctx: &egui::Context, seen: &[&Media], near: &[&Media], cell: Vec2) {
-        let Some(p) = self.project() else { return };
+    fn preload(
+        &self,
+        env: &PoolEnv<'_>,
+        ctx: &egui::Context,
+        seen: &[&Media],
+        near: &[&Media],
+        cell: Vec2,
+    ) {
+        let Some(p) = env.snap.project() else { return };
         let picture = Rect::from_min_size(Pos2::ZERO, cell);
         let px = |m: &Media| m.aspect().map_or(cell.y, |a| fit(picture, a).height());
         for m in seen {
-            self.pool_thumbs(m, true);
+            self.pool_thumbs(env, m, true);
         }
         for m in near {
-            self.pool_thumbs(m, false);
+            self.pool_thumbs(env, m, false);
         }
         for m in near {
             let poster = poster_frame(p.media_frames(m));
-            self.pool_ahead(ctx, m, poster, px(m));
+            self.pool_ahead(env, ctx, m, poster, px(m));
         }
     }
 
-    fn preload_strip(&self, ctx: &egui::Context, m: &Media, width: f32) {
-        self.pool_thumbs(m, false);
-        let (Some(p), Some(aspect)) = (self.project(), m.aspect()) else {
+    fn preload_strip(&self, env: &PoolEnv<'_>, ctx: &egui::Context, m: &Media, width: f32) {
+        self.pool_thumbs(env, m, false);
+        let (Some(p), Some(aspect)) = (env.snap.project(), m.aspect()) else {
             return;
         };
         let slots = strip_slots(width, STRIP_HEIGHT * aspect);
         for f in strip_frames(slots, p.media_frames(m)) {
-            self.pool_ahead(ctx, m, f, STRIP_HEIGHT);
+            self.pool_ahead(env, ctx, m, f, STRIP_HEIGHT);
         }
     }
 
-    fn sound(&self, painter: &egui::Painter, rect: Rect, m: &Media) {
-        let (Some(w), Some(p)) = (self.snap.waveforms.get(&m.id), self.project()) else {
+    fn sound(&self, env: &PoolEnv<'_>, painter: &egui::Painter, rect: Rect, m: &Media) {
+        let (Some(w), Some(p)) = (env.snap.waveforms.get(&m.id), env.snap.project()) else {
             return no_pictures(painter, rect, m);
         };
         let secs = p.fps().frames_to_secs(p.media_frames(m));
         let origin = m.origin();
         let per_px = secs / f64::from(rect.width().max(1.0));
         painter.rect_filled(rect, CornerRadius::same(3), theme::colors().audio);
-        crate::controls::waveform::wave_columns(
-            painter,
-            rect,
-            self.timeline.options().waveform_style,
-            |x| {
-                let t = origin + f64::from(x - rect.left()) * per_px;
-                w.column(t, t + per_px)
-            },
-        );
+        crate::controls::waveform::wave_columns(painter, rect, env.waveform_style, |x| {
+            let t = origin + f64::from(x - rect.left()) * per_px;
+            w.column(t, t + per_px)
+        });
     }
 
-    fn outline(&self, painter: &egui::Painter, rect: Rect, m: &Media) {
-        let selected = self.snap.selection.media.contains(&m.id);
-        let open = self.snap.source_at().map(|(id, _)| id) == Some(m.id);
+    fn outline(&self, env: &PoolEnv<'_>, painter: &egui::Painter, rect: Rect, m: &Media) {
+        let selected = env.snap.selection.media.contains(&m.id);
+        let open = env.snap.source_at().map(|(id, _)| id) == Some(m.id);
         let border = if selected {
             Stroke::new(2.0, theme::colors().accent)
         } else if open {
@@ -2093,7 +2235,7 @@ impl Workspace {
         );
     }
 
-    fn badges(&self, painter: &egui::Painter, rect: Rect, m: &Media) {
+    fn badges(&self, env: &PoolEnv<'_>, painter: &egui::Painter, rect: Rect, m: &Media) {
         let badge = |text: &str, color: Color32, right: bool| {
             let galley =
                 painter.layout_no_wrap(text.to_string(), egui::FontId::proportional(10.0), color);
@@ -2109,16 +2251,20 @@ impl Workspace {
             painter.rect_filled(r, CornerRadius::same(2), theme::colors().panel_dark);
             painter.galley(r.min + vec2(3.0, 1.0), galley, color);
         };
-        let missing = self.snap.missing.contains(&m.id);
+        let missing = env.snap.missing.contains(&m.id);
         if missing {
             badge("MISSING", theme::colors().error, false);
         }
-        let lost = self.snap.lost_proxies.contains_key(&m.id);
+        let lost = env.snap.lost_proxies.contains_key(&m.id);
         let proxy = proxy_state(m, lost);
         if let Some(px) = &proxy {
             badge(px.badge, px.color, true);
         }
-        if self.project().is_some_and(|p| p.group_of(m.id).is_some()) {
+        if env
+            .snap
+            .project()
+            .is_some_and(|p| p.group_of(m.id).is_some())
+        {
             let top = if proxy.is_some() { 20.0 } else { 3.0 };
             let at = Pos2::new(rect.right() - 20.0, rect.top() + top);
             painter.text(
@@ -2130,7 +2276,7 @@ impl Workspace {
             );
         }
         let matte = m.matte.is_some()
-            || (self.project()).is_some_and(|p| p.clip_mattes(m.id).next().is_some());
+            || (env.snap.project()).is_some_and(|p| p.clip_mattes(m.id).next().is_some());
         if matte {
             let galley = painter.layout_no_wrap(
                 egui_phosphor::regular::SELECTION_BACKGROUND.to_string(),
@@ -2142,7 +2288,7 @@ impl Workspace {
             painter.rect_filled(r, CornerRadius::same(2), theme::colors().panel_dark);
             painter.galley(r.min + vec2(3.0, 1.0), galley, theme::colors().text);
         }
-        let transcribed = self.snap.transcribed.contains(&m.id);
+        let transcribed = env.snap.transcribed.contains(&m.id);
         if transcribed {
             let galley = painter.layout_no_wrap(
                 egui_phosphor::regular::CHAT_TEXT.to_string(),
@@ -2158,6 +2304,7 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn list(
         &mut self,
         ui: &mut egui::Ui,
@@ -2166,14 +2313,16 @@ impl Workspace {
         sheet_id: &SheetId,
         folders: &[String],
         media: &[&Media],
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
     ) {
-        let Some(project) = self.project_shared() else {
+        let Some(project) = env.snap.project.as_ref().map(|p| p.project.clone()) else {
             return;
         };
-        let usage = self.pool.bins.usage_map(sheet_id, &project);
-        let (bin, search) = (self.snap.pool.bin.clone(), self.pool.search.clone());
-        let sort = (self.snap.pool.sort, self.snap.pool.descending);
-        let open_now = self.pool.bins.open.clone();
+        let usage = self.bins.usage_map(sheet_id, &project);
+        let (bin, search) = (env.snap.pool.bin.clone(), self.search.clone());
+        let sort = (env.snap.pool.sort, env.snap.pool.descending);
+        let open_now = self.bins.open.clone();
         let scale = ui.ctx().pixels_per_point();
         let measured_for = |l: &&ListLayout| {
             Arc::ptr_eq(&l.project, &project)
@@ -2184,14 +2333,13 @@ impl Workspace {
                 && l.scale == scale
         };
         let fresh = self
-            .pool
             .bins
             .list
             .as_ref()
             .filter(measured_for)
             .map(|l| l.sizes);
         let sizes = fresh
-            .or_else(|| self.pool.bins.list.as_ref().map(|l| l.sizes))
+            .or_else(|| self.bins.list.as_ref().map(|l| l.sizes))
             .unwrap_or_else(|| ListSizes::least(ui));
         let origin = ui.cursor().min;
         let top = origin.y - ui.max_rect().top();
@@ -2210,11 +2358,11 @@ impl Workspace {
             sizes.columns.iter().sum::<f32>() + (LIST_COLUMNS.len() - 1) as f32 * LIST_GAP.x;
         let mut y_acc = 0.0f32;
         let mut positioned: Vec<(usize, f32, f32, ListRow<'_>)> = Vec::with_capacity(flat.len());
-        self.pool.bins.places.clear();
+        self.bins.places.clear();
         for (idx, row) in flat.into_iter().enumerate() {
             let h = sizes.rows[row.kind()];
             if matches!(row, ListRow::Media(_)) {
-                self.pool.bins.places.push(Rect::from_min_size(
+                self.bins.places.push(Rect::from_min_size(
                     origin + vec2(0.0, y_acc),
                     vec2(width, h),
                 ));
@@ -2247,7 +2395,7 @@ impl Workspace {
                     .layout(egui::Layout::left_to_right(egui::Align::Center));
                 let rect = ui
                     .scope_builder(builder, |ui| {
-                        self.list_cell(ui, p, sheet_id, row, c, &usage)
+                        self.list_cell(ui, p, sheet_id, row, c, &usage, env, out)
                     })
                     .response
                     .rect;
@@ -2260,7 +2408,7 @@ impl Workspace {
             if measured != sizes {
                 ui.ctx().request_discard("the List view's sizes changed");
             }
-            self.pool.bins.list = Some(ListLayout {
+            self.bins.list = Some(ListLayout {
                 project,
                 bin,
                 search,
@@ -2273,6 +2421,7 @@ impl Workspace {
         ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(width, total_h)));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn list_cell(
         &mut self,
         ui: &mut egui::Ui,
@@ -2281,10 +2430,12 @@ impl Workspace {
         row: ListRow,
         c: usize,
         usage: &std::collections::HashMap<MediaId, usize>,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
     ) {
         match row {
             ListRow::Header => {
-                let view = &self.snap.pool;
+                let view = &env.snap.pool;
                 let Some((sort, descending)) = header_sort(c, view.sort, view.descending) else {
                     ui.label(dim(LIST_COLUMNS[c]));
                     return;
@@ -2303,7 +2454,7 @@ impl Workspace {
                     ui.add(egui::Label::new(dim(text)).selectable(false))
                 });
                 if r.clicked() {
-                    self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                    out.send.push(Request::Media(MediaCommand::PoolSet(PoolSet {
                         sort: Some(sort),
                         descending: Some(descending),
                         ..PoolSet::default()
@@ -2315,8 +2466,8 @@ impl Workspace {
                     let r = ui
                         .selectable_label(false, format!("📁 {}", elide(leaf(b), 38)))
                         .interact(Sense::drag());
-                    self.drop_highlight(ui, r.rect, b);
-                    self.bin_interaction(&r, b);
+                    self.drop_highlight(ui, r.rect, b, env);
+                    self.bin_interaction(&r, b, out);
                 }
                 1 => {
                     let count = p.pool_media().filter(|m| within(&m.bin, b)).count();
@@ -2338,12 +2489,20 @@ impl Workspace {
                     ui.label("");
                 }
             },
-            ListRow::Media(m) => self.media_cell(sheet_id, ui, m, c, usage),
-            ListRow::AudioStream(m, s) => self.stream_cell(ui, p, m, s, c),
+            ListRow::Media(m) => self.media_cell(sheet_id, ui, m, c, usage, env, out),
+            ListRow::AudioStream(m, s) => self.stream_cell(ui, p, m, s, c, out),
         }
     }
 
-    fn stream_cell(&mut self, ui: &mut egui::Ui, p: &Project, m: &Media, stream: usize, c: usize) {
+    fn stream_cell(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        m: &Media,
+        stream: usize,
+        c: usize,
+        out: &mut PoolOut,
+    ) {
         let Some(a) = m.info.audio.get(stream) else {
             return;
         };
@@ -2356,13 +2515,7 @@ impl Workspace {
                 if resp.drag_started()
                     && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
                 {
-                    self.timeline.start_media_stream_drag(
-                        (m.id, marked(p, m)),
-                        Vec::new(),
-                        0,
-                        Some(stream as u32),
-                        press,
-                    );
+                    out.drag_stream = Some(((m.id, marked(p, m)), Some(stream as u32), press));
                 }
             }
             6 => {
@@ -2380,6 +2533,7 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn media_cell(
         &mut self,
         sheet_id: &SheetId,
@@ -2387,13 +2541,15 @@ impl Workspace {
         m: &Media,
         c: usize,
         usage: &std::collections::HashMap<MediaId, usize>,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
     ) {
         let video = m.info.video.as_ref();
         match c {
             0 => {
-                let selected = self.snap.selection.media.contains(&m.id);
+                let selected = env.snap.selection.media.contains(&m.id);
                 let expandable =
-                    m.matte.is_none() && (self.project()).is_some_and(|p| can_expand(p, m.id));
+                    m.matte.is_none() && (env.snap.project()).is_some_and(|p| can_expand(p, m.id));
                 let icon = egui_phosphor::regular::SELECTION_BACKGROUND;
                 let mut name = RichText::new(match m.matte.as_ref().map(|x| x.of.is_some()) {
                     Some(true) => format!("      {icon} {}", elide(&m.name, 36)),
@@ -2403,33 +2559,33 @@ impl Workspace {
                 if m.matte.is_some() {
                     name = name.color(theme::colors().text_dim);
                 }
-                if self.snap.missing.contains(&m.id) {
+                if env.snap.missing.contains(&m.id) {
                     name = name.color(theme::colors().error);
                 }
                 ui.horizontal(|ui| {
                     if expandable {
-                        let open = self.pool.bins.open.contains(&m.id);
+                        let open = self.bins.open.contains(&m.id);
                         let caret = match open {
                             true => egui_phosphor::regular::CARET_DOWN,
                             false => egui_phosphor::regular::CARET_RIGHT,
                         };
                         if ui.add(egui::Button::new(caret).frame(false)).clicked() {
                             match open {
-                                true => self.pool.bins.open.retain(|id| *id != m.id),
-                                false => self.pool.bins.open.push(m.id),
+                                true => self.bins.open.retain(|id| *id != m.id),
+                                false => self.bins.open.push(m.id),
                             }
                         }
                     }
                     let resp = ui.selectable_label(selected, name).interact(Sense::drag());
-                    self.media_interaction(sheet_id, &resp, m);
+                    self.media_interaction(sheet_id, &resp, m, env, out);
                 });
             }
             1 => {
-                let length = match (self.project(), &m.subtitles) {
+                let length = match (env.snap.project(), &m.subtitles) {
                     _ if m.is_font() => "-".to_string(),
-                    (Some(p), Some(_)) => self.src_tc(subtitle_frames(p, m)),
+                    (Some(p), Some(_)) => format_src_tc(env.snap.project(), subtitle_frames(p, m)),
                     (Some(p), None) => p.clip_timecode(m, p.clip_frames(m)),
-                    (None, _) => self.src_tc(0),
+                    (None, _) => format_src_tc(env.snap.project(), 0),
                 };
                 ui.label(length);
             }
@@ -2493,7 +2649,7 @@ impl Workspace {
                     (None, None) => "none".into(),
                 });
             }
-            7 => match proxy_state(m, self.snap.lost_proxies.contains_key(&m.id)) {
+            7 => match proxy_state(m, env.snap.lost_proxies.contains_key(&m.id)) {
                 Some(px) => {
                     ui.label(RichText::new(px.column).color(px.color));
                 }
@@ -2521,35 +2677,42 @@ impl Workspace {
         }
     }
 
-    fn media_interaction(&mut self, sheet_id: &SheetId, resp: &egui::Response, m: &Media) {
+    fn media_interaction(
+        &mut self,
+        sheet_id: &SheetId,
+        resp: &egui::Response,
+        m: &Media,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
+    ) {
         if resp.hovered() {
-            self.pool.hovered_media = Some(m.id);
+            self.hovered_media = Some(m.id);
         }
         if resp.drag_started()
             && let Some(template) = font_template(m)
-            && let Some(p) = self.project().cloned()
+            && let Some(p) = env.snap.project().cloned()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
-            self.timeline.start_title_drag(&p, template, press);
+            out.drag_title = Some((p, template, press));
             return;
         }
         if resp.drag_started()
             && m.subtitles.is_some()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
-            self.start_subtitle_drag(m.id, press);
+            out.drag_subtitle = Some((m.id, press));
             return;
         }
         if resp.drag_started()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
-            let Some(p) = self.project() else {
+            let Some(p) = env.snap.project() else {
                 return;
             };
-            let picked = &self.snap.selection.media;
+            let picked = &env.snap.selection.media;
             let mut all: Vec<(MediaId, (i64, i64))> =
-                match self.desk.page == Page::Edit && picked.contains(&m.id) {
-                    true => shown_media(p, &self.snap.pool, &self.pool.search)
+                match env.page == Page::Edit && picked.contains(&m.id) {
+                    true => shown_media(p, &env.snap.pool, &self.search)
                         .into_iter()
                         .filter(|x| x.subtitles.is_none() && !x.is_font() && picked.contains(&x.id))
                         .map(|x| (x.id, marked(p, x)))
@@ -2561,23 +2724,23 @@ impl Workspace {
             }
             let grab = all.iter().position(|(id, _)| *id == m.id).unwrap_or(0);
             let (first, range) = all.remove(0);
-            self.timeline
-                .start_media_drag((first, range), all, grab, press);
+            out.drag_media = Some(((first, range), all, grab, press));
             return;
         }
         if resp.double_clicked() {
             if m.subtitles.is_none() && !m.is_font() {
-                self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
-                    media: Some(m.id),
-                    ..ViewerLoad::default()
-                })));
+                out.send
+                    .push(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                        media: Some(m.id),
+                        ..ViewerLoad::default()
+                    })));
             }
             return;
         }
         if resp.clicked() {
-            self.pool.clicked = Some(m.id);
+            self.clicked = Some(m.id);
             let mods = resp.ctx.input(|i| i.modifiers);
-            let mut selection = self.snap.selection.media.clone();
+            let mut selection = env.snap.selection.media.clone();
             if mods.command {
                 if let Some(i) = selection.iter().position(|x| x == &m.id) {
                     selection.remove(i);
@@ -2587,34 +2750,36 @@ impl Workspace {
             } else if mods.shift
                 && let Some(last) = selection.last()
             {
-                let ids = &self.pool.bins.order;
+                let ids = &self.bins.order;
                 let (a, b) = (
                     ids.iter().position(|x| x == last).unwrap_or(0),
                     ids.iter().position(|x| *x == m.id).unwrap_or(0),
                 );
                 selection = ids[a.min(b)..=a.max(b)].to_vec();
             } else {
-                self.pool.bins.selected_timelines.clear();
-                self.pool.bins.selected_compounds.clear();
+                self.bins.selected_timelines.clear();
+                self.bins.selected_compounds.clear();
                 selection = vec![m.id];
             }
-            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
-                SelectionSet {
-                    media: Some(OneOrMany::Many(selection)),
-                    ..SelectionSet::default()
-                },
-            )));
+            out.send
+                .push(Request::Timeline(TimelineCommand::SelectionSet(
+                    SelectionSet {
+                        media: Some(OneOrMany::Many(selection)),
+                        ..SelectionSet::default()
+                    },
+                )));
             if !mods.command && !mods.shift && m.subtitles.is_none() && !m.is_font() {
-                match self.snap.viewer {
+                match env.snap.viewer {
                     ViewerMode::SourceClip => {
-                        self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
-                            media: Some(m.id),
-                            ..ViewerLoad::default()
-                        })));
+                        out.send
+                            .push(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                                media: Some(m.id),
+                                ..ViewerLoad::default()
+                            })));
                     }
                     ViewerMode::SourceTape => {
-                        if let Some(e) = self.snap.tape.iter().find(|e| e.media == m.id) {
-                            self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                        if let Some(e) = env.snap.tape.iter().find(|e| e.media == m.id) {
+                            out.send.push(Request::Window(WindowCommand::PlayerSeek {
                                 at: TimeSpec::Frames(e.start),
                                 viewer: Some(ViewerMode::SourceTape),
                                 fast: false,
@@ -2628,15 +2793,15 @@ impl Workspace {
         resp.context_menu(|ui| {
             if let Some(template) = font_template(m) {
                 if ui.button("Add Title with Font").clicked() {
-                    self.add_title_template(ui.ctx(), &template);
+                    out.add_title_template = Some(template);
                     ui.close();
                 }
                 if ui.button("Relink…").clicked() {
-                    self.relink_one(ui.ctx(), m.id);
+                    out.relink_one.push(m.id);
                     ui.close();
                 }
                 ui.separator();
-                self.pool_item_menu(sheet_id, ui, m);
+                self.pool_item_menu(sheet_id, ui, m, env, out);
                 return;
             }
             if m.subtitles.is_some() {
@@ -2644,41 +2809,51 @@ impl Workspace {
                     .button("Insert Selected Subtitles to Timeline Using Timecode")
                     .clicked()
                 {
-                    self.insert_subtitles(m.id);
+                    self.insert_subtitles(m.id, env, out);
                     ui.close();
                 }
                 if ui.button("Relink…").clicked() {
-                    self.relink_one(ui.ctx(), m.id);
+                    out.relink_one.push(m.id);
                     ui.close();
                 }
                 ui.separator();
-                self.pool_item_menu(sheet_id, ui, m);
+                self.pool_item_menu(sheet_id, ui, m, env, out);
                 return;
             }
             if m.matte.as_ref().is_some_and(|x| x.of.is_some()) {
-                self.clip_matte_menu(ui, m);
+                self.clip_matte_menu(ui, m, env, out);
                 return;
             }
             if ui.button("Open in Viewer").clicked() {
-                self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
-                    media: Some(m.id),
-                    ..ViewerLoad::default()
-                })));
+                out.send
+                    .push(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                        media: Some(m.id),
+                        ..ViewerLoad::default()
+                    })));
                 ui.close();
             }
-            let group = self.project().and_then(|p| p.group_of(m.id)).map(|g| g.id);
+            let group = env
+                .snap
+                .project()
+                .and_then(|p| p.group_of(m.id))
+                .map(|g| g.id);
             if let Some(group) = group
                 && ui.button("Open Sync Group…").clicked()
             {
-                self.open_sync_group(group);
+                out.open_sync_group = Some(group);
                 ui.close();
             }
             if m.matte.is_none()
                 && (m.info.video.is_some() || !m.info.audio.is_empty())
                 && ui.button("Create Timeline Using Selected Clips…").clicked()
             {
-                let clips = self.selected_timeline_sources(Some(timelines::Clicked::Media(m.id)));
-                self.open_new_timeline_with(sheet_id, clips);
+                let clips = self.selected_timeline_sources(
+                    env.snap.project(),
+                    &env.snap.pool,
+                    &env.snap.selection.media,
+                    Some(timelines::Clicked::Media(m.id)),
+                );
+                out.open_new_timeline_with = Some(clips);
                 ui.close();
             }
             if m.matte.is_none()
@@ -2687,10 +2862,11 @@ impl Workspace {
                     .button("Create Multicam Clip Using Selected Clips")
                     .clicked()
             {
-                let ids = match self.snap.selection.media.contains(&m.id) {
-                    true => (self.snap.selection.media.iter())
+                let ids = match env.snap.selection.media.contains(&m.id) {
+                    true => (env.snap.selection.media.iter())
                         .filter(|&&id| {
-                            self.project()
+                            env.snap
+                                .project()
                                 .and_then(|p| p.media(id))
                                 .is_some_and(|x| x.matte.is_none() && !x.is_font())
                         })
@@ -2698,11 +2874,11 @@ impl Workspace {
                         .collect(),
                     false => vec![m.id],
                 };
-                self.pool.new_multicam = Some(crate::panels::pool::compound::NewMulticam::new(ids));
+                self.new_multicam = Some(crate::panels::pool::compound::NewMulticam::new(ids));
                 ui.close();
             }
             if m.matte.is_none() && ui.button("Append to Timeline").clicked() {
-                let frames = self.project().map_or(0, |p| p.clip_frames(m));
+                let frames = env.snap.project().map_or(0, |p| p.clip_frames(m));
                 let (a, b) = (
                     m.marks.mark_in.unwrap_or(0),
                     m.marks.mark_out.unwrap_or(frames),
@@ -2715,7 +2891,7 @@ impl Workspace {
                     }),
                     ..SourceParams::default()
                 };
-                self.send_request(Request::Edit(EditCommand::EditAppend {
+                out.send.push(Request::Edit(EditCommand::EditAppend {
                     source,
                     keep_marks: true,
                     across: false,
@@ -2724,7 +2900,7 @@ impl Workspace {
             }
             if m.matte.is_none()
                 && m.info.video.is_some()
-                && let Some(p) = self.project()
+                && let Some(p) = env.snap.project()
                 && p.open_id().is_some()
             {
                 let linked = p.offline_ref().is_some_and(|r| r.media == m.id);
@@ -2734,12 +2910,13 @@ impl Workspace {
                 };
                 if ui.button(label).clicked() {
                     let offline_ref = Some((!linked).then_some(m.id));
-                    self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
-                        TimelineSet {
-                            offline_ref,
-                            ..TimelineSet::default()
-                        },
-                    )));
+                    out.send
+                        .push(Request::Timeline(TimelineCommand::TimelineSet(
+                            TimelineSet {
+                                offline_ref,
+                                ..TimelineSet::default()
+                            },
+                        )));
                     ui.close();
                 }
             }
@@ -2747,7 +2924,7 @@ impl Workspace {
                 .add_enabled(!m.marks.is_empty(), egui::Button::new("Clear In and Out"))
                 .clicked()
             {
-                self.send_request(Request::Media(MediaCommand::MediaMarksClear {
+                out.send.push(Request::Media(MediaCommand::MediaMarksClear {
                     media: Some(m.id),
                     compound: None,
                     timeline: None,
@@ -2756,7 +2933,7 @@ impl Workspace {
                 ui.close();
             }
             if m.info.video.is_some() && !m.is_still() && ui.button("Generate Proxy").clicked() {
-                self.send_request(Request::Media(MediaCommand::ProxyGenerate {
+                out.send.push(Request::Media(MediaCommand::ProxyGenerate {
                     media: Some(OneOrMany::One(m.id)),
                     width: None,
                     auto: false,
@@ -2764,20 +2941,21 @@ impl Workspace {
                 ui.close();
             }
             if m.proxy.is_some() && ui.button("Remove Proxy").clicked() {
-                self.send_request(Request::Media(MediaCommand::ProxyRemove {
+                out.send.push(Request::Media(MediaCommand::ProxyRemove {
                     media: Some(OneOrMany::One(m.id)),
                 }));
                 ui.close();
             }
             if !m.info.audio.is_empty() && ui.button("Transcribe Audio…").clicked() {
-                let ids = match self.snap.selection.media.contains(&m.id) {
-                    true => self
+                let ids = match env.snap.selection.media.contains(&m.id) {
+                    true => env
                         .snap
                         .selection
                         .media
                         .iter()
                         .filter(|&&id| {
-                            self.project()
+                            env.snap
+                                .project()
                                 .and_then(|p| p.media(id))
                                 .is_some_and(|x| !x.info.audio.is_empty())
                         })
@@ -2785,26 +2963,32 @@ impl Workspace {
                         .collect(),
                     false => vec![m.id],
                 };
-                self.open_transcribe(ids);
+                out.open_transcribe = Some(ids);
                 ui.close();
             }
             if ui.button("Relink…").clicked() {
-                self.relink_one(ui.ctx(), m.id);
+                out.relink_one.push(m.id);
                 ui.close();
             }
             if m.matte.is_none() && m.info.video.is_some() && ui.button("Add Clip Matte…").clicked()
             {
-                self.import_matte(Some(m.id));
+                out.import_matte = Some(Some(m.id));
                 ui.close();
             }
             ui.separator();
-            self.pool_item_menu(sheet_id, ui, m);
+            self.pool_item_menu(sheet_id, ui, m, env, out);
         });
     }
 
-    pub(crate) fn alpha_mode_menu(&mut self, ui: &mut egui::Ui, media: &[MediaId]) {
-        let Some(p) = self.project_shared() else {
-            return;
+    pub(crate) fn alpha_mode_menu(
+        &mut self,
+        project: Option<&Project>,
+        ui: &mut egui::Ui,
+        media: &[MediaId],
+    ) -> Vec<Request> {
+        let mut send = Vec::new();
+        let Some(p) = project else {
+            return send;
         };
         let alpha: Vec<&Media> = media
             .iter()
@@ -2812,7 +2996,7 @@ impl Workspace {
             .filter(|m| m.info.video.as_ref().is_some_and(|v| v.alpha))
             .collect();
         let Some(first) = alpha.first() else {
-            return;
+            return send;
         };
         let current = alpha
             .iter()
@@ -2824,79 +3008,94 @@ impl Workspace {
                 if ui.radio(current == Some(mode), mode.title()).clicked() {
                     let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
                     set.alpha_mode = Some(mode);
-                    self.send_request(Request::Media(MediaCommand::MediaSet(set)));
+                    send.push(Request::Media(MediaCommand::MediaSet(set)));
                     ui.close();
                 }
             }
         });
+        send
     }
 
-    fn clip_matte_menu(&mut self, ui: &mut egui::Ui, m: &Media) {
+    fn clip_matte_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &Media,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
+    ) {
         if ui.button("Clip Info…").clicked() {
-            self.pool.open_clip_info(Some(m.id));
+            self.open_clip_info(Some(m.id));
             ui.close();
         }
         ui.menu_button("Clip Color", |ui| {
             if let Some(color) = theme::clip_color_menu(ui, m.color.as_deref()) {
                 let mut set = MediaSet::new(OneOrMany::One(m.id));
                 set.color = Some(color);
-                self.send_request(Request::Media(MediaCommand::MediaSet(set)));
+                out.send.push(Request::Media(MediaCommand::MediaSet(set)));
                 ui.close();
             }
         });
         let now = m.input_lut.as_deref();
         let mut lut = None;
         ui.menu_button(crate::controls::luts::menu_title(now), |ui| {
-            lut = crate::controls::luts::menu(ui, &self.snap.luts, now);
+            lut = crate::controls::luts::menu(ui, &env.snap.luts, now);
         });
         if let Some(path) = lut {
             let path = path.unwrap_or_default();
             let mut set = MediaSet::new(OneOrMany::One(m.id));
             set.input_lut = Some(path);
-            self.send_request(Request::Media(MediaCommand::MediaSet(set)));
+            out.send.push(Request::Media(MediaCommand::MediaSet(set)));
         }
         if ui.button("Relink…").clicked() {
-            self.relink_one(ui.ctx(), m.id);
+            out.relink_one.push(m.id);
             ui.close();
         }
         ui.separator();
         if ui.button("Remove from Pool").clicked() {
-            self.remove_media(std::slice::from_ref(&m.id));
+            remove_media(out, std::slice::from_ref(&m.id));
             ui.close();
         }
     }
 
-    fn pool_item_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, m: &Media) {
-        let ids = if self.snap.selection.media.contains(&m.id) {
-            self.snap.selection.media.clone()
+    fn pool_item_menu(
+        &mut self,
+        _sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        m: &Media,
+        env: &PoolEnv<'_>,
+        out: &mut PoolOut,
+    ) {
+        let ids = if env.snap.selection.media.contains(&m.id) {
+            env.snap.selection.media.clone()
         } else {
             vec![m.id]
         };
-        let current = self.project().and_then(|p| {
+        let current = env.snap.project().and_then(|p| {
             let colors = ids
                 .iter()
                 .map(|&id| p.media(id).and_then(|m| m.color.as_deref()));
             theme::same_color(colors).map(str::to_string)
         });
         if ui.button("Clip Info…").clicked() {
-            self.pool.open_clip_info(Some(m.id));
+            self.open_clip_info(Some(m.id));
             ui.close();
         }
         if m.subclip.is_some() && ui.button("Edit Subclip…").clicked() {
-            self.open_edit_subclip(m.id);
+            out.open_edit_subclip = Some(m.id);
             ui.close();
         }
         ui.menu_button("Clip Color", |ui| {
             if let Some(color) = theme::clip_color_menu(ui, current.as_deref()) {
                 let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
                 set.color = Some(color);
-                self.send_request(Request::Media(MediaCommand::MediaSet(set)));
+                out.send.push(Request::Media(MediaCommand::MediaSet(set)));
                 ui.close();
             }
         });
         if let Some(v) = &m.info.video {
             use vidcut_project::model::{ColorSpace, Hdr};
-            self.alpha_mode_menu(ui, &ids);
+            out.send
+                .extend(self.alpha_mode_menu(env.snap.project(), ui, &ids));
             let tagged = match v.hdr {
                 Some(Hdr::Pq) => "As Tagged (BT.2100 PQ)",
                 Some(Hdr::Hlg) => "As Tagged (BT.2100 HLG)",
@@ -2913,7 +3112,7 @@ impl Workspace {
                     if ui.radio(m.color_space == space, label).clicked() {
                         let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
                         set.color_space = Some(space);
-                        self.send_request(Request::Media(MediaCommand::MediaSet(set)));
+                        out.send.push(Request::Media(MediaCommand::MediaSet(set)));
                         ui.close();
                     }
                 }
@@ -2921,20 +3120,25 @@ impl Workspace {
             let now = m.input_lut.as_deref();
             let mut lut = None;
             ui.menu_button(crate::controls::luts::menu_title(now), |ui| {
-                lut = crate::controls::luts::menu(ui, &self.snap.luts, now);
+                lut = crate::controls::luts::menu(ui, &env.snap.luts, now);
             });
             if let Some(path) = lut {
                 let path = path.unwrap_or_default();
                 let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
                 set.input_lut = Some(path);
-                self.send_request(Request::Media(MediaCommand::MediaSet(set)));
+                out.send.push(Request::Media(MediaCommand::MediaSet(set)));
             }
             let mut put: Option<MediaSet> = None;
             ui.menu_button("Upscale", |ui| {
                 use crate::controls::upscale::{SHARPNESS, UPSCALERS};
                 use vidcut_project::model::Upscaler;
                 let now = m.upscale;
-                let settings = self.project_shared().map(|p| p.settings.clone());
+                let settings = env
+                    .snap
+                    .project
+                    .as_ref()
+                    .map(|p| p.project.clone())
+                    .map(|p| p.settings.clone());
                 let project = settings
                     .as_ref()
                     .map_or_else(Default::default, |s| s.upscaler);
@@ -2961,7 +3165,7 @@ impl Workspace {
                             }
                         }
                     });
-                    let timeline = self.timeline_colors();
+                    let timeline = env.timeline_colors;
                     if let Some(text) = crate::controls::upscale::unfit(shown, [m], timeline) {
                         crate::controls::dialog::warn(ui, text);
                     }
@@ -2982,10 +3186,10 @@ impl Workspace {
                 }
             });
             if let Some(set) = put {
-                self.send_asking_request(sheet_id, Request::Media(MediaCommand::MediaSet(set)));
+                out.ask.push(Request::Media(MediaCommand::MediaSet(set)));
             }
         }
-        if let Some(p) = self.project_shared() {
+        if let Some(p) = env.snap.project.as_ref().map(|p| p.project.clone()) {
             ui.menu_button("Move to Bin", |ui| {
                 for (path, depth) in bin_list(&p) {
                     let text = format!("{}{}", "    ".repeat(depth), bin_name(&path));
@@ -2993,7 +3197,7 @@ impl Workspace {
                     if ui.add_enabled(!here, egui::Button::new(text)).clicked() {
                         let items: Vec<PoolItemId> =
                             ids.iter().copied().map(PoolItemId::Media).collect();
-                        self.send_request(Request::Media(MediaCommand::MediaMove {
+                        out.send.push(Request::Media(MediaCommand::MediaMove {
                             media: OneOrMany::Many(items),
                             bin: path,
                         }));
@@ -3002,9 +3206,9 @@ impl Workspace {
                 }
             });
             if ui.button("Create Bin With Selected Clips").clicked() {
-                let bin = new_bin(&p, &self.snap.pool.bin);
+                let bin = new_bin(&p, &env.snap.pool.bin);
                 let items: Vec<PoolItemId> = ids.iter().copied().map(PoolItemId::Media).collect();
-                self.send_requests(
+                out.batches.push((
                     vec![
                         Request::Media(MediaCommand::BinsAdd { path: bin.clone() }),
                         Request::Media(MediaCommand::MediaMove {
@@ -3013,26 +3217,27 @@ impl Workspace {
                         }),
                     ],
                     Some("Create Bin With Selected Clips".into()),
-                );
+                ));
                 ui.close();
             }
             ui.separator();
         }
         if ui.button("Remove from Pool").clicked() {
-            self.remove_media(std::slice::from_ref(&m.id));
+            remove_media(out, std::slice::from_ref(&m.id));
             ui.close();
         }
     }
 
-    fn insert_subtitles(&mut self, id: MediaId) {
-        let ids: Vec<MediaId> = match self.snap.selection.media.contains(&id) {
-            true => self
+    fn insert_subtitles(&mut self, id: MediaId, env: &PoolEnv<'_>, out: &mut PoolOut) {
+        let ids: Vec<MediaId> = match env.snap.selection.media.contains(&id) {
+            true => env
                 .snap
                 .selection
                 .media
                 .iter()
                 .filter(|&&x| {
-                    self.project()
+                    env.snap
+                        .project()
                         .and_then(|p| p.media(x))
                         .is_some_and(|m| m.subtitles.is_some())
                 })
@@ -3049,16 +3254,14 @@ impl Workspace {
                 }))
             })
             .collect();
-        self.send_requests(
+        out.batches.push((
             commands,
             Some("Insert Selected Subtitles to Timeline Using Timecode".into()),
-        );
+        ));
     }
 
-    pub(crate) fn remove_media_window(&mut self, ctx: &egui::Context) {
-        let Some(ids) = self.pool.removing.clone() else {
-            return;
-        };
+    pub(crate) fn remove_media_window(&mut self, ctx: &egui::Context) -> Option<Request> {
+        let ids = self.removing.clone()?;
         let mut done = None;
         let modal = egui::Modal::new(egui::Id::unique("remove-media")).show(ctx, |ui| {
             ui.set_max_width(crate::controls::dialog::WIDTH);
@@ -3079,215 +3282,23 @@ impl Workspace {
         if done.is_none() && crate::controls::dialog::escape_cancels(ctx, &modal) {
             done = Some(false);
         }
-        if done.is_none() {
-            return;
-        }
-        self.pool.removing = None;
-        if done == Some(true) {
-            self.remove_media(&ids);
-        }
-    }
-
-    fn remove_media(&mut self, ids: &[MediaId]) {
-        if !ids.is_empty() {
-            self.send_request(Request::Media(MediaCommand::MediaRemove {
-                media: OneOrMany::Many(ids.to_vec()),
+        done?;
+        self.removing = None;
+        if done == Some(true) && !ids.is_empty() {
+            return Some(Request::Media(MediaCommand::MediaRemove {
+                media: OneOrMany::Many(ids),
             }));
         }
-    }
-
-    fn edit_buttons(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let spare = ui.available_width() - EDIT_ICONS * (EDIT_ICON + EDIT_ICON_GAP);
-            let spacing = ui.spacing_mut();
-            spacing.item_spacing.x = EDIT_ICON_GAP;
-            spacing.button_padding.x = spacing
-                .button_padding
-                .x
-                .min((spare / (2.0 * EDIT_ICONS)).max(0.0));
-            self.edit_only_toggles(ui, EDIT_ICON);
-            let buttons = [
-                (icon::SMART_INSERT, "Smart Insert", "edit.smart_insert"),
-                (icon::APPEND, "Append", "edit.append"),
-                (
-                    icon::RIPPLE_OVERWRITE,
-                    "Ripple Overwrite",
-                    "edit.ripple_overwrite",
-                ),
-            ];
-            for (glyph, name, method) in buttons {
-                if edit_icon(ui, glyph, name) {
-                    self.edit_function(sheet_id, method);
-                }
-            }
-            if edit_icon(ui, icon::CLOSE_UP, "Close Up") {
-                self.close_up(sheet_id);
-            }
-            if edit_icon(ui, icon::PLACE_ON_TOP, "Place On Top") {
-                self.edit_function(sheet_id, "edit.place_on_top");
-            }
-            if edit_icon(ui, icon::SOURCE_OVERWRITE, "Source Overwrite") {
-                if self.desk.left == LeftTab::SyncBin && self.snap.viewer == ViewerMode::SourceClip
-                {
-                    self.sync_overwrite(ui.ctx());
-                } else {
-                    self.edit_function(sheet_id, "edit.source_overwrite");
-                }
-            }
-            let at = self.snap.timeline.position;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if edit_icon(ui, icon::SMOOTH_CUT, "Smooth Cut") {
-                    self.send_asking_request(
-                        sheet_id,
-                        Request::Edit(EditCommand::EditDissolve(EditDissolve {
-                            at: Some(TimeSpec::Frames(at)),
-                            transition: PictureTransition::SmoothCut {
-                                mode: SmoothMode::Better,
-                                process: SmoothProcess::Ai,
-                                course: Course::PLAIN,
-                            },
-                            ..EditDissolve::default()
-                        })),
-                    );
-                }
-                if edit_icon(ui, icon::DISSOLVE, "Dissolve") {
-                    self.send_request(Request::Edit(EditCommand::EditDissolve(EditDissolve {
-                        at: Some(TimeSpec::Frames(at)),
-                        ..EditDissolve::default()
-                    })));
-                }
-                if edit_icon(ui, icon::CUT, "Cut") {
-                    self.send_request(Request::Edit(EditCommand::EditRemoveTransition(
-                        EditRemoveTransition {
-                            at: Some(TimeSpec::Frames(at)),
-                            ..EditRemoveTransition::default()
-                        },
-                    )));
-                }
-            });
-        });
-        let sources = self.edit_sources();
-        let text = match sources.len() {
-            0 if self.sync_grid_on() => "No source: select a camera".to_string(),
-            0 => "No source: open a clip or select pool media".to_string(),
-            1 => match self.snap.open_generator() {
-                Some(g) => {
-                    let (a, b) = g.range();
-                    format!("Source: {} ({} long)", g.name(), self.src_tc(b - a))
-                }
-                None if sources[0].source.compound.is_some() => {
-                    let shown = self.project().zip(self.snap.open_compound()).map(|(p, k)| {
-                        let (a, b) = lookup::compound::host_span(
-                            p,
-                            k,
-                            lookup::compound::marked(p, sheet_id, k),
-                        );
-                        (k.name.clone(), b - a)
-                    });
-                    let (name, len) = shown.unwrap_or_default();
-                    format!("Source: {} ({} long)", elide(&name, 30), self.src_tc(len))
-                }
-                None if sources[0].source.timeline.is_some() => {
-                    let shown =
-                        self.project()
-                            .zip(self.snap.open_source_timeline())
-                            .map(|(p, t)| {
-                                let len = p
-                                    .played(t.id)
-                                    .map(|k| {
-                                        let (a, b) = lookup::nested::span(k);
-                                        let (a, b) = lookup::compound::host_span(p, k, (a, b));
-                                        (b - a).max(0)
-                                    })
-                                    .unwrap_or(0);
-                                (t.name.clone(), len)
-                            });
-                    let (name, len) = shown.unwrap_or_default();
-                    format!("Source: {} ({} long)", elide(&name, 30), self.src_tc(len))
-                }
-                None => {
-                    let s = &sources[0].source;
-                    let name = s.media.map_or_else(String::new, |id| {
-                        self.project()
-                            .and_then(|p| p.media(id))
-                            .map_or_else(|| id.to_string(), |m| m.name.clone())
-                    });
-                    format!("Source: {} ({})", elide(&name, 30), range_text(self, s))
-                }
-            },
-            n => format!("Source: {n} selected clips"),
-        };
-        ui.label(dim(text).small());
-    }
-
-    pub(crate) fn left_content(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        profiling::function_scope!();
-        self.pool.bins.area = None;
-        match self.desk.left {
-            LeftTab::Pool => self.pool_panel(sheet_id, ui),
-            LeftTab::SyncBin => self.sync_bin_panel(sheet_id, ui),
-            LeftTab::Transitions => {
-                self.pool.focus = false;
-                self.transitions_panel(sheet_id, ui);
-            }
-            LeftTab::Titles => {
-                self.pool.focus = false;
-                self.titles_panel(sheet_id, ui);
-            }
-            LeftTab::Effects => {
-                self.pool.focus = false;
-                self.effects_panel(sheet_id, ui);
-            }
-            LeftTab::Inspector => {
-                self.pool.focus = false;
-                self.inspector_panel(sheet_id, ui);
-            }
-            LeftTab::Keyframes => {
-                self.pool.focus = false;
-                self.keyframe_panel(sheet_id, ui);
-            }
-            LeftTab::Hidden => self.pool.pool_gone(ui.ctx()),
-        }
+        None
     }
 }
 
-mod icon {
-    pub(crate) use egui_phosphor::regular::{
-        ARROW_LINE_DOWN as SMART_INSERT, ARROW_LINE_RIGHT as APPEND,
-        ARROWS_LEFT_RIGHT as RIPPLE_OVERWRITE, CLOCK as SOURCE_OVERWRITE, INTERSECT as DISSOLVE,
-        LINE_VERTICAL as CUT, MAGNIFYING_GLASS_PLUS as CLOSE_UP, STACK as PLACE_ON_TOP,
-        WAVE_SINE as SMOOTH_CUT,
-    };
-}
-
-fn edit_icon(ui: &mut egui::Ui, glyph: &str, name: &str) -> bool {
-    let r = ui
-        .add(egui::Button::new(RichText::new(glyph).size(EDIT_ICON)))
-        .on_hover_text(name);
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-    r.clicked()
-}
-
-fn range_text(app: &Workspace, source: &SourceParams) -> String {
-    let (a, b) = match &source.range {
-        Some(RangeSpec {
-            start: TimeSpec::Frames(a),
-            end: RangeEnd::At(TimeSpec::Frames(b)),
-        }) => (*a, *b),
-        Some(RangeSpec {
-            start: TimeSpec::Frames(a),
-            end: RangeEnd::Length(TimeSpec::Frames(d)),
-        }) => (*a, *a + *d),
-        _ => (0, 0),
-    };
-    let length = match app
-        .project()
-        .and_then(|p| Some((p, p.media(source.media?)?)))
-    {
-        Some((p, m)) => p.clip_timecode(m, b - a),
-        None => app.src_tc(b - a),
-    };
-    format!("{length} long")
+fn remove_media(out: &mut PoolOut, ids: &[MediaId]) {
+    if !ids.is_empty() {
+        out.send.push(Request::Media(MediaCommand::MediaRemove {
+            media: OneOrMany::Many(ids.to_vec()),
+        }));
+    }
 }
 
 pub(crate) use crate::controls::text::elide;
@@ -3326,6 +3337,10 @@ impl PoolUi {
 
     pub(crate) fn clear_search(&mut self) {
         self.search.clear();
+    }
+
+    pub(crate) fn clear_bin_area(&mut self) {
+        self.bins.area = None;
     }
 
     pub(crate) fn unfocus(&mut self) {

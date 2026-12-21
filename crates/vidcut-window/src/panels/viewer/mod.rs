@@ -1158,17 +1158,6 @@ impl Workspace {
         self.apply_offline_out(out);
     }
 
-    pub(crate) fn link_offline_menu_for(
-        &mut self,
-        ui: &mut egui::Ui,
-        timeline_id: vidcut_project::model::TimelineId,
-    ) {
-        if let Some(req) = offline_ref::link_offline_menu_for(ui, self.snap.project(), timeline_id)
-        {
-            self.send_request(req);
-        }
-    }
-
     fn effect_controls(
         &mut self,
         sheet_id: &SheetId,
@@ -1465,114 +1454,18 @@ impl Workspace {
         cells: &[GridCell],
         speed: f64,
     ) -> Option<usize> {
-        let ppp = ui.ctx().pixels_per_point();
         let colors = self.timeline_colors();
-        let mut players =
-            (self.desk.drawer.as_ref()).map(|d| d.cells(&mut self.desk.cells, ui.ctx()));
-        if let Some(players) = &mut players {
-            players.engine.keep(cells.len());
-        }
-        let mut picked = None;
-        for (i, (shown, picture)) in cells.iter().zip(pictures.iter().copied()).enumerate() {
-            let painter = ui.painter_at(picture);
-            painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
-            let m = shown.media.and_then(|id| p.media(id));
-            let offline = m.filter(|m| self.snap.missing.contains(&m.id));
-            if offline.is_some() {
-                painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
-            }
-            let silent = |m: &&Media| m.info.video.is_none();
-            let seen = m.filter(|_| offline.is_none());
-            if seen.filter(silent).is_some() {
-                painter.text(
-                    picture.center(),
-                    Align2::CENTER_CENTER,
-                    egui_phosphor::regular::WAVEFORM,
-                    FontId::proportional((picture.height() * 0.4).clamp(12.0, 64.0)),
-                    theme::colors().waveform,
-                );
-            }
-            let look = CellLook {
-                colors,
-                pixels: [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32),
-                speed,
-            };
-            let texture = (seen.filter(|m| !silent(m)))
-                .zip(players.as_mut())
-                .and_then(|(m, players)| {
-                    let frame = players.engine.media(i, p, (m, shown.frame), look);
-                    players.texture(i, &frame)
-                });
-            if let Some(texture) = texture {
-                painter.image(
-                    texture,
-                    picture,
-                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            }
-            if shown.active {
-                let corner = picture.left_top();
-                painter.add(egui::Shape::convex_polygon(
-                    vec![corner, corner + vec2(26.0, 0.0), corner + vec2(0.0, 26.0)],
-                    ACTIVE_ANGLE,
-                    Stroke::NONE,
-                ));
-            }
-            if let Some(number) = shown.number {
-                painter.text(
-                    picture.left_top() + vec2(5.0, 3.0),
-                    Align2::LEFT_TOP,
-                    number.to_string(),
-                    FontId::proportional(14.0),
-                    Color32::WHITE,
-                );
-            }
-            let label = shown.label.clone().or_else(|| {
-                m.map(|m| {
-                    m.camera
-                        .as_ref()
-                        .map_or_else(|| m.name.clone(), |c| format!("Camera {c}"))
-                })
-            });
-            if let Some(label) = label {
-                let label = painter.layout_no_wrap(
-                    elide(&label, 28),
-                    FontId::proportional(12.0),
-                    Color32::WHITE,
-                );
-                let pill = Rect::from_center_size(
-                    picture.center_bottom() - vec2(0.0, 6.0 + label.size().y / 2.0),
-                    label.size() + vec2(12.0, 2.0),
-                );
-                painter.rect_filled(pill, CornerRadius::same(4), Color32::from_black_alpha(190));
-                painter.galley(pill.center() - label.size() / 2.0, label, Color32::WHITE);
-            }
-            let outline = match (shown.active, shown.outlined) {
-                (true, _) => Some(ACTIVE_ANGLE),
-                (false, true) => Some(Color32::WHITE),
-                (false, false) => None,
-            };
-            if let Some(color) = outline {
-                painter.rect_stroke(
-                    picture,
-                    CornerRadius::ZERO,
-                    Stroke::new(2.0, color),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            if ui
-                .interact(
-                    picture,
-                    ui.scope_id().with(("camera-grid", i)),
-                    Sense::click(),
-                )
-                .clicked()
-            {
-                picked = Some(i);
-            }
-        }
-        picked
+        camera_cells_ui(
+            ui,
+            pictures,
+            p,
+            cells,
+            speed,
+            colors,
+            &self.snap.missing,
+            self.desk.drawer.as_ref(),
+            &mut self.desk.cells,
+        )
     }
 
     fn trim_editor_view(
@@ -3703,6 +3596,126 @@ impl ViewerUi {
             focus: true,
         });
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn camera_cells_ui(
+    ui: &mut egui::Ui,
+    pictures: &[Rect],
+    p: &Project,
+    cells: &[GridCell],
+    speed: f64,
+    colors: vidcut_project::model::TimelineSpace,
+    missing: &std::collections::HashSet<MediaId>,
+    drawer: Option<&crate::controls::video::Drawer>,
+    desk_cells: &mut Option<crate::controls::video::Cells>,
+) -> Option<usize> {
+    let ppp = ui.ctx().pixels_per_point();
+    let mut players = drawer.map(|d| d.cells(desk_cells, ui.ctx()));
+    if let Some(players) = &mut players {
+        players.engine.keep(cells.len());
+    }
+    let mut picked = None;
+    for (i, (shown, picture)) in cells.iter().zip(pictures.iter().copied()).enumerate() {
+        let painter = ui.painter_at(picture);
+        painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
+        let m = shown.media.and_then(|id| p.media(id));
+        let offline = m.filter(|m| missing.contains(&m.id));
+        if offline.is_some() {
+            painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
+        }
+        let silent = |m: &&Media| m.info.video.is_none();
+        let seen = m.filter(|_| offline.is_none());
+        if seen.filter(silent).is_some() {
+            painter.text(
+                picture.center(),
+                Align2::CENTER_CENTER,
+                egui_phosphor::regular::WAVEFORM,
+                FontId::proportional((picture.height() * 0.4).clamp(12.0, 64.0)),
+                theme::colors().waveform,
+            );
+        }
+        let look = CellLook {
+            colors,
+            pixels: [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32),
+            speed,
+        };
+        let texture = (seen.filter(|m| !silent(m)))
+            .zip(players.as_mut())
+            .and_then(|(m, players)| {
+                let frame = players.engine.media(i, p, (m, shown.frame), look);
+                players.texture(i, &frame)
+            });
+        if let Some(texture) = texture {
+            painter.image(
+                texture,
+                picture,
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        if shown.active {
+            let corner = picture.left_top();
+            painter.add(egui::Shape::convex_polygon(
+                vec![corner, corner + vec2(26.0, 0.0), corner + vec2(0.0, 26.0)],
+                ACTIVE_ANGLE,
+                Stroke::NONE,
+            ));
+        }
+        if let Some(number) = shown.number {
+            painter.text(
+                picture.left_top() + vec2(5.0, 3.0),
+                Align2::LEFT_TOP,
+                number.to_string(),
+                FontId::proportional(14.0),
+                Color32::WHITE,
+            );
+        }
+        let label = shown.label.clone().or_else(|| {
+            m.map(|m| {
+                m.camera
+                    .as_ref()
+                    .map_or_else(|| m.name.clone(), |c| format!("Camera {c}"))
+            })
+        });
+        if let Some(label) = label {
+            let label = painter.layout_no_wrap(
+                elide(&label, 28),
+                FontId::proportional(12.0),
+                Color32::WHITE,
+            );
+            let pill = Rect::from_center_size(
+                picture.center_bottom() - vec2(0.0, 6.0 + label.size().y / 2.0),
+                label.size() + vec2(12.0, 2.0),
+            );
+            painter.rect_filled(pill, CornerRadius::same(4), Color32::from_black_alpha(190));
+            painter.galley(pill.center() - label.size() / 2.0, label, Color32::WHITE);
+        }
+        let outline = match (shown.active, shown.outlined) {
+            (true, _) => Some(ACTIVE_ANGLE),
+            (false, true) => Some(Color32::WHITE),
+            (false, false) => None,
+        };
+        if let Some(color) = outline {
+            painter.rect_stroke(
+                picture,
+                CornerRadius::ZERO,
+                Stroke::new(2.0, color),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if ui
+            .interact(
+                picture,
+                ui.scope_id().with(("camera-grid", i)),
+                Sense::click(),
+            )
+            .clicked()
+        {
+            picked = Some(i);
+        }
+    }
+    picked
 }
 
 #[cfg(test)]

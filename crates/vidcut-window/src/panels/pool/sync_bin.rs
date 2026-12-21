@@ -10,7 +10,6 @@ use vidcut_project::model::SheetId;
 use vidcut_project::model::{MediaId, Project};
 use vidcut_project::time::{Keyword, Rational, TimeSpec, rescale};
 
-use crate::bridge::PlayerId;
 use crate::controls::ask::Ask;
 use crate::controls::grid::GridCell;
 use crate::controls::labels::LeftTab;
@@ -19,7 +18,6 @@ use crate::controls::theme::ACTIVE_ANGLE;
 use crate::controls::theme::dim;
 use crate::controls::tiles;
 use crate::controls::waveform::wave_columns;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::multicam::SyncRow;
 
 const PX_PER_SECOND: f32 = 90.0;
@@ -39,7 +37,7 @@ pub(crate) const NUMBER_KEYS: [Key; 9] = [
     Key::Num9,
 ];
 
-pub(super) struct Film {
+pub(crate) struct Film {
     pub(super) media: MediaId,
     pub(super) frames: i64,
     pub(super) head: i64,
@@ -57,44 +55,65 @@ pub(super) struct SyncBin {
     edit: Option<Ask>,
 }
 
-impl Workspace {
-    pub(crate) fn sync_grid_on(&self) -> bool {
-        self.desk.left == LeftTab::SyncBin && self.snap.viewer == ViewerMode::Timeline
+#[derive(Default)]
+pub(crate) struct SyncBinOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) show_timeline: bool,
+    pub(crate) say: Option<String>,
+    pub(crate) seek: Option<i64>,
+}
+
+pub(crate) struct SyncBinEnv<'a> {
+    pub(crate) snap: &'a crate::bridge::Snapshot,
+    pub(crate) tiles: Option<&'a dyn crate::bridge::Strips>,
+    pub(crate) waveform_style: vidcut_commands::WaveformStyle,
+}
+
+pub(crate) enum SyncGridPlan {
+    Cells {
+        rows: Vec<SyncRow>,
+        cells: Vec<GridCell>,
+        speed: f64,
+    },
+    Empty(String),
+}
+
+impl crate::panels::pool::PoolUi {
+    pub(crate) fn sync_grid_on(&self, left: LeftTab, viewer: ViewerMode) -> bool {
+        left == LeftTab::SyncBin && viewer == ViewerMode::Timeline
     }
 
-    fn sync_at(&self) -> i64 {
-        self.pool
-            .sync_bin
-            .past
-            .unwrap_or(self.snap.timeline.position)
+    fn sync_at(&self, position: i64) -> i64 {
+        self.sync_bin.past.unwrap_or(position)
     }
 
     fn sync_rows_at(
         &self,
         p: &Project,
         sheet_id: &SheetId,
+        bin: &str,
         at: i64,
     ) -> vidcut_base::Result<Vec<SyncRow>> {
-        ask().sync_rows(p, sheet_id, &self.snap.pool.bin, at)
+        ask().sync_rows(p, sheet_id, bin, at)
     }
 
-    pub(crate) fn sync_tick(&mut self) {
-        if self.desk.left != LeftTab::SyncBin {
-            self.pool.sync_bin.past = None;
-            self.pool.sync_bin.outlined = None;
+    pub(crate) fn sync_tick(&mut self, left: LeftTab, position: i64, frames: i64) -> SyncBinOut {
+        let mut out = SyncBinOut::default();
+        if left != LeftTab::SyncBin {
+            self.sync_bin.past = None;
+            self.sync_bin.outlined = None;
         }
-        if self.pool.sync_bin.past.is_some() {
-            let timeline = &self.snap.timeline;
-            if timeline.position + 1 >= timeline.frames {
-                self.pool.sync_bin.reached_end = true;
-            } else if self.pool.sync_bin.reached_end {
-                self.pool.sync_bin.past = None;
+        if self.sync_bin.past.is_some() {
+            if position + 1 >= frames {
+                self.sync_bin.reached_end = true;
+            } else if self.sync_bin.reached_end {
+                self.sync_bin.past = None;
             }
         }
-        let Some(result) = self.pool.sync_bin.edit.as_ref().and_then(Ask::take) else {
-            return;
+        let Some(result) = self.sync_bin.edit.as_ref().and_then(Ask::take) else {
+            return out;
         };
-        self.pool.sync_bin.edit = None;
+        self.sync_bin.edit = None;
         match result {
             Ok(r) => {
                 let playhead = match &r.result {
@@ -106,26 +125,31 @@ impl Workspace {
                     )) => Some(a.playhead),
                     _ => None,
                 };
-                let stays = self.pool.sync_bin.past == playhead;
+                let stays = self.sync_bin.past == playhead;
                 if !stays {
-                    self.pool.sync_bin.past = None;
+                    self.sync_bin.past = None;
                 }
-                self.pool.sync_bin.reached_end = false;
-                self.show_timeline();
+                self.sync_bin.reached_end = false;
+                out.show_timeline = true;
             }
-            Err(e) => self.say(e.message),
+            Err(e) => out.say = Some(e.message),
         }
+        out
     }
 
-    pub(super) fn sync_overwrite(&mut self, ctx: &egui::Context) {
-        let Some((media, _)) = self.snap.source_at() else {
-            self.say("Select a Camera First");
-            return;
+    pub(crate) fn sync_overwrite(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        snap: &crate::bridge::Snapshot,
+        (video_only, audio_only): (bool, bool),
+        ctx: &egui::Context,
+    ) -> Option<String> {
+        let Some((media, _)) = snap.source_at() else {
+            return Some("Select a Camera First".to_string());
         };
-        let (video_only, audio_only) = self.timeline.only_flags();
-        let group = self.project().is_some_and(|p| p.group_of(media).is_some());
-        self.pool.sync_bin.edit = Some(Ask::send_request(
-            &self.live,
+        let group = snap.project().is_some_and(|p| p.group_of(media).is_some());
+        self.sync_bin.edit = Some(Ask::send_request(
+            live,
             ctx,
             Request::Edit(EditCommand::EditSourceOverwrite(EditSourceOverwrite {
                 source: SourceParams {
@@ -134,90 +158,114 @@ impl Workspace {
                     audio_only,
                     ..SourceParams::default()
                 },
-                at: Some(TimeSpec::Frames(self.sync_at())),
+                at: Some(TimeSpec::Frames(self.sync_at(snap.timeline.position))),
                 group,
                 ..EditSourceOverwrite::default()
             })),
         ));
+        None
     }
 
-    fn pick_camera(&mut self, row: &SyncRow) {
+    pub(crate) fn pick_sync_camera(&mut self, position: i64, row: &SyncRow) -> Vec<Request> {
         let (Some(_), Some(media)) = (row.frame, row.media) else {
-            self.pool.sync_bin.outlined = Some(row.media);
-            return;
+            self.sync_bin.outlined = Some(row.media);
+            return Vec::new();
         };
-        self.pool.sync_bin.outlined = None;
-        let at = self.sync_at();
-        self.send_request(Request::Timeline(TimelineCommand::MulticamPick {
-            media,
-            at: Some(TimeSpec::Frames(at)),
-        }));
-        self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
-            media: Some(media),
-            at: Some(TimeSpec::Keyword(Keyword::In)),
-            ..ViewerLoad::default()
-        })));
+        self.sync_bin.outlined = None;
+        let at = self.sync_at(position);
+        vec![
+            Request::Timeline(TimelineCommand::MulticamPick {
+                media,
+                at: Some(TimeSpec::Frames(at)),
+            }),
+            Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                media: Some(media),
+                at: Some(TimeSpec::Keyword(Keyword::In)),
+                ..ViewerLoad::default()
+            })),
+        ]
     }
 
-    pub(crate) fn sync_keys(&mut self, ctx: &egui::Context) {
-        if self.desk.left != LeftTab::SyncBin {
-            return;
+    pub(crate) fn sync_keys(
+        &mut self,
+        left: LeftTab,
+        viewer: ViewerMode,
+        ctx: &egui::Context,
+    ) -> bool {
+        if left != LeftTab::SyncBin {
+            return false;
         }
-        if self.snap.viewer == ViewerMode::SourceClip
+        viewer == ViewerMode::SourceClip
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
-        {
-            self.show_timeline();
-        }
     }
 
-    pub(crate) fn sync_numbers(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        if self.desk.left != LeftTab::SyncBin {
-            return;
+    pub(crate) fn sync_numbers(
+        &mut self,
+        left: LeftTab,
+        snap: &crate::bridge::Snapshot,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> SyncBinOut {
+        let mut out = SyncBinOut::default();
+        if left != LeftTab::SyncBin {
+            return out;
         }
         let number = ctx.input_mut(|i| {
             NUMBER_KEYS
                 .iter()
                 .position(|k| i.consume_key(egui::Modifiers::NONE, *k))
         });
-        let (Some(number), Some(p)) = (number, self.project_shared()) else {
-            return;
+        let (Some(number), Some(p)) = (number, snap.project()) else {
+            return out;
         };
-        let rows = self.sync_rows_at(&p, sheet_id, self.sync_at());
+        let rows = self.sync_rows_at(
+            p,
+            sheet_id,
+            &snap.pool.bin,
+            self.sync_at(snap.timeline.position),
+        );
         match rows {
             Ok(rows) => {
                 if let Some(row) = rows.get(number) {
-                    self.pick_camera(row);
+                    out.send = self.pick_sync_camera(snap.timeline.position, row);
                 }
             }
-            Err(e) => self.say(e.message),
+            Err(e) => out.say = Some(e.message),
         }
+        out
     }
 
-    pub(crate) fn sync_close_button(&mut self, ui: &mut egui::Ui, picture: Rect) {
-        if self.desk.left != LeftTab::SyncBin || self.snap.viewer != ViewerMode::SourceClip {
-            return;
+    pub(crate) fn sync_close_button(
+        &mut self,
+        left: LeftTab,
+        viewer: ViewerMode,
+        ui: &mut egui::Ui,
+        picture: Rect,
+    ) -> bool {
+        if left != LeftTab::SyncBin || viewer != ViewerMode::SourceClip {
+            return false;
         }
         let at = Rect::from_min_size(picture.left_top() + vec2(8.0, 8.0), vec2(24.0, 24.0));
         let close = ui
             .put(at, egui::Button::new(egui_phosphor::regular::X_CIRCLE))
             .on_hover_text("Close Camera");
-        if close.clicked() {
-            self.show_timeline();
-        }
+        close.clicked()
     }
 
-    pub(crate) fn sync_grid(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: Rect) {
-        let Some(p) = self.shown_project() else {
-            return;
-        };
-        let timeline = &self.snap.timeline;
+    pub(crate) fn sync_grid_plan(
+        &self,
+        p: &Project,
+        snap: &crate::bridge::Snapshot,
+        sheet_id: &SheetId,
+    ) -> SyncGridPlan {
+        let timeline = &snap.timeline;
         let speed = if timeline.playing {
             timeline.speed
         } else {
             0.0
         };
         let rows = self
-            .sync_rows_at(&p, sheet_id, self.sync_at())
+            .sync_rows_at(p, sheet_id, &snap.pool.bin, self.sync_at(timeline.position))
             .map_err(|e| e.message)
             .and_then(|rows| {
                 if rows.is_empty() {
@@ -236,70 +284,58 @@ impl Workspace {
                         media: row.media,
                         frame: row.source,
                         active: row.active,
-                        outlined: self.pool.sync_bin.outlined == Some(row.media),
+                        outlined: self.sync_bin.outlined == Some(row.media),
                     })
                     .collect();
-                let picked = self.camera_grid(ui, area, &p, &cells, speed, None);
-                let picked = picked.map(|i| cells[i].media);
-                if let Some(row) = picked.and_then(|m| rows.iter().find(|r| r.media == m)) {
-                    self.pick_camera(row);
-                }
+                SyncGridPlan::Cells { rows, cells, speed }
             }
-            Err(why) => {
-                ui.allocate_rect(area, Sense::hover());
-                ui.painter_at(area).text(
-                    area.center(),
-                    Align2::CENTER_CENTER,
-                    why,
-                    FontId::proportional(14.0),
-                    theme::colors().text_dim,
-                );
-                if let Some(cells) = &mut self.desk.cells {
-                    cells.engine.keep(0);
-                }
-            }
+            Err(why) => SyncGridPlan::Empty(why),
         }
-        ui.add_space(4.0);
-        self.clip_edge_hint(sheet_id, ui);
-        self.transport(sheet_id, ui, PlayerId::Timeline, None);
     }
 
-    pub(super) fn sync_bin_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        self.pool.hover = None;
-        self.pool.focus = false;
-        let Some(p) = self.project_shared() else {
+    pub(crate) fn sync_bin_body(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        env: &SyncBinEnv<'_>,
+    ) -> SyncBinOut {
+        let mut out = SyncBinOut::default();
+        self.hover = None;
+        self.focus = false;
+        let Some(p) = env.snap.project() else {
             ui.label(dim("Open a project to use the Sync Bin"));
-            return;
+            return out;
         };
-        let at = self.sync_at();
+        let at = self.sync_at(env.snap.timeline.position);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Sync Bin").strong());
-            ui.label(dim(self.tc(at)));
-            ui.label(dim(self.snap.pool.bin.clone()));
+            ui.label(dim(p.timecode(at)));
+            ui.label(dim(env.snap.pool.bin.clone()));
         });
         ui.separator();
-        let height = (ui.available_height() - self.pool.buttons).max(0.0);
+        let height = (ui.available_height() - self.buttons).max(0.0);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        match self.sync_rows_at(&p, sheet_id, at) {
+        match self.sync_rows_at(p, sheet_id, &env.snap.pool.bin, at) {
             Ok(rows) if rows.is_empty() => {
                 inside.label(dim("No Files in This Bin"));
             }
-            Ok(rows) => self.sync_strips(&mut inside, rect, &p, &rows, at),
+            Ok(rows) => self.sync_strips(&mut inside, rect, p, &rows, at, env, &mut out),
             Err(e) => {
                 inside.label(RichText::new(e.message).color(theme::colors().error));
             }
         }
-        let top = ui.cursor().top();
-        ui.separator();
-        self.edit_buttons(sheet_id, ui);
-        let buttons = ui.cursor().top() - top;
-        if (buttons - self.pool.buttons).abs() > 0.5 {
-            self.pool.buttons = buttons;
-            ui.ctx().request_repaint();
+        out
+    }
+
+    pub(crate) fn note_buttons_height(&mut self, buttons: f32, ctx: &egui::Context) {
+        if (buttons - self.buttons).abs() > 0.5 {
+            self.buttons = buttons;
+            ctx.request_repaint();
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sync_strips(
         &mut self,
         ui: &mut egui::Ui,
@@ -307,6 +343,8 @@ impl Workspace {
         p: &Project,
         rows: &[SyncRow],
         at: i64,
+        env: &SyncBinEnv<'_>,
+        out: &mut SyncBinOut,
     ) {
         let per_frame = PX_PER_SECOND / p.fps().as_f64().max(1.0) as f32;
         let band = Rect::from_min_max(pos2(rect.left() + NUMBER, rect.top()), rect.max);
@@ -361,7 +399,7 @@ impl Workspace {
                     x: x(start),
                     per_frame,
                 };
-                self.sync_film(ui, strip, p, &film);
+                self.sync_film(ui, strip, p, &film, env);
             }
         }
         let bottom = (ruler.bottom() + rows.len() as f32 * row_height).min(rect.bottom());
@@ -374,26 +412,26 @@ impl Workspace {
         if drag.drag_started()
             && let Some(pos) = drag.interact_pointer_pos()
         {
-            self.pool.sync_bin.grab = Some((at, pos.x));
+            self.sync_bin.grab = Some((at, pos.x));
         }
         if let (true, Some((from, press)), Some(pos)) = (
             drag.dragged(),
-            self.pool.sync_bin.grab,
+            self.sync_bin.grab,
             drag.interact_pointer_pos(),
         ) {
             let to = from - ((pos.x - press) / per_frame).round() as i64;
-            self.sync_move(to, rows);
+            out.seek = Some(self.sync_move(env.snap.timeline.frames, to, rows));
         }
         if drag.drag_stopped() {
-            self.pool.sync_bin.grab = None;
+            self.sync_bin.grab = None;
         }
         if let Some(row) = picked {
-            self.pick_camera(&row);
+            out.send = self.pick_sync_camera(env.snap.timeline.position, &row);
         }
     }
 
-    fn sync_move(&mut self, to: i64, rows: &[SyncRow]) {
-        let last = (self.snap.timeline.frames - 1).max(0);
+    fn sync_move(&mut self, timeline_frames: i64, to: i64, rows: &[SyncRow]) -> i64 {
+        let last = (timeline_frames - 1).max(0);
         let media_end = rows
             .iter()
             .flat_map(|r| &r.clips)
@@ -402,12 +440,12 @@ impl Workspace {
             .unwrap_or(0);
         let to = to.clamp(0, media_end.max(last));
         if to > last {
-            self.pool.sync_bin.past = Some(to);
-            self.pool.sync_bin.reached_end = false;
-            self.seek(PlayerId::Timeline, last, true);
+            self.sync_bin.past = Some(to);
+            self.sync_bin.reached_end = false;
+            last
         } else {
-            self.pool.sync_bin.past = None;
-            self.seek(PlayerId::Timeline, to, true);
+            self.sync_bin.past = None;
+            to
         }
     }
 
@@ -452,7 +490,14 @@ impl Workspace {
         }
     }
 
-    pub(super) fn sync_film(&self, ui: &egui::Ui, strip: Rect, p: &Project, film: &Film) {
+    pub(crate) fn sync_film(
+        &self,
+        ui: &egui::Ui,
+        strip: Rect,
+        p: &Project,
+        film: &Film,
+        env: &SyncBinEnv<'_>,
+    ) {
         let Some(m) = p.media(film.media) else {
             return;
         };
@@ -469,20 +514,15 @@ impl Workspace {
         let clipped = ui.painter_at(span);
         if m.info.video.is_none() {
             clipped.rect_filled(span, CornerRadius::ZERO, theme::colors().audio);
-            if let Some(w) = self.snap.waveforms.get(&m.id) {
+            if let Some(w) = env.snap.waveforms.get(&m.id) {
                 let origin = m.info.audio.first().map_or(0.0, |a| a.first_pts);
                 let secs = film.fps.frames_to_secs(1);
                 let whole = Rect::from_min_max(pos2(film.x, strip.top()), span.max);
-                wave_columns(
-                    &clipped,
-                    whole,
-                    self.timeline.options().waveform_style,
-                    |x| {
-                        let frames = f64::from((x - film.x) / film.per_frame);
-                        let t = origin + (film.head as f64 + frames) * secs;
-                        w.column(t, t + secs / f64::from(film.per_frame))
-                    },
-                );
+                wave_columns(&clipped, whole, env.waveform_style, |x| {
+                    let frames = f64::from((x - film.x) / film.per_frame);
+                    let t = origin + (film.head as f64 + frames) * secs;
+                    w.column(t, t + secs / f64::from(film.per_frame))
+                });
             }
             return;
         }
@@ -499,7 +539,10 @@ impl Workspace {
             }
             let tile = Rect::from_min_size(pos2(left, strip.top()), vec2(wide, strip.height()));
             let source = rescale(film.head + frame, film.fps, p.fps());
-            if let Some(shown) = self.pool_picture(ui.ctx(), m, source, tile.height(), step) {
+            if let Some(tiles) = env.tiles
+                && let Some(shown) =
+                    tiles::tile_picture(tiles, ui.ctx(), p, m, source, tile.height(), step)
+            {
                 tiles::paint(&shown, &clipped, tile, Color32::WHITE);
             }
             frame += step;
