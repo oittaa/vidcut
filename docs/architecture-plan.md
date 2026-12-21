@@ -294,7 +294,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 24 | One renderer, and a dedicated part for audio plugins | no | done |
 | 25 | Player, export and analysis are different parts | no | done |
 | | **The window and the edges** | | |
-| 26 | No panel uses a different panel | no | open |
+| 26 | No panel uses a different panel | no | done |
 | 27 | The removal of the last JSON in the app | no | open |
 | 28 | One JSON edge, and checks that keep the architecture | no | open |
 | 29 | Cleanup | no | open |
@@ -813,12 +813,12 @@ Checks:
 
 Before this step, the pages and panels of the window use each other in loops.
 
-- [ ] The window has four layers: the frame with its menus, the pages, the panels and the controls. Each uses only the layers below it.
-- [ ] A panel gets the copy from the engine to show, has private state, and sends commands. It does not see other panels.
-- [ ] An item that two panels use is a control, or a value that their page gives them.
-- [ ] Calculations on the project are in the data model, not in panels.
-- [ ] The frame opens dialogs and shortcuts.
-- [ ] The window starts no threads. Slow work is a job in the engine.
+- [x] The window has four layers: the frame with its menus, the pages, the panels and the controls. Each uses only the layers below it.
+- [x] A panel gets the copy from the engine to show, has private state, and sends commands. It does not see other panels.
+- [x] An item that two panels use is a control, or a value that their page gives them.
+- [x] Calculations on the project are in the data model, not in panels.
+- [x] The frame opens dialogs and shortcuts.
+- [x] The window starts no threads. Slow work is a job in the engine.
 
 Checks:
 
