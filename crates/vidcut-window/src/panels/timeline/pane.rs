@@ -59,7 +59,7 @@ impl Workspace {
         page && (self.timeline.options.layered || self.timeline.options.layers)
     }
 
-    pub(super) fn look(&self) -> Look {
+    pub(crate) fn look(&self) -> Look {
         let o = &self.timeline.options;
         Look {
             names: o.names,
@@ -245,7 +245,7 @@ impl Workspace {
         self.dynamic_tick(sheet_id, ui.ctx());
     }
 
-    pub(super) fn timeline_pane_body(
+    pub(crate) fn timeline_pane_body(
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,

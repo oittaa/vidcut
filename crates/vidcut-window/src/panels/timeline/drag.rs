@@ -488,7 +488,7 @@ impl Workspace {
         })
     }
 
-    pub(super) fn run_empty_pane_drag(&mut self, ui: &egui::Ui) {
+    pub(crate) fn run_empty_pane_drag(&mut self, ui: &egui::Ui) {
         let _ = self.run_non_timeline_drag(ui, true);
     }
 

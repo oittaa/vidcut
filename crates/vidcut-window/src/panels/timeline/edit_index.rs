@@ -1,5 +1,4 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
@@ -10,23 +9,20 @@ use vidcut_commands::{
     TrackRef, TrackSet,
 };
 use vidcut_project::model::{
-    Clip, ClipId, MarkerId, Project, SubtitleTrack, Timed, TrackFormat, TrackId, TrackKind,
-    TrackSlot, TrackView, TransitionId,
+    Clip, ClipId, MarkerId, MediaId, Project, SubtitleTrack, Timed, TrackFormat, TrackId,
+    TrackKind, TrackSlot, TrackView, TransitionId,
 };
 use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout};
 
 use crate::bridge;
-use crate::bridge::PlayerId;
 use crate::controls::ask::Picked;
 use crate::controls::dialog::{self, NamePrompt};
-use crate::controls::folders::Kind;
 use crate::controls::reach::Reach;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::controls::theme::marker_color;
 use crate::controls::tiles;
-use crate::frame::workspace::Workspace;
-use crate::panels::timeline::RowTrack;
+use crate::panels::timeline::{RowTrack, TimelineView};
 use vidcut_project::lookup;
 use vidcut_project::lookup::index::{IndexRow, MarkerRow};
 
@@ -661,132 +657,155 @@ fn column_layouts_submenu(
     act
 }
 
-impl Workspace {
-    pub(crate) fn index_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        self.pool.unfocus();
-        self.index_export_done(sheet_id);
-        self.marker_pdf_done();
-        self.sync_column_layout();
-        self.column_layout_window(ui.ctx());
-        let Some(p) = self.project_shared() else {
-            ui.label(dim("Open a project to see its index"));
-            return;
+pub(crate) struct IndexEnv<'a> {
+    pub(crate) project: Option<&'a Arc<Project>>,
+    pub(crate) missing: &'a Arc<HashSet<MediaId>>,
+    pub(crate) tiles: Option<&'a dyn crate::bridge::Strips>,
+    pub(crate) timeline_pos: i64,
+    pub(crate) index_tab: IndexTab,
+    pub(crate) index_layout: Option<&'a str>,
+    pub(crate) index_layouts: &'a BTreeMap<String, IndexColumnLayout>,
+}
+
+#[derive(Default)]
+pub(crate) struct IndexOut {
+    pub(crate) unfocus_pool: bool,
+    pub(crate) set_index_tab: Option<IndexTab>,
+    pub(crate) send: Vec<Request>,
+    pub(crate) seek: Option<i64>,
+    pub(crate) export_csv: bool,
+    pub(crate) export_pdf: bool,
+}
+
+impl TimelineView {
+    pub(crate) fn index_panel(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        env: &IndexEnv<'_>,
+    ) -> IndexOut {
+        let mut out = IndexOut {
+            unfocus_pool: true,
+            ..Default::default()
         };
-        let mut export_csv = false;
-        let mut export_pdf = false;
+        self.index_export_done(sheet_id, env.project, &mut out);
+        self.marker_pdf_done(&mut out);
+        self.sync_column_layout(env.index_layout, env.index_layouts);
+        self.column_layout_window(ui.ctx(), &mut out);
+        let Some(p) = env.project else {
+            ui.label(dim("Open a project to see its index"));
+            return out;
+        };
         let mut layout_act = None;
-        let active_layout = self.snap.index_layout.clone();
-        let saved_layouts = self.snap.index_layouts.clone();
+        let active_layout = env.index_layout;
+        let saved_layouts = env.index_layouts;
         ui.horizontal(|ui| {
             for (tab, label) in [
                 (IndexTab::Edits, "Edit Index"),
                 (IndexTab::Tracks, "Tracks"),
                 (IndexTab::Markers, "Markers"),
             ] {
-                if ui
-                    .selectable_label(self.pages.edit().index == tab, label)
-                    .clicked()
-                {
-                    self.pages.set_index(tab);
+                if ui.selectable_label(env.index_tab == tab, label).clicked() {
+                    out.set_index_tab = Some(tab);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button("Options", |ui| match self.pages.edit().index {
+                ui.menu_button("Options", |ui| match env.index_tab {
                     IndexTab::Edits => {
-                        let (exp, act) = self.timeline.edit_index_menu(
-                            ui,
-                            active_layout.as_deref(),
-                            &saved_layouts,
-                        );
-                        export_csv = exp;
+                        let (exp, act) = self.edit_index_menu(ui, active_layout, saved_layouts);
+                        out.export_csv = exp;
                         layout_act = act;
                     }
-                    IndexTab::Tracks => self.timeline.track_index_menu(ui),
-                    IndexTab::Markers => export_pdf = self.timeline.marker_index_menu(ui),
+                    IndexTab::Tracks => self.track_index_menu(ui),
+                    IndexTab::Markers => out.export_pdf = self.marker_index_menu(ui),
                 });
-                if self.pages.edit().index == IndexTab::Markers {
+                if env.index_tab == IndexTab::Markers {
                     if ui
                         .selectable_label(
-                            self.timeline.index.marker_mode == MarkerMode::Thumbnails,
+                            self.index.marker_mode == MarkerMode::Thumbnails,
                             "Thumbnails",
                         )
                         .clicked()
                     {
-                        self.timeline.index.marker_mode = MarkerMode::Thumbnails;
+                        self.index.marker_mode = MarkerMode::Thumbnails;
                     }
                     if ui
-                        .selectable_label(
-                            self.timeline.index.marker_mode == MarkerMode::List,
-                            "List",
-                        )
+                        .selectable_label(self.index.marker_mode == MarkerMode::List, "List")
                         .clicked()
                     {
-                        self.timeline.index.marker_mode = MarkerMode::List;
+                        self.index.marker_mode = MarkerMode::List;
                     }
                 }
             });
         });
         ui.separator();
         if let Some(act) = layout_act {
-            self.run_layout_action(act);
+            self.run_layout_action(act, env.index_layouts, &mut out);
         }
-        if export_csv {
-            self.export_edit_index(ui.ctx());
+        match env.index_tab {
+            IndexTab::Edits => self.edit_index(sheet_id, ui, p, env, &mut out),
+            IndexTab::Tracks => self.track_index(sheet_id, ui, p, &mut out),
+            IndexTab::Markers => self.marker_index(sheet_id, ui, p, env.tiles, &mut out),
         }
-        if export_pdf {
-            self.export_markers_pdf(ui.ctx());
-        }
-        match self.pages.edit().index {
-            IndexTab::Edits => self.edit_index(sheet_id, ui, &p),
-            IndexTab::Tracks => self.track_index(sheet_id, ui, &p),
-            IndexTab::Markers => self.marker_index(sheet_id, ui, &p),
-        }
+        out
     }
 
-    fn sync_column_layout(&mut self) {
-        let active = self.snap.index_layout.clone();
-        let layout = active
-            .as_deref()
-            .and_then(|n| self.snap.index_layouts.get(n))
-            .cloned();
+    pub(crate) fn set_saving_csv(&mut self, picked: Picked) {
+        self.index.saving = Some(picked);
+    }
+
+    pub(crate) fn set_saving_pdf(&mut self, picked: Picked) {
+        self.index.saving_pdf = Some(picked);
+    }
+
+    fn sync_column_layout(
+        &mut self,
+        active: Option<&str>,
+        layouts: &BTreeMap<String, IndexColumnLayout>,
+    ) {
+        let active = active.map(str::to_owned);
+        let layout = active.as_deref().and_then(|n| layouts.get(n)).cloned();
         let want = (active, layout);
-        if self.timeline.index.applied_layout.as_ref() == Some(&want) {
+        if self.index.applied_layout.as_ref() == Some(&want) {
             return;
         }
         match &want.1 {
-            Some(l) => self.timeline.index.edit_cols.apply_edit_layout(l),
-            None => self.timeline.index.edit_cols = Columns::new(&EDIT_WIDTHS),
+            Some(l) => self.index.edit_cols.apply_edit_layout(l),
+            None => self.index.edit_cols = Columns::new(&EDIT_WIDTHS),
         }
-        self.timeline.index.applied_layout = Some(want);
+        self.index.applied_layout = Some(want);
     }
 
-    fn run_layout_action(&mut self, act: LayoutAction) {
+    fn run_layout_action(
+        &mut self,
+        act: LayoutAction,
+        layouts: &BTreeMap<String, IndexColumnLayout>,
+        out: &mut IndexOut,
+    ) {
         match act {
             LayoutAction::Use(name) => {
                 if name.is_none() {
-                    self.timeline.index.edit_cols = Columns::new(&EDIT_WIDTHS);
-                } else if let Some(l) = name
-                    .as_deref()
-                    .and_then(|n| self.snap.index_layouts.get(n))
-                    .cloned()
-                {
-                    self.timeline.index.edit_cols.apply_edit_layout(&l);
+                    self.index.edit_cols = Columns::new(&EDIT_WIDTHS);
+                } else if let Some(l) = name.as_deref().and_then(|n| layouts.get(n)).cloned() {
+                    self.index.edit_cols.apply_edit_layout(&l);
                 }
-                self.send_request(Request::Timeline(TimelineCommand::IndexLayoutsUse { name }));
+                out.send
+                    .push(Request::Timeline(TimelineCommand::IndexLayoutsUse { name }));
             }
             LayoutAction::Create => {
-                self.timeline.index.creating_layout = Some((String::new(), true));
+                self.index.creating_layout = Some((String::new(), true));
             }
             LayoutAction::Delete(name) => {
-                self.send_request(Request::Timeline(TimelineCommand::IndexLayoutsDelete {
-                    name,
-                }));
+                out.send
+                    .push(Request::Timeline(TimelineCommand::IndexLayoutsDelete {
+                        name,
+                    }));
             }
         }
     }
 
-    fn column_layout_window(&mut self, ctx: &egui::Context) {
-        let Some((mut name, mut focus)) = self.timeline.index.creating_layout.take() else {
+    fn column_layout_window(&mut self, ctx: &egui::Context, out: &mut IndexOut) {
+        let Some((mut name, mut focus)) = self.index.creating_layout.take() else {
             return;
         };
         let prompt = NamePrompt {
@@ -797,20 +816,21 @@ impl Workspace {
         };
         match dialog::name_window(ctx, prompt, &mut name, &mut focus, |_, _| {}) {
             Some(true) => {
-                let cols = &self.timeline.index.edit_cols;
+                let cols = &self.index.edit_cols;
                 let shown = cols.shown();
                 let columns: Vec<IndexColumn> =
                     shown.iter().map(|&c| IndexColumn::ALL[c]).collect();
                 let widths: Vec<f32> = shown.iter().map(|&c| cols.widths[c]).collect();
-                self.send_request(Request::Timeline(TimelineCommand::IndexLayoutsSave {
-                    name: name.trim().to_owned(),
-                    columns,
-                    widths,
-                    overwrite: true,
-                }));
+                out.send
+                    .push(Request::Timeline(TimelineCommand::IndexLayoutsSave {
+                        name: name.trim().to_owned(),
+                        columns,
+                        widths,
+                        overwrite: true,
+                    }));
             }
             Some(false) => {}
-            None => self.timeline.index.creating_layout = Some((name, focus)),
+            None => self.index.creating_layout = Some((name, focus)),
         }
     }
 
@@ -818,32 +838,39 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         p: &Arc<Project>,
+        missing: &Arc<HashSet<MediaId>>,
         tracks: &[TrackId],
     ) -> Arc<EditRows> {
-        let filter = self.timeline.index.filter.clone();
-        let missing = self.snap.missing.clone();
+        let filter = self.index.filter.clone();
         let key = (
             Arc::as_ptr(p) as usize,
             p.rev,
-            Arc::as_ptr(&missing) as usize,
+            Arc::as_ptr(missing) as usize,
             filter,
             tracks.to_vec(),
         );
-        if let Some(rows) = self.timeline.index.kept.get(&key) {
+        if let Some(rows) = self.index.kept.get(&key) {
             return rows.clone();
         }
         let present = |m: &vidcut_project::model::Media| !missing.contains(&m.id);
         let rows = bridge::ask().index_rows(p, sheet_id, &key.3, tracks, &present);
         let rows = Arc::new(EditRows::of(rows));
-        self.timeline.index.kept.insert(key, rows.clone());
+        self.index.kept.insert(key, rows.clone());
         rows
     }
 
-    fn edit_index(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, p: &Arc<Project>) {
-        let tracks = self.timeline.active_tracks(p, sheet_id);
-        let kept = self.index_rows(sheet_id, p, &tracks);
-        let at = self.snap.timeline.position;
-        let shown = match self.timeline.index.filter {
+    fn edit_index(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        p: &Arc<Project>,
+        env: &IndexEnv<'_>,
+        out: &mut IndexOut,
+    ) {
+        let tracks = self.active_tracks(p, sheet_id);
+        let kept = self.index_rows(sheet_id, p, env.missing, &tracks);
+        let at = env.timeline_pos;
+        let shown = match self.index.filter {
             IndexFilter::Audio => None,
             _ => p.shown_clip(sheet_id, at).and_then(|c| kept.of_clip(c)),
         };
@@ -851,14 +878,14 @@ impl Workspace {
         let rows = &kept.rows;
         let now =
             (current.map(|i| (rows[i].clip, rows[i].transition))).filter(|n| *n != (None, None));
-        let scroll_to = current.filter(|_| self.timeline.index.followed != now);
-        self.timeline.index.followed = now;
+        let scroll_to = current.filter(|_| self.index.followed != now);
+        self.index.followed = now;
         let titles: Vec<&str> = IndexColumn::ALL.iter().map(|c| c.title()).collect();
         let picked = |r: usize| Some(r) == current;
-        let active_layout = self.snap.index_layout.clone();
-        let saved_layouts = self.snap.index_layouts.clone();
+        let active_layout = env.index_layout;
+        let saved_layouts = env.index_layouts;
         let mut layout_act = None;
-        let out = table_with_head(
+        let table_out = table_with_head(
             ui,
             Table {
                 id: "edit-index",
@@ -867,108 +894,88 @@ impl Workspace {
                 picked: &picked,
                 scroll_to,
             },
-            &mut self.timeline.index.edit_cols,
+            &mut self.index.edit_cols,
             &mut |ui, r, c| cell_text(ui, &rows[r].cell(IndexColumn::ALL[c])),
             None,
             Some(&mut |ui| {
-                if let Some(act) =
-                    column_layouts_submenu(ui, active_layout.as_deref(), &saved_layouts)
-                {
+                if let Some(act) = column_layouts_submenu(ui, active_layout, saved_layouts) {
                     layout_act = Some(act);
                 }
             }),
         );
         if let Some(act) = layout_act {
-            self.run_layout_action(act);
+            self.run_layout_action(act, env.index_layouts, out);
         }
-        if let Some(r) = out.clicked.or(out.doubled) {
-            self.seek(PlayerId::Timeline, rows[r].start, false);
+        if let Some(r) = table_out.clicked.or(table_out.doubled) {
+            out.seek = Some(rows[r].start);
         }
     }
 
-    fn export_edit_index(&mut self, ctx: &egui::Context) {
-        let stem = (self.snap.project.as_ref())
-            .and_then(|s| s.path.file_stem())
-            .map_or("timeline".into(), |s| s.to_string_lossy().into_owned());
-        let file = format!("{stem} Edit Index.csv");
-        let dialogs = self.desk.pickers.clone();
-        let folder = (self.desk.folders.get(Kind::Exports))
-            .or_else(|| self.project_folder())
-            .unwrap_or_else(|| PathBuf::from("."));
-        self.timeline.index.saving = Some(Picked::ask(
-            ctx,
-            dialogs.save_file("Export Edit Index", &folder, &file, &["csv", "txt"]),
-        ));
-    }
-
-    fn index_export_done(&mut self, sheet_id: &SheetId) {
-        let Some(picked) = &self.timeline.index.saving else {
+    fn index_export_done(
+        &mut self,
+        sheet_id: &SheetId,
+        project: Option<&Arc<Project>>,
+        out: &mut IndexOut,
+    ) {
+        let Some(picked) = &self.index.saving else {
             return;
         };
         let Some(path) = picked.take() else {
             return;
         };
-        self.timeline.index.saving = None;
-        let (Some(path), Some(p)) = (path, self.project_shared()) else {
+        self.index.saving = None;
+        let (Some(path), Some(p)) = (path, project) else {
             return;
         };
-        let cols = &self.timeline.index.edit_cols;
+        let cols = &self.index.edit_cols;
         let columns: Vec<IndexColumn> = cols.shown().iter().map(|&c| IndexColumn::ALL[c]).collect();
         let tracks: Vec<TrackRef> = self
-            .timeline
-            .active_tracks(&p, sheet_id)
+            .active_tracks(p, sheet_id)
             .into_iter()
             .map(TrackRef::Id)
             .collect();
-        self.send_request(Request::Timeline(TimelineCommand::TimelineIndex(
-            TimelineIndex {
-                filter: self.timeline.index.filter.clone(),
-                tracks,
-                out: Some(path),
-                columns,
-                layout: None,
-                overwrite: true,
-            },
-        )));
+        out.send
+            .push(Request::Timeline(TimelineCommand::TimelineIndex(
+                TimelineIndex {
+                    filter: self.index.filter.clone(),
+                    tracks,
+                    out: Some(path),
+                    columns,
+                    layout: None,
+                    overwrite: true,
+                },
+            )));
     }
 
-    fn export_markers_pdf(&mut self, ctx: &egui::Context) {
-        let stem = (self.snap.project.as_ref())
-            .and_then(|s| s.path.file_stem())
-            .map_or("timeline".into(), |s| s.to_string_lossy().into_owned());
-        let file = format!("{stem} Markers Report.pdf");
-        let dialogs = self.desk.pickers.clone();
-        let folder = (self.desk.folders.get(Kind::Exports))
-            .or_else(|| self.project_folder())
-            .unwrap_or_else(|| PathBuf::from("."));
-        self.timeline.index.saving_pdf = Some(Picked::ask(
-            ctx,
-            dialogs.save_file("Export Markers Report", &folder, &file, &["pdf"]),
-        ));
-    }
-
-    fn marker_pdf_done(&mut self) {
-        let Some(picked) = &self.timeline.index.saving_pdf else {
+    fn marker_pdf_done(&mut self, out: &mut IndexOut) {
+        let Some(picked) = &self.index.saving_pdf else {
             return;
         };
         let Some(path) = picked.take() else {
             return;
         };
-        self.timeline.index.saving_pdf = None;
+        self.index.saving_pdf = None;
         let Some(path) = path else {
             return;
         };
-        self.send_request(Request::Timeline(TimelineCommand::MarkersExport(
-            MarkersExport {
-                color: self.timeline.index.marker_color.clone(),
-                overwrite: true,
-                ..MarkersExport::new(path)
-            },
-        )));
+        out.send
+            .push(Request::Timeline(TimelineCommand::MarkersExport(
+                MarkersExport {
+                    color: self.index.marker_color.clone(),
+                    overwrite: true,
+                    ..MarkersExport::new(path)
+                },
+            )));
     }
 
-    fn track_index(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, p: &Arc<Project>) {
-        let rows = track_rows(p, sheet_id, self.timeline.index.kinds);
+    fn track_index(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        p: &Arc<Project>,
+        index_out: &mut IndexOut,
+    ) {
+        let rows = track_rows(p, sheet_id, self.index.kinds);
         let mut sets: Vec<TrackSet> = Vec::new();
         let mut menu_sets: Vec<TrackSet> = Vec::new();
         let mut renamed: Option<(RowTrack, String)> = None;
@@ -982,7 +989,7 @@ impl Workspace {
             dragging_track,
             renaming,
             ..
-        } = &mut self.timeline.index;
+        } = &mut self.index;
         let picked = |r: usize| picked_tracks.contains(&rows[r].track);
         let out = table(
             ui,
@@ -1205,49 +1212,57 @@ impl Workspace {
             });
         }
         sets.extend(menu_sets);
-        let requests = sets
-            .into_iter()
-            .map(|s| Request::Timeline(TimelineCommand::TrackSet(s)))
-            .collect();
-        self.send_requests(requests, None);
+        index_out.send.extend(
+            sets.into_iter()
+                .map(|s| Request::Timeline(TimelineCommand::TrackSet(s))),
+        );
         if let Some((from, to)) = moved {
-            self.send_request(Request::Timeline(TimelineCommand::TrackMove {
-                track: row_track_ref(from),
-                to: row_track_ref(to),
-            }));
+            index_out
+                .send
+                .push(Request::Timeline(TimelineCommand::TrackMove {
+                    track: row_track_ref(from),
+                    to: row_track_ref(to),
+                }));
         }
         if let Some(ids) = removed {
-            self.timeline.index.picked_tracks.clear();
-            let gone = ids
-                .into_iter()
-                .map(|t| {
-                    Request::Timeline(TimelineCommand::TrackRemove {
-                        track: row_track_ref(t),
-                        force: true,
-                    })
+            self.index.picked_tracks.clear();
+            index_out.send.extend(ids.into_iter().map(|t| {
+                Request::Timeline(TimelineCommand::TrackRemove {
+                    track: row_track_ref(t),
+                    force: true,
                 })
-                .collect();
-            self.send_requests(gone, None);
+            }));
         }
     }
 
-    fn marker_index(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, p: &Arc<Project>) {
+    fn marker_index(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        p: &Arc<Project>,
+        tiles: Option<&dyn crate::bridge::Strips>,
+        index_out: &mut IndexOut,
+    ) {
         ui.horizontal(|ui| {
             ui.label(dim("Search"));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.timeline.index.search).desired_width(160.0),
-            );
+            ui.add(egui::TextEdit::singleline(&mut self.index.search).desired_width(160.0));
         });
-        let rows = self.timeline.marker_rows(sheet_id, p);
-        match self.timeline.index.marker_mode {
-            MarkerMode::List => self.marker_list(ui, p, &rows),
-            MarkerMode::Thumbnails => self.marker_grid(ui, p, &rows),
+        let rows = self.marker_rows(sheet_id, p);
+        match self.index.marker_mode {
+            MarkerMode::List => self.marker_list(ui, p, tiles, &rows, index_out),
+            MarkerMode::Thumbnails => self.marker_grid(ui, p, tiles, &rows, index_out),
         }
     }
 
-    fn marker_list(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, rows: &[MarkerRow]) {
+    fn marker_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Arc<Project>,
+        tiles: Option<&dyn crate::bridge::Strips>,
+        rows: &[MarkerRow],
+        index_out: &mut IndexOut,
+    ) {
         let ctx = ui.ctx().clone();
-        let tiles = self.desk.tiles.as_deref();
         let mut sets: Vec<MarkersSet> = Vec::new();
         let IndexView {
             marker_cols,
@@ -1255,7 +1270,7 @@ impl Workspace {
             sort,
             picked_marker,
             ..
-        } = &mut self.timeline.index;
+        } = &mut self.index;
         let picked = |r: usize| picked_marker.as_ref() == Some(&marker_key(&rows[r]));
         let out = table(
             ui,
@@ -1344,26 +1359,31 @@ impl Workspace {
             *picked_marker = Some(marker_key(&rows[r]));
         }
         let seek = out.doubled.map(|r| rows[r].at);
-        let requests = sets
-            .into_iter()
-            .map(|s| Request::Timeline(TimelineCommand::MarkersSet(s)))
-            .collect();
-        self.send_requests(requests, None);
+        index_out.send.extend(
+            sets.into_iter()
+                .map(|s| Request::Timeline(TimelineCommand::MarkersSet(s))),
+        );
         if let Some(at) = seek {
-            self.seek(PlayerId::Timeline, at, false);
+            index_out.seek = Some(at);
         }
     }
 
-    fn marker_grid(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, rows: &[MarkerRow]) {
+    fn marker_grid(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Arc<Project>,
+        tiles: Option<&dyn crate::bridge::Strips>,
+        rows: &[MarkerRow],
+        index_out: &mut IndexOut,
+    ) {
         let ctx = ui.ctx().clone();
-        let tiles = self.desk.tiles.as_deref();
         let mut seek = None;
         let avail = ui.available_width().max(160.0);
         let card_w = 164.0f32;
         let cols = ((avail / (card_w + 8.0)).floor() as usize).max(1);
         let row_count = rows.len().div_ceil(cols);
         let colors = theme::colors();
-        let picked_marker = &mut self.timeline.index.picked_marker;
+        let picked_marker = &mut self.index.picked_marker;
         egui::ScrollArea::vertical()
             .id_salt("marker-grid")
             .auto_shrink([false, false])
@@ -1467,12 +1487,12 @@ impl Workspace {
                 }
             });
         if let Some(at) = seek {
-            self.seek(PlayerId::Timeline, at, false);
+            index_out.seek = Some(at);
         }
     }
 }
 
-impl crate::panels::timeline::TimelineView {
+impl TimelineView {
     fn edit_index_menu(
         &mut self,
         ui: &mut egui::Ui,
