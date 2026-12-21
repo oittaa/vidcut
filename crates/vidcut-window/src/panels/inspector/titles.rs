@@ -493,12 +493,25 @@ fn commands(d: &TitleDialog, sends: Vec<Request>) -> Vec<Request> {
 
 #[derive(Default)]
 pub(crate) struct TitleOut {
-    pub(crate) send: Vec<Request>,
+    pub(crate) batches: Vec<Vec<Request>>,
     pub(crate) seek: Option<i64>,
     pub(crate) say: Option<String>,
     pub(crate) title_landing: Option<(ClipId, Title)>,
     pub(crate) sync_preview: bool,
     pub(crate) open_title: Option<ClipId>,
+}
+
+impl TitleOut {
+    fn push_one(&mut self, req: Request) {
+        self.batches.push(vec![req]);
+    }
+
+    fn push_batch(&mut self, reqs: impl IntoIterator<Item = Request>) {
+        let reqs: Vec<Request> = reqs.into_iter().collect();
+        if !reqs.is_empty() {
+            self.batches.push(reqs);
+        }
+    }
 }
 
 impl Inspector {
@@ -628,7 +641,7 @@ impl Inspector {
                 }
             }
             KeyClick::Toggle if keyed.is_empty() => {
-                out.send.extend(items.into_iter().map(|(p, _)| {
+                out.push_batch(items.into_iter().map(|(p, _)| {
                     let mut cmd =
                         KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))));
                     cmd.param = p;
@@ -637,12 +650,12 @@ impl Inspector {
                 }));
             }
             KeyClick::Toggle => {
-                out.send.extend(keyed.into_iter().map(|p| {
+                out.push_batch(keyed.into_iter().map(|p| {
                     Request::Picture(PictureCommand::KeyframesRemove { target: pick(p) })
                 }));
             }
             KeyClick::Ease(e) => {
-                out.send.extend(keyed.into_iter().map(|p| {
+                out.push_batch(keyed.into_iter().map(|p| {
                     let mut cmd = KeyframesSet::new(pick(p));
                     cmd.ease = Some(e);
                     Request::Picture(PictureCommand::KeyframesSet(cmd))
@@ -681,13 +694,12 @@ impl Inspector {
                     cmd.at = Some(TimeSpec::Frames(at));
                     Request::Picture(PictureCommand::KeyframesAdd(cmd))
                 };
-                out.send.push(req);
+                out.push_one(req);
             }
             KeyClick::Ease(e) => {
                 let mut cmd = KeyframesSet::new(target);
                 cmd.ease = Some(e);
-                out.send
-                    .push(Request::Picture(PictureCommand::KeyframesSet(cmd)));
+                out.push_one(Request::Picture(PictureCommand::KeyframesSet(cmd)));
             }
         }
     }
@@ -761,7 +773,7 @@ impl Inspector {
             .filter(|d| d.dirty)
             .and_then(|d| self.title_changes(p, sheet_id, &d))
         {
-            out.send = sends;
+            out.push_batch(sends);
             out.title_landing = Some((clip, t));
         }
         out
@@ -787,7 +799,7 @@ impl Inspector {
             let mut sent = false;
             for text in passed {
                 if text != s.text {
-                    out.send.push(Request::Picture(PictureCommand::TitlesSet {
+                    out.push_one(Request::Picture(PictureCommand::TitlesSet {
                         clip: ClipRef::Id(d.clip),
                         at: Some(TimeSpec::Frames(d.at)),
                         change: Box::new(TitlesChange {
@@ -802,7 +814,7 @@ impl Inspector {
             let sends = commands(&d, changes(d.clip, &t, &s, d.at));
             d.fade = None;
             if !sends.is_empty() {
-                out.send.extend(sends);
+                out.push_batch(sends);
                 sent = true;
             }
             if sent {
@@ -1169,7 +1181,7 @@ impl Inspector {
                     if sends.is_empty() {
                         d.loaded = false;
                     } else {
-                        title_out.send.extend(sends);
+                        title_out.push_batch(sends);
                         title_out.title_landing = Some((d.clip, t));
                     }
                     d.dirty = false;
