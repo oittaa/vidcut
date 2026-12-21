@@ -379,7 +379,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - `VIDCUT_LOG=debug,ffmpeg=info` writes what vidcut decodes and draws, and why.
   - The messages of FFmpeg come from the part `ffmpeg`. Those of transcribe.cpp and ggml come from `transcribe_cpp`.
   - A crash is written to the log from the part `panic`.
-  - The debug line of `vidcut_play::export` comes at the end of each export. It tells where the time of the frames went, in seconds.
+  - The debug line of `vidcut_export::export` comes at the end of each export. It tells where the time of the frames went, in seconds.
     - On the export thread: decoding, mixing the sound, and waiting for the draw thread.
     - On the draw thread: waiting for frames, drawing, GPU uploads, and waiting for the encoder's thread.
     - The drawing has four parts: the decoded picture in, the draw, waiting for a free output buffer, and the encoder's planes.
