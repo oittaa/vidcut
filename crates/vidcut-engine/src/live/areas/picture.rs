@@ -88,7 +88,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 now_ms: vidcut_system::time::now_ms(),
                 project: Some(tag),
                 playhead: Some(playhead),
-                known: vidcut_edit::editor::KnownValues::default(),
+                known: crate::env::known_values(),
                 fetched_steps: std::collections::HashSet::new(),
                 handed: None,
                 heard_only: false,

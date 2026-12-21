@@ -203,7 +203,7 @@ impl Live {
             now_ms: vidcut_system::time::now_ms(),
             project: Some(tag),
             playhead,
-            known: vidcut_edit::editor::KnownValues::default(),
+            known: crate::env::known_values(),
             fetched_steps: std::collections::HashSet::new(),
             handed: None,
             heard_only: false,

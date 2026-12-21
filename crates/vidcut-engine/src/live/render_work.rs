@@ -220,7 +220,9 @@ pub(in crate::live) fn run_cache(
         .round()
         .max(1.0) as i64;
     let mut shown = (*work.base).clone();
-    work.cache.apply_clips(&mut shown, &setup, &Path::is_file);
+    for file in work.cache.apply_clips(&mut shown, &setup, &Path::is_file) {
+        vidcut_export::render_cache::touch_video(&file);
+    }
     let kept = vidcut_play::player::Kept::of(&work.base, &shown);
     struct PlayerKept(vidcut_play::player::Kept);
     impl vidcut_export::render_cache::KeptPictures for PlayerKept {

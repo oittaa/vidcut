@@ -75,7 +75,10 @@ impl Kept {
 
     pub(in crate::live) fn apply(&self, plan: &mut RenderPlan, project: &Project) {
         let of = (project, project.settings.render_cache);
-        self.with(of, |setup| self.lock().apply(plan, setup, &Path::is_file));
+        let used = self.with(of, |setup| self.lock().apply(plan, setup, &Path::is_file));
+        for file in &used {
+            vidcut_export::render_cache::touch_video(file);
+        }
     }
 }
 
@@ -216,7 +219,14 @@ impl Background {
         };
         self.indexed();
         let of = (project, project.settings.render_cache);
-        let marked = (self.kept).with(of, |setup| self.kept.lock().mark(&base, setup, stretch));
+        let marked = (self.kept).with(of, |setup| {
+            let mut cache = self.kept.lock();
+            let marked = cache.mark(&base, setup, stretch);
+            if marked {
+                vidcut_export::render_cache::flush_drops(cache.index_mut());
+            }
+            marked
+        });
         if marked {
             self.done = false;
         }
