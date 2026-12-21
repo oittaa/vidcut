@@ -1,19 +1,14 @@
 pub(crate) mod fix;
-pub(crate) mod flashvsr;
+pub mod flashvsr;
 pub mod macos;
 pub mod nanovsr;
-pub mod sizes;
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vidcut_plan::render::{RenderPlan, Shape, VideoPiece};
-use vidcut_project::model::{
-    Media, MediaFile, Project, TimelineSpace, Upscale, Upscaler, VideoInfo,
-};
+use vidcut_project::model::{TimelineSpace, Upscale, Upscaler};
 
 use crate::models::Need;
 use vidcut_media::error::{Error, Result};
@@ -37,36 +32,19 @@ pub fn get_ready(dir: &Path, upscaler: Upscaler, download: bool) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn off_here(upscaler: Upscaler) -> bool {
+pub fn off_here(upscaler: Upscaler) -> bool {
     matches!(upscaler, Upscaler::AiFast | Upscaler::AiSlow)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn off_here(_upscaler: Upscaler) -> bool {
+pub fn off_here(_upscaler: Upscaler) -> bool {
     false
 }
 
-pub fn unfit(m: &Media, upscaler: Upscaler, _timeline: TimelineSpace) -> Option<&'static str> {
-    if off_here(upscaler) {
-        return Some("pictures on macOS");
-    }
-    let v = m.video_as_read()?;
-    let from = sizes::display_of(shape_of(&v));
-    why_not(upscaler, from)
-}
-
-fn why_not(upscaler: Upscaler, from: (u32, u32)) -> Option<&'static str> {
+pub fn why_not(upscaler: Upscaler, from: (u32, u32)) -> Option<&'static str> {
     match upscaler {
         Upscaler::Macos => macos::too_large(from).then_some(macos::TOO_LARGE),
         Upscaler::AiFast | Upscaler::AiSlow | Upscaler::Classic => None,
-    }
-}
-
-fn shape_of(v: &VideoInfo) -> Shape {
-    Shape {
-        size: (v.width, v.height),
-        sar: (v.sar[0], v.sar[1]),
-        rotation: v.rotation,
     }
 }
 
@@ -377,143 +355,6 @@ pub fn settle(upscaler: Upscaler) {
     if upscaler == Upscaler::AiFast {
         nanovsr::settle();
     }
-}
-
-struct Enlarging<'a> {
-    media: &'a Media,
-    upscaler: Upscaler,
-    from: (u32, u32),
-    made: (u32, u32),
-}
-
-fn enlarging<'a>(p: &'a Project, plans: &[&RenderPlan]) -> Vec<Enlarging<'a>> {
-    let mut probed: HashMap<MediaFile, Option<Shape>> = HashMap::new();
-    let mut work = Vec::new();
-    for plan in plans {
-        for (layer, _) in plan
-            .video
-            .iter()
-            .flat_map(VideoPiece::with_flat_pieces)
-            .flat_map(VideoPiece::layers)
-        {
-            let VideoPiece::Source {
-                media,
-                path,
-                upscale,
-                placed,
-                ..
-            } = layer
-            else {
-                continue;
-            };
-            if !upscale.ai() {
-                continue;
-            }
-            let Some(m) = media.and_then(|id| p.media(id)) else {
-                continue;
-            };
-            let shape = if **path == *m.path {
-                let Some(v) = m.video_as_read() else {
-                    continue;
-                };
-                shape_of(&v)
-            } else {
-                let entry = probed.entry(path.clone()).or_insert_with(|| {
-                    vidcut_media::probe::probe(path, None)
-                        .ok()
-                        .and_then(|i| i.video)
-                        .map(|v| Shape {
-                            size: (v.width, v.height),
-                            sar: v.sar,
-                            rotation: v.rotation,
-                        })
-                });
-                match *entry {
-                    Some(found) => found,
-                    None => match m.fresh_proxy() {
-                        Some(proxy) => Shape {
-                            size: (proxy.width, proxy.height),
-                            sar: (1, 1),
-                            rotation: 0,
-                        },
-                        None => continue,
-                    },
-                }
-            };
-            let out = (plan.width, plan.height);
-            let sizes = sizes::ai_sizes(shape, out, placed, *upscale);
-            if let Some((from, made)) = sizes {
-                work.push(Enlarging {
-                    media: m,
-                    upscaler: upscale.upscaler,
-                    from,
-                    made,
-                });
-            }
-        }
-    }
-    work
-}
-
-fn listed(files: impl Iterator<Item = String>) -> String {
-    let mut files: Vec<String> = files.collect();
-    files.sort();
-    files.dedup();
-    files.join(", ")
-}
-
-pub fn check<'a>(
-    p: &Project,
-    plans: impl IntoIterator<Item = &'a RenderPlan>,
-    dir: &Path,
-    download: bool,
-) -> Result<()> {
-    let plans: Vec<&RenderPlan> = plans.into_iter().collect();
-    let work = enlarging(p, &plans);
-    let files = listed(
-        work.iter()
-            .filter(|w| off_here(w.upscaler))
-            .map(|w| w.media.name.clone()),
-    );
-    if !files.is_empty() {
-        return Err(off(&files));
-    }
-    for upscaler in [Upscaler::AiSlow, Upscaler::Macos] {
-        let files = listed(
-            work.iter()
-                .filter(|w| w.upscaler == upscaler)
-                .filter_map(|w| {
-                    why_not(upscaler, w.from).map(|why| format!("{} ({why})", w.media.name))
-                }),
-        );
-        if !files.is_empty() {
-            return Err(refused(upscaler, &files));
-        }
-    }
-    let mut fast_sizes: Vec<(u32, u32)> = work
-        .iter()
-        .filter(|w| w.upscaler == Upscaler::AiFast)
-        .map(|w| w.from)
-        .collect();
-    fast_sizes.sort();
-    fast_sizes.dedup();
-    if !fast_sizes.is_empty() {
-        nanovsr::check(&fast_sizes, dir, download)?;
-    }
-    let mut sizes: Vec<flashvsr::Sizes> = work
-        .iter()
-        .filter(|w| w.upscaler == Upscaler::AiSlow)
-        .map(|w| (w.from, w.made))
-        .collect();
-    sizes.sort();
-    sizes.dedup();
-    if !sizes.is_empty() {
-        flashvsr::check(&sizes, dir, download)?;
-    }
-    if work.iter().any(|w| w.upscaler == Upscaler::Macos) {
-        macos::get_ready(download)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

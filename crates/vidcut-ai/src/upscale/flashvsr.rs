@@ -60,9 +60,9 @@ pub(crate) fn get_ready(dir: &Path, download: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) type Sizes = ((u32, u32), (u32, u32));
+pub type Sizes = ((u32, u32), (u32, u32));
 
-pub(crate) fn check(sizes: &[Sizes], dir: &Path, download: bool) -> Result<()> {
+pub fn check(sizes: &[Sizes], dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     with_engine(|gpu, _| {
         for (source, size) in sizes {

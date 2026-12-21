@@ -4,9 +4,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use transcribe_cpp as tc;
-use vidcut_plan::render::{AudioPiece, RenderPlan, SoundFile, SoundSource};
 use vidcut_project::analysis::VoiceActivity;
-use vidcut_project::model::Media;
 use vidcut_project::speech::{FindSpeech, SpeakerModel};
 use vidcut_project::transcript::{self, Asked, RATE, Said, Speech, Timing, Turn, Word};
 
@@ -14,13 +12,6 @@ use crate::models::{Fetch, File, Need, fetch, listed, network, present, size};
 use vidcut_media::cancel::CANCELLED;
 use vidcut_media::error::{Error, Result};
 use vidcut_media::sound::Reads;
-
-pub type Mix<'a> = &'a dyn Fn(
-    &[Vec<vidcut_plan::render::AudioPiece>],
-    &[vidcut_plan::render::Strip],
-    u32,
-    u16,
-) -> Reads;
 use vidcut_project::export::notes::{Note, Progress, SpeechNote, Stage};
 
 use vidcut_project::catalog::{self, Measure};
@@ -133,7 +124,6 @@ pub struct Options<'a> {
     pub models: &'a Path,
     pub gpu: bool,
     pub key: Option<String>,
-    pub mix: Mix<'a>,
 }
 
 pub(crate) fn run_id() -> String {
@@ -358,7 +348,7 @@ fn files(asked: &Asked, dir: &Path) -> Result<(PathBuf, PathBuf)> {
     Ok((model, vad))
 }
 
-fn listen(
+pub fn listen(
     mut mix: Reads,
     total: i64,
     path: &Path,
@@ -375,29 +365,6 @@ fn listen(
         report(path, Stage::Listening, ms(done), ms(total), started);
     }
     Ok(())
-}
-
-pub(crate) fn heard_plan(
-    plan: &RenderPlan,
-    mix: Mix<'_>,
-    path: &Path,
-    started: Instant,
-) -> Result<Vec<f32>> {
-    if plan.sample_rate != RATE {
-        return Err(Error::Invalid(format!(
-            "speech is heard at {RATE} Hz, not {} Hz",
-            plan.sample_rate
-        )));
-    }
-    let total = plan.samples().max(0);
-    let channels = plan.channels.max(1);
-    let mut pcm = Vec::with_capacity(total as usize * usize::from(channels));
-    let mix = mix(&plan.audio, &plan.strips, RATE, channels);
-    listen(mix, total, path, started, |more| {
-        pcm.extend_from_slice(more);
-        Ok(())
-    })?;
-    Ok(pcm)
 }
 
 pub(crate) struct Found {
@@ -595,77 +562,29 @@ fn vad_model(vad: &Path) -> Result<tc::Model> {
     .map_err(tc_error)
 }
 
-pub fn voice_activity(
-    media: &Media,
-    stream: u32,
+pub fn voice_activity_reads(
+    reads: Reads,
+    total: i64,
+    path: &Path,
+    start: f64,
     models: &Path,
     download: bool,
-    mix: Mix<'_>,
 ) -> Result<VoiceActivity> {
     get_ready(models, &[], true, download)?;
     let started = Instant::now();
-    let a = media
-        .info
-        .audio
-        .iter()
-        .find(|a| a.index == stream)
-        .ok_or_else(|| Error::Invalid(format!("{}: no audio stream {stream}", media.id)))?;
-    let secs = if a.duration > 0.0 {
-        a.duration
-    } else {
-        media.info.duration
-    };
-    let total = (secs * f64::from(RATE)).ceil() as i64;
-    let lane = vec![AudioPiece::Source {
-        from: SoundSource::File(Box::new(SoundFile {
-            media: media.id,
-            path: media.file(),
-            stream,
-            heard: None,
-            origin: a.first_pts,
-        })),
-        source_sample: 0,
-        samples: total,
-        gain_db: 0.0,
-        silent: false,
-        speed: 1.0,
-        joined: false,
-        elastic_wave: vidcut_project::model::ElasticWave::Off,
-        opens: true,
-        fade: None,
-        edges: Box::default(),
-        isolation: None,
-        keyed: None,
-        pan: 0.0,
-        pan_keyed: None,
-        equalizer: None,
-        leveler: None,
-        compressor: None,
-        noise_reduction: None,
-        reverb: None,
-        plugins: Box::default(),
-        clip: None,
-        plugin_slots: Box::default(),
-    }];
     let model = vad_model(&crate::models::file_path(models, SILERO_VAD.name)?)?;
     let frame = model.vad_info().map_err(tc_error)?.frame_samples.max(1);
     let mut session = model.vad_session().map_err(tc_error)?;
     let mut speech = Vec::new();
-    listen(
-        mix(&[lane], &[], RATE, 1),
-        total,
-        &media.path,
-        started,
-        |pcm| {
-            speech.extend(session.stream_feed(pcm).map_err(tc_error)?.probs);
-            Ok(())
-        },
-    )?;
+    listen(reads, total, path, started, |pcm| {
+        speech.extend(session.stream_feed(pcm).map_err(tc_error)?.probs);
+        Ok(())
+    })?;
     speech.extend(session.stream_flush().map_err(tc_error)?.probs);
     Ok(VoiceActivity {
         rate: RATE,
         frame: frame as u32,
-        start: a.first_pts,
+        start,
         speech,
     })
 }
@@ -917,34 +836,57 @@ fn said_of(r: &tc::Transcript, piece: (i64, i64), stretches: &[(i64, i64)]) -> V
     }]
 }
 
-pub fn transcribe_files(
-    plans: &[&RenderPlan],
+pub type Hear<'a> = &'a mut dyn FnMut(usize, &Path, Instant) -> Result<Vec<f32>>;
+
+pub fn transcribe_pcms(
+    channels: &[u16],
     asked: &Asked,
     options: &Options,
+    hear: Hear<'_>,
 ) -> Result<Vec<Speech>> {
     match asked.model.paid() && asked.model_file.is_none() {
-        true => crate::speech_api::transcribe(plans, asked, options),
-        false => plans
-            .iter()
-            .map(|p| transcribe(p, asked, options))
+        true => crate::speech_api::transcribe(channels, asked, options, hear),
+        false => (0..channels.len())
+            .map(|i| {
+                transcribe_pcm(channels[i], asked, options, |path, started| {
+                    hear(i, path, started)
+                })
+            })
             .collect(),
     }
 }
 
-pub fn transcribe(plan: &RenderPlan, asked: &Asked, options: &Options) -> Result<Speech> {
+pub fn transcribe_pcm(
+    channels: u16,
+    asked: &Asked,
+    options: &Options,
+    hear: impl FnOnce(&Path, Instant) -> Result<Vec<f32>>,
+) -> Result<Speech> {
+    let mut hear = Some(hear);
     if asked.model.paid() && asked.model_file.is_none() {
-        return crate::speech_api::transcribe(&[plan], asked, options)?
-            .pop()
-            .ok_or_else(|| Error::Invalid("no transcript came back".into()));
+        return crate::speech_api::transcribe(
+            &[channels],
+            asked,
+            options,
+            &mut |_, path, started| {
+                hear.take()
+                    .ok_or_else(|| Error::Invalid("already heard".into()))?(
+                    path, started
+                )
+            },
+        )?
+        .pop()
+        .ok_or_else(|| Error::Invalid("no transcript came back".into()));
     }
     let started = Instant::now();
     let mut telling = Telling::here(asked);
     let (model_path, vad_path) = files(asked, options.models)?;
-    let pcm = heard_plan(plan, options.mix, &model_path, started)?;
-    if plan.channels != 1 {
+    let pcm = hear
+        .take()
+        .ok_or_else(|| Error::Invalid("already heard".into()))?(&model_path, started)?;
+    if channels != 1 {
         return Err(Error::Invalid(format!(
-            "speech is heard in one channel, not {}",
-            plan.channels
+            "speech is heard in one channel, not {channels}"
         )));
     }
     let mut warnings = Vec::new();

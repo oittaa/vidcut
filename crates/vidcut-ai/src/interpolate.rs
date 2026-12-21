@@ -3,9 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vidcut_plan::render::{RenderPlan, VideoPiece};
 use vidcut_project::catalog;
-use vidcut_project::model::{MediaId, Project, Retime};
+use vidcut_project::model::Retime;
 
 use crate::models::{self, Fetch, Need};
 use crate::upscale::Picture;
@@ -31,12 +30,12 @@ fn model(r: Retime) -> Option<&'static catalog::Model> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn off_here(r: Retime) -> bool {
+pub fn off_here(r: Retime) -> bool {
     matches!(r, Retime::AiFast | Retime::AiSlow)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn off_here(r: Retime) -> bool {
+pub fn off_here(r: Retime) -> bool {
     r == Retime::Macos
 }
 
@@ -108,69 +107,6 @@ pub fn macos_flow(
 #[cfg(feature = "dev-tools")]
 pub fn macos_flow_spent() -> Duration {
     macos::flow_spent()
-}
-
-pub fn check<'a>(
-    p: &Project,
-    plans: impl IntoIterator<Item = &'a RenderPlan>,
-    dir: &Path,
-    download: bool,
-) -> Result<()> {
-    let mut used: Vec<(Retime, Option<MediaId>)> = Vec::new();
-    let mut smooth: Vec<Retime> = Vec::new();
-    for plan in plans {
-        for piece in plan.video.iter().flat_map(VideoPiece::with_flat_pieces) {
-            for (layer, _) in piece.layers() {
-                if let VideoPiece::Source { media, retime, .. } = layer
-                    && !retime.is_nearest()
-                    && !used.iter().any(|(r, m)| r == retime && m == media)
-                {
-                    used.push((*retime, *media));
-                }
-            }
-            for s in piece.smooths().into_iter().flatten() {
-                if !smooth.contains(&s.retime) {
-                    smooth.push(s.retime);
-                }
-            }
-        }
-    }
-    if let Some(r) = smooth.iter().find(|r| off_here(**r)) {
-        return Err(Error::Invalid(format!(
-            "{} doesn't run on this computer: set the Process of each Smooth Cut that uses it \
-             to another process",
-            r.model_name()
-        )));
-    }
-    let mut off: Vec<String> = used
-        .iter()
-        .filter(|(r, _)| off_here(*r))
-        .filter_map(|(_, id)| p.media((*id)?).map(|m| m.name.clone()))
-        .collect();
-    off.sort();
-    off.dedup();
-    if !off.is_empty() {
-        #[cfg(target_os = "macos")]
-        let (which, instead) = ("AI Fast and AI Slow are off on macOS for now", "AI");
-        #[cfg(not(target_os = "macos"))]
-        let (which, instead) = ("AI of macOS is on macOS only", "AI Fast or AI Slow");
-        return Err(Error::Invalid(format!(
-            "{which}: set the Retime Process of {} to {instead}",
-            off.join(", ")
-        )));
-    }
-    let mut models: Vec<Retime> = used
-        .iter()
-        .map(|(r, _)| *r)
-        .chain(smooth)
-        .filter(Retime::ai)
-        .collect();
-    models.sort_by_key(|r| *r as u8);
-    models.dedup();
-    for r in models {
-        get_ready(dir, r, download)?;
-    }
-    Ok(())
 }
 
 enum Net {

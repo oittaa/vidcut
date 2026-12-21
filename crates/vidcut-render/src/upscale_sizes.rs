@@ -1,8 +1,25 @@
 use vidcut_plan::render::{Placed, Shape};
-use vidcut_project::model::{Upscale, Upscaler};
+use vidcut_project::model::{Media, TimelineSpace, Upscale, Upscaler, VideoInfo};
 use vidcut_project::place::{enlarges, shown_in};
 
-use super::made_size;
+use vidcut_ai::upscale::made_size;
+
+pub fn unfit(m: &Media, upscaler: Upscaler, _timeline: TimelineSpace) -> Option<&'static str> {
+    if vidcut_ai::upscale::off_here(upscaler) {
+        return Some("pictures on macOS");
+    }
+    let v = m.video_as_read()?;
+    let from = display_of(shape_of(&v));
+    vidcut_ai::upscale::why_not(upscaler, from)
+}
+
+pub fn shape_of(v: &VideoInfo) -> Shape {
+    Shape {
+        size: (v.width, v.height),
+        sar: (v.sar[0], v.sar[1]),
+        rotation: v.rotation,
+    }
+}
 
 const PLACED_MOST: f64 = 16384.0;
 
@@ -19,7 +36,7 @@ pub fn ai_size(
     ai_sizes(shape, out, placed, upscale).map(|(_, made)| made)
 }
 
-pub(crate) fn ai_sizes(
+pub fn ai_sizes(
     shape: Shape,
     out: (u32, u32),
     placed: &[Placed],

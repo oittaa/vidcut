@@ -28,7 +28,7 @@ pub fn formats() -> Result<Vec<String>> {
     imp::formats()
 }
 
-pub(crate) fn get_ready(download: bool) -> Result<()> {
+pub fn get_ready(download: bool) -> Result<()> {
     imp::ready(download)
 }
 

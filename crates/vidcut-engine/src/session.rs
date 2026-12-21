@@ -426,14 +426,15 @@ impl Ready {
         export::refuse_existing(&subtitles, params.overwrite)?;
         let models = vidcut_storage::models::dir();
         if prepared.settings.audio.is_some()
-            && (prepared.outputs.iter()).any(|o| vidcut_ai::isolate::wanted(&o.plan))
+            && (prepared.outputs.iter())
+                .any(|o| vidcut_render::audio::voice_isolation_wanted(&o.plan))
         {
             vidcut_ai::isolate::get_ready(&models, params.download).map_err(export::from_av)?;
         }
         let plans = || prepared.outputs.iter().map(|o| &o.plan);
-        vidcut_ai::upscale::check(&p, plans(), &models, params.download)
+        crate::ai_models::check_upscale(&p, plans(), &models, params.download)
             .map_err(export::from_av)?;
-        vidcut_ai::interpolate::check(&p, plans(), &models, params.download)
+        crate::ai_models::check_interpolate(&p, plans(), &models, params.download)
             .map_err(export::from_av)?;
         if prepared.settings.video.is_some() {
             masks_remade(&p, sheet_id, &env, params.download, &go_on)?;

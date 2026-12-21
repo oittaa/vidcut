@@ -8,12 +8,10 @@ use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use tract_onnx::prelude::*;
 use vidcut_base::lru::Lru;
-use vidcut_plan::render::RenderPlan;
-use vidcut_project::transcript::{RATE, Speech};
-use vidcut_project::voices::{MODEL, Signature, centroid, normalize, speaker_spans};
+use vidcut_project::transcript::RATE;
+use vidcut_project::voices::{MODEL, Signature, centroid, normalize};
 
 use crate::models::{self, Fetch};
-use crate::transcribe::Mix;
 use vidcut_media::error::{Error, Result};
 
 pub use vidcut_project::catalog::WESPEAKER_ONNX as WESPEAKER;
@@ -29,13 +27,13 @@ const PCM_SCALE: f32 = 32768.0;
 const CHUNK_FRAMES: usize = 200;
 const CHUNK_SAMPLES: usize = (CHUNK_FRAMES - 1) * FRAME_SHIFT + FRAME_LEN;
 const CHUNK_HOP_SAMPLES: usize = RATE as usize;
-const MIN_SPEECH_SECS: f64 = 0.8;
+pub const MIN_SPEECH_SECS: f64 = 0.8;
 const MAX_SPEECH_SECS: f64 = 30.0;
 const MAX_CHUNKS: usize = 20;
 const EMBED_DIM: usize = 512;
 const MODELS_KEPT: usize = 2;
 
-pub(crate) fn get_ready(dir: &Path, download: bool) -> Result<()> {
+pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
     if models::present(dir, &WESPEAKER) {
         return Ok(());
     }
@@ -345,7 +343,11 @@ fn cached(dir: &Path, download: bool) -> Result<Arc<Model>> {
     Ok(loaded)
 }
 
-pub(crate) fn extract_from_pcm(
+pub fn model_path(dir: &Path) -> Result<PathBuf> {
+    models::file_path(dir, WESPEAKER.name)
+}
+
+pub fn extract_from_pcm(
     dir: &Path,
     pcm: &[f32],
     spans: &BTreeMap<u32, Vec<(f64, f64)>>,
@@ -365,41 +367,15 @@ pub(crate) fn extract_from_pcm(
     Ok(out)
 }
 
-pub fn extract_from_plan(
+pub fn extract_span_from_pcm(
     dir: &Path,
-    plan: &RenderPlan,
-    speech: &Speech,
-    mix: Mix<'_>,
-    download: bool,
-) -> Result<BTreeMap<u32, Signature>> {
-    let spans = speaker_spans(&speech.said);
-    if spans.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    get_ready(dir, download)?;
-    let path = models::file_path(dir, WESPEAKER.name)?;
-    let pcm = crate::transcribe::heard_plan(plan, mix, &path, std::time::Instant::now())?;
-    extract_from_pcm(dir, &pcm, &spans, download)
-}
-
-pub fn extract_span_from_plan(
-    dir: &Path,
-    plan: &RenderPlan,
+    pcm: &[f32],
     start: f64,
     end: f64,
-    mix: Mix<'_>,
     download: bool,
 ) -> Result<Signature> {
-    if !(start.is_finite() && end.is_finite() && end - start >= MIN_SPEECH_SECS) {
-        return Err(Error::Invalid(format!(
-            "need at least {MIN_SPEECH_SECS:.1} s of speech for a voice signature"
-        )));
-    }
-    get_ready(dir, download)?;
-    let path = models::file_path(dir, WESPEAKER.name)?;
-    let pcm = crate::transcribe::heard_plan(plan, mix, &path, std::time::Instant::now())?;
     let model = cached(dir, download)?;
-    model.embed_chunks(&pcm, &[(start, end)])?.ok_or_else(|| {
+    model.embed_chunks(pcm, &[(start, end)])?.ok_or_else(|| {
         Error::Invalid("not enough audio in that range for a voice signature".into())
     })
 }
