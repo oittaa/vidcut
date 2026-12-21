@@ -283,7 +283,8 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.window.flush();
         self.ws.flush();
+        self.ws.live.exit_within(EXIT_PATIENCE);
         self.viewer.engine.gate(true);
-        self.ws.live.finish_session(EXIT_PATIENCE);
+        self.ws.live.finish_session();
     }
 }

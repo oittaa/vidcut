@@ -33,6 +33,7 @@ pub trait Engine: Send + Sync {
     fn ask(&self, command: Envelope, wake: Wake) -> Asked;
     fn read_folder_bg(&self, path: PathBuf, wake: Wake) -> Pending<FolderRuns>;
     fn scan_dropped(&self, paths: Vec<PathBuf>, wake: Wake) -> Pending<DroppedScan>;
+    fn otio_file_bg(&self, path: PathBuf, wake: Wake) -> Pending<Result<OtioFile>>;
     fn still_picture_bg(
         &self,
         path: PathBuf,
@@ -51,7 +52,8 @@ pub trait Engine: Send + Sync {
     fn open_file(&self, path: PathBuf);
     fn release_sync_sound(&self, sound: Box<dyn SyncSound>);
     fn quit_after(&self, patience: Duration);
-    fn finish_session(&self, patience: Duration);
+    fn exit_within(&self, patience: Duration);
+    fn finish_session(&self);
     fn preview(&self, preview: Preview);
     fn snapshot(&self) -> Arc<Snapshot>;
     fn shutdown(&self);

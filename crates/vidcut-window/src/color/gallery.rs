@@ -41,6 +41,7 @@ const SLOT_GAP: f32 = 4.0;
 const ALBUMS_WIDTH: f32 = 132.0;
 
 type Loading = ((PathBuf, u32), bridge::Pending<Option<Image>>);
+type PickingImport = (Option<AlbumId>, bool, crate::export::PickedFiles);
 
 type Texture = (egui::TextureId, egui::Vec2);
 
@@ -110,7 +111,7 @@ pub(super) struct Gallery {
     kept: Lru<(PathBuf, u32), Option<egui::TextureHandle>, STILLS_KEPT>,
     split_cells: Lru<SplitKey, SplitEntry, SPLIT_CELLS_KEPT>,
     loading: Option<Loading>,
-    picking_import: Option<(bool, crate::export::PickedFiles)>,
+    picking_import: Vec<PickingImport>,
     album: Option<AlbumId>,
     pub(super) albums: bool,
     pub(super) memories: bool,
@@ -138,7 +139,7 @@ impl Default for Gallery {
             kept: Lru::default(),
             split_cells: Lru::default(),
             loading: None,
-            picking_import: None,
+            picking_import: Vec::new(),
             album: None,
             albums: false,
             memories: false,
@@ -585,20 +586,7 @@ impl Workspace {
                 self.still_grid(ui, &p, sheet_id, shown, &mut act);
             });
         });
-        if let Some((with_output_lut, picked)) = self.color.gallery.picking_import.take() {
-            match picked.take() {
-                None => self.color.gallery.picking_import = Some((with_output_lut, picked)),
-                Some(files) if !files.is_empty() => {
-                    self.send_request(Request::Color(ColorCommand::GalleryImport {
-                        paths: OneOrMany::Many(files),
-                        album: self.shown_album(),
-                        with_output_lut,
-                        output_lut: None,
-                    }));
-                }
-                Some(_) => {}
-            }
-        }
+        self.gallery_import_tick();
         self.remove_album_window(ui.ctx(), &p);
         self.export_stills_window(ui.ctx(), &p);
         self.gallery_act(ui.ctx(), sheet_id, act);
@@ -1026,6 +1014,30 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn gallery_import_tick(&mut self) {
+        for (album, with_output_lut, picked) in
+            std::mem::take(&mut self.color.gallery.picking_import)
+        {
+            match picked.take() {
+                None => {
+                    self.color
+                        .gallery
+                        .picking_import
+                        .push((album, with_output_lut, picked));
+                }
+                Some(files) if !files.is_empty() => {
+                    self.send_request(Request::Color(ColorCommand::GalleryImport {
+                        paths: OneOrMany::Many(files),
+                        album,
+                        with_output_lut,
+                        output_lut: None,
+                    }));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
     fn gallery_act(&mut self, ctx: &egui::Context, sheet_id: &SheetId, act: Option<Act>) {
         match act {
             Some(Act::Pick(id, true)) => {
@@ -1189,12 +1201,16 @@ impl Workspace {
                         "xpm", "exr",
                     ],
                 )];
+                let album = self.shown_album();
                 let fut = self
                     .desk
                     .pickers
                     .pick_files("Import Stills", Path::new(""), &filters);
-                self.color.gallery.picking_import =
-                    Some((with_output_lut, crate::export::PickedFiles::ask(ctx, fut)));
+                self.color.gallery.picking_import.push((
+                    album,
+                    with_output_lut,
+                    crate::export::PickedFiles::ask(ctx, fut),
+                ));
             }
             Some(Act::Export(stills, album, with_display_lut)) => {
                 let folder = self
