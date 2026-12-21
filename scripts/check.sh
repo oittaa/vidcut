@@ -715,8 +715,6 @@ panels/inspector/titles.rs upward
 panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
-panels/pool/mod.rs impl_workspace
-panels/pool/mod.rs upward
 panels/pool/sync_clips.rs upward
 panels/pool/timelines.rs upward
 panels/text/subtitles.rs cross:inspector

@@ -6782,67 +6782,6 @@ impl Workspace {
             .open_new_timeline_with(project.as_deref(), &self.snap.pool.bin, sheet_id, clips);
     }
 
-    pub(crate) fn selected_timeline_sources(
-        &self,
-        clicked: Option<crate::panels::pool::timelines::Clicked>,
-    ) -> Vec<vidcut_commands::TimelineSource> {
-        self.pool.selected_timeline_sources(
-            self.project(),
-            &self.snap.pool,
-            &self.snap.selection.media,
-            clicked,
-        )
-    }
-
-    pub(crate) fn pooled_timelines(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &Project,
-        sheet_id: &SheetId,
-        bin: &str,
-    ) -> bool {
-        let env = crate::panels::pool::timelines::TimelinesEnv {
-            project: Some(p),
-            pool: &self.snap.pool,
-            selected_media: &self.snap.selection.media,
-            highlighted: self.timeline.stacked().highlighted_timeline,
-            stacked: self.stacked_active(),
-            active_tab: self.timeline.stacked().active_timeline(),
-        };
-        let mut offline_ops = Vec::new();
-        let (shown, out) = {
-            let mut offline_menu = |ui: &mut egui::Ui, id: vidcut_project::model::TimelineId| {
-                if let Some(req) =
-                    crate::panels::viewer::offline_ref::link_offline_menu_for(ui, Some(p), id)
-                {
-                    offline_ops.push(req);
-                }
-            };
-            self.pool
-                .pooled_timelines(ui, p, sheet_id, bin, &env, &mut offline_menu)
-        };
-        for req in offline_ops {
-            self.send_request(req);
-        }
-        if out.unhighlight {
-            self.timeline.unhighlight();
-        }
-        if let Some(id) = out.open_timeline {
-            self.open_timeline_from_ui(id);
-        }
-        if let Some(id) = out.open_timeline_source {
-            self.open_timeline_with_source_viewer(id);
-        }
-        if let Some((id, name, len, press)) = out.drag_compound {
-            self.timeline
-                .start_compound_drag((id, true), &name, len, press);
-        }
-        for req in out.send {
-            self.send_request(req);
-        }
-        shown
-    }
-
     pub(crate) fn timeline_selection(&mut self, ui: &mut egui::Ui, lit: bool) -> egui::Response {
         let stacked = self.stacked_active();
         let active_tab = self.timeline.stacked().active_timeline();
@@ -6940,6 +6879,395 @@ impl Workspace {
             self.say(msg);
         }
     }
+
+    pub(crate) fn pool_takes_keys(&self) -> bool {
+        self.pool.focused()
+            && match self.desk.page {
+                Page::Audio => {
+                    self.pages
+                        .opened(Page::Audio, vidcut_commands::GuiPanel::Media)
+                        == Some(true)
+                }
+                Page::Effects | Page::Export => false,
+                Page::Edit => self
+                    .pages
+                    .edit()
+                    .visible(crate::pages::edit_page::EditLeft::Media),
+                Page::Cut | Page::Color => self.desk.left == LeftTab::Pool,
+            }
+    }
+
+    pub(crate) fn pool_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let out = {
+            let env = crate::panels::pool::PoolEnv {
+                live: &self.live,
+                snap: &self.snap,
+                page: self.desk.page,
+                tiles: self.desk.tiles.as_deref(),
+                waveform_style: self.timeline.options().waveform_style,
+                dragged_bin: self.timeline.dragged_bin(),
+                dragging_media: self.timeline.dragging_media(),
+                timeline_colors: self.timeline_colors(),
+                timelines_env: crate::panels::pool::timelines::TimelinesEnv {
+                    project: project.as_deref(),
+                    pool: &self.snap.pool,
+                    selected_media: &self.snap.selection.media,
+                    highlighted: self.timeline.stacked().highlighted_timeline,
+                    stacked: self.stacked_active(),
+                    active_tab: self.timeline.stacked().active_timeline(),
+                },
+            };
+            let mut offline_ops = Vec::new();
+            let out = {
+                let mut offline_menu =
+                    |ui: &mut egui::Ui, id: vidcut_project::model::TimelineId| {
+                        if let Some(req) = crate::panels::viewer::offline_ref::link_offline_menu_for(
+                            ui,
+                            project.as_deref(),
+                            id,
+                        ) {
+                            offline_ops.push(req);
+                        }
+                    };
+                self.pool
+                    .pool_panel_body(sheet_id, ui, &env, &mut offline_menu)
+            };
+            let mut out = out;
+            out.send.extend(offline_ops);
+            out
+        };
+        let top = ui.cursor().top();
+        ui.separator();
+        self.edit_buttons(sheet_id, ui);
+        let buttons = ui.cursor().top() - top;
+        self.pool.note_buttons_height(buttons, ui.ctx());
+        self.apply_pool_out(sheet_id, ui.ctx(), out);
+    }
+
+    fn apply_pool_out(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        out: crate::panels::pool::PoolOut,
+    ) {
+        if out.import_media {
+            self.import_media();
+        }
+        if out.import_folder {
+            self.import_folder();
+        }
+        if let Some(of) = out.import_matte {
+            self.import_matte(of);
+        }
+        if out.relink_missing {
+            self.relink_missing(ctx);
+        }
+        for id in out.relink_one {
+            self.relink_one(ctx, id);
+        }
+        if out.open_sync_clips {
+            self.open_sync_clips(ctx);
+        }
+        if let Some(group) = out.open_sync_group {
+            self.open_sync_group(group);
+        }
+        if out.open_new_timeline {
+            self.open_new_timeline(sheet_id);
+        }
+        if let Some(clips) = out.open_new_timeline_with {
+            self.open_new_timeline_with(sheet_id, clips);
+        }
+        if out.unhighlight {
+            self.timeline.unhighlight();
+        }
+        if let Some(id) = out.open_timeline {
+            self.open_timeline_from_ui(id);
+        }
+        if let Some(id) = out.open_timeline_source {
+            self.open_timeline_with_source_viewer(id);
+        }
+        if let Some((id, name, len, press)) = out.drag_compound {
+            self.timeline
+                .start_compound_drag((id, true), &name, len, press);
+        }
+        if let Some((path, press)) = out.drag_bin {
+            self.timeline.start_bin_drag(&path, press);
+        }
+        if let Some((first, all, grab, press)) = out.drag_media {
+            self.timeline.start_media_drag(first, all, grab, press);
+        }
+        if let Some((first, stream, press)) = out.drag_stream {
+            self.timeline
+                .start_media_stream_drag(first, Vec::new(), 0, stream, press);
+        }
+        if let Some((p, template, press)) = out.drag_title {
+            self.timeline.start_title_drag(&p, template, press);
+        }
+        if let Some((id, press)) = out.drag_subtitle {
+            self.start_subtitle_drag(id, press);
+        }
+        if let Some(template) = out.add_title_template {
+            self.add_title_template(ctx, &template);
+        }
+        if let Some(id) = out.open_edit_subclip {
+            self.open_edit_subclip(id);
+        }
+        if let Some(ids) = out.open_transcribe {
+            self.open_transcribe(ids);
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+        for req in out.ask {
+            self.send_asking_request(sheet_id, req);
+        }
+        for (reqs, label) in out.batches {
+            self.send_requests(reqs, label);
+        }
+    }
+
+    pub(crate) fn chosen_media(&self) -> Option<vidcut_project::model::MediaId> {
+        self.pool.chosen_media(&self.snap.selection.media)
+    }
+
+    pub(crate) fn bin_drag_label(&self) -> Option<String> {
+        self.pool.bin_drag_label(self.timeline.dragged_bin())
+    }
+
+    pub(crate) fn new_bin(&mut self) {
+        let project = self.project_shared();
+        self.pool.new_bin(project.as_deref(), &self.snap.pool.bin);
+    }
+
+    pub(crate) fn alpha_mode_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        media: &[vidcut_project::model::MediaId],
+    ) {
+        let project = self.project_shared();
+        for req in self.pool.alpha_mode_menu(project.as_deref(), ui, media) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn remove_media_window(&mut self, ctx: &egui::Context) {
+        if let Some(req) = self.pool.remove_media_window(ctx) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn edit_buttons(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        const EDIT_ICONS: f32 = 11.0;
+        const EDIT_ICON: f32 = 16.0;
+        const EDIT_ICON_GAP: f32 = 4.0;
+        use egui_phosphor::regular::{
+            ARROW_LINE_DOWN as SMART_INSERT, ARROW_LINE_RIGHT as APPEND,
+            ARROWS_LEFT_RIGHT as RIPPLE_OVERWRITE, CLOCK as SOURCE_OVERWRITE,
+            INTERSECT as DISSOLVE, LINE_VERTICAL as CUT, MAGNIFYING_GLASS_PLUS as CLOSE_UP,
+            STACK as PLACE_ON_TOP, WAVE_SINE as SMOOTH_CUT,
+        };
+        use vidcut_commands::{EditDissolve, EditRemoveTransition, ViewerMode};
+        use vidcut_project::model::{Course, PictureTransition, SmoothMode, SmoothProcess};
+        ui.horizontal(|ui| {
+            let spare = ui.available_width() - EDIT_ICONS * (EDIT_ICON + EDIT_ICON_GAP);
+            let spacing = ui.spacing_mut();
+            spacing.item_spacing.x = EDIT_ICON_GAP;
+            spacing.button_padding.x = spacing
+                .button_padding
+                .x
+                .min((spare / (2.0 * EDIT_ICONS)).max(0.0));
+            self.edit_only_toggles(ui, EDIT_ICON);
+            let buttons = [
+                (SMART_INSERT, "Smart Insert", "edit.smart_insert"),
+                (APPEND, "Append", "edit.append"),
+                (
+                    RIPPLE_OVERWRITE,
+                    "Ripple Overwrite",
+                    "edit.ripple_overwrite",
+                ),
+            ];
+            for (glyph, name, method) in buttons {
+                if edit_icon_btn(ui, glyph, name, EDIT_ICON) {
+                    self.edit_function(sheet_id, method);
+                }
+            }
+            if edit_icon_btn(ui, CLOSE_UP, "Close Up", EDIT_ICON) {
+                self.close_up(sheet_id);
+            }
+            if edit_icon_btn(ui, PLACE_ON_TOP, "Place On Top", EDIT_ICON) {
+                self.edit_function(sheet_id, "edit.place_on_top");
+            }
+            if edit_icon_btn(ui, SOURCE_OVERWRITE, "Source Overwrite", EDIT_ICON) {
+                if self.desk.left == LeftTab::SyncBin && self.snap.viewer == ViewerMode::SourceClip
+                {
+                    self.sync_overwrite(ui.ctx());
+                } else {
+                    self.edit_function(sheet_id, "edit.source_overwrite");
+                }
+            }
+            let at = self.snap.timeline.position;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if edit_icon_btn(ui, SMOOTH_CUT, "Smooth Cut", EDIT_ICON) {
+                    self.send_asking_request(
+                        sheet_id,
+                        Request::Edit(EditCommand::EditDissolve(EditDissolve {
+                            at: Some(TimeSpec::Frames(at)),
+                            transition: PictureTransition::SmoothCut {
+                                mode: SmoothMode::Better,
+                                process: SmoothProcess::Ai,
+                                course: Course::PLAIN,
+                            },
+                            ..EditDissolve::default()
+                        })),
+                    );
+                }
+                if edit_icon_btn(ui, DISSOLVE, "Dissolve", EDIT_ICON) {
+                    self.send_request(Request::Edit(EditCommand::EditDissolve(EditDissolve {
+                        at: Some(TimeSpec::Frames(at)),
+                        ..EditDissolve::default()
+                    })));
+                }
+                if edit_icon_btn(ui, CUT, "Cut", EDIT_ICON) {
+                    self.send_request(Request::Edit(EditCommand::EditRemoveTransition(
+                        EditRemoveTransition {
+                            at: Some(TimeSpec::Frames(at)),
+                            ..EditRemoveTransition::default()
+                        },
+                    )));
+                }
+            });
+        });
+        let sources = self.edit_sources();
+        let text = match sources.len() {
+            0 if self.sync_grid_on() => "No source: select a camera".to_string(),
+            0 => "No source: open a clip or select pool media".to_string(),
+            1 => match self.snap.open_generator() {
+                Some(g) => {
+                    let (a, b) = g.range();
+                    format!("Source: {} ({} long)", g.name(), self.src_tc(b - a))
+                }
+                None if sources[0].source.compound.is_some() => {
+                    let shown = self.project().zip(self.snap.open_compound()).map(|(p, k)| {
+                        let (a, b) = vidcut_project::lookup::compound::host_span(
+                            p,
+                            k,
+                            vidcut_project::lookup::compound::marked(p, sheet_id, k),
+                        );
+                        (k.name.clone(), b - a)
+                    });
+                    let (name, len) = shown.unwrap_or_default();
+                    format!(
+                        "Source: {} ({} long)",
+                        crate::controls::text::elide(&name, 30),
+                        self.src_tc(len)
+                    )
+                }
+                None if sources[0].source.timeline.is_some() => {
+                    let shown =
+                        self.project()
+                            .zip(self.snap.open_source_timeline())
+                            .map(|(p, t)| {
+                                let len = p
+                                    .played(t.id)
+                                    .map(|k| {
+                                        let (a, b) = vidcut_project::lookup::nested::span(k);
+                                        let (a, b) = vidcut_project::lookup::compound::host_span(
+                                            p,
+                                            k,
+                                            (a, b),
+                                        );
+                                        (b - a).max(0)
+                                    })
+                                    .unwrap_or(0);
+                                (t.name.clone(), len)
+                            });
+                    let (name, len) = shown.unwrap_or_default();
+                    format!(
+                        "Source: {} ({} long)",
+                        crate::controls::text::elide(&name, 30),
+                        self.src_tc(len)
+                    )
+                }
+                None => {
+                    let s = &sources[0].source;
+                    let name = s.media.map_or_else(String::new, |id| {
+                        self.project()
+                            .and_then(|p| p.media(id))
+                            .map_or_else(|| id.to_string(), |m| m.name.clone())
+                    });
+                    format!(
+                        "Source: {} ({})",
+                        crate::controls::text::elide(&name, 30),
+                        range_text_of(self, s)
+                    )
+                }
+            },
+            n => format!("Source: {n} selected clips"),
+        };
+        ui.label(dim(text).small());
+    }
+
+    pub(crate) fn left_content(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        profiling::function_scope!();
+        self.pool.clear_bin_area();
+        match self.desk.left {
+            LeftTab::Pool => self.pool_panel(sheet_id, ui),
+            LeftTab::SyncBin => self.sync_bin_panel(sheet_id, ui),
+            LeftTab::Transitions => {
+                self.pool.unfocus();
+                self.transitions_panel(sheet_id, ui);
+            }
+            LeftTab::Titles => {
+                self.pool.unfocus();
+                self.titles_panel(sheet_id, ui);
+            }
+            LeftTab::Effects => {
+                self.pool.unfocus();
+                self.effects_panel(sheet_id, ui);
+            }
+            LeftTab::Inspector => {
+                self.pool.unfocus();
+                self.inspector_panel(sheet_id, ui);
+            }
+            LeftTab::Keyframes => {
+                self.pool.unfocus();
+                self.keyframe_panel(sheet_id, ui);
+            }
+            LeftTab::Hidden => self.pool.pool_gone(ui.ctx()),
+        }
+    }
+}
+
+fn edit_icon_btn(ui: &mut egui::Ui, glyph: &str, name: &str, size: f32) -> bool {
+    let r = ui
+        .add(egui::Button::new(egui::RichText::new(glyph).size(size)))
+        .on_hover_text(name);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    r.clicked()
+}
+
+fn range_text_of(app: &Workspace, source: &vidcut_commands::SourceParams) -> String {
+    use vidcut_project::time::{RangeEnd, RangeSpec};
+    let (a, b) = match &source.range {
+        Some(RangeSpec {
+            start: TimeSpec::Frames(a),
+            end: RangeEnd::At(TimeSpec::Frames(b)),
+        }) => (*a, *b),
+        Some(RangeSpec {
+            start: TimeSpec::Frames(a),
+            end: RangeEnd::Length(TimeSpec::Frames(d)),
+        }) => (*a, *a + *d),
+        _ => (0, 0),
+    };
+    let length = match app
+        .project()
+        .and_then(|p| Some((p, p.media(source.media?)?)))
+    {
+        Some((p, m)) => p.clip_timecode(m, b - a),
+        None => app.src_tc(b - a),
+    };
+    format!("{length} long")
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
