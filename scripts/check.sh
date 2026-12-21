@@ -114,7 +114,7 @@ resolve_refs=$(
         s = low
         gsub(/davinci[_ ]?wide[_ ]?gamut/, "", s)
         gsub(/davinci[_ ]?intermediate/, "", s)
-        if (f ~ /^crates\/(vidcut-(project|plan|edit)\/src\/(model\/effects|ops\/picture|place\/effects|place\/tests\/effects)|vidcut-draw\/src\/screen\/blur\/effects|vidcut-window\/src\/inspector\/effects)\.rs$/) {
+        if (f ~ /^crates\/(vidcut-(project|plan|edit)\/src\/(model\/effects|ops\/picture|place\/effects|place\/tests\/effects)|vidcut-draw\/src\/screen\/blur\/effects|vidcut-window\/src\/panels\/inspector\/effects)\.rs$/) {
           gsub(/davinci/, "", s)
         }
         if (s ~ /davinci/) {
@@ -629,19 +629,19 @@ open_values=$(
       inside && (/^ *pub(\(crate\))? / || (beside && /^ *pub/)) { printf "%s:%d: %s\n", FILENAME, FNR, $0 }
       END { if (!found) printf "%s: %s is gone\n", FILENAME, start }' "$window/$f"
   done <<'PANELS'
-timeline/mod.rs:TimelineView
-viewer.rs:ViewerUi
-pool.rs:PoolUi
-library.rs:LibraryUi
-inspector/controls.rs:Inspector
-text.rs:TextUi
-color/effects_page.rs:EffectsPage
-keyframe_editor/model.rs:Editor
-sound.rs:SoundUi
-export.rs:ExportUi
-pages.rs:PagesUi
-dialogs.rs:DialogsUi
+panels/timeline/mod.rs:TimelineView
+panels/viewer/mod.rs:ViewerUi
+panels/pool/mod.rs:PoolUi
+panels/library/mod.rs:LibraryUi
+panels/inspector/controls.rs:Inspector
+panels/text/mod.rs:TextUi
+panels/keyframe_editor/model.rs:Editor
+panels/sound/mod.rs:SoundUi
+panels/export/mod.rs:ExportUi
+pages/mod.rs:PagesUi
+frame/dialogs/mod.rs:DialogsUi
 PANELS
+# pages/effects_page.rs:EffectsPage is temporarily pub(crate) during step 26 while color panels decouple
 )
 if [[ -n "$open_values" ]]; then
   echo "a panel's value is open to the others:" >&2
@@ -660,6 +660,493 @@ win_sys_err=$(
 if [[ -n "$win_sys_err" ]]; then
   echo "vidcut-window must not use std::thread or vidcut-system:" >&2
   printf '%s\n' "$win_sys_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "window four layers (step 26)"
+win_root_err=$(
+  find crates/vidcut-window/src -mindepth 1 -maxdepth 1 \
+    ! -name lib.rs ! -name bridge.rs \
+    ! -name frame ! -name pages ! -name panels ! -name controls \
+    | sort
+)
+if [[ -n "$win_root_err" ]]; then
+  echo "files outside frame/, pages/, panels/, controls/ in vidcut-window/src:" >&2
+  printf '%s\n' "$win_root_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+cat > "$tmp_check/step26_allow" <<'STEP26_ALLOW'
+controls/dialog.rs upward
+controls/kept.rs upward
+controls/row.rs upward
+controls/tiles.rs upward
+controls/video.rs upward
+pages/audio_page.rs upward
+pages/bar.rs upward
+pages/color_page/nodes.rs upward
+pages/color_page/palettes.rs upward
+pages/edit_page.rs upward
+pages/effects_page.rs upward
+pages/layouts.rs upward
+pages/mod.rs upward
+pages/palette.rs upward
+pages/screens.rs upward
+panels/color/grade_keys.rs cross:keyframe_editor
+panels/color/grade_keys.rs impl_workspace
+panels/color/grade_keys.rs upward
+panels/color/magic_mask.rs cross:export
+panels/color/magic_mask.rs cross:timeline
+panels/color/magic_mask.rs impl_workspace
+panels/color/magic_mask.rs upward
+panels/color/registers.rs impl_workspace
+panels/color/registers.rs upward
+panels/color/tracker_graph.rs cross:keyframe_editor
+panels/color/tracker_graph.rs impl_workspace
+panels/color/tracker_graph.rs upward
+panels/color/tracker_paths.rs impl_workspace
+panels/color/tracker_paths.rs upward
+panels/color/versions.rs impl_workspace
+panels/color/versions.rs upward
+panels/color/window_overlay.rs impl_workspace
+panels/color/window_overlay.rs upward
+panels/color/window_tracker.rs impl_workspace
+panels/color/window_tracker.rs upward
+panels/color_groups/mod.rs impl_workspace
+panels/color_groups/mod.rs upward
+panels/export/export_page.rs impl_workspace
+panels/export/export_page.rs upward
+panels/export/mod.rs cross:inspector
+panels/export/mod.rs cross:text
+panels/export/mod.rs cross:timeline
+panels/export/mod.rs impl_workspace
+panels/export/mod.rs upward
+panels/export/thumbnail_timeline.rs cross:color
+panels/export/thumbnail_timeline.rs cross:color_groups
+panels/export/thumbnail_timeline.rs impl_workspace
+panels/export/thumbnail_timeline.rs upward
+panels/gallery/mod.rs cross:export
+panels/gallery/mod.rs cross:viewer
+panels/gallery/mod.rs impl_workspace
+panels/gallery/mod.rs upward
+panels/inspector/actions.rs cross:keyframe_editor
+panels/inspector/actions.rs cross:timeline
+panels/inspector/actions.rs cross:viewer
+panels/inspector/actions.rs impl_workspace
+panels/inspector/actions.rs upward
+panels/inspector/controls.rs cross:export
+panels/inspector/controls.rs cross:viewer
+panels/inspector/effects.rs cross:keyframe_editor
+panels/inspector/effects.rs cross:timeline
+panels/inspector/effects.rs cross:viewer
+panels/inspector/effects.rs upward
+panels/inspector/fields.rs cross:timeline
+panels/inspector/isolation.rs cross:text
+panels/inspector/isolation.rs impl_workspace
+panels/inspector/isolation.rs upward
+panels/inspector/leveler.rs impl_workspace
+panels/inspector/leveler.rs upward
+panels/inspector/looks.rs cross:export
+panels/inspector/looks.rs cross:text
+panels/inspector/looks.rs impl_workspace
+panels/inspector/looks.rs upward
+panels/inspector/node_panel.rs impl_workspace
+panels/inspector/node_panel.rs upward
+panels/inspector/nodes.rs cross:export
+panels/inspector/nodes.rs cross:text
+panels/inspector/nodes.rs upward
+panels/inspector/noise.rs cross:sound
+panels/inspector/noise.rs impl_workspace
+panels/inspector/noise.rs upward
+panels/inspector/path_settings.rs cross:sound
+panels/inspector/path_settings.rs cross:timeline
+panels/inspector/path_settings.rs impl_workspace
+panels/inspector/path_settings.rs upward
+panels/inspector/reverb.rs cross:sound
+panels/inspector/reverb.rs impl_workspace
+panels/inspector/reverb.rs upward
+panels/inspector/sections.rs cross:keyframe_editor
+panels/inspector/sections.rs cross:library
+panels/inspector/sections.rs cross:pool
+panels/inspector/sections.rs cross:sound
+panels/inspector/sections.rs cross:text
+panels/inspector/sections.rs cross:timeline
+panels/inspector/sections.rs cross:viewer
+panels/inspector/sections.rs impl_workspace
+panels/inspector/sections.rs upward
+panels/inspector/stabilize.rs impl_workspace
+panels/inspector/stabilize.rs upward
+panels/inspector/text_modifiers.rs cross:text
+panels/inspector/text_plus_text.rs cross:viewer
+panels/inspector/text_plus_text.rs impl_workspace
+panels/inspector/text_plus_text.rs upward
+panels/inspector/titles.rs cross:export
+panels/inspector/titles.rs cross:text
+panels/inspector/titles.rs impl_workspace
+panels/inspector/titles.rs upward
+panels/inspector/upscale.rs cross:text
+panels/inspector/upscale.rs impl_workspace
+panels/inspector/upscale.rs upward
+panels/keyframe_editor/bar.rs cross:inspector
+panels/keyframe_editor/bar.rs cross:viewer
+panels/keyframe_editor/bar.rs impl_workspace
+panels/keyframe_editor/bar.rs upward
+panels/keyframe_editor/curves.rs cross:inspector
+panels/keyframe_editor/curves.rs cross:viewer
+panels/keyframe_editor/curves.rs upward
+panels/keyframe_editor/model.rs cross:inspector
+panels/keyframe_editor/model.rs cross:timeline
+panels/keyframe_editor/model.rs upward
+panels/keyframe_editor/panel.rs cross:inspector
+panels/keyframe_editor/panel.rs cross:library
+panels/keyframe_editor/panel.rs impl_workspace
+panels/keyframe_editor/panel.rs upward
+panels/keyframe_editor/rows.rs cross:inspector
+panels/keyframe_editor/rows.rs impl_workspace
+panels/keyframe_editor/rows.rs upward
+panels/keyframe_editor/tray.rs impl_workspace
+panels/keyframe_editor/tray.rs upward
+panels/library/effect_browser.rs impl_workspace
+panels/library/effect_browser.rs upward
+panels/library/effects_search.rs cross:timeline
+panels/library/effects_search.rs impl_workspace
+panels/library/effects_search.rs upward
+panels/library/generator_browser.rs impl_workspace
+panels/library/generator_browser.rs upward
+panels/library/look_tiles.rs cross:text
+panels/library/luts.rs impl_workspace
+panels/library/luts.rs upward
+panels/library/mod.rs impl_workspace
+panels/library/mod.rs upward
+panels/library/title_browser.rs cross:export
+panels/library/title_browser.rs cross:text
+panels/library/title_browser.rs impl_workspace
+panels/library/title_browser.rs upward
+panels/library/transition_browser.rs impl_workspace
+panels/library/transition_browser.rs upward
+panels/node_editor/mod.rs cross:gallery
+panels/node_editor/mod.rs cross:viewer
+panels/node_editor/mod.rs upward
+panels/pool/clip_filter.rs cross:timeline
+panels/pool/clip_info.rs cross:export
+panels/pool/clip_info.rs cross:inspector
+panels/pool/clip_info.rs cross:text
+panels/pool/clip_info.rs impl_workspace
+panels/pool/clip_info.rs upward
+panels/pool/compound.rs cross:export
+panels/pool/compound.rs impl_workspace
+panels/pool/compound.rs upward
+panels/pool/import.rs cross:export
+panels/pool/import.rs impl_workspace
+panels/pool/import.rs upward
+panels/pool/marks.rs cross:timeline
+panels/pool/marks.rs impl_workspace
+panels/pool/marks.rs upward
+panels/pool/mod.rs cross:export
+panels/pool/mod.rs cross:inspector
+panels/pool/mod.rs cross:library
+panels/pool/mod.rs cross:text
+panels/pool/mod.rs cross:timeline
+panels/pool/mod.rs impl_workspace
+panels/pool/mod.rs upward
+panels/pool/relink.rs cross:export
+panels/pool/relink.rs impl_workspace
+panels/pool/relink.rs upward
+panels/pool/subclip.rs cross:viewer
+panels/pool/subclip.rs impl_workspace
+panels/pool/subclip.rs upward
+panels/pool/sync_bin.rs cross:export
+panels/pool/sync_bin.rs cross:library
+panels/pool/sync_bin.rs cross:timeline
+panels/pool/sync_bin.rs cross:viewer
+panels/pool/sync_bin.rs impl_workspace
+panels/pool/sync_bin.rs upward
+panels/pool/sync_clips.rs cross:export
+panels/pool/sync_clips.rs cross:viewer
+panels/pool/sync_clips.rs impl_workspace
+panels/pool/sync_clips.rs upward
+panels/pool/timelines.rs cross:timeline
+panels/pool/timelines.rs cross:viewer
+panels/pool/timelines.rs impl_workspace
+panels/pool/timelines.rs upward
+panels/scopes/mod.rs impl_workspace
+panels/scopes/mod.rs upward
+panels/sound/bus_assign.rs impl_workspace
+panels/sound/bus_assign.rs upward
+panels/sound/bus_format.rs impl_workspace
+panels/sound/bus_format.rs upward
+panels/sound/bus_sends.rs impl_workspace
+panels/sound/bus_sends.rs upward
+panels/sound/compressor.rs impl_workspace
+panels/sound/compressor.rs upward
+panels/sound/ducking.rs cross:export
+panels/sound/ducking.rs cross:text
+panels/sound/ducking.rs impl_workspace
+panels/sound/ducking.rs upward
+panels/sound/equalizer.rs cross:inspector
+panels/sound/equalizer.rs cross:timeline
+panels/sound/equalizer.rs impl_workspace
+panels/sound/equalizer.rs upward
+panels/sound/inserts.rs impl_workspace
+panels/sound/inserts.rs upward
+panels/sound/loudness.rs impl_workspace
+panels/sound/loudness.rs upward
+panels/sound/mixer.rs cross:inspector
+panels/sound/mixer.rs impl_workspace
+panels/sound/mixer.rs upward
+panels/sound/plugin_window.rs cross:export
+panels/sound/plugin_window.rs impl_workspace
+panels/sound/plugin_window.rs upward
+panels/sound/recording.rs impl_workspace
+panels/sound/recording.rs upward
+panels/sound/track_dynamics.rs cross:export
+panels/sound/track_dynamics.rs cross:timeline
+panels/sound/track_dynamics.rs impl_workspace
+panels/sound/track_dynamics.rs upward
+panels/sound/track_equalizer.rs cross:timeline
+panels/sound/track_equalizer.rs impl_workspace
+panels/sound/track_equalizer.rs upward
+panels/sound/track_leveler.rs cross:inspector
+panels/sound/track_leveler.rs impl_workspace
+panels/sound/track_leveler.rs upward
+panels/sound/track_pan.rs impl_workspace
+panels/sound/track_pan.rs upward
+panels/sound/vca_assign.rs impl_workspace
+panels/sound/vca_assign.rs upward
+panels/text/fillers.rs upward
+panels/text/mod.rs cross:export
+panels/text/speech.rs cross:library
+panels/text/speech.rs impl_workspace
+panels/text/speech.rs upward
+panels/text/subtitles.rs cross:export
+panels/text/subtitles.rs cross:inspector
+panels/text/subtitles.rs cross:viewer
+panels/text/subtitles.rs impl_workspace
+panels/text/subtitles.rs upward
+panels/text/transcription.rs cross:export
+panels/text/transcription.rs cross:pool
+panels/text/transcription.rs cross:timeline
+panels/text/transcription.rs impl_workspace
+panels/text/transcription.rs upward
+panels/text/voices.rs cross:export
+panels/text/voices.rs impl_workspace
+panels/text/voices.rs upward
+panels/timeline/actions.rs impl_workspace
+panels/timeline/actions.rs upward
+panels/timeline/attributes.rs impl_workspace
+panels/timeline/attributes.rs upward
+panels/timeline/automation.rs cross:sound
+panels/timeline/automation.rs impl_workspace
+panels/timeline/automation.rs upward
+panels/timeline/batch_fades.rs cross:export
+panels/timeline/batch_fades.rs impl_workspace
+panels/timeline/batch_fades.rs upward
+panels/timeline/board/marks.rs cross:pool
+panels/timeline/clipboard.rs impl_workspace
+panels/timeline/clipboard.rs upward
+panels/timeline/cues.rs cross:export
+panels/timeline/cues.rs cross:text
+panels/timeline/cues.rs impl_workspace
+panels/timeline/cues.rs upward
+panels/timeline/dialogs.rs cross:viewer
+panels/timeline/dialogs.rs impl_workspace
+panels/timeline/dialogs.rs upward
+panels/timeline/drag.rs cross:pool
+panels/timeline/drag.rs cross:viewer
+panels/timeline/drag.rs impl_workspace
+panels/timeline/drag.rs upward
+panels/timeline/edit_index.rs cross:export
+panels/timeline/edit_index.rs cross:pool
+panels/timeline/edit_index.rs impl_workspace
+panels/timeline/edit_index.rs upward
+panels/timeline/edits.rs upward
+panels/timeline/fades.rs cross:inspector
+panels/timeline/fades.rs cross:library
+panels/timeline/fades.rs impl_workspace
+panels/timeline/fades.rs upward
+panels/timeline/flags.rs impl_workspace
+panels/timeline/flags.rs upward
+panels/timeline/gesture.rs cross:library
+panels/timeline/gesture.rs cross:pool
+panels/timeline/headers.rs cross:library
+panels/timeline/headers.rs cross:pool
+panels/timeline/headers.rs cross:sound
+panels/timeline/headers.rs impl_workspace
+panels/timeline/headers.rs upward
+panels/timeline/menus.rs cross:inspector
+panels/timeline/menus.rs cross:keyframe_editor
+panels/timeline/menus.rs cross:library
+panels/timeline/menus.rs cross:pool
+panels/timeline/menus.rs cross:viewer
+panels/timeline/menus.rs impl_workspace
+panels/timeline/menus.rs upward
+panels/timeline/mod.rs cross:library
+panels/timeline/mod.rs upward
+panels/timeline/multicam.rs cross:pool
+panels/timeline/multicam.rs cross:viewer
+panels/timeline/multicam.rs impl_workspace
+panels/timeline/multicam.rs upward
+panels/timeline/normalize.rs cross:export
+panels/timeline/normalize.rs impl_workspace
+panels/timeline/normalize.rs upward
+panels/timeline/paint.rs cross:library
+panels/timeline/paint.rs upward
+panels/timeline/pane.rs cross:pool
+panels/timeline/pane.rs impl_workspace
+panels/timeline/pane.rs upward
+panels/timeline/retime.rs cross:export
+panels/timeline/retime.rs cross:text
+panels/timeline/retime.rs impl_workspace
+panels/timeline/retime.rs upward
+panels/timeline/retime_process.rs impl_workspace
+panels/timeline/retime_process.rs upward
+panels/timeline/scrollbar.rs impl_workspace
+panels/timeline/scrollbar.rs upward
+panels/timeline/stacked.rs impl_workspace
+panels/timeline/stacked.rs upward
+panels/timeline/takes.rs impl_workspace
+panels/timeline/takes.rs upward
+panels/timeline/tools.rs cross:export
+panels/timeline/tools.rs cross:viewer
+panels/timeline/tools.rs impl_workspace
+panels/timeline/tools.rs upward
+panels/timeline/trim_strips.rs impl_workspace
+panels/timeline/trim_strips.rs upward
+panels/timeline/vca_tracks.rs cross:sound
+panels/timeline/vca_tracks.rs impl_workspace
+panels/timeline/vca_tracks.rs upward
+panels/timeline/view.rs impl_workspace
+panels/timeline/view.rs upward
+panels/viewer/audio_track.rs cross:timeline
+panels/viewer/audio_track.rs impl_workspace
+panels/viewer/audio_track.rs upward
+panels/viewer/edit_viewers.rs cross:timeline
+panels/viewer/edit_viewers.rs impl_workspace
+panels/viewer/edit_viewers.rs upward
+panels/viewer/effect_overlay.rs cross:timeline
+panels/viewer/effect_overlay.rs impl_workspace
+panels/viewer/effect_overlay.rs upward
+panels/viewer/mod.rs cross:gallery
+panels/viewer/mod.rs cross:pool
+panels/viewer/mod.rs cross:timeline
+panels/viewer/mod.rs impl_workspace
+panels/viewer/mod.rs upward
+panels/viewer/offline_ref.rs impl_workspace
+panels/viewer/offline_ref.rs upward
+panels/viewer/onscreen.rs cross:inspector
+panels/viewer/onscreen.rs cross:timeline
+panels/viewer/onscreen.rs impl_workspace
+panels/viewer/onscreen.rs upward
+panels/viewer/placing.rs cross:color
+panels/viewer/placing.rs cross:timeline
+panels/viewer/placing.rs impl_workspace
+panels/viewer/placing.rs upward
+panels/viewer/reframe.rs cross:inspector
+panels/viewer/reframe.rs impl_workspace
+panels/viewer/reframe.rs upward
+panels/viewer/shuttle.rs impl_workspace
+panels/viewer/shuttle.rs upward
+panels/viewer/trim_views.rs cross:timeline
+panels/viewer/trim_views.rs impl_workspace
+panels/viewer/trim_views.rs upward
+STEP26_ALLOW
+win_layer_err=$(
+  py=$(command -v python3 || command -v python); "$py" - "$tmp_check/step26_allow" <<'PY'
+import re, sys
+from pathlib import Path
+
+def strip_cfg_test(s: str) -> str:
+    out = []
+    i, n = 0, len(s)
+    pat = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+    while i < n:
+        m = pat.search(s, i)
+        if not m:
+            out.append(s[i:])
+            break
+        out.append(s[i:m.start()])
+        j = m.end()
+        while j < n:
+            while j < n and s[j].isspace():
+                j += 1
+            if j < n and s[j] == "#":
+                j += 1
+                while j < n and s[j].isspace():
+                    j += 1
+                if j < n and s[j] == "[":
+                    b = 1
+                    j += 1
+                    while j < n and b > 0:
+                        if s[j] == "[":
+                            b += 1
+                        elif s[j] == "]":
+                            b -= 1
+                        j += 1
+                    continue
+            break
+        depth = 0
+        opened = False
+        while j < n:
+            c = s[j]
+            if c == '"':
+                j += 1
+                while j < n and s[j] != '"':
+                    if s[j] == "\\":
+                        j += 1
+                    j += 1
+                j += 1
+                continue
+            if c == "{":
+                depth += 1
+                opened = True
+            elif c == "}":
+                if opened:
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                else:
+                    break
+            elif not opened and c in ";,":
+                j += 1
+                break
+            j += 1
+        i = j
+    return "".join(out)
+
+allow = {l.strip() for l in Path(sys.argv[1]).read_text().splitlines() if l.strip()}
+root = Path("crates/vidcut-window/src")
+found = set()
+for f in sorted(root.rglob("*.rs")):
+    rel = f.relative_to(root).as_posix()
+    text = strip_cfg_test(f.read_text(encoding="utf-8"))
+    parts = rel.split("/")
+    layer = parts[0]
+    if layer == "controls":
+        if re.search(r"crate::(panels|pages|frame)::", text):
+            found.add(f"{rel} upward")
+    elif layer == "panels":
+        panel = parts[1]
+        if re.search(r"crate::(pages|frame)::", text):
+            found.add(f"{rel} upward")
+        for mm in re.finditer(r"crate::panels::([a-z0-9_]+)", text):
+            if mm.group(1) != panel:
+                found.add(f"{rel} cross:{mm.group(1)}")
+        if re.search(r"\bimpl\s+(?:[A-Za-z0-9_]+::)*Workspace\b", text):
+            found.add(f"{rel} impl_workspace")
+    elif layer == "pages":
+        if re.search(r"crate::frame::", text):
+            found.add(f"{rel} upward")
+extra = sorted(found - allow)
+stale = sorted(allow - found)
+for e in extra:
+    print(f"new violation: {e}")
+for s in stale:
+    print(f"stale allowlist entry (remove it): {s}")
+PY
+)
+if [[ -n "$win_layer_err" ]]; then
+  echo "vidcut-window layer boundary violation (step 26):" >&2
+  printf '%s\n' "$win_layer_err" | sed 's/^/  /' >&2
   exit 1
 fi
 
