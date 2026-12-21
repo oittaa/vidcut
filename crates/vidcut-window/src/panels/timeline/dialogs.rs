@@ -100,14 +100,7 @@ impl super::TimelineView {
         raw: Option<&Project>,
         fallback: Option<&std::sync::Arc<Project>>,
     ) -> Option<std::sync::Arc<Project>> {
-        if let (Some(p), Some(s)) = (raw, &self.sent_trim)
-            && p.rev < s.until
-            && s.since.elapsed() < Duration::from_secs(1)
-            && s.project.open_sheet() == p.open_sheet()
-        {
-            return Some(s.project.clone());
-        }
-        fallback.cloned()
+        self.latest_shown_arc(raw).or_else(|| fallback.cloned())
     }
 
     fn latest_shown_arc(&self, raw: Option<&Project>) -> Option<std::sync::Arc<Project>> {
@@ -1253,7 +1246,9 @@ impl super::TimelineView {
                 side: Side::Both,
                 track,
             }));
-            if self.set_edit_side(env, side.into()).is_ok() {
+            if self.set_edit_side(env, side.into()).is_ok()
+                && let Some(e) = self.edit
+            {
                 let rev = env.project.map_or(0, |p| p.rev);
                 let shown_arc = self.latest_shown_arc(env.project);
                 let shown = shown_arc.as_deref().or(env.shown);
@@ -1263,9 +1258,8 @@ impl super::TimelineView {
                     env.page,
                     sheet_id,
                     &[EditSel {
-                        at: edit,
                         side: side.into(),
-                        track,
+                        ..e
                     }],
                     by,
                 ) {
