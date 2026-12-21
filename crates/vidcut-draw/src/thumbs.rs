@@ -24,7 +24,27 @@ pub fn filmstrip(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     look: Look<'_>,
 ) -> Result<(Vec<Image>, Vec<f64>)> {
-    filmstrip_inner(source, count, max_w, max_h, None, decoder, look)
+    filmstrip_cached(
+        source,
+        count,
+        max_w,
+        max_h,
+        decoder,
+        look,
+        &vidcut_media::MediaCaches::default(),
+    )
+}
+
+pub fn filmstrip_cached(
+    source: &vidcut_media::decode::Input,
+    count: usize,
+    max_w: u32,
+    max_h: u32,
+    decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    look: Look<'_>,
+    caches: &vidcut_media::MediaCaches,
+) -> Result<(Vec<Image>, Vec<f64>)> {
+    filmstrip_inner(source, count, max_w, max_h, None, decoder, look, caches)
 }
 
 pub fn filmstrip_pictures(
@@ -36,9 +56,42 @@ pub fn filmstrip_pictures(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     look: Look<'_>,
 ) -> Result<(Vec<Image>, Vec<f64>)> {
-    filmstrip_inner(source, count, max_w, max_h, Some(pictures), decoder, look)
+    filmstrip_pictures_cached(
+        source,
+        pictures,
+        count,
+        max_w,
+        max_h,
+        decoder,
+        look,
+        &vidcut_media::MediaCaches::default(),
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn filmstrip_pictures_cached(
+    source: &vidcut_media::decode::Input,
+    pictures: u64,
+    count: usize,
+    max_w: u32,
+    max_h: u32,
+    decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    look: Look<'_>,
+    caches: &vidcut_media::MediaCaches,
+) -> Result<(Vec<Image>, Vec<f64>)> {
+    filmstrip_inner(
+        source,
+        count,
+        max_w,
+        max_h,
+        Some(pictures),
+        decoder,
+        look,
+        caches,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn filmstrip_inner(
     source: &vidcut_media::decode::Input,
     count: usize,
@@ -47,13 +100,16 @@ fn filmstrip_inner(
     pictures: Option<u64>,
     gpu: Option<&vidcut_media::hw::GpuDecoder>,
     look: Look<'_>,
+    caches: &vidcut_media::MediaCaches,
 ) -> Result<(Vec<Image>, Vec<f64>)> {
     if gpu.is_some()
-        && let Ok(Some(strip)) = strip_on(source, (count, max_w, max_h), pictures, gpu, look)
+        && let Ok(Some(strip)) =
+            strip_on(source, (count, max_w, max_h), pictures, gpu, look, caches)
     {
         return Ok(strip);
     }
-    strip_on(source, (count, max_w, max_h), pictures, None, look).map(Option::unwrap_or_default)
+    strip_on(source, (count, max_w, max_h), pictures, None, look, caches)
+        .map(Option::unwrap_or_default)
 }
 
 fn strip_on(
@@ -62,6 +118,7 @@ fn strip_on(
     pictures: Option<u64>,
     gpu: Option<&vidcut_media::hw::GpuDecoder>,
     (space, alpha, lut): Look<'_>,
+    caches: &vidcut_media::MediaCaches,
 ) -> Result<Option<(Vec<Image>, Vec<f64>)>> {
     if pictures == Some(0) {
         return Ok(Some((Vec::new(), Vec::new())));
@@ -91,9 +148,8 @@ fn strip_on(
         (*raw).skip_frame = ffmpeg::ffi::AVDiscard::AVDISCARD_NONREF;
         (*raw).skip_loop_filter = ffmpeg::ffi::AVDiscard::AVDISCARD_ALL;
     }
-    let mut decoder = vidcut_media::decode::open_video(ctx, codec_id, gpu, || {
-        vidcut_media::decode::h264_open_gop(source)
-    })?;
+    let mut decoder =
+        vidcut_media::decode::open_video(ctx, codec_id, gpu, || caches.h264_open_gop(source))?;
     vidcut_media::sound::discard_others(&input, index);
 
     let rotation =

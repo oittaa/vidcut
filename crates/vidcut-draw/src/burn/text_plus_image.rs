@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use vidcut_base::lru::{ByBytes, Lru};
 use vidcut_project::model::{
@@ -48,8 +48,18 @@ struct ClipMeta {
     fps: Option<(i32, i32)>,
 }
 
+trait ClipReader: Send {
+    fn reader_mut(&mut self) -> &mut VideoReader;
+}
+
+impl ClipReader for VideoReader {
+    fn reader_mut(&mut self) -> &mut VideoReader {
+        self
+    }
+}
+
 struct CachedReader {
-    reader: VideoReader,
+    reader: Box<dyn ClipReader>,
     next_idx: u64,
 }
 
@@ -58,12 +68,13 @@ type MetaKey = (PathBuf, u64, i64);
 type ReaderKey = (PathBuf, u64, i64, bool, String);
 type FrameKey = (PathBuf, u64, i64, u64, TimelineSpace);
 
-static BRUSHES: OnceLock<Mutex<Lru<BrushKey, Arc<PictureBuffer>, BRUSHES_KEPT>>> = OnceLock::new();
-static CLIP_METAS: OnceLock<Mutex<Lru<MetaKey, Option<ClipMeta>, CLIP_META_KEPT>>> =
-    OnceLock::new();
-static CLIP_READERS: OnceLock<Mutex<Lru<ReaderKey, CachedReader, CLIP_READERS_KEPT>>> =
-    OnceLock::new();
-static CLIP_FRAMES: OnceLock<Mutex<ByBytes<FrameKey, Arc<PictureBuffer>>>> = OnceLock::new();
+#[derive(Default)]
+pub(super) struct ImageCaches {
+    brushes: Mutex<Lru<BrushKey, Arc<PictureBuffer>, BRUSHES_KEPT>>,
+    metas: Mutex<Lru<MetaKey, Option<ClipMeta>, CLIP_META_KEPT>>,
+    readers: Mutex<Lru<ReaderKey, CachedReader, CLIP_READERS_KEPT>>,
+    frames: Mutex<ByBytes<FrameKey, Arc<PictureBuffer>>>,
+}
 
 pub(super) fn file_stamp(path: &Path) -> Option<(u64, i64)> {
     vidcut_media::files::stamp(path)
@@ -92,14 +103,23 @@ pub(super) fn clip_frame_index(target: i64, count: u64, extend: ClipExtend) -> O
     }
 }
 
-pub(super) fn brush_picture(kind: BrushImage, ink: [f32; 3]) -> Arc<PictureBuffer> {
+pub(super) fn brush_picture(
+    caches: &ImageCaches,
+    kind: BrushImage,
+    ink: [f32; 3],
+) -> Arc<PictureBuffer> {
     let key = (kind, ink.map(f32::to_bits));
-    let cache = BRUSHES.get_or_init(|| Mutex::new(Lru::default()));
-    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+    if let Some(hit) = caches
+        .brushes
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+    {
         return Arc::clone(hit);
     }
     let made = Arc::new(build_brush(kind, ink));
-    cache
+    caches
+        .brushes
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(key, Arc::clone(&made));
@@ -158,10 +178,14 @@ fn build_brush(kind: BrushImage, ink: [f32; 3]) -> PictureBuffer {
     }
 }
 
-fn probe_meta(path: &Path, (size, mtime): (u64, i64)) -> Option<ClipMeta> {
+fn probe_meta(caches: &ImageCaches, path: &Path, (size, mtime): (u64, i64)) -> Option<ClipMeta> {
     let key = (path.to_path_buf(), size, mtime);
-    let cache = CLIP_METAS.get_or_init(|| Mutex::new(Lru::default()));
-    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+    if let Some(hit) = caches
+        .metas
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+    {
         return *hit;
     }
     let meta = vidcut_media::probe::probe(path, None)
@@ -184,7 +208,8 @@ fn probe_meta(path: &Path, (size, mtime): (u64, i64)) -> Option<ClipMeta> {
             };
             ClipMeta { count, fps }
         });
-    cache
+    caches
+        .metas
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(key, meta);
@@ -192,6 +217,7 @@ fn probe_meta(path: &Path, (size, mtime): (u64, i64)) -> Option<ClipMeta> {
 }
 
 pub(super) fn clip_picture(
+    caches: &ImageCaches,
     path: &Path,
     stamp: Option<(u64, i64)>,
     target: i64,
@@ -200,16 +226,21 @@ pub(super) fn clip_picture(
     gpu_decoding: bool,
 ) -> Option<Arc<PictureBuffer>> {
     let stamp = stamp.or_else(|| file_stamp(path))?;
-    let meta = probe_meta(path, stamp)?;
+    let meta = probe_meta(caches, path, stamp)?;
     let Some(frame_idx) = clip_frame_index(target, meta.count, extend) else {
         return Some(Arc::new(PictureBuffer::clear()));
     };
     let key = (path.to_path_buf(), stamp.0, stamp.1, frame_idx, timeline);
-    let cache = CLIP_FRAMES.get_or_init(|| Mutex::new(ByBytes::default()));
-    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+    if let Some(hit) = caches
+        .frames
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+    {
         return Some(Arc::clone(hit));
     }
     let decoded = Arc::new(decode_clip_frame(
+        caches,
         path,
         stamp,
         frame_idx,
@@ -217,7 +248,7 @@ pub(super) fn clip_picture(
         timeline,
         gpu_decoding,
     )?);
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = caches.frames.lock().unwrap_or_else(|e| e.into_inner());
     guard.insert(key, Arc::clone(&decoded), decoded.bytes());
     guard.fit(CLIP_IMAGES_BYTES);
     Some(decoded)
@@ -256,7 +287,7 @@ fn read_frame(
     if frame_idx >= cached.next_idx && frame_idx - cached.next_idx <= SEEK_THRESHOLD {
         let mut last = None;
         while cached.next_idx <= frame_idx {
-            match cached.reader.next_frame().ok()? {
+            match cached.reader.reader_mut().next_frame().ok()? {
                 Some(f) => {
                     last = Some(f);
                     cached.next_idx += 1;
@@ -270,32 +301,33 @@ fn read_frame(
     }
     let origin = cached
         .reader
+        .reader_mut()
         .first_pts()
-        .or_else(|| cached.reader.start_pts())
+        .or_else(|| cached.reader.reader_mut().start_pts())
         .unwrap_or(0);
     if frame_idx == 0 {
-        if cached.reader.seek(origin).is_ok()
-            && let Ok(Some(f)) = cached.reader.next_frame()
+        if cached.reader.reader_mut().seek(origin).is_ok()
+            && let Ok(Some(f)) = cached.reader.reader_mut().next_frame()
         {
             cached.next_idx = 1;
             return Some(f);
         }
     } else if let Some(fps) = fps {
-        let tb = cached.reader.time_base();
+        let tb = cached.reader.reader_mut().time_base();
         if let Some(target) =
             target_pts_for(origin, frame_idx, fps, (tb.numerator(), tb.denominator()))
-            && cached.reader.seek(target).is_ok()
-            && let Ok(Some(f)) = cached.reader.next_frame()
+            && cached.reader.reader_mut().seek(target).is_ok()
+            && let Ok(Some(f)) = cached.reader.reader_mut().next_frame()
         {
             cached.next_idx = frame_idx + 1;
             return Some(f);
         }
     }
-    cached.reader = open_reader(path, gpu_on)?;
+    cached.reader = Box::new(open_reader(path, gpu_on)?);
     cached.next_idx = 0;
     let mut last = None;
     for _ in 0..=frame_idx {
-        match cached.reader.next_frame().ok()? {
+        match cached.reader.reader_mut().next_frame().ok()? {
             Some(f) => {
                 last = Some(f);
                 cached.next_idx += 1;
@@ -307,6 +339,7 @@ fn read_frame(
 }
 
 fn decode_clip_frame(
+    caches: &ImageCaches,
     path: &Path,
     stamp: (u64, i64),
     frame_idx: u64,
@@ -322,9 +355,9 @@ fn decode_clip_frame(
         gpu_on,
         vidcut_media::gpus::chosen_id(),
     );
-    let readers = CLIP_READERS.get_or_init(|| Mutex::new(Lru::default()));
     let mut cached = if meta.count > 1 {
-        readers
+        caches
+            .readers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&reader_key)
@@ -334,14 +367,15 @@ fn decode_clip_frame(
     }
     .or_else(|| {
         Some(CachedReader {
-            reader: open_reader(path, gpu_on)?,
+            reader: Box::new(open_reader(path, gpu_on)?),
             next_idx: 0,
         })
     })?;
-    let rotation = cached.reader.rotation();
+    let rotation = cached.reader.reader_mut().rotation();
     let frame = read_frame(&mut cached, path, gpu_on, frame_idx, meta.fps);
     if meta.count > 1 && frame.is_some() {
-        readers
+        caches
+            .readers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(reader_key, cached);
@@ -763,16 +797,17 @@ mod tests {
 
     #[test]
     fn brush_picture_draws_hdr_premultiplied_patterns() {
-        let soft = brush_picture(BrushImage::SoftCircle, [2.0, 0.5, 0.0]);
+        let caches = super::ImageCaches::default();
+        let soft = brush_picture(&caches, BrushImage::SoftCircle, [2.0, 0.5, 0.0]);
         let mid = soft.pixels[64 * 128 + 64];
         assert!(mid[3] > 0.99);
         assert!((mid[0] - 2.0 * mid[3]).abs() < 1e-4);
         assert_eq!(soft.pixels[0], [0.0; 4]);
-        let cross = brush_picture(BrushImage::Cross, [1.0, 1.0, 1.0]);
+        let cross = brush_picture(&caches, BrushImage::Cross, [1.0, 1.0, 1.0]);
         assert!(cross.pixels[64 * 128 + 10][3] > 0.99);
         assert!(cross.pixels[10 * 128 + 64][3] > 0.99);
         assert_eq!(cross.pixels[4 * 128 + 4][3], 0.0);
-        let checker = brush_picture(BrushImage::Checker, [1.0, 0.0, 0.0]);
+        let checker = brush_picture(&caches, BrushImage::Checker, [1.0, 0.0, 0.0]);
         assert_eq!(checker.pixels[4 * 128 + 4], [1.0, 0.0, 0.0, 1.0]);
         assert_eq!(checker.pixels[4 * 128 + 40], [0.0, 0.0, 0.0, 0.0]);
     }

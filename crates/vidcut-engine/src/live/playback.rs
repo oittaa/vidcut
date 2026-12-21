@@ -225,6 +225,7 @@ impl Live {
                         look,
                         wanted: pictures,
                         gpu_decoding: self.settings.gpu_decoding(),
+                        caches: self.media_facts.caches().render.clone(),
                     },
                     &self.tx,
                 );

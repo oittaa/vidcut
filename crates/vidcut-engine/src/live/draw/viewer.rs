@@ -80,12 +80,13 @@ pub struct ViewerHandle {
     shared: Arc<Shared>,
     pub(super) gpu: Arc<OnceLock<Gpu>>,
     pub(super) gpu_pictures: GpuPictures,
+    caches: vidcut_render::Caches,
 }
 
 const IDLE: Duration = Duration::from_millis(100);
 
 impl Viewer {
-    pub(crate) fn start(card: &Card, wake: Wake) -> Self {
+    pub(crate) fn start(card: &Card, wake: Wake, caches: vidcut_render::Caches) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::default(),
             wake: Condvar::new(),
@@ -120,10 +121,11 @@ impl Viewer {
         let gpu = Arc::new(OnceLock::new());
         let (s, made, passes) = (shared.clone(), gpu.clone(), gate.clone());
         let (device, queue) = (card.device.clone(), card.queue.clone());
+        let run_caches = caches.clone();
         let thread = vidcut_system::threads::spawn("vidcut-viewer", Work::Interactive, move || {
             let gpu = made.get_or_init(|| Gpu::new(&device, &queue).behind(passes));
             wake();
-            run(&s, gpu, &*wake)
+            run(&s, gpu, &run_caches, &*wake)
         })
         .ok();
         Self {
@@ -131,6 +133,7 @@ impl Viewer {
                 shared,
                 gpu,
                 gpu_pictures,
+                caches,
             },
             gate,
             thread,
@@ -222,6 +225,10 @@ impl ViewerHandle {
 
     pub(crate) fn audio_plugins(&self) -> vidcut_plugins::ScanConfig {
         self.shared.lock().audio_plugins.clone()
+    }
+
+    pub(crate) fn caches(&self) -> vidcut_render::Caches {
+        self.caches.clone()
     }
 
     pub(crate) fn wipe_loaded(&self, key: WipeKey, loaded: Option<(u32, u32, Vec<f32>)>) {
@@ -431,9 +438,9 @@ impl WipeStills {
     }
 }
 
-fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
-    let mut screen = Screen::new();
-    let mut other = Screen::new();
+fn run(shared: &Arc<Shared>, gpu: &Gpu, caches: &vidcut_render::Caches, wake: &dyn Fn()) {
+    let mut screen = caches.screen();
+    let mut other = caches.screen();
     let mut luts = MonitorLuts::default();
     let mut wipes = WipeStills::default();
     let mut generation = 0u64;

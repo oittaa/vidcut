@@ -161,6 +161,7 @@ struct Queue {
     cancel: Arc<AtomicBool>,
     blocks: Mutex<Blocks>,
     prefs: SharedPrefs,
+    caches: vidcut_render::Caches,
 }
 
 type Tiles = BTreeMap<(u32, i64), Kept>;
@@ -188,7 +189,11 @@ pub struct Strips {
 }
 
 impl Strips {
-    pub(crate) fn new(prefs: &Thumbnails, app_prefs: SharedPrefs) -> Self {
+    pub(crate) fn new(
+        prefs: &Thumbnails,
+        app_prefs: SharedPrefs,
+        caches: vidcut_render::Caches,
+    ) -> Self {
         let (sender, results) = channel();
         Self {
             kept: HashMap::new(),
@@ -210,6 +215,7 @@ impl Strips {
                 cancel: Arc::new(AtomicBool::new(false)),
                 blocks: Mutex::default(),
                 prefs: app_prefs,
+                caches,
             }),
             results,
             sender,
@@ -715,9 +721,12 @@ type Blocks = Lru<BlockFile, Arc<Block>, BLOCKS_KEPT>;
 
 fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, wake: &dyn Fn()) {
     let _cancel = vidcut_media::cancel::Guard::set(queue.cancel.clone());
-    let reader_for = |d: &GpuDecoding| match d.own_decoder() {
-        Some(gpu) => FrameReader::decoding_on(gpu),
-        None => FrameReader::default(),
+    let reader_for = |d: &GpuDecoding| {
+        match d.own_decoder() {
+            Some(gpu) => FrameReader::decoding_on(gpu),
+            None => FrameReader::default(),
+        }
+        .with_caches(queue.caches.clone())
     };
     let mut decoding = GpuDecoding::of(&queue.prefs.current().gpu);
     let mut reader: Option<FrameReader> = None;
@@ -960,7 +969,11 @@ mod tests {
 
     #[test]
     fn color_strip_keeps_requesting_missing_fallback_frames_without_caching() {
-        let mut tiles = Strips::new(&Thumbnails { disk_cache: false }, SharedPrefs::default());
+        let mut tiles = Strips::new(
+            &Thumbnails { disk_cache: false },
+            SharedPrefs::default(),
+            vidcut_render::Caches::default(),
+        );
         let p = Project::new(vidcut_project::model::Settings::default());
         let m: Media = serde_json::from_value(serde_json::json!({
             "id": "m1",
@@ -1023,7 +1036,11 @@ mod tests {
 
     #[test]
     fn forget_and_prune_clear_thumbs_ready() {
-        let mut tiles = Strips::new(&Thumbnails::default(), SharedPrefs::default());
+        let mut tiles = Strips::new(
+            &Thumbnails::default(),
+            SharedPrefs::default(),
+            vidcut_render::Caches::default(),
+        );
         let mut ids = vidcut_project::model::NextIds::first();
         let m1 = ids.alloc_media();
         let m2 = ids.alloc_media();

@@ -105,7 +105,32 @@ impl Default for ScanConfig {
 
 const CATALOGS_KEPT: usize = 1;
 
-static CATALOG: Mutex<Lru<(), PluginCatalog, CATALOGS_KEPT>> = Mutex::new(Lru::new());
+#[derive(Clone, Default)]
+pub struct CatalogCache(Arc<Mutex<Lru<(), PluginCatalog, CATALOGS_KEPT>>>);
+
+impl CatalogCache {
+    pub fn catalog(&self, config: &ScanConfig) -> PluginCatalog {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(cat) = TEST_CATALOG.with(|cell| cell.borrow().clone()) {
+            return cat;
+        }
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cat) = guard.get(&()) {
+            return cat.clone();
+        }
+        let loaded = load_stored();
+        if !loaded.plugins.is_empty() || !loaded.failed.is_empty() {
+            guard.insert((), loaded.clone());
+            return loaded;
+        }
+        drop(guard);
+        scan_catalog(self, config, false)
+    }
+
+    pub fn refresh_catalog(&self, config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
+        scan_catalog(self, config, force_rescan)
+    }
+}
 
 pub fn default_paths(format: PluginFormat) -> Vec<PathBuf> {
     match format {
@@ -224,28 +249,6 @@ pub fn with_test_catalog<R>(cat: PluginCatalog, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-pub fn catalog(config: &ScanConfig) -> PluginCatalog {
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(cat) = TEST_CATALOG.with(|cell| cell.borrow().clone()) {
-        return cat;
-    }
-    let mut guard = CATALOG.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(cat) = guard.get(&()) {
-        return cat.clone();
-    }
-    let loaded = load_stored();
-    if !loaded.plugins.is_empty() || !loaded.failed.is_empty() {
-        guard.insert((), loaded.clone());
-        return loaded;
-    }
-    drop(guard);
-    scan_catalog(config, false)
-}
-
-pub fn refresh_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
-    scan_catalog(config, force_rescan)
-}
-
 fn discover_modules(config: &ScanConfig) -> Vec<(PluginFormat, PathBuf)> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -307,7 +310,7 @@ fn walk_plugins(
     }
 }
 
-fn scan_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
+fn scan_catalog(cache: &CatalogCache, config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
     let previous = if force_rescan {
         PluginCatalog::default()
     } else {
@@ -418,7 +421,7 @@ fn scan_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
         failed,
     };
     save_stored(&cat);
-    if let Ok(mut guard) = CATALOG.lock() {
+    if let Ok(mut guard) = cache.0.lock() {
         guard.insert((), cat.clone());
     }
     cat
@@ -474,6 +477,7 @@ impl HostedPlugin {
     pub fn open(
         spec: &AudioPlugin,
         config: &ScanConfig,
+        cache: &CatalogCache,
         sample_rate: u32,
         channels: u16,
         max_block: usize,
@@ -487,7 +491,7 @@ impl HostedPlugin {
                 reason,
             );
         }
-        let cat = catalog(config);
+        let cat = cache.catalog(config);
         Self::open_with_catalog(spec, &cat, config, sample_rate, channels, max_block)
     }
 

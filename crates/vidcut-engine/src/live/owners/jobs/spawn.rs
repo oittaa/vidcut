@@ -134,6 +134,7 @@ fn run_work(
             project_path,
             params,
             prefs,
+            caches,
         } => {
             let _noting = job_notes(tx, id);
             let mut last = Instant::now() - Duration::from_secs(1);
@@ -177,6 +178,7 @@ fn run_work(
                     &project_path,
                     &params,
                     &prefs,
+                    &caches,
                     &mut crate::session::Hooks {
                         cancel: &cancel,
                         control: render_ctrl,
@@ -413,11 +415,13 @@ fn run_work(
             picked,
             project_path,
             prefs,
+            caches,
         } => {
             let (status, rendered_clips, error) = crate::live::areas::export::run_render_queue_item(
                 &picked,
                 &project_path,
                 &prefs,
+                &caches,
                 &cancel,
                 progress_tx.as_ref(),
                 pieces,
@@ -606,9 +610,10 @@ fn run_work(
             look,
             wanted,
             gpu_decoding,
+            caches,
         } => {
             let result = pieces.record("media", || {
-                crate::live::make_thumbs(&media, (lut.as_deref(), &look), &gpu_decoding)
+                crate::live::make_thumbs(&media, (lut.as_deref(), &look), &gpu_decoding, &caches)
             });
             JobOutcome::Thumbs {
                 media: media.id,
@@ -722,6 +727,7 @@ fn run_work(
                         size,
                         finish,
                         decoder.as_ref(),
+                        &vidcut_render::Caches::default(),
                     )
                     .map_err(|e| Error::media(e.to_string()))
                     .map(|(w, h, rgb)| {

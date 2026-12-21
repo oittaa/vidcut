@@ -203,6 +203,7 @@ pub(in crate::live) fn tool_notice(cmd: &PictureCommand, r: &Response) -> Option
 pub(super) fn run_projectless(
     envelope: Envelope,
     prefs: &vidcut_settings::preferences::Preferences,
+    caches: &crate::caches::EngineCaches,
     load_error: Option<&Error>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
@@ -219,7 +220,7 @@ pub(super) fn run_projectless(
                     return Err(e.clone());
                 }
                 let cfg = crate::system::audio_plugin_scan_config(prefs);
-                let cat = vidcut_plugins::catalog(&cfg);
+                let cat = caches.render.plugin_catalog(&cfg);
                 Ok(crate::session::describe_plugins(
                     &cat,
                     &prefs.audio_plugins,
@@ -238,7 +239,7 @@ pub(super) fn run_projectless(
                     return Err(e.clone());
                 }
                 let cfg = crate::system::audio_plugin_scan_config(prefs);
-                let cat = vidcut_plugins::catalog(&cfg);
+                let cat = caches.render.plugin_catalog(&cfg);
                 let Some(info) = cat.find_by_query(plugin, *format) else {
                     return Err(Error::not_found(format!("no audio plugin {plugin}")));
                 };
@@ -269,7 +270,7 @@ pub(super) fn run_projectless(
                     return Err(e.clone());
                 }
                 let cfg = crate::system::audio_plugin_scan_config(prefs);
-                let cat = vidcut_plugins::refresh_catalog(&cfg, *clear_failed);
+                let cat = caches.render.refresh_plugin_catalog(&cfg, *clear_failed);
                 Ok(crate::session::describe_plugins(
                     &cat,
                     &prefs.audio_plugins,

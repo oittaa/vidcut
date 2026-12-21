@@ -22,12 +22,16 @@ pub struct Finish<'a> {
 
 impl Finish<'_> {
     pub fn ungraded(plan: &RenderPlan) -> Self {
+        Self::ungraded_cached(plan, &crate::Caches::default())
+    }
+
+    pub fn ungraded_cached(plan: &RenderPlan, caches: &crate::Caches) -> Self {
         Self {
             colors: plan.colors,
             lut: None,
             grade: None,
             filter: plan.resize_filter,
-            fonts: crate::font_set(&plan.fonts),
+            fonts: caches.font_set(&plan.fonts),
         }
     }
 }
@@ -38,6 +42,7 @@ type Opened = (Rational, Sizes, TimelineSpace, Option<PathBuf>, VideoFrames);
 pub struct FrameReader {
     frames: Option<Opened>,
     decoder: Option<vidcut_media::hw::GpuDecoder>,
+    caches: crate::Caches,
 }
 
 impl FrameReader {
@@ -45,7 +50,13 @@ impl FrameReader {
         Self {
             frames: None,
             decoder: Some(gpu),
+            caches: crate::Caches::default(),
         }
+    }
+
+    pub fn with_caches(mut self, caches: crate::Caches) -> Self {
+        self.caches = caches;
+        self
     }
 
     pub fn rgba(
@@ -60,7 +71,14 @@ impl FrameReader {
         let same = matches!(&self.frames, Some((f, s, c, l, _))
             if (*f, *s, *c) == (fps, sizes, finish.colors) && l.as_deref() == finish.lut);
         if !same {
-            let frames = frames(fps, sizes, RGBA, finish.clone(), self.decoder.as_ref())?;
+            let frames = frames_cached(
+                fps,
+                sizes,
+                RGBA,
+                finish.clone(),
+                self.decoder.as_ref(),
+                &self.caches,
+            )?;
             self.frames = Some((
                 fps,
                 sizes,
@@ -90,7 +108,25 @@ pub fn frames(
     finish: Finish<'_>,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<VideoFrames> {
-    Ok(stream(fps, sizes, pixel, finish, decoder)?.single_frames())
+    frames_cached(
+        fps,
+        sizes,
+        pixel,
+        finish,
+        decoder,
+        &crate::Caches::default(),
+    )
+}
+
+pub fn frames_cached(
+    fps: Rational,
+    sizes: Sizes,
+    pixel: format::Pixel,
+    finish: Finish<'_>,
+    decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    caches: &crate::Caches,
+) -> Result<VideoFrames> {
+    Ok(stream_cached(fps, sizes, pixel, finish, decoder, caches)?.single_frames())
 }
 
 pub fn stream(
@@ -100,7 +136,26 @@ pub fn stream(
     finish: Finish<'_>,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<VideoFrames> {
+    stream_cached(
+        fps,
+        sizes,
+        pixel,
+        finish,
+        decoder,
+        &crate::Caches::default(),
+    )
+}
+
+pub fn stream_cached(
+    fps: Rational,
+    sizes: Sizes,
+    pixel: format::Pixel,
+    finish: Finish<'_>,
+    decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    caches: &crate::Caches,
+) -> Result<VideoFrames> {
     let frames = VideoFrames::new(&[], fps, sizes, pixel, TimelineSpace::Sdr)
+        .with_caches(caches.clone())
         .with_timeline(finish.colors)
         .with_output_lut(finish.lut)?
         .with_timeline_grade(finish.grade)

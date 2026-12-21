@@ -64,6 +64,7 @@ pub(crate) struct Player {
     decoding: crate::system::GpuDecoding,
     audio_device: Option<String>,
     audio_plugins: vidcut_plugins::ScanConfig,
+    caches: vidcut_render::Caches,
     shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     plays_on: PlaysOn,
     audio_error: Option<String>,
@@ -79,6 +80,7 @@ impl Player {
         audio_device: Option<String>,
         audio_plugins: vidcut_plugins::ScanConfig,
         shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
+        caches: vidcut_render::Caches,
     ) -> Self {
         vidcut_log::debug!("the player starts with {decoding}");
         Self {
@@ -104,6 +106,7 @@ impl Player {
             decoding,
             audio_device,
             audio_plugins,
+            caches,
             shuttle_audio,
             plays_on: PlaysOn::Default,
             audio_error: None,
@@ -362,6 +365,7 @@ impl Player {
             gpu_pictures: gpu_pictures.clone(),
             shuttle_audio: self.shuttle_audio,
             audio_plugins: self.audio_plugins.clone(),
+            caches: self.caches.clone(),
         };
         self.audio_error = None;
         match engine::Player::new(plan.clone(), config(), speakers(self.audio_device.clone())) {

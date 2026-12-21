@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use vidcut_base::lru::ByBytes;
 
@@ -60,16 +60,45 @@ pub struct Point {
 
 type Maps = ByBytes<String, Arc<[f32]>>;
 
-static MAPS_KEPT: Mutex<Maps> = Mutex::new(ByBytes::new());
+#[derive(Clone, Default)]
+pub struct MaskMaps(Arc<Mutex<Maps>>);
 
-fn kept() -> MutexGuard<'static, Maps> {
-    MAPS_KEPT.lock().unwrap_or_else(PoisonError::into_inner)
-}
+impl MaskMaps {
+    fn hold(&self, name: &str, map: Arc<[f32]>) {
+        let mut k = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        k.insert(name.to_string(), map, CELLS * std::mem::size_of::<f32>());
+        k.fit(MAPS_BYTES);
+    }
 
-fn held(name: &str, map: Arc<[f32]>) {
-    let mut k = kept();
-    k.insert(name.to_string(), map, CELLS * std::mem::size_of::<f32>());
-    k.fit(MAPS_BYTES);
+    pub fn put(&self, name: &str, map: Arc<[f32]>) {
+        if map.len() != CELLS {
+            return;
+        }
+        put(name, map.clone());
+        self.hold(name, map);
+    }
+
+    pub fn get(&self, name: &str) -> Option<Arc<[f32]>> {
+        if let Some(m) = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+        {
+            return Some(m.clone());
+        }
+        let map = get(name)?;
+        self.hold(name, map.clone());
+        Some(map)
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(name)
+            || has(name)
+    }
 }
 
 pub const UNMADE: &str = "";
@@ -91,26 +120,22 @@ pub fn put(name: &str, map: Arc<[f32]>) {
     if let Some(cache) = CACHE.get() {
         cache.write(name, &bytes);
     }
-    held(name, map);
 }
 
 pub fn get(name: &str) -> Option<Arc<[f32]>> {
-    if let Some(m) = kept().get(name) {
-        return Some(m.clone());
-    }
     let bytes = CACHE.get()?.read(name)?;
     if bytes.len() != CELLS * std::mem::size_of::<f32>() {
         return None;
     }
-    let map: Arc<[f32]> = (bytes.as_chunks::<4>().0.iter())
-        .map(|c| f32::from_le_bytes(*c))
-        .collect();
-    held(name, map.clone());
-    Some(map)
+    Some(
+        (bytes.as_chunks::<4>().0.iter())
+            .map(|c| f32::from_le_bytes(*c))
+            .collect(),
+    )
 }
 
 pub fn has(name: &str) -> bool {
-    kept().contains(name) || CACHE.get().is_some_and(|cache| cache.has(name))
+    CACHE.get().is_some_and(|cache| cache.has(name))
 }
 
 pub fn value(map: &[f32], [x, y]: [f64; 2]) -> f32 {

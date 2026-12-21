@@ -254,6 +254,7 @@ fn pass_into(
             mask_into(
                 gpu,
                 &mut worked.storage,
+                &worked.mask_maps,
                 at[*to],
                 (masking, spot),
                 &scratch[0],

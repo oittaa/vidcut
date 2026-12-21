@@ -1585,6 +1585,7 @@ pub(super) fn run_project_task(
     envelope: &Envelope,
     sheet_id: &SheetId,
     prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    caches: &crate::caches::EngineCaches,
     load_error: Option<&Error>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
@@ -1619,6 +1620,7 @@ pub(super) fn run_project_task(
                     *width,
                     None,
                     (decoding.on, prefs.viewer.upscale),
+                    &caches.render,
                 )
             })?;
             Ok(Response {
@@ -1648,6 +1650,7 @@ pub(super) fn run_project_task(
                     *width,
                     None,
                     &decoding,
+                    &caches.render,
                 )
             })?;
             Ok(Response {
@@ -1675,6 +1678,7 @@ pub(super) fn run_project_task(
                     *scope,
                     (*width, *height),
                     (decoding.on, prefs.viewer.upscale, prefs.viewer.scopes),
+                    &caches.render,
                 )
             })?;
             Ok(Response {

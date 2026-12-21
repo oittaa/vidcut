@@ -12,7 +12,7 @@ pub fn for_window(project: Option<PathBuf>) -> Start {
     let caches = Arc::new(crate::caches::EngineCaches::default());
     crate::answers::ready_with(bridge_prefs.clone(), caches.clone());
     Box::new(move |card, wake, renderer| {
-        let viewer = Viewer::start(card, wake.clone());
+        let viewer = Viewer::start(card, wake.clone(), caches.render.clone());
         let socket = ipc::registry::socket_path(std::process::id());
         let create = project.as_ref().is_some_and(|p| !p.exists());
         let (engine, session) = start(Config {

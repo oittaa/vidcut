@@ -288,6 +288,7 @@ pub fn output_hdr10plus_shots(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     subs: &Subtitles,
     control: &RenderControl,
+    caches: &vidcut_render::Caches,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Vec<ShotHdr10Plus>> {
     let Some(v) = settings.video.as_ref() else {
@@ -311,16 +312,17 @@ pub fn output_hdr10plus_shots(
     enc.dynamic = Default::default();
     let timeline = (plan.width, plan.height);
     let sizes = (v.drawn_size(timeline), v.written_size(timeline));
-    let mut frames = frames_of(plan, &enc, enc.pixel, sizes, burned(subs), decoder)?
+    let mut frames = frames_of(plan, &enc, enc.pixel, sizes, burned(subs), decoder, caches)?
         .writing_alpha(v.alpha.then_some(v.alpha_mode));
     let mut painter = frames.take_painter()?;
     let total = plan.frames;
     let ranges_for_worker = ranges.clone();
+    let ranks = caches.light_ranks().clone();
     let mut drawing = Worker::spawn_named(
         "vidcut-draw",
         worker::DRAW_AHEAD,
         move |mut ready: Inbox<(i64, video::Ready)>| {
-            vidcut_render::light::made_shots(&ranges_for_worker, |give| {
+            vidcut_render::light::made_shots_with(&ranks, &ranges_for_worker, |give| {
                 while let Some((j, item)) = ready.recv()? {
                     let (mut f, _) = painter.draw(item)?;
                     vidcut_render::screen::filled(&mut f)?;
@@ -358,6 +360,7 @@ pub fn output_hdr10plus_shots(
         .collect())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn output_light(
     plan: &RenderPlan,
     settings: &ExportSettings,
@@ -365,6 +368,7 @@ pub fn output_light(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     subs: &Subtitles,
     control: &RenderControl,
+    caches: &vidcut_render::Caches,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Option<vidcut_project::model::LightLevel>> {
     let Some(v) = settings.video.as_ref() else {
@@ -376,15 +380,16 @@ pub fn output_light(
     enc.output_space = plan.output_space(enc.hdr);
     let timeline = (plan.width, plan.height);
     let sizes = (v.drawn_size(timeline), v.written_size(timeline));
-    let mut frames = frames_of(plan, &enc, enc.pixel, sizes, burned(subs), decoder)?
+    let mut frames = frames_of(plan, &enc, enc.pixel, sizes, burned(subs), decoder, caches)?
         .writing_alpha(v.alpha.then_some(v.alpha_mode));
     let mut painter = frames.take_painter()?;
     let total = plan.frames;
+    let ranks = caches.light_ranks().clone();
     let mut drawing = Worker::spawn_named(
         "vidcut-draw",
         worker::DRAW_AHEAD,
         move |mut ready: Inbox<video::Ready>| {
-            vidcut_render::light::made_level(|give| {
+            vidcut_render::light::made_level_with(&ranks, |give| {
                 while let Some(item) = ready.recv()? {
                     let (mut f, _) = painter.draw(item)?;
                     vidcut_render::screen::filled(&mut f)?;
@@ -420,6 +425,7 @@ fn frames_of(
     (drawn, written): ((u32, u32), (u32, u32)),
     burn: (Vec<subtitles::Cue>, SubtitleStyle),
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    caches: &vidcut_render::Caches,
 ) -> Result<VideoFrames> {
     let frames = VideoFrames::new(
         &plan.video,
@@ -431,9 +437,10 @@ fn frames_of(
         pixel,
         enc.output_space,
     )
+    .with_caches(caches.clone())
     .written_at(written)
     .with_resize_filter(plan.resize_filter)
-    .with_fonts(&vidcut_render::font_set(&plan.fonts))
+    .with_fonts(&caches.font_set(&plan.fonts))
     .with_timeline(plan.colors)
     .with_output_lut(plan.output_lut.as_deref())?
     .with_timeline_grade(plan.timeline_grade.as_ref())
@@ -561,8 +568,9 @@ pub fn run(
 ) -> Result<Report> {
     vidcut_media::init();
     let none = Subtitles::default();
+    let caches = vidcut_render::Caches::default();
     let (settings, color, metadata, shots) =
-        chosen_colors(plan, settings, available, &none, control, progress)?;
+        chosen_colors(plan, settings, available, &none, control, &caches, progress)?;
     if color.is_some() || metadata.is_some() {
         vidcut_media::progress::note(Note::Color {
             color: color.clone(),
@@ -589,6 +597,7 @@ pub fn run(
         control,
         None,
         &vidcut_render::ScanConfig::default(),
+        &caches,
         progress,
     )?;
     let Ran::Done(mut reports) = ran else {
@@ -617,12 +626,14 @@ type Chosen = (
     Option<Vec<ShotHdr10Plus>>,
 );
 
+#[allow(clippy::too_many_arguments)]
 fn chosen_colors(
     plan: &RenderPlan,
     settings: &ExportSettings,
     available: &Availability,
     subtitles: &Subtitles,
     control: &RenderControl,
+    caches: &vidcut_render::Caches,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Chosen> {
     let mut settings = settings.clone();
@@ -655,6 +666,7 @@ fn chosen_colors(
                 None,
                 subtitles,
                 control,
+                caches,
                 &mut |share| progress(Progress::measuring(share, clock.elapsed())),
             )?;
             c.measured(light);
@@ -671,6 +683,7 @@ fn chosen_colors(
                 None,
                 subtitles,
                 control,
+                caches,
                 &mut |share| progress(Progress::measuring(share, clock.elapsed())),
             )?);
         }
@@ -747,6 +760,7 @@ pub fn run_controlled(
     control: &RenderControl,
     unfinished: Option<Box<Unfinished>>,
     plugins: &vidcut_render::ScanConfig,
+    caches: &vidcut_render::Caches,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Ran> {
     vidcut_media::init();
@@ -827,6 +841,7 @@ pub fn run_controlled(
         kept,
         started,
         plugins,
+        caches,
         &mut paced(settings.render_speed, control, progress),
     )?;
     match outcome {
@@ -1154,9 +1169,18 @@ fn first_run(
     burn: (Vec<subtitles::Cue>, SubtitleStyle),
     control: &RenderControl,
     started: Instant,
+    caches: &vidcut_render::Caches,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<FirstRun> {
-    let mut frames = frames_of(plan, enc, enc.pixel, ((w, h), written), burn, decoder)?;
+    let mut frames = frames_of(
+        plan,
+        enc,
+        enc.pixel,
+        ((w, h), written),
+        burn,
+        decoder,
+        caches,
+    )?;
     let mut painter = frames.take_painter()?;
     let gpu_frames = Arc::new(AtomicI64::new(0));
     let (name, kind) = (enc.name.clone(), enc.kind);
@@ -1304,6 +1328,7 @@ struct Feed {
     hdr10plus_shots: Option<Vec<ShotHdr10Plus>>,
     dolby_vision: Option<DvFeed>,
     meter: Option<vidcut_render::light::Meter>,
+    ranks: vidcut_render::light::RanksCache,
 }
 
 impl Feed {
@@ -1322,7 +1347,7 @@ impl Feed {
             vidcut_media::cuda::share::wait_for(&f)?;
             let light = self
                 .meter
-                .get_or_insert_with(vidcut_render::light::Meter::default)
+                .get_or_insert_with(|| vidcut_render::light::Meter::with_ranks(self.ranks.clone()))
                 .measure(&f)?;
             if !lit {
                 light.hdr10plus().attach(&mut f)?;
@@ -1997,6 +2022,7 @@ fn encode(
     mut kept: Option<Kept>,
     started: Instant,
     plugins: &vidcut_render::ScanConfig,
+    caches: &vidcut_render::Caches,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Outcome> {
     let Target {
@@ -2088,7 +2114,15 @@ fn encode(
             }
             let mut opened_more = Vec::new();
             for t in more {
-                let made = open_more(plan, t, available, decoder, subs, drawn);
+                let made = open_more(
+                    plan,
+                    t,
+                    available,
+                    decoder,
+                    subs,
+                    drawn,
+                    caches.light_ranks(),
+                );
                 opened_more.push(made.map_err(|e| about(t.output, e))?);
             }
             let (encoder, vaapi) = match &pass_files {
@@ -2102,6 +2136,7 @@ fn encode(
                         burned(subs),
                         control,
                         started,
+                        caches,
                         progress,
                     )? {
                         FirstRun::Done(stats) => stats,
@@ -2212,10 +2247,18 @@ fn encode(
             if hdr10plus_shots.is_some() {
                 frames_enc.dynamic.hdr10plus = false;
             }
-            let frames = frames_of(plan, &frames_enc, pixel, (drawn, (w, h)), burn, decoder)?
-                .encode_on(handoff)
-                .writing_alpha(v.alpha.then_some(v.alpha_mode))
-                .also(outs);
+            let frames = frames_of(
+                plan,
+                &frames_enc,
+                pixel,
+                (drawn, (w, h)),
+                burn,
+                decoder,
+                caches,
+            )?
+            .encode_on(handoff)
+            .writing_alpha(v.alpha.then_some(v.alpha_mode))
+            .also(outs);
             let (hdr10plus, dolby_vision_out, dv_feed) = dynamic_parts(&enc, id, inject_dv);
             let made = VideoIn {
                 frames,
@@ -2229,6 +2272,7 @@ fn encode(
                     hdr10plus_shots: hdr10plus_shots.map(<[ShotHdr10Plus]>::to_vec),
                     dolby_vision: dv_feed,
                     meter: None,
+                    ranks: caches.light_ranks().clone(),
                 },
                 more: feeds,
             };
@@ -2283,14 +2327,26 @@ fn encode(
                 .collect();
             let declick = if settings.declick { DECLICK_MS } else { 0 };
             vidcut_ai::isolate::check(plan)?;
-            let mut mix = AudioMix::planned(plan, plan.sample_rate, heard[0].1, declick, plugins);
+            let mut mix = AudioMix::planned_cached(
+                plan,
+                plan.sample_rate,
+                heard[0].1,
+                declick,
+                plugins,
+                caches.plugin_cache(),
+            );
             mix.add_tracks(&heard[1..]);
             mix.skip_lead(plan)?;
             let any_normalized = tracks.iter().any(|t| t.2);
             let measured = match a.loudness.filter(|_| any_normalized) {
-                Some(_) => {
-                    loudness::tracks_loudness(plan, &heard, declick, Some(control), plugins)?
-                }
+                Some(_) => loudness::tracks_loudness(
+                    plan,
+                    &heard,
+                    declick,
+                    Some(control),
+                    plugins,
+                    caches,
+                )?,
                 None => Vec::new(),
             };
             for (k, (o, &(bus, _))) in outs.iter().zip(&heard).enumerate() {
@@ -2839,6 +2895,7 @@ fn open_more(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     subs: &Subtitles,
     drawn: (u32, u32),
+    ranks: &vidcut_render::light::RanksCache,
 ) -> Result<(MoreMade, Feed, video::MoreOut)> {
     let fps = ffmpeg_rate(plan.fps);
     let times = (fps.invert(), Some(fps));
@@ -2926,6 +2983,7 @@ fn open_more(
         hdr10plus_shots: t.hdr10plus_shots.map(<[ShotHdr10Plus]>::to_vec),
         dolby_vision: dv_feed,
         meter: None,
+        ranks: ranks.clone(),
     };
     let mut out_dynamic = enc.dynamic;
     if t.hdr10plus_shots.is_some() {
@@ -3389,6 +3447,7 @@ mod tests {
                 extract_rpu: true,
             }),
             meter: None,
+            ranks: Default::default(),
         };
         let (made, _, rpu) = feed.fed(pq_rgb(0.0), 0).unwrap();
         assert!(vidcut_media::dovi::has_dolby_vision(&made));

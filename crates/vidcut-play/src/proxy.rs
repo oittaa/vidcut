@@ -707,6 +707,7 @@ pub(crate) fn encode_plan(
         Option<&vidcut_media::hw::GpuDecoder>,
         Option<&crate::player::Kept>,
     ),
+    caches: &vidcut_render::Caches,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> std::result::Result<(u64, Vec<Origins>), Failed> {
     let Some(video) = enc.cache_encoder(plan.colors, grade, alpha) else {
@@ -744,11 +745,12 @@ pub(crate) fn encode_plan(
     let drawing = || -> Result<()> {
         let mut frames =
             VideoFrames::new(&plan.video, fps, Sizes::whole((w, h)), pixel, plan.colors)
+                .with_caches(caches.clone())
                 .encode_on(handoff)
                 .deferred_memory()
                 .with_timeline(plan.colors)
                 .with_resize_filter(plan.resize_filter)
-                .with_fonts(&vidcut_render::font_set(&plan.fonts));
+                .with_fonts(&caches.font_set(&plan.fonts));
         if let Some(d) = decoder {
             frames = frames.decode_on(d.clone());
         }

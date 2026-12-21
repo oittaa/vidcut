@@ -34,6 +34,7 @@ impl Frame {
         at: &TimeSpec,
         playhead: Option<i64>,
         hardware: bool,
+        caches: &vidcut_render::Caches,
     ) -> Result<Self> {
         let t = p.time_context(sheet_id, playhead).resolve(at)?;
         if t < 0 || t >= p.end(sheet_id).max(1) {
@@ -59,6 +60,7 @@ impl Frame {
             audio_scrubbing: false,
             hardware,
             gpu_pictures: gpu.gpu_pictures(),
+            caches: caches.clone(),
             ..Config::default()
         };
         let player = Player::new(plan, config, Box::new(ManualOutput::new()))
@@ -124,6 +126,7 @@ fn write_png(out: &Path, image: &vidcut_project::image::Image) -> Result<()> {
         .map_err(|e| failed(&e.to_string()))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     p: &Project,
     sheet_id: &SheetId,
@@ -132,12 +135,13 @@ pub(crate) fn render(
     width: Option<u32>,
     playhead: Option<i64>,
     (hardware, upscale): (bool, bool),
+    caches: &vidcut_render::Caches,
 ) -> Result<vidcut_commands::FrameRenderAnswer> {
-    let frame = Frame::of(p, sheet_id, at, playhead, hardware)?;
+    let frame = Frame::of(p, sheet_id, at, playhead, hardware, caches)?;
     let s = &p.settings;
     let w = width.unwrap_or(s.width).max(2);
     let h = ((u64::from(w) * u64::from(s.height) / u64::from(s.width.max(1))) as u32).max(2);
-    let mut screen = Screen::new();
+    let mut screen = caches.screen();
     frame.draw(&mut screen, w, h, upscale);
     let image = screen
         .read(drawing(&frame.offscreen))
@@ -178,6 +182,7 @@ fn scope_size(scope: Scope, (width, height): (Option<u32>, Option<u32>)) -> Resu
     Ok((w, h))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn scope(
     p: &Project,
     sheet_id: &SheetId,
@@ -186,13 +191,14 @@ pub(crate) fn scope(
     scope: Scope,
     size: (Option<u32>, Option<u32>),
     (hardware, upscale, prefs): (bool, bool, vidcut_settings::preferences::Scopes),
+    caches: &vidcut_render::Caches,
 ) -> Result<vidcut_commands::FrameScopeAnswer> {
     let size = scope_size(scope, size)?;
-    let frame = Frame::of(p, sheet_id, at, None, hardware)?;
+    let frame = Frame::of(p, sheet_id, at, None, hardware, caches)?;
     let gpu = drawing(&frame.offscreen);
     let lut = p.settings.scopes_lut_file().map(vidcut_render::load_lut);
     let lut = lut.transpose().map_err(|e| Error::invalid(e.to_string()))?;
-    let mut screen = Screen::new();
+    let mut screen = caches.screen();
     screen.set_scopes_lut(lut);
     screen.scoping(true);
     frame.draw(&mut screen, p.width(), p.height(), upscale);

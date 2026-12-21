@@ -1,6 +1,27 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[derive(Clone, Default)]
+pub(crate) struct BayerCache(Arc<Mutex<ByBytes<u64, Arc<BayerPlane>>>>);
+
+impl BayerCache {
+    pub(crate) fn get(&self, key: u64) -> Option<Arc<BayerPlaneHandle>> {
+        let mut guard = self.0.lock().ok()?;
+        guard
+            .get(&key)
+            .cloned()
+            .map(|p| Arc::new(BayerPlaneHandle(p)))
+    }
+
+    fn insert(&self, key: u64, plane: Arc<BayerPlane>) {
+        let bytes = plane.samples.len() * std::mem::size_of::<f32>();
+        if let Ok(mut guard) = self.0.lock() {
+            guard.insert(key, plane, bytes);
+            guard.fit(RAW_BAYER_BYTES);
+        }
+    }
+}
+
 use vidcut_base::lru::ByBytes;
 use vidcut_project::camera_raw::{
     CinemaDngSettings, DNG_DEFAULT_KELVIN, DngColorSpace, DngGamma, KELVIN_RANGE, RawColorScience,
@@ -181,11 +202,6 @@ struct BayerPlane {
     height: usize,
     cfa: CfaPattern,
     samples: Vec<f32>,
-}
-
-fn bayer_cache() -> &'static Mutex<ByBytes<u64, Arc<BayerPlane>>> {
-    static CACHE: Mutex<ByBytes<u64, Arc<BayerPlane>>> = Mutex::new(ByBytes::new());
-    &CACHE
 }
 
 pub(crate) fn is_dng_path(path: &Path) -> bool {
@@ -387,12 +403,8 @@ pub(crate) fn packet_hash(bytes: &[u8]) -> u64 {
     h ^ (bytes.len() as u64)
 }
 
-pub(crate) fn cached_bayer_plane(key: u64) -> Option<Arc<BayerPlaneHandle>> {
-    let mut guard = bayer_cache().lock().ok()?;
-    guard
-        .get(&key)
-        .cloned()
-        .map(|p| Arc::new(BayerPlaneHandle(p)))
+pub(crate) fn cached_bayer_plane(cache: &BayerCache, key: u64) -> Option<Arc<BayerPlaneHandle>> {
+    cache.get(key)
 }
 
 pub(crate) struct BayerPlaneHandle(Arc<BayerPlane>);
@@ -401,16 +413,13 @@ fn extract_and_cache_bayer(
     frame: &frame::Video,
     meta: &DngMeta,
     key: u64,
+    cache: &BayerCache,
 ) -> Option<Arc<BayerPlaneHandle>> {
     let cfa = meta
         .cfa_pattern
         .or_else(|| CfaPattern::from_pixel(frame.format()))?;
     let plane = Arc::new(extract_bayer_plane(frame, cfa)?);
-    let bytes = plane.samples.len() * std::mem::size_of::<f32>();
-    if let Ok(mut guard) = bayer_cache().lock() {
-        guard.insert(key, Arc::clone(&plane), bytes);
-        guard.fit(RAW_BAYER_BYTES);
-    }
+    cache.insert(key, Arc::clone(&plane));
     Some(Arc::new(BayerPlaneHandle(plane)))
 }
 
@@ -420,12 +429,13 @@ pub(crate) fn develop_from_frame(
     quality: RawDecodeQuality,
     settings: &CinemaDngSettings,
     cache_key: Option<u64>,
+    cache: &BayerCache,
 ) -> Option<frame::Video> {
     let plane = if let Some(key) = cache_key {
-        if let Some(hit) = cached_bayer_plane(key) {
+        if let Some(hit) = cached_bayer_plane(cache, key) {
             Arc::clone(&hit.0)
         } else {
-            Arc::clone(&extract_and_cache_bayer(bayer, meta, key)?.0)
+            Arc::clone(&extract_and_cache_bayer(bayer, meta, key, cache)?.0)
         }
     } else {
         let cfa = meta

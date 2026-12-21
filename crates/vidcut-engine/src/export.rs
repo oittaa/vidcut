@@ -345,6 +345,7 @@ pub(crate) fn timeline(
     params: &ExportParams,
     playhead: Option<i64>,
     write: Option<Writing>,
+    caches: &vidcut_render::Caches,
 ) -> Result<TimelineExport> {
     let format =
         timeline_format(&params.output).ok_or_else(|| Error::internal("not a timeline export"))?;
@@ -478,7 +479,7 @@ pub(crate) fn timeline(
             notes,
         });
     };
-    let fonts = vidcut_render::font_set(&crate::present_fonts(p));
+    let fonts = caches.font_set(&crate::present_fonts(p));
     let family = fonts.usual_family();
     let drawn = |t: &vidcut_project::model::Title| otio::titles::Drawn {
         family: family.clone(),
@@ -2055,6 +2056,7 @@ fn fill_hdr_metadata(p: &mut Project, ids: &[MediaId], decoding: &crate::system:
 pub(crate) struct Measuring<'a> {
     pub decoder: Option<&'a vidcut_media::hw::GpuDecoder>,
     pub control: &'a vidcut_media::control::RenderControl,
+    pub caches: &'a vidcut_render::Caches,
     pub progress: &'a mut dyn FnMut(f64),
 }
 
@@ -2180,6 +2182,7 @@ fn measure_outputs(
                     m.decoder,
                     subtitles,
                     m.control,
+                    m.caches,
                     &mut |share| (m.progress)((done as f64 + share) / count),
                 )
                 .map_err(|e| match vidcut_media::cancel::is_cancelled(&e) {
@@ -2205,6 +2208,7 @@ fn measure_outputs(
                     m.decoder,
                     subtitles,
                     m.control,
+                    m.caches,
                     &mut |share| (m.progress)((done as f64 + share) / count),
                 )
                 .map_err(|e| match vidcut_media::cancel::is_cancelled(&e) {
@@ -3162,6 +3166,7 @@ pub(crate) fn run(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     control: &vidcut_media::control::RenderControl,
     plugins: &vidcut_plugins::ScanConfig,
+    caches: &vidcut_render::Caches,
     mut unfinished: Option<Box<engine::Unfinished>>,
     completed: &mut Vec<ClipId>,
     progress: &mut dyn FnMut(usize, &Path, Progress),
@@ -3197,6 +3202,7 @@ pub(crate) fn run(
             control,
             unfinished.take(),
             plugins,
+            caches,
             &mut |pr| progress(i, &o.written(), pr),
         );
         let made = match outcome {
@@ -3267,6 +3273,7 @@ pub(crate) fn frame(
     width: Option<u32>,
     playhead: Option<i64>,
     decoding: &crate::system::GpuDecoding,
+    caches: &vidcut_render::Caches,
 ) -> Result<vidcut_commands::FrameRenderAnswer> {
     let fps = p.fps();
     let (piece, (w, h), frame, colors, lut, grade, filter) = match (media, generator) {
@@ -3359,14 +3366,22 @@ pub(crate) fn frame(
         lut: lut.as_deref(),
         grade: grade.as_ref(),
         filter,
-        fonts: vidcut_render::font_set(&crate::present_fonts(p)),
+        fonts: caches.font_set(&crate::present_fonts(p)),
     };
     let sizes = Sizes {
         drawn: size,
         timeline: frame_size,
     };
-    vidcut_play::export::still::write_png(&piece, fps, sizes, finish, out, decoder.as_ref())
-        .map_err(from_av)?;
+    vidcut_play::export::still::write_png(
+        &piece,
+        fps,
+        sizes,
+        finish,
+        out,
+        decoder.as_ref(),
+        caches,
+    )
+    .map_err(from_av)?;
     Ok(vidcut_commands::FrameRenderAnswer {
         path: out.to_path_buf(),
         frame,
@@ -3382,6 +3397,7 @@ pub(crate) fn still(
     plan: &RenderPlan,
     out: &Path,
     decoding: &crate::system::GpuDecoding,
+    caches: &vidcut_render::Caches,
 ) -> Result<()> {
     let piece =
         (plan.video.first()).ok_or_else(|| Error::invalid("there is no picture at the frame"))?;
@@ -3391,11 +3407,19 @@ pub(crate) fn still(
     let finish = Finish {
         lut: plan.output_lut.as_deref(),
         grade: grade.as_ref(),
-        ..Finish::ungraded(plan)
+        ..Finish::ungraded_cached(plan, caches)
     };
     let size = (plan.width, plan.height);
-    vidcut_play::export::still::write_exr(piece, plan.fps, size, finish, out, decoder.as_ref())
-        .map_err(from_av)
+    vidcut_play::export::still::write_exr(
+        piece,
+        plan.fps,
+        size,
+        finish,
+        out,
+        decoder.as_ref(),
+        caches,
+    )
+    .map_err(from_av)
 }
 
 #[cfg(test)]

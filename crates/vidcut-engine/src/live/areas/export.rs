@@ -343,6 +343,7 @@ fn start_export(live: &mut Live, envelope: Envelope, job: Job) {
                 project_path,
                 params: Box::new(params),
                 prefs: live.settings.prefs_arc(),
+                caches: live.media_facts.caches(),
             },
             waiting,
         },
@@ -441,6 +442,7 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
             picked: Box::new(first),
             project_path: project_path.clone(),
             prefs: live.settings.prefs_arc(),
+            caches: live.media_facts.caches(),
         };
         let waiting = WaitingJob::RenderQueueHeadless {
             job: Box::new(Job { rev: None, ..job }),
@@ -483,6 +485,7 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
                     project_path: project_path.clone(),
                     params: Box::new(picked.params),
                     prefs: live.settings.prefs_arc(),
+                    caches: live.media_facts.caches(),
                 },
                 waiting: None,
             },
@@ -575,6 +578,7 @@ pub(in crate::live) fn run_render_queue_item(
     picked: &crate::queue::Picked,
     project_path: &Path,
     prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    caches: &std::sync::Arc<crate::caches::EngineCaches>,
     cancel_flag: &Arc<AtomicBool>,
     progress: Option<&std::sync::mpsc::Sender<ReplyEvent>>,
     pieces: &mut LocalPieces,
@@ -618,6 +622,7 @@ pub(in crate::live) fn run_render_queue_item(
             project_path,
             &picked.params,
             prefs,
+            caches,
             &mut hooks,
             &mut rendered_clips,
             &mut |_| Ok(()),
@@ -634,6 +639,7 @@ pub(super) fn run_project_task(
     envelope: &Envelope,
     sheet_id: &vidcut_project::model::SheetId,
     prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    caches: &std::sync::Arc<crate::caches::EngineCaches>,
     hooks: &mut Hooks<'_>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
@@ -643,7 +649,15 @@ pub(super) fn run_project_task(
         {
             let planned = pieces.record("interop", || {
                 let name = crate::export::timeline_name(project, path);
-                crate::export::timeline(project, sheet_id, &name, params, None, None)
+                crate::export::timeline(
+                    project,
+                    sheet_id,
+                    &name,
+                    params,
+                    None,
+                    None,
+                    &caches.render,
+                )
             })?;
             Ok(Response {
                 result: Answer::Export(ExportAnswer::Plan(Box::new(ExportPlanAnswer::Timeline(
@@ -667,6 +681,7 @@ pub(super) fn run_project_task(
                     path,
                     params,
                     prefs,
+                    caches,
                     hooks,
                     &mut Vec::new(),
                     &mut |_| Ok(()),
@@ -729,6 +744,7 @@ pub(super) fn run_project_task(
                 path,
                 params,
                 prefs,
+                caches,
                 hooks,
                 &mut Vec::new(),
                 &mut |_| Ok(()),

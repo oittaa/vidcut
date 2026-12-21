@@ -43,6 +43,7 @@ pub(crate) fn render(
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
     decoding: &crate::system::GpuDecoding,
+    caches: &vidcut_render::Caches,
 ) -> Result<(StoryboardRenderAnswer, TrackNames)> {
     let ctx = p.time_context(sheet_id, playhead);
     let (a, b) = match range {
@@ -118,7 +119,7 @@ pub(crate) fn render(
         drawn: (w as u32, h as u32),
         timeline: (p.width(), p.height()),
     };
-    let pictures = pictures(&cells, p.fps(), sizes, &finish, decoding)?;
+    let pictures = pictures(&cells, p.fps(), sizes, &finish, decoding, caches)?;
     let mut canvas: Vec<u8> = BACKGROUND.repeat(cw * ch);
     let mut out_cells = Vec::new();
     let mut names = TrackNames::default();
@@ -179,6 +180,7 @@ fn pictures(
     sizes: Sizes,
     finish: &Finish<'_>,
     decoding: &crate::system::GpuDecoding,
+    caches: &vidcut_render::Caches,
 ) -> Result<Vec<Vec<u8>>> {
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let chunk = cells.len().div_ceil(threads);
@@ -186,7 +188,8 @@ fn pictures(
         let mut reader = match decoding.own_decoder() {
             Some(gpu) => FrameReader::decoding_on(gpu),
             None => FrameReader::default(),
-        };
+        }
+        .with_caches(caches.clone());
         part.iter()
             .map(|c| {
                 let grade = finish.grade.map(|g| g.at(c.frame as f64));

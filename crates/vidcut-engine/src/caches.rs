@@ -29,4 +29,5 @@ pub struct EngineCaches {
     pub(crate) voice_sigs: Mutex<Lru<String, VoiceSigs, VOICE_SIGS_KEPT>>,
     pub(crate) made_with: Mutex<Lru<PathBuf, (String, Copied), MADE_KEPT>>,
     pub(crate) bundles: CheckedCache,
+    pub(crate) render: vidcut_render::Caches,
 }

@@ -667,6 +667,7 @@ pub(super) struct Worked {
     shrink: [f64; 2],
     frame: [f64; 2],
     masks: Option<[Texture; 2]>,
+    mask_maps: vidcut_project::masks::MaskMaps,
     padded: Option<[Texture; 2]>,
     across: Option<Texture>,
     down: Option<Texture>,
@@ -722,6 +723,10 @@ impl Blurred {
     pub(super) fn set_gpu_decoding(&mut self, enabled: bool) {
         self.software_decode = !enabled;
         self.worked.set_gpu_decoding(enabled);
+    }
+
+    pub(super) fn set_mask_maps(&mut self, maps: vidcut_project::masks::MaskMaps) {
+        self.worked.mask_maps = maps;
     }
 
     pub(super) fn sized(

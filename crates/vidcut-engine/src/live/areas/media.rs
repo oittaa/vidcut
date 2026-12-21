@@ -210,6 +210,7 @@ pub(super) fn run_project_task(
     envelope: &Envelope,
     sheet_id: &vidcut_project::model::SheetId,
     decoding: &crate::system::GpuDecoding,
+    caches: &crate::caches::EngineCaches,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
     let Request::Media(MediaCommand::StoryboardRender(vidcut_commands::StoryboardRender {
@@ -233,6 +234,7 @@ pub(super) fn run_project_task(
             range.as_ref(),
             None,
             decoding,
+            &caches.render,
         )
     })?;
     Ok(Response {

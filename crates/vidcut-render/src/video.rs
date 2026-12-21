@@ -263,6 +263,7 @@ struct Source {
     how: Made,
     upscaled: Option<Upscaled>,
     kept: Option<Arc<[Arc<Cached>]>>,
+    caches: crate::Caches,
     skipped: bool,
     lut: Option<vidcut_draw::screen::Lut>,
     premultiplied: bool,
@@ -336,11 +337,12 @@ impl Source {
         reading: Reading,
         (color_space, upscale): (ColorSpace, Upscale),
         wide_timeline: bool,
+        caches: &crate::Caches,
     ) -> Result<Source> {
         let video = pictures == Pictures::Video;
         let decoder = decoder.filter(|_| video);
         let colors = (color_space, wide_timeline);
-        let mut source = Self::bare(input, clock, pictures, decoder, reading, colors)?;
+        let mut source = Self::bare(input, clock, pictures, decoder, reading, colors, caches)?;
         source.source_frame = source_frame;
         source.target = target;
         source.scale = upscale;
@@ -361,8 +363,10 @@ impl Source {
         decoder: Option<&vidcut_media::hw::GpuDecoder>,
         reading: Reading,
         (color_space, wide_timeline): (ColorSpace, bool),
+        caches: &crate::Caches,
     ) -> Result<Source> {
-        let mut reader = VideoReader::open_as(input, decoder, pictures.reading(reading))?;
+        let mut reader =
+            VideoReader::open_as_cached(input, decoder, pictures.reading(reading), caches.media())?;
         reader.set_color_space(color_space);
         let kept = crate::kept_made(input);
         if kept.is_some() && wide_timeline {
@@ -415,6 +419,7 @@ impl Source {
             how: Made::Source(None),
             upscaled: None,
             kept,
+            caches: caches.clone(),
             skipped: false,
         })
     }
@@ -1087,7 +1092,12 @@ impl Source {
         let space = self.reader.color_space();
         let wide = self.reader.wide_gamut();
         if self.ahead.is_none() {
-            let mut r = VideoReader::open_as(&input, self.gpu.as_ref(), reading)?;
+            let mut r = VideoReader::open_as_cached(
+                &input,
+                self.gpu.as_ref(),
+                reading,
+                self.caches.media(),
+            )?;
             r.set_color_space(space);
             r.set_wide_gamut(wide);
             r.keep_fields();
@@ -1733,6 +1743,7 @@ pub struct VideoFrames {
     timeline_size: (u32, u32),
     resize_filter: vidcut_project::model::ResizeFilter,
     fonts: FontSet,
+    caches: crate::Caches,
     whole: Option<(u32, u32)>,
     input_luts: vidcut_base::lru::Lru<String, vidcut_draw::screen::Lut, INPUT_LUTS_KEPT>,
     kept: vidcut_media::hdr::Dynamic,
@@ -1919,9 +1930,16 @@ pub struct Drawing {
 
 impl Drawer {
     pub fn new(encoder: Option<Handoff>) -> Result<Self> {
+        Self::new_with_masks(encoder, vidcut_project::masks::MaskMaps::default())
+    }
+
+    pub fn new_with_masks(
+        encoder: Option<Handoff>,
+        masks: vidcut_project::masks::MaskMaps,
+    ) -> Result<Self> {
         Ok(Self {
             on: vidcut_media::card::offscreen().map_err(Error::Invalid)?,
-            screen: vidcut_draw::screen::Screen::for_export(),
+            screen: vidcut_draw::screen::Screen::for_export().with_masks(masks),
             encoder,
             defer_memory: false,
             through_memory: None,
@@ -2289,6 +2307,7 @@ impl VideoFrames {
             timeline_size: sizes.timeline,
             resize_filter: Default::default(),
             fonts: Default::default(),
+            caches: Default::default(),
             whole: None,
             input_luts: Default::default(),
             kept: Default::default(),
@@ -2296,6 +2315,11 @@ impl VideoFrames {
             more_kept: Vec::new(),
             max_texture: None,
         }
+    }
+
+    pub fn with_caches(mut self, caches: crate::Caches) -> Self {
+        self.caches = caches;
+        self
     }
 
     pub fn deferred_memory(mut self) -> Self {
@@ -2527,7 +2551,8 @@ impl VideoFrames {
 
     fn start_drawing(&mut self) -> Result<()> {
         if self.drawer.is_none() {
-            let mut drawer = Drawer::new(self.encoder.take())?;
+            let mut drawer =
+                Drawer::new_with_masks(self.encoder.take(), self.caches.masks.clone())?;
             if self.defer_memory {
                 drawer = drawer.deferred_memory();
             }
@@ -3113,6 +3138,7 @@ impl VideoFrames {
                     self.decoder.as_ref(),
                     self.maker.reading(),
                     (*color_space, self.timeline.is_wide()),
+                    &self.caches,
                 )?;
                 self.open.push(bare);
                 self.open.len() - 1
@@ -3257,6 +3283,7 @@ impl VideoFrames {
                                 self.maker.reading(),
                                 (*color_space, *upscale),
                                 self.timeline.is_wide(),
+                                &self.caches,
                             )?,
                         },
                     };
@@ -3391,6 +3418,7 @@ impl VideoFrames {
                 return;
             }
             let wide = self.timeline.is_wide();
+            let caches = self.caches.clone();
             self.ahead.start(slot(j, i), key, move || {
                 Source::open(
                     &input,
@@ -3402,6 +3430,7 @@ impl VideoFrames {
                     reading,
                     (color_space, upscale),
                     wide,
+                    &caches,
                 )
             });
             return;

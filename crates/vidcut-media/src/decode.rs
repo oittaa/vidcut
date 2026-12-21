@@ -56,6 +56,7 @@ struct CachedDngFrame {
 #[derive(Default)]
 struct DngDecodeState {
     raw: Option<vidcut_project::camera_raw::ResolvedCameraRaw>,
+    bayer: dng::BayerCache,
     last_meta: Option<dng::DngMeta>,
     last_hash: Option<u64>,
     cached: Option<CachedDngFrame>,
@@ -101,13 +102,14 @@ impl VideoDecoder {
         ctx: codec::context::Context,
         codec: Option<ffmpeg::Codec>,
     ) -> std::result::Result<Self, ffmpeg::Error> {
-        Self::open_with_raw(ctx, codec, None)
+        Self::open_with_raw(ctx, codec, None, dng::BayerCache::default())
     }
 
     pub(crate) fn open_with_raw(
         mut ctx: codec::context::Context,
         codec: Option<ffmpeg::Codec>,
         raw: Option<vidcut_project::camera_raw::ResolvedCameraRaw>,
+        bayer: dng::BayerCache,
     ) -> std::result::Result<Self, ffmpeg::Error> {
         let exr = match codec {
             Some(_) => None,
@@ -139,6 +141,7 @@ impl VideoDecoder {
             .then(Default::default);
         let dng = is_tiff.then_some(DngDecodeState {
             raw,
+            bayer,
             ..DngDecodeState::default()
         });
         Ok(Self {
@@ -198,7 +201,7 @@ impl Decoder for VideoDecoder {
                 if dng_state.last_meta.is_some() {
                     let hash = dng::packet_hash(bytes);
                     dng_state.last_hash = Some(hash);
-                    if let Some(hit) = dng::cached_bayer_plane(hash) {
+                    if let Some(hit) = dng::cached_bayer_plane(&dng_state.bayer, hash) {
                         dng_state.cached = Some(CachedDngFrame {
                             handle: hit,
                             pts: packet.pts(),
@@ -281,9 +284,15 @@ impl Decoder for VideoDecoder {
                     ffmpeg::ffi::av_frame_move_ref(bayer.as_mut_ptr(), frame.as_mut_ptr());
                 }
                 let (quality, settings) = dng_state.resolve(meta);
-                let developed =
-                    dng::develop_from_frame(&bayer, meta, quality, &settings, dng_state.last_hash)
-                        .unwrap_or(bayer);
+                let developed = dng::develop_from_frame(
+                    &bayer,
+                    meta,
+                    quality,
+                    &settings,
+                    dng_state.last_hash,
+                    &dng_state.bayer,
+                )
+                .unwrap_or(bayer);
                 // SAFETY: moves developed RGBAF32LE frame back into caller's frame.
                 unsafe {
                     let mut dev = developed;
@@ -724,6 +733,7 @@ pub struct VideoReader {
     rotation: u16,
     first_props: Option<FrameProps>,
     deinterlacer: Option<Deinterlacer>,
+    caches: crate::MediaCaches,
     interlaced: bool,
     skipped: Option<frame::Video>,
     gpu: Option<crate::hw::GpuDecoder>,
@@ -841,6 +851,7 @@ struct Deinterlacer {
     graph: Option<crate::hw::GpuGraph>,
     time_base: ffmpeg::Rational,
     reading: Reading,
+    verdicts: crate::hw::deinterlace::VerdictCache,
     input: (u32, u32, format::Pixel),
     gpu_failed: bool,
     flushed: bool,
@@ -848,11 +859,16 @@ struct Deinterlacer {
 }
 
 impl Deinterlacer {
-    fn new(time_base: ffmpeg::Rational, reading: Reading) -> Self {
+    fn new(
+        time_base: ffmpeg::Rational,
+        reading: Reading,
+        verdicts: crate::hw::deinterlace::VerdictCache,
+    ) -> Self {
         Self {
             graph: None,
             time_base,
             reading,
+            verdicts,
             input: (0, 0, format::Pixel::None),
             gpu_failed: false,
             flushed: false,
@@ -861,7 +877,7 @@ impl Deinterlacer {
     }
 
     fn takes(&self, f: &frame::Video) -> bool {
-        let facts = crate::route::Facts::deinterlacing(f, self.gpu_failed);
+        let facts = crate::route::Facts::deinterlacing(f, self.gpu_failed, &self.verdicts);
         crate::route::plan(&facts) != crate::route::Route::Whole
     }
 
@@ -997,16 +1013,27 @@ unsafe extern "C" fn gpu_format(
     }
 }
 
-pub fn h264_open_gop(source: &Input) -> bool {
-    remembered(source, |s| keyframes_not_idr(s).ok().flatten())
+const OPEN_GOP_KEPT: usize = 256;
+
+#[derive(Clone, Default)]
+pub struct OpenGopCache(Arc<std::sync::Mutex<vidcut_base::lru::Lru<String, bool, OPEN_GOP_KEPT>>>);
+
+impl OpenGopCache {
+    pub fn h264_open_gop(&self, source: &Input) -> bool {
+        remembered(&self.0, source, |s| keyframes_not_idr(s).ok().flatten())
+    }
 }
 
-fn remembered(source: &Input, scan: impl FnOnce(&Input) -> Option<bool>) -> bool {
-    use std::sync::Mutex;
-    use vidcut_base::lru::Lru;
-    const KEPT: usize = 256;
-    static KNOWN: Mutex<Lru<String, bool, KEPT>> = Mutex::new(Lru::new());
-    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+pub fn h264_open_gop(source: &Input) -> bool {
+    keyframes_not_idr(source).ok().flatten().unwrap_or(true)
+}
+
+fn remembered(
+    cache: &std::sync::Mutex<vidcut_base::lru::Lru<String, bool, OPEN_GOP_KEPT>>,
+    source: &Input,
+    scan: impl FnOnce(&Input) -> Option<bool>,
+) -> bool {
+    let known = || cache.lock().unwrap_or_else(|e| e.into_inner());
     let meta = std::fs::metadata(source.path()).ok();
     let mtime = meta.as_ref().and_then(|m| m.modified().ok());
     let key = format!(
@@ -1274,13 +1301,22 @@ impl VideoReader {
         gpu: Option<&crate::hw::GpuDecoder>,
         reading: Reading,
     ) -> Result<Self> {
+        Self::open_as_cached(source, gpu, reading, &crate::MediaCaches::default())
+    }
+
+    pub fn open_as_cached(
+        source: &Input,
+        gpu: Option<&crate::hw::GpuDecoder>,
+        reading: Reading,
+        caches: &crate::MediaCaches,
+    ) -> Result<Self> {
         if braw::is_braw_path(source.path()) {
-            return Self::open_braw(source, gpu, reading);
+            return Self::open_braw(source, gpu, reading, caches);
         }
         if let Some(gpu) = gpu {
-            return Self::open_gpu_or_cpu_as(source, gpu, reading);
+            return Self::open_gpu_or_cpu_as(source, gpu, reading, caches);
         }
-        let mut reader = Self::open_with(source, None, reading)?;
+        let mut reader = Self::open_with(source, None, reading, caches)?;
         reader.opened(None);
         Ok(reader)
     }
@@ -1289,6 +1325,7 @@ impl VideoReader {
         source: &Input,
         gpu: Option<&crate::hw::GpuDecoder>,
         reading: Reading,
+        caches: &crate::MediaCaches,
     ) -> Result<Self> {
         let mut reader = braw::BrawReader::open(source.path(), source.raw())?;
         let fps = reader.fps();
@@ -1322,6 +1359,7 @@ impl VideoReader {
             rotation: 0,
             first_props,
             deinterlacer: None,
+            caches: caches.clone(),
             interlaced: false,
             skipped: None,
             gpu: gpu.cloned(),
@@ -1337,11 +1375,16 @@ impl VideoReader {
     }
 
     pub fn open_on(source: &Input, gpu: &crate::hw::GpuDecoder) -> Result<Self> {
-        Self::open_on_as(source, gpu, Reading::Stream)
+        Self::open_on_as(source, gpu, Reading::Stream, &crate::MediaCaches::default())
     }
 
-    fn open_on_as(source: &Input, gpu: &crate::hw::GpuDecoder, reading: Reading) -> Result<Self> {
-        let mut reader = Self::open_with(source, Some(gpu), reading)?;
+    fn open_on_as(
+        source: &Input,
+        gpu: &crate::hw::GpuDecoder,
+        reading: Reading,
+        caches: &crate::MediaCaches,
+    ) -> Result<Self> {
+        let mut reader = Self::open_with(source, Some(gpu), reading, caches)?;
         match reader.pending.as_ref().and_then(decoder_of) {
             Some(kind) if Some(kind) == reader.kind => {
                 reader.opened(None);
@@ -1356,16 +1399,17 @@ impl VideoReader {
     }
 
     pub fn open_gpu_or_cpu(source: &Input, gpu: &crate::hw::GpuDecoder) -> Result<Self> {
-        Self::open_gpu_or_cpu_as(source, gpu, Reading::Stream)
+        Self::open_gpu_or_cpu_as(source, gpu, Reading::Stream, &crate::MediaCaches::default())
     }
 
     fn open_gpu_or_cpu_as(
         source: &Input,
         gpu: &crate::hw::GpuDecoder,
         reading: Reading,
+        caches: &crate::MediaCaches,
     ) -> Result<Self> {
-        Self::open_on_as(source, gpu, reading).or_else(|e| {
-            let mut reader = Self::open_with(source, None, reading)?;
+        Self::open_on_as(source, gpu, reading, caches).or_else(|e| {
+            let mut reader = Self::open_with(source, None, reading, caches)?;
             reader.opened(Some(&format!("not on {gpu}: {e}")));
             Ok(reader)
         })
@@ -1457,8 +1501,9 @@ impl VideoReader {
         source: &Input,
         device: Option<&crate::hw::GpuDecoder>,
         reading: Reading,
+        caches: &crate::MediaCaches,
     ) -> Result<Self> {
-        let mut reader = Self::open_raw(source, device, reading)?;
+        let mut reader = Self::open_raw(source, device, reading, caches)?;
         reader.packet = reader.first_packet()?;
         reader.first_dts = reader.packet.as_ref().and_then(|p| p.dts());
         reader.pending = reader.decode_one()?;
@@ -1484,7 +1529,11 @@ impl VideoReader {
             .is_some_and(|p| p.top_field_first.is_some());
         reader.interlaced = interlaced;
         if interlaced {
-            reader.deinterlacer = Some(Deinterlacer::new(reader.time_base, reading));
+            reader.deinterlacer = Some(Deinterlacer::new(
+                reader.time_base,
+                reading,
+                caches.deinterlace.clone(),
+            ));
         }
         Ok(reader)
     }
@@ -1493,6 +1542,7 @@ impl VideoReader {
         source: &Input,
         device: Option<&crate::hw::GpuDecoder>,
         reading: Reading,
+        caches: &crate::MediaCaches,
     ) -> Result<Self> {
         let path = source.path();
         let input = source.open()?;
@@ -1510,7 +1560,9 @@ impl VideoReader {
         crate::buffers::own(&mut ctx);
         let codec_id = stream.parameters().id();
         let on = match device {
-            Some(d) => Some(on_gpu(codec_id, d, || h264_open_gop(source))?),
+            Some(d) => Some(on_gpu(codec_id, d, || {
+                caches.open_gop.h264_open_gop(source)
+            })?),
             None => None,
         };
         match &on {
@@ -1539,7 +1591,9 @@ impl VideoReader {
         }
         let decoder = match &on {
             Some((_, _, codec)) => VideoDecoder::open(ctx, Some(*codec)),
-            None => VideoDecoder::open_with_raw(ctx, None, source.raw().cloned()),
+            None => {
+                VideoDecoder::open_with_raw(ctx, None, source.raw().cloned(), caches.bayer.clone())
+            }
         };
         let decoder = crate::parts::decoder_opened(decoder, codec_id, "video")?;
         let open = Opened::new(path.to_path_buf());
@@ -1564,6 +1618,7 @@ impl VideoReader {
             rotation,
             first_props: None,
             deinterlacer: None,
+            caches: caches.clone(),
             interlaced: false,
             gpu: device.cloned(),
             kind: on.map(|(kind, ..)| kind),
@@ -1732,7 +1787,11 @@ impl VideoReader {
             return Ok(());
         }
         if self.deinterlacer.is_some() {
-            self.deinterlacer = Some(Deinterlacer::new(self.time_base, self.reading));
+            self.deinterlacer = Some(Deinterlacer::new(
+                self.time_base,
+                self.reading,
+                self.caches.deinterlace.clone(),
+            ));
         }
         self.pending = None;
         self.skipped = None;
@@ -1999,15 +2058,20 @@ pub fn read_barcode(frame: &frame::Video) -> Result<Option<u32>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Input, not_idr, remembered};
+    use super::{Input, OpenGopCache, not_idr, remembered};
     use std::sync::{Arc, Barrier, mpsc};
 
-    fn held(name: &str, open: bool) -> (std::thread::JoinHandle<bool>, Arc<Barrier>) {
+    fn held(
+        cache: &OpenGopCache,
+        name: &str,
+        open: bool,
+    ) -> (std::thread::JoinHandle<bool>, Arc<Barrier>) {
         let barrier = Arc::new(Barrier::new(2));
         let at = barrier.clone();
         let source = Input::file(name.as_ref());
+        let cache = cache.clone();
         let thread = std::thread::spawn(move || {
-            remembered(&source, |_| {
+            remembered(&cache.0, &source, |_| {
                 at.wait();
                 at.wait();
                 Some(open)
@@ -2017,17 +2081,23 @@ mod tests {
         (thread, barrier)
     }
 
-    fn meanwhile(name: &str, open: bool) -> Result<bool, mpsc::RecvTimeoutError> {
+    fn meanwhile(
+        cache: &OpenGopCache,
+        name: &str,
+        open: bool,
+    ) -> Result<bool, mpsc::RecvTimeoutError> {
         let (tx, rx) = mpsc::channel();
         let source = Input::file(name.as_ref());
-        std::thread::spawn(move || tx.send(remembered(&source, |_| Some(open))));
+        let cache = cache.clone();
+        std::thread::spawn(move || tx.send(remembered(&cache.0, &source, |_| Some(open))));
         rx.recv_timeout(std::time::Duration::from_secs(30))
     }
 
     #[test]
     fn one_files_scan_does_not_hold_up_anothers() {
-        let (first, go) = held("held.mp4", false);
-        let second = meanwhile("free.mp4", true);
+        let cache = OpenGopCache::default();
+        let (first, go) = held(&cache, "held.mp4", false);
+        let second = meanwhile(&cache, "free.mp4", true);
         go.wait();
         first.join().unwrap();
         assert_eq!(second, Ok(true));
@@ -2035,8 +2105,9 @@ mod tests {
 
     #[test]
     fn the_answer_stored_first_stays() {
-        let (late, go) = held("twice.mp4", false);
-        let stored = meanwhile("twice.mp4", true);
+        let cache = OpenGopCache::default();
+        let (late, go) = held(&cache, "twice.mp4", false);
+        let stored = meanwhile(&cache, "twice.mp4", true);
         go.wait();
         assert_eq!(stored, Ok(true));
         assert!(late.join().unwrap());

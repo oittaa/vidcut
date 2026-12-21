@@ -25,7 +25,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
-use vidcut_render::audio::mixed;
+use vidcut_render::audio::mixed_cached;
 use vidcut_render::renderer::Finish;
 use vidcut_render::video::Sizes;
 use vidcut_storage::cache;
@@ -216,7 +216,7 @@ impl AvEnv {
         let audio_plugins = if load_plugins {
             crate::cache_store::ready();
             let cfg = crate::system::audio_plugin_scan_config(prefs);
-            vidcut_plugins::catalog(&cfg)
+            self.caches.render.plugin_catalog(&cfg)
         } else {
             vidcut_project::plugins::PluginCatalog::default()
         };
@@ -536,7 +536,7 @@ impl AvEnv {
                 "the picture changed while the still was drawn; grab it again",
             ));
         }
-        crate::export::still(plan, &path, &self.gpu_decoding())?;
+        crate::export::still(plan, &path, &self.gpu_decoding(), &self.caches.render)?;
         Ok(name)
     }
 
@@ -559,14 +559,15 @@ impl AvEnv {
         let mut reader = match decoding.own_decoder() {
             Some(gpu) => vidcut_render::renderer::FrameReader::decoding_on(gpu),
             None => vidcut_render::renderer::FrameReader::default(),
-        };
+        }
+        .with_caches(self.caches.render.clone());
         let sizes = Sizes {
             drawn: (160, 90),
             timeline: (p.width(), p.height()),
         };
         let finish = Finish {
             filter: p.resize_filter(),
-            fonts: vidcut_render::font_set(&crate::present_fonts(p)),
+            fonts: self.caches.render.font_set(&crate::present_fonts(p)),
             ..Default::default()
         };
         rows.iter()
@@ -962,7 +963,16 @@ impl AvEnv {
         let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
                    strips: &[vidcut_plan::render::Strip],
                    rate: u32,
-                   channels: u16| mixed(lanes, strips, rate, channels, &plugins);
+                   channels: u16| {
+            mixed_cached(
+                lanes,
+                strips,
+                rate,
+                channels,
+                &plugins,
+                self.caches.render.plugin_cache(),
+            )
+        };
         measured(
             &self.memos.voices,
             measure_key(media, stream, DuckDetect::Speech),
@@ -1009,6 +1019,7 @@ impl AvEnv {
 fn ungraded_picture(
     plan: &RenderPlan,
     decoding: &crate::system::GpuDecoding,
+    caches: &vidcut_render::Caches,
 ) -> Result<(u32, u32, Vec<[f32; 3]>)> {
     let piece = plan
         .video
@@ -1016,9 +1027,16 @@ fn ungraded_picture(
         .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
     let decoder = decoding.own_decoder();
     let size = (plan.width, plan.height);
-    let finish = Finish::ungraded(plan);
-    vidcut_play::export::still::floats_sized(piece, plan.fps, size, finish, decoder.as_ref())
-        .map_err(av_error)
+    let finish = Finish::ungraded_cached(plan, caches);
+    vidcut_play::export::still::floats_sized(
+        piece,
+        plan.fps,
+        size,
+        finish,
+        decoder.as_ref(),
+        caches,
+    )
+    .map_err(av_error)
 }
 
 impl AvEnv {
@@ -1076,7 +1094,7 @@ impl AvEnv {
                 "the picture changed while Auto Color read it; run it again",
             ));
         }
-        let (w, h, pixels) = ungraded_picture(plan, &self.gpu_decoding())?;
+        let (w, h, pixels) = ungraded_picture(plan, &self.gpu_decoding(), &self.caches.render)?;
         let result = match legacy {
             true => AutoResult::Legacy(vidcut_project::auto_color::balance(pixels)),
             false => {
@@ -1120,7 +1138,7 @@ impl AvEnv {
                 "the picture changed while the picker read it; pick again",
             ));
         }
-        let (w, h, pixels) = ungraded_picture(plan, &self.gpu_decoding())?;
+        let (w, h, pixels) = ungraded_picture(plan, &self.gpu_decoding(), &self.caches.render)?;
         if w == 0 || h == 0 {
             return Err(Error::invalid("the picture has no pixels"));
         }
@@ -1317,13 +1335,14 @@ impl AvEnv {
             .first()
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = self.gpu_decoding().own_decoder();
-        let finish = Finish::ungraded(plan);
+        let finish = Finish::ungraded_cached(plan, &self.caches.render);
         let (w, h, pixels) = vidcut_play::export::still::floats_sized(
             piece,
             plan.fps,
             (plan.width, plan.height),
             finish,
             decoder.as_ref(),
+            &self.caches.render,
         )
         .map_err(av_error)?;
         let clicks: Vec<Vec<vidcut_play::mask::Click>> = subjects
@@ -1423,7 +1442,8 @@ impl AvEnv {
             return Ok(*l);
         }
         let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
-        let l = vidcut_play::export::loudness::loudness(plan, &plugins).map_err(av_error)?;
+        let l = vidcut_play::export::loudness::loudness_cached(plan, &plugins, &self.caches.render)
+            .map_err(av_error)?;
         lock().insert(key, l);
         Ok(l)
     }
@@ -1631,7 +1651,16 @@ impl AvEnv {
         let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
                    strips: &[vidcut_plan::render::Strip],
                    rate: u32,
-                   channels: u16| mixed(lanes, strips, rate, channels, &plugins);
+                   channels: u16| {
+            mixed_cached(
+                lanes,
+                strips,
+                rate,
+                channels,
+                &plugins,
+                self.caches.render.plugin_cache(),
+            )
+        };
         let extracted = vidcut_ai::voices::extract_from_plan(
             &vidcut_storage::models::dir(),
             plan,
@@ -1664,7 +1693,16 @@ impl AvEnv {
         let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
                    strips: &[vidcut_plan::render::Strip],
                    rate: u32,
-                   channels: u16| mixed(lanes, strips, rate, channels, &plugins);
+                   channels: u16| {
+            mixed_cached(
+                lanes,
+                strips,
+                rate,
+                channels,
+                &plugins,
+                self.caches.render.plugin_cache(),
+            )
+        };
         vidcut_ai::voices::extract_span_from_plan(
             &vidcut_storage::models::dir(),
             plan,
@@ -1687,7 +1725,7 @@ pub(crate) fn mask_made(
     let prepared = vidcut_edit::editor::prepared_for_plan(p, &need.plan, None);
     let maps = env.subject_masks(&prepared, &need.plan, need.size, &points, need.download)?;
     for ((name, _), map) in need.subjects.iter().zip(maps) {
-        vidcut_project::masks::put(name, map);
+        env.caches.render.put_mask(name, map);
     }
     Ok(())
 }
@@ -1700,7 +1738,7 @@ pub(crate) fn mask_tracked(
     if need
         .names
         .iter()
-        .all(|(_, _, name)| vidcut_project::masks::get(name).is_some())
+        .all(|(_, _, name)| env.caches.render.get_mask(name).is_some())
     {
         return Ok(());
     }
@@ -1708,7 +1746,7 @@ pub(crate) fn mask_tracked(
     env.subject_tracks(&prepared, need, &mut |f, maps| {
         for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
             if let Some(map) = maps.get(*k) {
-                vidcut_project::masks::put(name, map.clone());
+                env.caches.render.put_mask(name, map.clone());
             }
         }
         Ok(())
@@ -2386,7 +2424,16 @@ fn fetch_one_transcript(
     let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
                strips: &[vidcut_plan::render::Strip],
                rate: u32,
-               channels: u16| mixed(lanes, strips, rate, channels, plugins);
+               channels: u16| {
+        mixed_cached(
+            lanes,
+            strips,
+            rate,
+            channels,
+            plugins,
+            caches.render.plugin_cache(),
+        )
+    };
     let speech =
         vidcut_ai::transcribe::transcribe(plan, asked, &speech_options(asked, gpu, &models, &mix)?)
             .map_err(av_error)?;
@@ -2476,7 +2523,14 @@ pub(crate) fn fetch_need(
                            strips: &[vidcut_plan::render::Strip],
                            rate: u32,
                            channels: u16| {
-                    mixed(lanes, strips, rate, channels, &plugins)
+                    mixed_cached(
+                        lanes,
+                        strips,
+                        rate,
+                        channels,
+                        &plugins,
+                        caches.render.plugin_cache(),
+                    )
                 };
                 let models = vidcut_storage::models::dir();
                 let raw = vidcut_ai::transcribe::transcribe_files(
@@ -2922,7 +2976,7 @@ pub(crate) fn fetch_need(
                 .subject_tracks(&project, &need, &mut |f, maps| {
                     for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
                         if let Some(map) = maps.get(*k) {
-                            vidcut_project::masks::put(name, map.clone());
+                            env.caches.render.put_mask(name, map.clone());
                             written.push(name.clone());
                         }
                     }
@@ -3312,7 +3366,7 @@ pub(crate) fn apply_file_effects(
         env.remove_transcript(&r.media, r.stream, &r.key)?;
     }
     for (name, map) in &effects.mask_puts {
-        vidcut_project::masks::put(name, map.clone());
+        env.caches.render.put_mask(name, map.clone());
     }
     for (dir, file) in &effects.remove_proxies {
         cache::remove_proxy(dir, file).map_err(|e| Error::media(e.to_string()))?;

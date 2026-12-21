@@ -680,10 +680,12 @@ struct Ranks {
 
 const RANKS_BYTES: usize = 64 << 20;
 
-fn ranks(r: &Reading, bits: u32) -> Arc<Ranks> {
-    static RANKS_KEPT: Mutex<ByBytes<[u64; 7], Arc<Ranks>>> = Mutex::new(ByBytes::new());
+#[derive(Clone, Default)]
+pub struct RanksCache(Arc<Mutex<ByBytes<[u64; 7], Arc<Ranks>>>>);
+
+fn ranks(cache: &RanksCache, r: &Reading, bits: u32) -> Arc<Ranks> {
     let key = r.key();
-    let mut kept = RANKS_KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kept = cache.0.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ranks) = kept.get(&key) {
         return ranks.clone();
     }
@@ -757,6 +759,7 @@ struct OnGpu {
         std::sync::Arc<vidcut_media::card::Offscreen>,
         crate::screen::light::Meter,
     )>,
+    ranks: RanksCache,
     failed: bool,
     told: Option<bool>,
 }
@@ -797,7 +800,7 @@ impl OnGpu {
             return None;
         }
         let step = step_of(f.width() as usize, f.height() as usize) as u32;
-        let ranks = ranks(&reading, bits);
+        let ranks = ranks(&self.ranks, &reading, bits);
         match meter.measure(gpu, f, step, &ranks.rank) {
             Ok(readout) => Some(Read {
                 readout,
@@ -883,13 +886,26 @@ fn threads() -> usize {
 pub fn made_level(
     feed: impl FnOnce(&mut dyn FnMut(frame::Video) -> bool) -> Result<bool>,
 ) -> Result<Option<LightLevel>> {
+    made_level_with(&RanksCache::default(), feed)
+}
+
+pub fn made_level_with(
+    ranks: &RanksCache,
+    feed: impl FnOnce(&mut dyn FnMut(frame::Video) -> bool) -> Result<bool>,
+) -> Result<Option<LightLevel>> {
     let most = Mutex::new(Some(None));
-    on_threads(threads(), Meter::default, feed, |meter, f: frame::Video| {
-        let light = meter.measure(&f).ok();
-        let mut most = most.lock().unwrap_or_else(|e| e.into_inner());
-        *most = most.zip(light).map(|(m, l)| Some(brightest(m, &l)));
-        Ok(())
-    })?;
+    let ranks = ranks.clone();
+    on_threads(
+        threads(),
+        move || Meter::with_ranks(ranks.clone()),
+        feed,
+        |meter, f: frame::Video| {
+            let light = meter.measure(&f).ok();
+            let mut most = most.lock().unwrap_or_else(|e| e.into_inner());
+            *most = most.zip(light).map(|(m, l)| Some(brightest(m, &l)));
+            Ok(())
+        },
+    )?;
     let most = most.into_inner().unwrap_or_else(|e| e.into_inner());
     Ok(most.flatten().map(level))
 }
@@ -898,14 +914,23 @@ pub fn made_shots(
     shots: &[(i64, i64)],
     feed: impl FnOnce(&mut dyn FnMut((i64, frame::Video)) -> bool) -> Result<bool>,
 ) -> Result<Vec<vidcut_media::hdr::Hdr10Plus>> {
+    made_shots_with(&RanksCache::default(), shots, feed)
+}
+
+pub fn made_shots_with(
+    ranks: &RanksCache,
+    shots: &[(i64, i64)],
+    feed: impl FnOnce(&mut dyn FnMut((i64, frame::Video)) -> bool) -> Result<bool>,
+) -> Result<Vec<vidcut_media::hdr::Hdr10Plus>> {
     let acc: Mutex<Vec<(Spread, [f32; 3])>> = Mutex::new(
         (0..shots.len())
             .map(|_| (Spread::new(), [0f32; 3]))
             .collect(),
     );
+    let ranks = ranks.clone();
     on_threads(
         threads(),
-        Meter::default,
+        move || Meter::with_ranks(ranks.clone()),
         feed,
         |meter, (j, f): (i64, frame::Video)| {
             let idx = shots.partition_point(|&(_, end)| end <= j);
@@ -1142,6 +1167,16 @@ impl Default for Meter {
 }
 
 impl Meter {
+    pub fn with_ranks(ranks: RanksCache) -> Self {
+        Self(
+            crate::normalize::Relayout::passing(readable),
+            OnGpu {
+                ranks,
+                ..OnGpu::default()
+            },
+        )
+    }
+
     pub fn measure(&mut self, f: &frame::Video) -> Result<FrameLight> {
         let (spread, maxscl) = self.measure_spread(f)?;
         Ok(spread.light(maxscl))

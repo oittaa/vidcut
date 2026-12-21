@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use vidcut_base::lru::Lru;
@@ -13,45 +13,49 @@ const BLOCK: [u16; 3] = [235, 240, 16];
 
 const VERDICTS_KEPT: usize = 64;
 
-static VERDICTS: Mutex<Lru<(&'static str, ffi::AVPixelFormat), bool, VERDICTS_KEPT>> =
-    Mutex::new(Lru::new());
+#[derive(Clone, Default)]
+pub(crate) struct VerdictCache(
+    Arc<Mutex<Lru<(&'static str, ffi::AVPixelFormat), bool, VERDICTS_KEPT>>>,
+);
 
-pub(crate) fn gives_bwdifs(f: &frame::Video) -> bool {
-    let filter = crate::decode::deinterlacer(f.format());
-    let layout = sw_format(f);
-    let key = (filter, ffi::AVPixelFormat::from(layout));
-    let mut verdicts = VERDICTS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(&given) = verdicts.get(&key) {
-        return given;
+impl VerdictCache {
+    pub(crate) fn gives_bwdifs(&self, f: &frame::Video) -> bool {
+        let filter = crate::decode::deinterlacer(f.format());
+        let layout = sw_format(f);
+        let key = (filter, ffi::AVPixelFormat::from(layout));
+        let mut verdicts = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&given) = verdicts.get(&key) {
+            return given;
+        }
+        let started = Instant::now();
+        let checked = off(f);
+        let took = started.elapsed().as_millis();
+        let given = match checked {
+            Ok(off) if off.iter().all(BTreeSet::is_empty) => {
+                vidcut_log::debug!(
+                    "{filter} gives bwdif's {layout:?} frames: they are deinterlaced on the GPU \
+                     (checked in {took} ms)"
+                );
+                true
+            }
+            Ok(off) => {
+                vidcut_log::debug!(
+                    "{filter} doesn't give bwdif's {layout:?} frames, in {}: they come down to be \
+                     deinterlaced (checked in {took} ms)",
+                    rows(&off)
+                );
+                false
+            }
+            Err(e) => {
+                vidcut_log::debug!(
+                    "{layout:?} frames come down to be deinterlaced: {filter} couldn't be checked: {e}"
+                );
+                false
+            }
+        };
+        verdicts.insert(key, given);
+        given
     }
-    let started = Instant::now();
-    let checked = off(f);
-    let took = started.elapsed().as_millis();
-    let given = match checked {
-        Ok(off) if off.iter().all(BTreeSet::is_empty) => {
-            vidcut_log::debug!(
-                "{filter} gives bwdif's {layout:?} frames: they are deinterlaced on the GPU \
-                 (checked in {took} ms)"
-            );
-            true
-        }
-        Ok(off) => {
-            vidcut_log::debug!(
-                "{filter} doesn't give bwdif's {layout:?} frames, in {}: they come down to be \
-                 deinterlaced (checked in {took} ms)",
-                rows(&off)
-            );
-            false
-        }
-        Err(e) => {
-            vidcut_log::debug!(
-                "{layout:?} frames come down to be deinterlaced: {filter} couldn't be checked: {e}"
-            );
-            false
-        }
-    };
-    verdicts.insert(key, given);
-    given
 }
 
 fn off(f: &frame::Video) -> Result<Vec<BTreeSet<usize>>> {

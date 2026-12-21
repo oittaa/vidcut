@@ -44,6 +44,15 @@ const LONG_GOP: [&str; 8] = [
 ];
 
 pub fn slow(gpu: Option<&vidcut_media::hw::GpuDecoder>, path: &Path, codec: &str) -> bool {
+    slow_cached(gpu, path, codec, &vidcut_render::Caches::default())
+}
+
+pub fn slow_cached(
+    gpu: Option<&vidcut_media::hw::GpuDecoder>,
+    path: &Path,
+    codec: &str,
+    caches: &vidcut_render::Caches,
+) -> bool {
     let Some(gpu) = gpu else {
         return false;
     };
@@ -55,7 +64,7 @@ pub fn slow(gpu: Option<&vidcut_media::hw::GpuDecoder>, path: &Path, codec: &str
         return false;
     };
     let input = Input::file(path);
-    !vidcut_media::decode::gpu_takes(id, gpu, || vidcut_media::decode::h264_open_gop(&input))
+    !vidcut_media::decode::gpu_takes(id, gpu, || caches.h264_open_gop(&input))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +83,7 @@ pub fn write(
         Option<&crate::player::Kept>,
     ),
     dir: &Path,
+    caches: &vidcut_render::Caches,
     cancel: &AtomicBool,
 ) -> Result<Written> {
     vidcut_media::init();
@@ -105,6 +115,7 @@ pub fn write(
             (enc, *grade),
             target.part(),
             (decoder, kept),
+            caches,
             cancel,
         ) {
             Ok((frames, made)) => {

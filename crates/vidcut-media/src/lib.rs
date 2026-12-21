@@ -43,6 +43,19 @@ pub mod waveform;
 
 pub use error::{Error, Result};
 
+#[derive(Clone, Default)]
+pub struct MediaCaches {
+    pub(crate) bayer: decode::dng::BayerCache,
+    pub(crate) open_gop: decode::OpenGopCache,
+    pub(crate) deinterlace: hw::deinterlace::VerdictCache,
+}
+
+impl MediaCaches {
+    pub fn h264_open_gop(&self, source: &decode::Input) -> bool {
+        self.open_gop.h264_open_gop(source)
+    }
+}
+
 #[cfg(feature = "dev-tools")]
 #[doc(hidden)]
 pub fn verify_kernels(report: &mut dyn std::io::Write) -> Result<()> {

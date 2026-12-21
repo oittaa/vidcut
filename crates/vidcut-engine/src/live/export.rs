@@ -576,6 +576,7 @@ impl Live {
                         picked: Box::new(next),
                         project_path: project_path.clone(),
                         prefs: self.settings.prefs_arc(),
+                        caches: self.media_facts.caches(),
                     };
                     let waiting = WaitingJob::RenderQueueHeadless {
                         job,

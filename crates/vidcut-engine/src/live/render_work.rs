@@ -48,6 +48,7 @@ pub(in crate::live) struct RenderCacheWork {
     pub(in crate::live) decodes: Arc<HashMap<PathBuf, bool>>,
     pub(in crate::live) gpu_decoding: crate::system::GpuDecoding,
     pub(in crate::live) gpu_acceleration: bool,
+    pub(in crate::live) caches: vidcut_render::Caches,
     pub(in crate::live) look: Look,
     pub(in crate::live) dir: PathBuf,
     pub(in crate::live) from: i64,
@@ -86,6 +87,7 @@ pub(in crate::live) fn slow_media(
 pub(in crate::live) fn find_slow(
     project: &Project,
     gpu: Option<&vidcut_media::hw::GpuDecoder>,
+    caches: &vidcut_render::Caches,
     decodes: &mut HashMap<PathBuf, bool>,
 ) -> bool {
     let held = decodes.len();
@@ -97,7 +99,7 @@ pub(in crate::live) fn find_slow(
             continue;
         };
         if !decodes.contains_key(&m.path) {
-            let slow = vidcut_play::render_cache::slow(gpu, &m.path, &v.codec);
+            let slow = vidcut_play::render_cache::slow_cached(gpu, &m.path, &v.codec, caches);
             decodes.insert(m.path.clone(), slow);
             found = true;
         }
@@ -188,7 +190,7 @@ pub(in crate::live) fn run_cache(
     }
     let gpu = work.gpu_decoding.own_decoder();
     let mut decodes = (*work.decodes).clone();
-    if find_slow(&work.project, gpu.as_ref(), &mut decodes) {
+    if find_slow(&work.project, gpu.as_ref(), &work.caches, &mut decodes) {
         on_step(RenderProgress::Slow(decodes.clone()));
     }
     let proxies = work
@@ -241,6 +243,7 @@ pub(in crate::live) fn run_cache(
             &encoders,
             (gpu.as_ref(), Some(&kept)),
             &work.dir,
+            &work.caches,
             cancel,
         );
         match written {
