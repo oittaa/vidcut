@@ -228,6 +228,14 @@ pub(super) struct Gained {
     pub(super) to: f64,
 }
 
+pub(super) struct PickingClipImage {
+    pub(super) clip: ClipId,
+    pub(super) node: String,
+    pub(super) element: u8,
+    pub(super) frame: i64,
+    pub(super) picked: crate::panels::export::Picked,
+}
+
 #[derive(Default)]
 pub(crate) struct Inspector {
     pub(super) held: Option<Held>,
@@ -266,6 +274,7 @@ pub(crate) struct Inspector {
     pub(super) reverb: Option<crate::panels::inspector::reverb::ReverbDialog>,
     pub(super) title_dialog: Option<crate::panels::inspector::titles::TitleDialog>,
     pub(super) adding_title: Option<crate::panels::export::Ask>,
+    pub(super) picking_clip_images: Vec<PickingClipImage>,
     pub(super) text_plus: crate::panels::inspector::text_plus_text::TextPlusText,
 }
 
@@ -282,6 +291,7 @@ impl Inspector {
         self.steady = None;
         self.title_dialog = None;
         self.adding_title = None;
+        self.picking_clip_images.clear();
     }
 
     pub(crate) fn looks(&mut self, kind: LookKind) -> &[vidcut_settings::looks::Look] {
@@ -493,6 +503,7 @@ pub(super) enum Act {
     NodeActive,
     ViewOn(Option<usize>),
     Element(u8),
+    PickClipImage(u8, crate::panels::export::Picked),
 }
 
 pub(super) fn picture_key(v: PictureValue) -> KeyParam {

@@ -70,6 +70,7 @@ pub(super) fn start_work(
         JobWork::WindowWork(w) => (
             match w {
                 WindowWork::ReadFolder { .. } | WindowWork::ScanDropped { .. } => "vidcut-import",
+                WindowWork::OtioFile { .. } => "vidcut-otio",
                 WindowWork::StillPicture { .. } => "vidcut-still",
                 WindowWork::TitlePicture { .. } => "vidcut-title-thumbs",
                 WindowWork::RevealFile(_) => "vidcut-show-in-folder",
@@ -637,6 +638,11 @@ fn run_work(
                         vidcut_bridge::DroppedScan { files, folders }
                     });
                     let _ = tx.send(scan);
+                    wake();
+                }
+                WindowWork::OtioFile { path, tx, wake } => {
+                    let info = pieces.record("interop", || vidcut_bridge::ask().otio_file(&path));
+                    let _ = tx.send(info);
                     wake();
                 }
                 WindowWork::StillPicture {
