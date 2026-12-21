@@ -598,16 +598,12 @@ impl Workspace {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Audio Plugins").strong());
             ui.menu_button("Add…", |ui| {
-                crate::panels::sound::plugin_window::plugin_category_menu(
-                    ui,
-                    &plugin_groups,
-                    |info| {
-                        let ids: Vec<ClipRef> = sounds.iter().map(|s| ClipRef::Id(s.id)).collect();
-                        let mut cmd = PluginsAdd::new(OneOrMany::Many(ids), info.id.clone());
-                        cmd.format = Some(info.format);
-                        plugin_req = Some(Request::Picture(PictureCommand::PluginsAdd(cmd)));
-                    },
-                );
+                crate::controls::plugin_menu::plugin_category_menu(ui, &plugin_groups, |info| {
+                    let ids: Vec<ClipRef> = sounds.iter().map(|s| ClipRef::Id(s.id)).collect();
+                    let mut cmd = PluginsAdd::new(OneOrMany::Many(ids), info.id.clone());
+                    cmd.format = Some(info.format);
+                    plugin_req = Some(Request::Picture(PictureCommand::PluginsAdd(cmd)));
+                });
             });
         });
         let total_plugins = clip_plugins.len();
@@ -1461,11 +1457,11 @@ impl Workspace {
         else {
             return;
         };
-        let mut action = crate::panels::pool::camera_raw::ClipRawAction::default();
+        let mut action = crate::controls::camera_raw::ClipRawAction::default();
         egui::CollapsingHeader::new("Camera Raw")
             .default_open(true)
             .show(ui, |ui| {
-                action = crate::panels::pool::camera_raw::clip_controls(
+                action = crate::controls::camera_raw::clip_controls(
                     ui,
                     "inspector-raw",
                     &p.settings.camera_raw,

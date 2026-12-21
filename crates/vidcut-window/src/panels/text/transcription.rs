@@ -21,12 +21,12 @@ use vidcut_settings::shortcuts::{Action, Bindings, Panel};
 use super::fillers::{FillerEditor, Lists, Scope};
 use crate::bridge::PlayerId;
 use crate::controls::ask::Ask;
+use crate::controls::subclip::NewSubclip;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::shortcuts::owner;
 use crate::frame::window::{Separate, Tool};
 use crate::frame::workspace::Workspace;
-use crate::panels::pool::subclip::NewSubclip;
 
 const PAUSE: f64 = 1.0;
 const FOUND: Color32 = Color32::from_rgba_premultiplied(110, 90, 20, 140);
@@ -1938,7 +1938,7 @@ impl Workspace {
                 let (Some(m), Some((_, _, a, b))) = (media, selected) else {
                     return;
                 };
-                let source = crate::panels::timeline::EditSource {
+                let source = crate::controls::edit_source::EditSource {
                     source: SourceParams {
                         media: Some(m),
                         range: Some(RangeSpec {

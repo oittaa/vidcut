@@ -12,9 +12,9 @@ use vidcut_project::time::{TimeSpec, format_timecode};
 
 use crate::controls::dialog;
 use crate::controls::number::Number;
+use crate::controls::pool_types::PoolHover;
 use crate::controls::theme;
 use crate::frame::dialogs::project::Format;
-use crate::panels::pool::PoolHover;
 use vidcut_project::lookup;
 use vidcut_project::lookup::{AUDIO_TRACKS, VIDEO_TRACKS};
 

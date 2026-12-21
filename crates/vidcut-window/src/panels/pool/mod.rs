@@ -1,11 +1,11 @@
-pub(crate) mod camera_raw;
+pub(crate) use crate::controls::camera_raw;
 pub(crate) mod clip_info;
 pub(crate) mod compound;
 pub(crate) mod import;
 pub(crate) mod input_sizing;
 pub(crate) mod marks;
 pub(crate) mod relink;
-pub(crate) mod subclip;
+pub(crate) use crate::controls::subclip;
 pub(crate) mod sync_bin;
 pub(crate) mod sync_clips;
 pub(crate) mod timelines;
@@ -40,18 +40,14 @@ use crate::controls::tiles;
 use crate::panels::pool::clip_info::scene_shot_take;
 use vidcut_project::lookup;
 
-#[derive(Clone)]
-pub(crate) enum PoolHover {
-    Media(MediaId, i64),
-    Timeline(TimelineId, i64),
-}
+pub(crate) use crate::controls::pool_types::PoolHover;
 
 #[derive(Default)]
 pub(crate) struct PoolUi {
     search: String,
     bins: crate::panels::pool::BinsUi,
-    new_subclip: Option<crate::panels::pool::subclip::NewSubclip>,
-    new_compound: Option<crate::panels::pool::compound::NewCompound>,
+    new_subclip: Option<crate::controls::subclip::NewSubclip>,
+    new_compound: Option<crate::controls::new_compound::NewCompound>,
     new_multicam: Option<crate::panels::pool::compound::NewMulticam>,
     multicam_ask: Option<crate::controls::ask::Ask>,
     multicam_sync_failed: bool,
@@ -120,7 +116,7 @@ impl PoolUi {
     }
 
     pub(crate) fn set_new_subclip(&mut self, media: MediaId, range: (i64, i64)) {
-        self.new_subclip = Some(crate::panels::pool::subclip::NewSubclip::new(media, range));
+        self.new_subclip = Some(crate::controls::subclip::NewSubclip::new(media, range));
     }
 
     pub(crate) fn set_edit_subclip(&mut self, edit: crate::panels::pool::subclip::EditSubclip) {
@@ -1791,7 +1787,7 @@ impl PoolUi {
     ) {
         painter.rect_filled(picture, CornerRadius::same(3), theme::colors().track);
         if let Some(f) = hovered_frame {
-            self.hover = Some(crate::panels::pool::PoolHover::Media(
+            self.hover = Some(crate::controls::pool_types::PoolHover::Media(
                 m.id,
                 self.clip_frame(m, f, env),
             ));
@@ -2071,7 +2067,7 @@ impl PoolUi {
         let frames = env.snap.project().map_or(0, |p| p.media_frames(m));
         let hovered_frame = resp.hover_pos().map(|pos| frame_at(film, pos.x, frames));
         if let Some(f) = hovered_frame {
-            self.hover = Some(crate::panels::pool::PoolHover::Media(
+            self.hover = Some(crate::controls::pool_types::PoolHover::Media(
                 m.id,
                 self.clip_frame(m, f, env),
             ));

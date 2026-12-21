@@ -5,7 +5,7 @@ mod path_settings;
 mod reverb;
 mod stabilize;
 pub(crate) mod text_plus_text;
-pub(crate) mod title_text;
+pub(crate) use crate::controls::title_text;
 pub(crate) mod titles;
 pub(crate) mod upscale;
 

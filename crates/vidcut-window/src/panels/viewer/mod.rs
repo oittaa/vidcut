@@ -1412,7 +1412,7 @@ impl Workspace {
             return;
         }
         let number = ctx.input_mut(|i| {
-            crate::panels::pool::sync_bin::NUMBER_KEYS
+            crate::controls::pool_types::NUMBER_KEYS
                 .iter()
                 .position(|k| i.consume_key(egui::Modifiers::NONE, *k))
         });
