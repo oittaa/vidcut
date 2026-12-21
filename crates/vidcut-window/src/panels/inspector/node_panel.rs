@@ -981,7 +981,7 @@ pub(super) fn node_header(
         });
     });
     header.response.container_context_menu(|ui| {
-        if let Some(side) = crate::pages::effects_page::view_on_menu(ui, view.0, view.1, &n.name) {
+        if let Some(side) = crate::controls::node_view::view_on_menu(ui, view.0, view.1, &n.name) {
             acts.push(Act::ViewOn(side));
         }
     });
@@ -1021,7 +1021,7 @@ impl Workspace {
             ui.label(dim("No clip at the playhead"));
             return;
         };
-        let mut comp = crate::pages::effects_page::stored_composition(&clip);
+        let mut comp = crate::controls::node_view::stored_composition(&clip);
         vidcut_project::text_modifiers::tag_clip_context(&mut comp, &p, &clip);
         self.inspector.typed_text_plus(&mut comp, clip.id);
         let picked: Vec<usize> = self
@@ -1098,7 +1098,7 @@ impl Workspace {
             .collect();
         let element = self.color.element();
         let viewed = self.viewers_now(sheet_id);
-        let keys = crate::pages::effects_page::view_keys(&self.snap.bindings);
+        let keys = crate::controls::node_view::view_keys(&self.snap.bindings);
         let mut all: Vec<Vec<Act>> = Vec::new();
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])

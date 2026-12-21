@@ -3,7 +3,7 @@ use crate::controls::fonts::shown_fonts;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::panels::text::subtitles::cached_font_choices;
+use crate::controls::fonts::cached_font_choices;
 use eframe::egui;
 use eframe::egui::{RichText, vec2};
 use vidcut_commands::{CompKey, ImageChange, NodeChange};

@@ -14,7 +14,7 @@ use crate::controls::ask::Ask;
 use crate::controls::number::Number;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::panels::text::subtitles::{
+use crate::controls::fonts::{
     FontChoices, field, font_list_hover, kept_number, percent, swatch,
 };
 

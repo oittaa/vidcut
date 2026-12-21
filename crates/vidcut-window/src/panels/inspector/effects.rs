@@ -6,7 +6,7 @@ use crate::controls::labels::mode_label;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::panels::timeline::SpeedDialog;
+use crate::controls::speed::SpeedDialog;
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText};
 use egui_phosphor::regular::{ARROW_DOWN, ARROW_UP, CARET_LEFT, CARET_RIGHT, TRASH};

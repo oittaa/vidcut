@@ -1104,7 +1104,7 @@ pub(super) fn mask_set(m: &EffectMask) -> EffectMaskSet {
         follow: Some(
             m.follow
                 .as_ref()
-                .map(|f| Box::new(crate::panels::viewer::placing::follow_set(f))),
+                .map(|f| Box::new(crate::controls::picture::follow_set(f))),
         ),
     }
 }

@@ -1,5 +1,5 @@
 use crate::bridge::ask;
-use crate::panels::timeline::SpeedDialog;
+use crate::controls::speed::SpeedDialog;
 use std::ops::RangeInclusive;
 use vidcut_commands::EffectChange;
 use vidcut_project::effect_keys::Keyed;
