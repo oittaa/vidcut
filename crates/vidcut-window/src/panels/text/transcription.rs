@@ -293,50 +293,6 @@ impl TranscriptionUi {
         }
     }
 
-    pub(super) fn filler_words_tick(&mut self) -> bool {
-        let mut reread = false;
-        if let Some((scope, ask)) = &self.saving
-            && let Some(answer) = ask.take()
-        {
-            match answer {
-                Ok(_) => {
-                    self.edit_error = None;
-                    if *scope == Scope::All {
-                        reread = true;
-                    }
-                }
-                Err(e) => self.edit_error = Some(e.message),
-            }
-            self.saving = None;
-        }
-        reread
-    }
-
-    pub(super) fn filler_words_parts(&mut self) -> (Option<&mut FillerEditor>, Option<&str>, bool) {
-        (
-            self.editing.as_mut(),
-            self.edit_error.as_deref(),
-            self.saving.is_some(),
-        )
-    }
-
-    pub(super) fn close_filler_words(&mut self) {
-        self.editing = None;
-        self.edit_error = None;
-    }
-
-    pub(super) fn save_filler_words(
-        &mut self,
-        live: &crate::bridge::Bridge,
-        ctx: &egui::Context,
-        change: super::fillers::Change,
-    ) {
-        self.saving = Some((
-            change.scope,
-            Ask::send_request(live, ctx, change.to_request()),
-        ));
-    }
-
     fn selected(&self, items: &[Item]) -> Option<(usize, usize, i64, i64)> {
         let (a, b) = self.selection?;
         let (first, last) = (items.get(a)?, items.get(b)?);
@@ -1602,6 +1558,7 @@ impl super::TextUi {
             }
             t.footer = (ui.cursor().top() - footer_top).ceil();
             over = ui.ui_contains_pointer() && !separate;
+            Self::filler_words_window(ui.ctx(), live, t, &p.settings.fillers, &preferred, out);
             if let Some(req) = crate::controls::subclip::subclip_window(
                 ctx,
                 "Create Subclip",
@@ -1653,6 +1610,49 @@ impl super::TextUi {
                     _ => {}
                 }
             }
+        }
+    }
+
+    fn filler_words_window(
+        ctx: &egui::Context,
+        live: &crate::bridge::Bridge,
+        t: &mut TranscriptionUi,
+        project: &Lists,
+        preferred: &Lists,
+        out: &mut TranscriptionOut,
+    ) {
+        if let Some((scope, ask)) = &t.saving
+            && let Some(answer) = ask.take()
+        {
+            match answer {
+                Ok(_) => {
+                    t.edit_error = None;
+                    if *scope == Scope::All {
+                        out.reread_preferences = true;
+                    }
+                }
+                Err(e) => t.edit_error = Some(e.message),
+            }
+            t.saving = None;
+        }
+        let Some(e) = &mut t.editing else { return };
+        let mut open = true;
+        let mut change = None;
+        crate::controls::dialog::window(ctx, "Filler Words", &mut open, |ui| {
+            change = super::fillers::editor(ui, e, Some(project), preferred, t.saving.is_some());
+            if let Some(error) = &t.edit_error {
+                crate::controls::dialog::warn(ui, error.clone());
+            }
+        });
+        if !open {
+            t.editing = None;
+            t.edit_error = None;
+        }
+        if let Some(change) = change {
+            t.saving = Some((
+                change.scope,
+                Ask::send_request(live, ctx, change.to_request()),
+            ));
         }
     }
 

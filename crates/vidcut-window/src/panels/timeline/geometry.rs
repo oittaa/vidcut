@@ -4,7 +4,7 @@ use vidcut_project::model::{CueId, SheetId, Timed};
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_project::fader::GAIN;
 use vidcut_project::model::{
-    Clip, ClipId, Clips, Edge, Keyframe, Project, RowAt, SubtitleTrack, SubtitleTrackId, TrackId,
+    Clip, ClipId, Clips, Edge, Keyframe, Project, SubtitleTrack, SubtitleTrackId, TrackId,
     TrackKind, TrackSlot, TrackView, Transition,
 };
 use vidcut_project::transitions::placed_in;
@@ -259,23 +259,7 @@ impl Bands {
     }
 }
 
-fn kin<'a>(
-    p: &'a Project,
-    sheet_id: &SheetId,
-    c: &Clip,
-    kind: TrackKind,
-) -> impl Iterator<Item = (RowAt, Timed<&'a Clip>)> + use<'a> {
-    let tracks = p.tracks(sheet_id);
-    (c.link.into_iter())
-        .flat_map(move |l| tracks.linked(l))
-        .filter(move |(at, _)| at.layer == 0 && tracks.at(at.track).kind == kind)
-}
-
-pub(super) use vidcut_project::lookup::linked::sound_of;
-
-fn is_top(p: &Project, sheet_id: &SheetId, sound: &Clip) -> bool {
-    sound_of(p, sheet_id, sound).is_some_and(|(_, s)| s.id == sound.id)
-}
+pub(super) use vidcut_project::lookup::linked::{is_top, kin, sound_of};
 
 pub(super) fn in_band(
     p: &Project,

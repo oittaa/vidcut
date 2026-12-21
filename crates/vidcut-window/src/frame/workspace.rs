@@ -5790,8 +5790,10 @@ impl Workspace {
         self.motion_prompt(&ctx);
         self.ducking_windows(sheet_id, &ctx);
         self.track_dynamics_window(sheet_id, &ctx);
-        self.grade_keys_dynamics_window(sheet_id, &ctx);
-        self.gallery_windows(&ctx);
+        if self.desk.page == Page::Color {
+            self.grade_keys_dynamics_window(sheet_id, &ctx);
+            self.gallery_windows(&ctx);
+        }
         self.path_settings_window(sheet_id, &ctx);
         self.bus_assign_window(sheet_id, &ctx);
         self.vca_assign_window(sheet_id, &ctx);
@@ -5800,7 +5802,6 @@ impl Workspace {
         self.track_pan_window(sheet_id, &ctx);
         self.track_leveler_window(sheet_id, &ctx);
         self.transcription_window(sheet_id, &ctx);
-        self.filler_words_window(&ctx);
         self.voices_window(&ctx);
         self.clip_info_window(&ctx);
         self.cache_manager_window(&ctx);
@@ -6907,12 +6908,13 @@ impl Workspace {
                 self.color.gallery_mut().answer_remove_album(false);
             }
         }
-        let mut use_labels = p.settings.use_labels_on_still_export;
-        let has_lut = p.settings.viewer_lut_file().is_some();
+        let mut use_labels = false;
         let (mut open, mut export, mut cancel, mut labels_changed) = (true, false, false, false);
         let mut drawn = false;
         if let Some(dlg) = self.color.gallery_mut().export_stills_mut() {
             drawn = true;
+            use_labels = p.settings.use_labels_on_still_export;
+            let has_lut = p.settings.viewer_lut_file().is_some();
             let title = match dlg.with_display_lut {
                 true => "Export With Display LUT",
                 false => "Export Stills",
@@ -6980,41 +6982,6 @@ impl Workspace {
             } else if !open || cancel {
                 self.color.gallery_mut().finish_export_stills(false);
             }
-        }
-    }
-
-    fn filler_words_window(&mut self, ctx: &egui::Context) {
-        if self.text.filler_words_tick() {
-            self.reread_preferences(ctx);
-        }
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        let preferred = self.snap.fillers.clone();
-        let mut open = true;
-        let mut change = None;
-        let mut shown = false;
-        if let (Some(e), error, saving) = self.text.filler_words_parts() {
-            shown = true;
-            let error = error.map(str::to_owned);
-            crate::controls::dialog::window(ctx, "Filler Words", &mut open, |ui| {
-                change = crate::panels::text::fillers::editor(
-                    ui,
-                    e,
-                    Some(&p.settings.fillers),
-                    &preferred,
-                    saving,
-                );
-                if let Some(error) = error {
-                    crate::controls::dialog::warn(ui, error);
-                }
-            });
-        }
-        if shown && !open {
-            self.text.close_filler_words();
-        }
-        if let Some(change) = change {
-            self.text.save_filler_words(&self.live, ctx, change);
         }
     }
 

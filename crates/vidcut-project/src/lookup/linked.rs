@@ -291,7 +291,7 @@ pub fn has_sound(c: &Clip) -> bool {
     c.audio.is_some() || c.is_sound_block()
 }
 
-fn kin<'a>(
+pub fn kin<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
     c: &Clip,
@@ -313,7 +313,7 @@ pub fn sound_of<'a>(
         .max_by_key(|(t, s)| (t.number(), std::cmp::Reverse(s.start)))
 }
 
-fn is_top(p: &Project, sheet_id: &SheetId, sound: &Clip) -> bool {
+pub fn is_top(p: &Project, sheet_id: &SheetId, sound: &Clip) -> bool {
     sound_of(p, sheet_id, sound).is_some_and(|(_, s)| s.id == sound.id)
 }
 
