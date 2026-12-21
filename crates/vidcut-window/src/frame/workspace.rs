@@ -5581,38 +5581,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn leveler_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &Project,
-        sheet_id: &SheetId,
-        clips: &[ClipId],
-    ) {
-        if let Some(req) = self.inspector.leveler_section(ui, p, sheet_id, clips) {
-            self.send_request(req);
-        }
-    }
-
-    pub(crate) fn stabilization_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &Project,
-        sheet_id: &SheetId,
-        ids: &[ClipId],
-    ) {
-        let running = self
-            .snap
-            .jobs
-            .iter()
-            .any(|j| j.unfinished() && j.kind == vidcut_commands::JobKind::Stabilize);
-        for req in self
-            .inspector
-            .stabilization_section(ui, p, sheet_id, ids, running)
-        {
-            self.send_request(req);
-        }
-    }
-
     pub(crate) fn send_asking_request(&mut self, sheet_id: &SheetId, request: Request) {
         if let Some(req) =
             self.inspector
@@ -5624,20 +5592,6 @@ impl Workspace {
 
     pub(crate) fn models_prompt(&mut self, ctx: &egui::Context) {
         if let Some(req) = self.inspector.models_prompt(ctx) {
-            self.send_request(req);
-        }
-    }
-
-    pub(crate) fn set_upscale_request(
-        &mut self,
-        sheet_id: &SheetId,
-        media: &[vidcut_project::model::MediaId],
-        set: vidcut_commands::MediaSet,
-    ) {
-        if let Some(req) =
-            self.inspector
-                .set_upscale_request(self.snap.project(), sheet_id, media, set)
-        {
             self.send_request(req);
         }
     }
@@ -5932,18 +5886,6 @@ impl Workspace {
         }
         if let Some((side, by)) = out.nudge {
             self.nudge_edit(sheet_id, side, by);
-        }
-    }
-
-    pub(crate) fn equalizer_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &Project,
-        sheet_id: &SheetId,
-        clips: &[ClipId],
-    ) {
-        if let Some(req) = self.sound.equalizer_section(ui, p, sheet_id, clips) {
-            self.send_request(req);
         }
     }
 
@@ -6273,29 +6215,6 @@ impl Workspace {
             .stop_text_plus_text(project.as_deref(), sheet_id, at)
         {
             self.send_request(req);
-        }
-    }
-
-    pub(crate) fn reframe_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &Project,
-        sheet_id: &SheetId,
-        ids: &[ClipId],
-    ) {
-        let out = self.viewer.reframe_section(
-            ui,
-            p,
-            sheet_id,
-            ids,
-            &self.snap.jobs,
-            self.snap.timeline.position,
-        );
-        if out.show_tool {
-            self.show_reframe_tool(sheet_id);
-        }
-        if let Some((req, wanted)) = out.ask {
-            self.ask_request(vec![req], wanted);
         }
     }
 

@@ -460,6 +460,7 @@ impl Inspector {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn audio_section(
         &mut self,
         ui: &mut egui::Ui,

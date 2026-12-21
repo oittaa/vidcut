@@ -823,18 +823,15 @@ impl Inspector {
             at: Some(OneOrMany::One(TimeSpec::Frames(at))),
         };
         match ease {
-            Some(ease) => {
-                let cmds = keyed
-                    .into_iter()
-                    .filter(|v| *v != PictureValue::Anchor)
-                    .map(|v| {
-                        let mut cmd = KeyframesSet::new(pick(v));
-                        cmd.ease = Some(ease);
-                        Request::Picture(PictureCommand::KeyframesSet(cmd))
-                    })
-                    .collect();
-                cmds
-            }
+            Some(ease) => keyed
+                .into_iter()
+                .filter(|v| *v != PictureValue::Anchor)
+                .map(|v| {
+                    let mut cmd = KeyframesSet::new(pick(v));
+                    cmd.ease = Some(ease);
+                    Request::Picture(PictureCommand::KeyframesSet(cmd))
+                })
+                .collect(),
             None if keyed.is_empty() => add_cmds(values),
             None => keyed
                 .into_iter()
@@ -888,18 +885,15 @@ impl Inspector {
             })
         };
         match ease {
-            Some(ease) => {
-                let cmds = keyed
-                    .into_iter()
-                    .filter_map(pick)
-                    .map(|target| {
-                        let mut cmd = KeyframesSet::new(target);
-                        cmd.ease = Some(ease);
-                        Request::Picture(PictureCommand::KeyframesSet(cmd))
-                    })
-                    .collect();
-                cmds
-            }
+            Some(ease) => keyed
+                .into_iter()
+                .filter_map(pick)
+                .map(|target| {
+                    let mut cmd = KeyframesSet::new(target);
+                    cmd.ease = Some(ease);
+                    Request::Picture(PictureCommand::KeyframesSet(cmd))
+                })
+                .collect(),
             None if keyed.is_empty() => keys
                 .into_iter()
                 .filter_map(param_key)
