@@ -1,9 +1,9 @@
-pub(crate) mod leveler;
+mod leveler;
 pub(crate) mod looks;
 mod noise;
 mod path_settings;
 mod reverb;
-pub(crate) mod stabilize;
+mod stabilize;
 mod text_plus_text;
 pub(crate) mod title_text;
 pub(crate) mod titles;
