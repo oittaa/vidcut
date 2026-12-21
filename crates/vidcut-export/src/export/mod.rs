@@ -1,6 +1,7 @@
 pub(crate) mod bypass;
 pub mod encode;
 pub(crate) mod openexr;
+pub mod plan;
 #[cfg(feature = "dev-tools")]
 pub use openexr::round_trip_still;
 pub mod still;
