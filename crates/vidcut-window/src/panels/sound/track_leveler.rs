@@ -589,7 +589,7 @@ impl crate::panels::sound::SoundUi {
                         let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
                         row_label(ui, "Voice Isolation", amount.is_some());
                         ui.horizontal(|ui| {
-                            let (_, req) = isolation.controls(
+                            let (_, reqs) = isolation.controls(
                                 Some(p),
                                 sheet_id,
                                 ui,
@@ -597,17 +597,13 @@ impl crate::panels::sound::SoundUi {
                                 amount,
                                 "",
                             );
-                            if let Some(req) = req {
-                                send.push(req);
-                            }
+                            send.extend(reqs);
                         });
                         ui.end_row();
                     }
                     row_label(ui, "Ducking", t.duck.as_ref().is_some_and(|d| d.on));
                     ui.horizontal(|ui| {
-                        if let Some(req) = self.ducking_controls(ui, p, sheet_id, t) {
-                            send.push(req);
-                        }
+                        send.extend(self.ducking_controls(ui, p, sheet_id, t));
                     });
                     ui.end_row();
                 },

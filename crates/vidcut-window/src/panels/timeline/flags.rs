@@ -30,26 +30,23 @@ fn flag_target(env: &FlagEnv<'_>) -> Option<FlagTarget> {
         let media = env.source_media?;
         return p.pooled(media).map(|_| FlagTarget::Media(media));
     }
-    let clips: Vec<ClipId> = clips_to_flag(env);
+    let clips: Vec<ClipId> = clips_to_flag(env).collect();
     (!clips.is_empty()).then_some(FlagTarget::Clips(clips))
 }
 
-fn clips_to_flag(env: &FlagEnv<'_>) -> Vec<ClipId> {
-    let Some(p) = env.project else {
-        return Vec::new();
-    };
-    env.selected_clips
-        .iter()
-        .copied()
-        .filter(|&id| {
-            p.clip(env.sheet_id, id)
+fn clips_to_flag<'a>(env: &FlagEnv<'a>) -> impl Iterator<Item = ClipId> + 'a {
+    let sheet_id = env.sheet_id;
+    let selected_clips = env.selected_clips;
+    env.project.into_iter().flat_map(move |p| {
+        selected_clips.iter().copied().filter(move |&id| {
+            p.clip(sheet_id, id)
                 .is_some_and(|c| c.media().is_some_and(|m| p.pooled(m).is_some()))
         })
-        .collect()
+    })
 }
 
 fn flag_clips_request(env: &FlagEnv<'_>, color: Option<&str>) -> Option<Request> {
-    let clips: Vec<ClipRef> = clips_to_flag(env).into_iter().map(ClipRef::Id).collect();
+    let clips: Vec<ClipRef> = clips_to_flag(env).map(ClipRef::Id).collect();
     if clips.is_empty() {
         return None;
     }
@@ -88,6 +85,7 @@ pub(crate) fn select_by_flag_menu(
     p: &Project,
     sheet_id: &SheetId,
 ) -> Option<Request> {
+    let mut send = None;
     for c in MARKER_COLORS {
         if ui.button(theme::color_title(c)).clicked() {
             let clips: Vec<ClipRef> = (p.tracks(sheet_id).low_clips())
@@ -98,7 +96,7 @@ pub(crate) fn select_by_flag_menu(
                 .map(|k| ClipRef::Id(k.id))
                 .collect();
             ui.close();
-            return Some(Request::Timeline(TimelineCommand::SelectionSet(
+            send = Some(Request::Timeline(TimelineCommand::SelectionSet(
                 SelectionSet {
                     clips: Some(OneOrMany::Many(clips)),
                     ..SelectionSet::default()
@@ -106,7 +104,7 @@ pub(crate) fn select_by_flag_menu(
             )));
         }
     }
-    None
+    send
 }
 
 impl crate::panels::timeline::TimelineView {
@@ -118,7 +116,6 @@ impl crate::panels::timeline::TimelineView {
     ) -> (egui::Response, Option<Request>) {
         profiling::function_scope!();
         let current = self.options.flag_color.clone();
-        let any = !clips_to_flag(env).is_empty();
         let tip = bindings.named("Flag", Action::AddFlag);
         let mut send = None;
         let response = ui
@@ -131,6 +128,7 @@ impl crate::panels::timeline::TimelineView {
                     send = flag_clips_request(env, Some(&current));
                 }
                 ui.menu_button(CARET_DOWN, |ui| {
+                    let any = clips_to_flag(env).next().is_some();
                     let clear = ui.add_enabled(any, egui::Button::new("Clear All"));
                     if clear.clicked() {
                         send = flag_clips_request(env, None);
@@ -181,6 +179,7 @@ impl crate::panels::timeline::TimelineView {
         let items = std::iter::once(("Current Selected".to_string(), current, Action::AddFlag));
         let colors = (MARKER_COLORS.iter().zip(Action::FLAGS))
             .map(|(c, a)| (theme::color_title(c), c.to_string(), a));
+        let mut send = None;
         for (label, color, action) in items.chain(colors) {
             let mut button = egui::Button::new(label);
             if let Some(key) = bindings.first(action) {
@@ -188,14 +187,12 @@ impl crate::panels::timeline::TimelineView {
             }
             if ui.add_enabled(on, button).clicked() {
                 ui.close();
-                return add_flag_request(env, &color);
+                send = add_flag_request(env, &color);
             }
         }
-        None
+        send
     }
-}
 
-impl crate::panels::timeline::TimelineView {
     pub(crate) fn show_flags_menu(&mut self, ui: &mut egui::Ui) {
         let o = &mut self.options;
         let before = o.hidden_flags.clone();

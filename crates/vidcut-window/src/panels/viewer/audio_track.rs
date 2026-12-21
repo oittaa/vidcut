@@ -23,13 +23,13 @@ const OVERVIEW: f32 = 36.0;
 const GAP: f32 = 4.0;
 const LANE_GAP: f32 = 2.0;
 
-struct Sound {
-    wave: Arc<Waveform>,
-    origin: f64,
-    rate: f64,
-    frames: i64,
-    at: i64,
-    marks: (i64, i64),
+pub(super) struct Sound {
+    pub(super) wave: Arc<Waveform>,
+    pub(super) origin: f64,
+    pub(super) rate: f64,
+    pub(super) frames: i64,
+    pub(super) at: i64,
+    pub(super) marks: (i64, i64),
 }
 
 impl Sound {
@@ -50,19 +50,10 @@ impl Sound {
 }
 
 pub(super) struct AudioTrackEnv<'a> {
-    pub(super) sound: Option<AudioSound>,
+    pub(super) sound: Option<Sound>,
     pub(super) silent: bool,
     pub(super) style: vidcut_commands::WaveformStyle,
     pub(super) source_position: &'a dyn Fn(i64) -> i64,
-}
-
-pub(super) struct AudioSound {
-    pub(super) wave: Arc<Waveform>,
-    pub(super) origin: f64,
-    pub(super) rate: f64,
-    pub(super) frames: i64,
-    pub(super) at: i64,
-    pub(super) marks: (i64, i64),
 }
 
 pub(super) fn audio_track_on(
@@ -101,14 +92,6 @@ impl crate::panels::viewer::ViewerUi {
                 theme::colors().text_dim,
             );
             return None;
-        };
-        let s = Sound {
-            wave: s.wave,
-            origin: s.origin,
-            rate: s.rate,
-            frames: s.frames,
-            at: s.at,
-            marks: s.marks,
         };
         let overview = Rect::from_min_max(area.min, pos2(area.right(), area.top() + OVERVIEW));
         let main = Rect::from_min_max(pos2(area.left(), overview.bottom() + GAP), area.max);
