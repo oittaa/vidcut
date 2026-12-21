@@ -2,7 +2,7 @@ pub(crate) mod camera_raw;
 pub(crate) mod clip_filter;
 pub(crate) mod clip_info;
 pub(crate) mod compound;
-mod import;
+pub(crate) mod import;
 pub(crate) mod input_sizing;
 pub(crate) mod marks;
 pub(crate) mod relink;
@@ -1294,7 +1294,7 @@ impl Workspace {
         }
     }
 
-    fn chosen_media(&self) -> Option<MediaId> {
+    pub(crate) fn chosen_media(&self) -> Option<MediaId> {
         chosen(self.pool.clicked, &self.snap.selection.media)
     }
 

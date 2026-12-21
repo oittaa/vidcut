@@ -7,7 +7,6 @@ use vidcut_project::model::{AngleSync, ClipId, MediaId, MulticamAudio, Settings,
 use vidcut_project::time::{Rational, TimeSpec, format_timecode};
 
 use crate::controls::ask::Ask;
-use crate::frame::workspace::Workspace;
 
 #[derive(Debug)]
 enum Making {
@@ -147,21 +146,31 @@ fn enter_pressed(r: &egui::Response, ui: &egui::Ui) -> bool {
     r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
 }
 
-impl Workspace {
-    pub(crate) fn new_compound_rate(&self) -> (Rational, bool) {
-        self.project().map_or_else(
-            || {
-                let s = Settings::default();
-                (s.fps, s.counts_drop_frame())
-            },
-            |p| (p.fps(), p.counts_drop_frame()),
-        )
-    }
+#[derive(Default)]
+pub(crate) struct MulticamOut {
+    pub(crate) send: Option<Request>,
+    pub(crate) say: Option<String>,
+}
 
-    pub(crate) fn compound_window_tick(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.pool.new_compound.take() else {
-            return;
-        };
+pub(crate) fn new_compound_rate(
+    project: Option<&vidcut_project::model::Project>,
+) -> (Rational, bool) {
+    project.map_or_else(
+        || {
+            let s = Settings::default();
+            (s.fps, s.counts_drop_frame())
+        },
+        |p| (p.fps(), p.counts_drop_frame()),
+    )
+}
+
+impl crate::panels::pool::PoolUi {
+    pub(crate) fn compound_window_tick(
+        &mut self,
+        bin: &str,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let mut d = self.new_compound.take()?;
         let mut open = true;
         let (mut create, mut cancel) = (false, false);
         let valid = parse_start_tc(&d.start_tc, d.fps, d.drop).is_some();
@@ -189,7 +198,7 @@ impl Workspace {
         });
         if create && valid {
             let name = Some(d.name.trim().to_string());
-            let bin = Some(self.snap.pool.bin.clone());
+            let bin = Some(bin.to_string());
             let start_tc = TimeSpec::parse(d.start_tc.trim()).ok();
             let request = match &d.making {
                 Making::Clips(clips) => Request::Edit(EditCommand::EditCompound(EditCompound {
@@ -213,17 +222,17 @@ impl Workspace {
                     start_tc,
                 }),
             };
-            self.send_request(request);
-        } else if open && !cancel {
-            self.pool.new_compound = Some(d);
+            return Some(request);
         }
+        if open && !cancel {
+            self.new_compound = Some(d);
+        }
+        None
     }
 
-    fn multicam_answer(&mut self) {
-        let Some(result) = self.pool.multicam_ask.as_ref().and_then(Ask::take) else {
-            return;
-        };
-        self.pool.multicam_ask = None;
+    fn multicam_answer(&mut self) -> Option<String> {
+        let result = self.multicam_ask.as_ref().and_then(Ask::take)?;
+        self.multicam_ask = None;
         match result {
             Ok(answer) => {
                 let any = matches!(
@@ -233,16 +242,25 @@ impl Workspace {
                     ) if !clip.unmatched.is_empty()
                 );
                 if any {
-                    self.pool.multicam_sync_failed = true;
+                    self.multicam_sync_failed = true;
                 }
+                None
             }
-            Err(e) => self.say(e.message),
+            Err(e) => Some(e.message),
         }
     }
 
-    pub(crate) fn multicam_window_tick(&mut self, ctx: &egui::Context) {
-        self.multicam_answer();
-        if self.pool.multicam_sync_failed {
+    pub(crate) fn multicam_window_tick(
+        &mut self,
+        bin: &str,
+        live: &crate::bridge::Bridge,
+        ctx: &egui::Context,
+    ) -> MulticamOut {
+        let mut out = MulticamOut {
+            send: None,
+            say: self.multicam_answer(),
+        };
+        if self.multicam_sync_failed {
             let mut open = true;
             let mut done = false;
             crate::controls::dialog::window(ctx, "Auto Sync Failed", &mut open, |ui| {
@@ -252,11 +270,11 @@ impl Workspace {
                 });
             });
             if !open || done {
-                self.pool.multicam_sync_failed = false;
+                self.multicam_sync_failed = false;
             }
         }
-        let Some(mut d) = self.pool.new_multicam.take() else {
-            return;
+        let Some(mut d) = self.new_multicam.take() else {
+            return out;
         };
         let mut open = true;
         let (mut create, mut cancel) = (false, false);
@@ -312,27 +330,26 @@ impl Workspace {
                 sync: d.sync,
                 full_extents: d.full_extents,
                 name: (!name.is_empty()).then(|| name.to_string()),
-                bin: Some(self.snap.pool.bin.clone()),
+                bin: Some(bin.to_string()),
                 audio: d.audio,
                 ..MulticamClip::new(OneOrMany::Many(d.media.clone()))
             }));
             if d.sync == AngleSync::Sound {
-                if let Some(old) = self.pool.multicam_ask.take() {
+                if let Some(old) = self.multicam_ask.take() {
                     old.stop();
                 }
-                self.pool.multicam_ask = Some(Ask::send_request(&self.live, ctx, request));
+                self.multicam_ask = Some(Ask::send_request(live, ctx, request));
             } else {
-                self.send_request(request);
+                out.send = Some(request);
             }
         } else if open && !cancel {
-            self.pool.new_multicam = Some(d);
+            self.new_multicam = Some(d);
         }
+        out
     }
 
-    pub(crate) fn compound_tc_window_tick(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.pool.compound_tc.take() else {
-            return;
-        };
+    pub(crate) fn compound_tc_window_tick(&mut self, ctx: &egui::Context) -> Option<Request> {
+        let mut d = self.compound_tc.take()?;
         let mut open = true;
         let (mut apply, mut cancel) = (false, false);
         let valid = parse_start_tc(&d.start_tc, d.fps, d.drop).is_some();
@@ -355,15 +372,17 @@ impl Workspace {
             });
         });
         if apply && valid {
-            self.send_request(Request::Edit(EditCommand::CompoundSet {
+            return Some(Request::Edit(EditCommand::CompoundSet {
                 clip: None,
                 compound: Some(TimelineRef::Id(d.id)),
                 name: None,
                 start_tc: TimeSpec::parse(d.start_tc.trim()).ok(),
             }));
-        } else if open && !cancel {
-            self.pool.compound_tc = Some(d);
         }
+        if open && !cancel {
+            self.compound_tc = Some(d);
+        }
+        None
     }
 }
 
