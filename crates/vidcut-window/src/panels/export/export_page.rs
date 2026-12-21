@@ -18,7 +18,6 @@ use super::{
     plan_and_command, subtitle_settings, video_tab,
 };
 use crate::bridge::JobInfo;
-use crate::controls::dialog::escape_cancels;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use vidcut_project::lookup;
@@ -606,7 +605,7 @@ impl super::ExportUi {
         if single_asked {
             self.filter_prompt = Some(FilterPrompt::SingleClip);
         }
-        self.filter_prompts(&ctx, &mut d, env);
+        self.filter_prompts(&mut d, env);
         self.preset_transfer(&ctx, live, &mut d, size, &mut out);
         Self::refresh_plan(&ctx, live, env, &mut d);
         if add {
@@ -814,12 +813,7 @@ impl super::ExportUi {
         Ok(())
     }
 
-    fn filter_prompts(
-        &mut self,
-        ctx: &egui::Context,
-        d: &mut super::Render,
-        env: &super::ExportEnv<'_>,
-    ) {
+    fn filter_prompts(&mut self, d: &mut super::Render, env: &super::ExportEnv<'_>) {
         let key = (env.project.and_then(|p| p.timeline())).map(|t| (t.id, t.clip_filter.clone()));
         if self.filter_prompt.is_none()
             && !d.per_clip
@@ -828,64 +822,6 @@ impl super::ExportUi {
             && !Self::queue_rendering(env)
         {
             self.filter_prompt = Some(FilterPrompt::Apply);
-        }
-        let Some(prompt) = self.filter_prompt else {
-            return;
-        };
-        let answer = match prompt {
-            FilterPrompt::Apply => ask_apply_filter(ctx),
-            FilterPrompt::SingleClip => ask_clear_filter(ctx),
-        };
-        let Some(yes) = answer else {
-            return;
-        };
-        self.filter_prompt = None;
-        match (prompt, yes) {
-            (FilterPrompt::Apply, true) => d.per_clip = true,
-            (FilterPrompt::Apply, false) => self.filter_asked = key,
-            (FilterPrompt::SingleClip, true) => {
-                self.filter_asked = key;
-                d.per_clip = false;
-            }
-            (FilterPrompt::SingleClip, false) => {}
-        }
-    }
-
-    fn leave_edit_prompt(
-        &mut self,
-        sheet_id: &SheetId,
-        ctx: &egui::Context,
-        live: &crate::bridge::Bridge,
-        env: &super::ExportEnv<'_>,
-        out: &mut super::ExportOut,
-    ) {
-        let Some(leave) = self.leave_edit.take() else {
-            return;
-        };
-        let Some(job) = self.editing else {
-            return;
-        };
-        let queue = env.project.map(|p| p.queue.as_slice()).unwrap_or_default();
-        let name = (queue.iter().enumerate())
-            .find(|(_, j)| j.id == job)
-            .map_or_else(|| job.to_string(), |(i, j)| job_name(i, j));
-        match ask_update_job(ctx, &name) {
-            None => self.leave_edit = Some(leave),
-            Some(SaveJob::Cancel) => {}
-            Some(SaveJob::Discard) => {
-                self.editing = None;
-                self.try_edit(leave.next, env, out);
-            }
-            Some(SaveJob::Update) => {
-                if let Some(mut d) = self.render.take() {
-                    let update = Update {
-                        job,
-                        next: Some(leave.next),
-                    };
-                    self.start_render(sheet_id, ctx, live, env, &mut d, Some(update), out);
-                    self.render = Some(d);
-                }
-            }
         }
     }
 
@@ -926,7 +862,7 @@ impl super::ExportUi {
 
     pub(crate) fn render_queue_panel(
         &mut self,
-        sheet_id: &SheetId,
+        _sheet_id: &SheetId,
         ui: &mut egui::Ui,
         live: &crate::bridge::Bridge,
         env: &super::ExportEnv<'_>,
@@ -1180,10 +1116,6 @@ impl super::ExportUi {
             };
         }
         self.queue_prompts(&ctx, live);
-        self.leave_edit_prompt(sheet_id, &ctx, live, env, &mut out);
-        if self.duplicate_paths && ask_duplicate_paths(&ctx) {
-            self.duplicate_paths = false;
-        }
         out
     }
 
@@ -1638,14 +1570,7 @@ impl super::ExportUi {
             return;
         };
         self.queue = match step {
-            QueueStep::ReRender { jobs } => match ask_rerender(ctx) {
-                Some(again) => Some(Self::check_queue(ctx, live, jobs, Some(again))),
-                None if escaped(ctx) => {
-                    focus_reset(ctx, "render-again-focus");
-                    None
-                }
-                None => Some(QueueStep::ReRender { jobs }),
-            },
+            QueueStep::ReRender { jobs } => Some(QueueStep::ReRender { jobs }),
             QueueStep::Checking { jobs, again, ask } => match ask.take() {
                 None => Some(QueueStep::Checking { jobs, again, ask }),
                 Some(Err(e)) => Some(QueueStep::Error(e.message)),
@@ -1675,15 +1600,11 @@ impl super::ExportUi {
                 jobs,
                 again,
                 existing,
-            } => match ask_replace(ctx, &existing) {
-                Some(true) => Some(Self::start_queue(ctx, live, jobs, again, true)),
-                Some(false) => None,
-                None => Some(QueueStep::Replace {
-                    jobs,
-                    again,
-                    existing,
-                }),
-            },
+            } => Some(QueueStep::Replace {
+                jobs,
+                again,
+                existing,
+            }),
             QueueStep::Starting(ask) => match ask.take() {
                 None => Some(QueueStep::Starting(ask)),
                 Some(Err(e)) => Some(QueueStep::Error(e.message)),
@@ -1760,62 +1681,181 @@ pub(crate) struct LeaveEdit {
     next: RenderJobId,
 }
 
-enum SaveJob {
+pub(crate) enum SaveJob {
     Update,
     Discard,
     Cancel,
 }
 
-fn ask_update_job(ctx: &egui::Context, name: &str) -> Option<SaveJob> {
-    let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique("render-update-job")).show(ctx, |ui| {
-        ui.set_width(crate::controls::dialog::WIDTH);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        ui.heading("Update Render Job?");
-        ui.label(format!("{name} is being edited and has unsaved changes."));
-        crate::controls::dialog::footer(ui, |ui| {
-            let update = crate::controls::dialog::main_button_ui(ui, "Update Job", true);
-            focus_once(ui.ctx(), "render-update-focus", &update);
-            if update.clicked() {
-                answer = Some(SaveJob::Update);
-            }
-            if ui.button("Cancel").clicked() {
-                answer = Some(SaveJob::Cancel);
-            }
-            if ui.button("Discard Changes").clicked() {
-                answer = Some(SaveJob::Discard);
-            }
-        });
-    });
-    if escape_cancels(ctx, &modal) {
-        answer = Some(SaveJob::Cancel);
-    }
-    if answer.is_some() {
-        focus_reset(ctx, "render-update-focus");
-    }
-    answer
+pub(crate) enum AddChoice {
+    Replace,
+    Rename,
+    Cancel,
 }
 
-fn ask_duplicate_paths(ctx: &egui::Context) -> bool {
-    let mut done = false;
-    let modal = egui::Modal::new(egui::Id::unique("render-duplicate-paths")).show(ctx, |ui| {
-        ui.set_width(crate::controls::dialog::WIDTH);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        ui.heading("Duplicate Render Paths");
-        ui.label("Enter unique sub-folder names for each additional output in the render settings");
-        crate::controls::dialog::footer(ui, |ui| {
-            let ok = crate::controls::dialog::main_button_ui(ui, "OK", true);
-            focus_once(ui.ctx(), "render-duplicate-focus", &ok);
-            done = ok.clicked();
-        });
-    });
-    if escape_cancels(ctx, &modal) {
-        done = true;
+pub(crate) enum ExportDialog {
+    UpdateJob { name: String },
+    DuplicatePaths,
+    ApplyFilter,
+    SingleClipFilter,
+    ReRender,
+    ReplaceQueue { existing: Vec<String> },
+    AddReplace { existing: Vec<String>, rename: bool },
+}
+
+pub(crate) enum ExportDialogReply {
+    UpdateJob(SaveJob),
+    DuplicatePathsOk,
+    ApplyFilter(bool),
+    SingleClipFilter(bool),
+    ReRender(Option<bool>),
+    ReplaceQueue(bool),
+    AddReplace(AddChoice),
+}
+
+impl super::ExportUi {
+    pub(crate) fn export_dialog_prompt(&self, env: &super::ExportEnv<'_>) -> Option<ExportDialog> {
+        if let Some(prompt) = self.filter_prompt {
+            return Some(match prompt {
+                FilterPrompt::Apply => ExportDialog::ApplyFilter,
+                FilterPrompt::SingleClip => ExportDialog::SingleClipFilter,
+            });
+        }
+        if let (Some(_), Some(job)) = (&self.leave_edit, self.editing) {
+            let queue = env.project.map(|p| p.queue.as_slice()).unwrap_or_default();
+            let name = (queue.iter().enumerate())
+                .find(|(_, j)| j.id == job)
+                .map_or_else(|| job.to_string(), |(i, j)| job_name(i, j));
+            return Some(ExportDialog::UpdateJob { name });
+        }
+        match &self.queue {
+            Some(QueueStep::ReRender { .. }) => return Some(ExportDialog::ReRender),
+            Some(QueueStep::Replace { existing, .. }) => {
+                return Some(ExportDialog::ReplaceQueue {
+                    existing: existing.clone(),
+                });
+            }
+            _ => {}
+        }
+        if self.duplicate_paths {
+            return Some(ExportDialog::DuplicatePaths);
+        }
+        if let Some(s) = &self.starting
+            && !s.existing.is_empty()
+        {
+            return Some(ExportDialog::AddReplace {
+                existing: s.existing.clone(),
+                rename: !s.params.per_clip,
+            });
+        }
+        None
     }
-    if done {
-        focus_reset(ctx, "render-duplicate-focus");
+
+    pub(crate) fn answer_export_dialog(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        live: &crate::bridge::Bridge,
+        env: &super::ExportEnv<'_>,
+        reply: ExportDialogReply,
+    ) -> super::ExportOut {
+        let mut out = super::ExportOut::default();
+        let key = (env.project.and_then(|p| p.timeline())).map(|t| (t.id, t.clip_filter.clone()));
+        match reply {
+            ExportDialogReply::ApplyFilter(yes) => {
+                self.filter_prompt = None;
+                if yes {
+                    if let Some(d) = &mut self.render {
+                        d.per_clip = true;
+                    }
+                } else {
+                    self.filter_asked = key;
+                }
+            }
+            ExportDialogReply::SingleClipFilter(yes) => {
+                self.filter_prompt = None;
+                if yes {
+                    self.filter_asked = key;
+                    if let Some(d) = &mut self.render {
+                        d.per_clip = false;
+                    }
+                }
+            }
+            ExportDialogReply::UpdateJob(choice) => {
+                let (Some(leave), Some(job)) = (self.leave_edit.take(), self.editing) else {
+                    return out;
+                };
+                match choice {
+                    SaveJob::Cancel => {}
+                    SaveJob::Discard => {
+                        self.editing = None;
+                        self.try_edit(leave.next, env, &mut out);
+                    }
+                    SaveJob::Update => {
+                        if let Some(mut d) = self.render.take() {
+                            let update = Update {
+                                job,
+                                next: Some(leave.next),
+                            };
+                            self.start_render(
+                                sheet_id,
+                                ctx,
+                                live,
+                                env,
+                                &mut d,
+                                Some(update),
+                                &mut out,
+                            );
+                            self.render = Some(d);
+                        }
+                    }
+                }
+            }
+            ExportDialogReply::DuplicatePathsOk => {
+                self.duplicate_paths = false;
+            }
+            ExportDialogReply::ReRender(choice) => {
+                if let Some(QueueStep::ReRender { jobs }) = self.queue.take() {
+                    self.queue =
+                        choice.map(|again| Self::check_queue(ctx, live, jobs, Some(again)));
+                }
+            }
+            ExportDialogReply::ReplaceQueue(yes) => {
+                if let Some(QueueStep::Replace { jobs, again, .. }) = self.queue.take() {
+                    self.queue = yes.then(|| Self::start_queue(ctx, live, jobs, again, true));
+                }
+            }
+            ExportDialogReply::AddReplace(choice) => {
+                let Some(mut s) = self.starting.take() else {
+                    return out;
+                };
+                match choice {
+                    AddChoice::Replace => {
+                        s.existing.clear();
+                        s.params.overwrite = true;
+                        self.send_now(sheet_id, ctx, live, env, &mut s);
+                        self.starting = Some(s);
+                    }
+                    AddChoice::Rename => {
+                        s.existing.clear();
+                        let output = &s.params.output;
+                        let folder = output.parent().map(Path::to_path_buf).unwrap_or_default();
+                        let file = output.file_name().map(|f| f.to_string_lossy().to_string());
+                        let ext = output.extension().map(|e| e.to_string_lossy().to_string());
+                        let (file, ext) = (file.unwrap_or_default(), ext.unwrap_or_default());
+                        let dialogs = env.pickers;
+                        s.rename = Some(Picked::ask(
+                            ctx,
+                            dialogs.save_file("Rename", &folder, &file, &[ext.as_str()]),
+                        ));
+                        self.starting = Some(s);
+                    }
+                    AddChoice::Cancel => {}
+                }
+            }
+        }
+        out
     }
-    done
 }
 
 fn fps_text(num: i64, den: i64) -> String {
@@ -1831,159 +1871,6 @@ fn fps_text(num: i64, den: i64) -> String {
 fn hms(secs: f64) -> String {
     let s = secs.max(0.0).round() as u64;
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
-}
-
-fn escaped(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.key_pressed(egui::Key::Escape))
-}
-
-fn ask_apply_filter(ctx: &egui::Context) -> Option<bool> {
-    ask_filter(
-        ctx,
-        "Unable to Apply Filter",
-        "Clip filters need Individual Clips. Apply the filter and switch?",
-        "Apply Filter",
-    )
-}
-
-fn ask_clear_filter(ctx: &egui::Context) -> Option<bool> {
-    ask_filter(
-        ctx,
-        "Cannot Render Single Clip",
-        "To render a single clip, clear the clip filter.",
-        "Clear Filter",
-    )
-}
-
-fn ask_filter(ctx: &egui::Context, title: &str, text: &str, main: &str) -> Option<bool> {
-    let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique("render-filter")).show(ctx, |ui| {
-        ui.set_width(crate::controls::dialog::WIDTH);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        ui.heading(title);
-        ui.label(text);
-        crate::controls::dialog::footer(ui, |ui| {
-            if crate::controls::dialog::main_button(ui, main, true) {
-                answer = Some(true);
-            }
-            let cancel = ui.button("Cancel");
-            focus_once(ui.ctx(), "render-filter-focus", &cancel);
-            if cancel.clicked() {
-                answer = Some(false);
-            }
-        });
-    });
-    if escape_cancels(ctx, &modal) {
-        answer = Some(false);
-    }
-    if answer.is_some() {
-        focus_reset(ctx, "render-filter-focus");
-    }
-    answer
-}
-
-fn ask_rerender(ctx: &egui::Context) -> Option<bool> {
-    let mut answer = None;
-    egui::Modal::new(egui::Id::unique("render-again")).show(ctx, |ui| {
-        ui.set_width(crate::controls::dialog::WIDTH);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        ui.heading("Re-Render Jobs?");
-        ui.label("These jobs were rendered already. Render them again?");
-        crate::controls::dialog::footer(ui, |ui| {
-            let render = crate::controls::dialog::main_button_ui(ui, "Render", true);
-            focus_once(ui.ctx(), "render-again-focus", &render);
-            if render.clicked() {
-                answer = Some(true);
-            }
-            if ui.button("Don't Render").clicked() {
-                answer = Some(false);
-            }
-        });
-    });
-    if answer.is_some() {
-        focus_reset(ctx, "render-again-focus");
-    }
-    answer
-}
-
-pub(crate) enum AddChoice {
-    Replace,
-    Rename,
-    Cancel,
-}
-
-pub(crate) fn ask_add_replace(
-    ctx: &egui::Context,
-    existing: &[String],
-    rename: bool,
-) -> Option<AddChoice> {
-    let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique("render-add-replace")).show(ctx, |ui| {
-        ui.set_width(crate::controls::dialog::WIDTH);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        ui.heading("Replace Existing File?");
-        ui.label("This render replaces a file with the same name.");
-        for f in existing.iter().take(3) {
-            ui.add(egui::Label::new(dim(f)).truncate());
-        }
-        crate::controls::dialog::footer(ui, |ui| {
-            if crate::controls::dialog::main_button(ui, "Replace", true) {
-                answer = Some(AddChoice::Replace);
-            }
-            if rename && ui.button("Rename").clicked() {
-                answer = Some(AddChoice::Rename);
-            }
-            let cancel = ui.button("Cancel");
-            focus_once(ui.ctx(), "render-add-focus", &cancel);
-            if cancel.clicked() {
-                answer = Some(AddChoice::Cancel);
-            }
-        });
-    });
-    if escape_cancels(ctx, &modal) {
-        answer = Some(AddChoice::Cancel);
-    }
-    if answer.is_some() {
-        focus_reset(ctx, "render-add-focus");
-    }
-    answer
-}
-
-fn focus_once(ctx: &egui::Context, key: &str, button: &egui::Response) {
-    let id = egui::Id::unique(key);
-    if !ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
-        button.request_focus();
-        ctx.data_mut(|d| d.insert_temp(id, true));
-    }
-}
-
-fn focus_reset(ctx: &egui::Context, key: &str) {
-    ctx.data_mut(|d| d.remove::<bool>(egui::Id::unique(key)));
-}
-
-fn ask_replace(ctx: &egui::Context, existing: &[String]) -> Option<bool> {
-    let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique("render-replace")).show(ctx, |ui| {
-        ui.set_width(crate::controls::dialog::WIDTH);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        ui.heading("Replace Existing File?");
-        ui.label("This render replaces a file with the same name.");
-        for f in existing.iter().take(3) {
-            ui.add(egui::Label::new(dim(f)).truncate());
-        }
-        crate::controls::dialog::footer(ui, |ui| {
-            if crate::controls::dialog::main_button(ui, "Replace", true) {
-                answer = Some(true);
-            }
-            if ui.button("Cancel").clicked() {
-                answer = Some(false);
-            }
-        });
-    });
-    if escape_cancels(ctx, &modal) {
-        answer = Some(false);
-    }
-    answer
 }
 
 fn estimate_settings_bytes(

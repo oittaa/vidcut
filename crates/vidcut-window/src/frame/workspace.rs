@@ -6095,7 +6095,7 @@ impl Workspace {
         Vec<(vidcut_settings::preferences::Scope, egui::Rect)>,
     ) {
         let layout = crate::panels::scopes::scope_column(self.snap.scopes, area, shows, ppp);
-        self.color.scope_want = layout.want;
+        *self.color.scope_want_mut() = layout.want;
         (layout.picture, layout.plots)
     }
 
@@ -6106,7 +6106,7 @@ impl Workspace {
     ) {
         crate::panels::scopes::paint_scopes(
             self.snap.scopes,
-            &self.color.scope_pictures,
+            self.color.scope_pictures(),
             &self.live,
             ui,
             plots,
@@ -6114,20 +6114,20 @@ impl Workspace {
     }
 
     pub(crate) fn current_color_group(&self) -> Option<vidcut_project::model::ColorGroupId> {
-        self.color.groups.current(self.project())
+        self.color.groups().current(self.project())
     }
 
     pub(crate) fn keep_color_group(&mut self, sheet_id: &SheetId) {
         let clip = self.color_clip();
         let group = self.color_group(sheet_id);
-        self.color.groups.keep(clip, group);
+        self.color.groups_mut().keep(clip, group);
     }
 
     pub(crate) fn set_color_group(
         &mut self,
         id: vidcut_project::model::ColorGroupId,
     ) -> Result<(), String> {
-        self.color.groups.set(self.snap.project(), id)
+        self.color.groups_mut().set(self.snap.project(), id)
     }
 
     pub(crate) fn group_act(
@@ -6138,7 +6138,7 @@ impl Workspace {
     ) {
         match self
             .color
-            .groups
+            .groups_mut()
             .act(self.snap.project(), sheet_id, act, clips)
         {
             crate::panels::color_groups::GroupReply::None => {}
@@ -6150,7 +6150,7 @@ impl Workspace {
     }
 
     pub(crate) fn color_group_windows(&mut self, ctx: &egui::Context) {
-        let reqs = self.color.groups.windows(self.snap.project(), ctx);
+        let reqs = self.color.groups_mut().windows(self.snap.project(), ctx);
         for req in reqs {
             self.send_request(req);
         }
@@ -6472,11 +6472,12 @@ impl Workspace {
         self.send_request(Request::Project(ProjectCommand::RegistersList {
             scope: None,
         }));
-        self.color.registers = Some(crate::panels::color::registers::RegistersDialog::new(mode));
+        *self.color.registers_mut() =
+            Some(crate::panels::color::registers::RegistersDialog::new(mode));
     }
 
     pub(crate) fn registers_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.color.registers.take() else {
+        let Some(mut d) = self.color.registers_mut().take() else {
             return;
         };
         let slots = match d.scope {
@@ -6507,7 +6508,7 @@ impl Workspace {
             self.send_request(req);
         }
         if keep {
-            self.color.registers = Some(d);
+            *self.color.registers_mut() = Some(d);
         }
     }
 
@@ -6527,8 +6528,8 @@ impl Workspace {
     ) -> (bool, bool, bool) {
         let height = self.project().map_or(1.0, |p| p.frame_size()[1]);
         self.color
-            .tracker
-            .state(height, grade, self.color.window, (of, n, frame))
+            .tracker()
+            .state(height, grade, *self.color.window(), (of, n, frame))
     }
 
     pub(crate) fn tracker_option_act(
@@ -6540,11 +6541,12 @@ impl Workspace {
         n: u32,
         act: crate::panels::color::tracker_graph::TrackerOption,
     ) {
-        self.color.graded = None;
+        *self.color.graded_mut() = None;
         let height = self.snap.project().map_or(1.0, |p| p.frame_size()[1]);
-        let req = self.color.tracker.option_act(
+        let win = *self.color.window();
+        let req = self.color.tracker_mut().option_act(
             height,
-            self.color.window,
+            win,
             self.snap.timeline.position,
             (of, grade),
             n,
@@ -6563,12 +6565,13 @@ impl Workspace {
         (of, n, frame): (&vidcut_project::lookup::grade::GradeOf, u32, i64),
     ) {
         let running = !self.window_tracks_running().is_empty();
-        let out = self.color.tracker.body(
+        let win = *self.color.window();
+        let out = self.color.tracker_mut().body(
             ui,
             self.snap.project(),
             sheet_id,
             grade,
-            self.color.window,
+            win,
             running,
             (of, n, frame),
         );
@@ -6598,7 +6601,7 @@ impl Workspace {
             let empty = vidcut_project::model::Grade::default();
             for req in self
                 .color
-                .tracker
+                .tracker_mut()
                 .track_go_requests(
                     go,
                     &running,
@@ -6629,12 +6632,13 @@ impl Workspace {
                 .and_then(|p| p.clip(sheet_id, id))
                 .map(|c| (c.start, c.end() - 1))
         });
-        match self.color.tracker.track_go_requests(
+        let win = *self.color.window();
+        match self.color.tracker_mut().track_go_requests(
             go,
             &running,
             clip_span,
             self.snap.timeline.position,
-            (&of, n, self.color.window, &stored),
+            (&of, n, win, &stored),
         ) {
             Ok(reqs) => {
                 for req in reqs {
@@ -6654,7 +6658,7 @@ impl Workspace {
     ) {
         let req = self
             .color
-            .versions
+            .versions_mut()
             .act(self.snap.project(), sheet_id, act, clips);
         if let Some(req) = req {
             self.send_request(req);
@@ -6667,12 +6671,15 @@ impl Workspace {
         version: Option<usize>,
     ) {
         self.color
-            .versions
+            .versions_mut()
             .name_group(self.snap.project(), group, version);
     }
 
     pub(crate) fn version_name_window(&mut self, ctx: &egui::Context) {
-        let req = self.color.versions.name_window(self.snap.project(), ctx);
+        let req = self
+            .color
+            .versions_mut()
+            .name_window(self.snap.project(), ctx);
         if let Some(req) = req {
             self.send_request(req);
         }
@@ -6754,7 +6761,8 @@ impl Workspace {
         cmd: crate::controls::keyframe::KeyCmd,
     ) -> Option<&'static str> {
         let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
-        let view = self.grade_keys_view(sheet_id, shown, "", self.color.grade_keys.mode);
+        let mode = self.color.grade_keys().mode;
+        let view = self.grade_keys_view(sheet_id, shown, "", mode);
         crate::panels::color::grade_keys::grade_key_cmd_why(&view, cmd)
     }
 
@@ -6763,7 +6771,8 @@ impl Workspace {
             return None;
         }
         let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
-        let view = self.grade_keys_view(sheet_id, shown, "", self.color.grade_keys.mode);
+        let mode = self.color.grade_keys().mode;
+        let view = self.grade_keys_view(sheet_id, shown, "", mode);
         crate::panels::color::grade_keys::grade_key_times(&view)
     }
 
@@ -6777,12 +6786,12 @@ impl Workspace {
             return;
         }
         let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
-        let mut keys = std::mem::take(&mut self.color.grade_keys);
+        let mut keys = std::mem::take(self.color.grade_keys_mut());
         let reply = {
             let view = self.grade_keys_view(sheet_id, shown, "", keys.mode);
             keys.cmd(&view, cmd)
         };
-        self.color.grade_keys = keys;
+        *self.color.grade_keys_mut() = keys;
         self.apply_grade_keys_reply(reply);
     }
 
@@ -6798,12 +6807,12 @@ impl Workspace {
             return;
         }
         self.settle_grade(sheet_id, &of, &g);
-        let mut keys = std::mem::take(&mut self.color.grade_keys);
+        let mut keys = std::mem::take(self.color.grade_keys_mut());
         let reply = {
             let view = self.grade_keys_view(sheet_id, Some((of, g)), "", keys.mode);
             keys.add_key(&view, kind)
         };
-        self.color.grade_keys = keys;
+        *self.color.grade_keys_mut() = keys;
         self.apply_grade_keys_reply(reply);
     }
 
@@ -6817,7 +6826,8 @@ impl Workspace {
             .first(vidcut_settings::shortcuts::Action::AddStaticKeyframe);
         let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
         let clicked = {
-            let view = self.grade_keys_view(sheet_id, shown, "", self.color.grade_keys.mode);
+            let mode = self.color.grade_keys().mode;
+            let view = self.grade_keys_view(sheet_id, shown, "", mode);
             crate::panels::color::grade_keys::static_key_item(ui, &view, shortcut)
         };
         if clicked {
@@ -6831,12 +6841,12 @@ impl Workspace {
             self.settle_grade(sheet_id, of, g);
         }
         let play_tc = self.tc(self.snap.timeline.position);
-        let mut keys = std::mem::take(&mut self.color.grade_keys);
+        let mut keys = std::mem::take(self.color.grade_keys_mut());
         let reply = {
             let view = self.grade_keys_view(sheet_id, shown, &play_tc, keys.mode);
             keys.panel(ui, &view)
         };
-        self.color.grade_keys = keys;
+        *self.color.grade_keys_mut() = keys;
         self.apply_grade_keys_reply(reply);
     }
 
@@ -6869,7 +6879,7 @@ impl Workspace {
     }
 
     pub(crate) fn picked_path(&self) -> Option<u32> {
-        let pick = self.color.path_pick.as_ref()?;
+        let pick = self.color.path_pick().as_ref()?;
         let shown = self.effects_clip().is_some_and(|c| c == pick.clip);
         let active = self.color.picked() == Some(pick.node.as_str());
         (shown && active).then(|| pick.pattern as u32 + 1)
@@ -6899,7 +6909,7 @@ impl Workspace {
         let picked_active = self.picked_path().is_some();
         let clip_comp = self
             .color
-            .path_pick
+            .path_pick_mut()
             .as_ref()
             .and_then(|pick| {
                 self.snap
@@ -7059,7 +7069,7 @@ impl Workspace {
             frame,
             running,
         };
-        let out = self.color.mask.magic_mask_body(ui, &env);
+        let out = self.color.mask_mut().magic_mask_body(ui, &env);
         self.apply_mask_out(sheet_id, out);
     }
 
@@ -7083,14 +7093,14 @@ impl Workspace {
             n,
             frame,
         };
-        let out = self.color.mask.mask_menu_act(&env, act);
+        let out = self.color.mask_mut().mask_menu_act(&env, act);
         self.apply_mask_out(sheet_id, out);
     }
 
     pub(crate) fn mask_overlay(&self, sheet_id: &SheetId) -> Option<(ClipId, u32)> {
         let open = self.desk.page == Page::Color
-            && self.color.palette == vidcut_commands::GradePalette::MagicMask;
-        if !open || !self.color.mask.overlay {
+            && *self.color.palette() == vidcut_commands::GradePalette::MagicMask;
+        if !open || !self.color.mask().overlay {
             return None;
         }
         let (of, _, stored) = self.grade_shown(sheet_id)?;
@@ -7111,7 +7121,7 @@ impl Workspace {
         picture: egui::Rect,
     ) -> bool {
         let open = self.desk.page == Page::Color
-            && self.color.palette == vidcut_commands::GradePalette::MagicMask;
+            && *self.color.palette() == vidcut_commands::GradePalette::MagicMask;
         let shown = if open {
             self.grade_shown(sheet_id).and_then(|(of, _, stored)| {
                 let n = self.color.current_grade_node(&stored)?;
@@ -7142,13 +7152,13 @@ impl Workspace {
                 }),
             frame,
         };
-        let (handled, out) = self.color.mask.mask_controls(ui, resp, &env);
+        let (handled, out) = self.color.mask_mut().mask_controls(ui, resp, &env);
         self.apply_mask_out(sheet_id, out);
         handled
     }
 
     pub(crate) fn delete_mask_click(&mut self, sheet_id: &SheetId) -> bool {
-        let open = self.color.palette == vidcut_commands::GradePalette::MagicMask;
+        let open = *self.color.palette() == vidcut_commands::GradePalette::MagicMask;
         let shown = if open {
             self.grade_shown(sheet_id).and_then(|(of, _, stored)| {
                 let n = self.color.current_grade_node(&stored)?;
@@ -7160,7 +7170,7 @@ impl Workspace {
         };
         let (handled, out) = self
             .color
-            .mask
+            .mask_mut()
             .delete_mask_click(open, shown.as_ref().map(|(of, g, n)| (of, g, *n)));
         self.apply_mask_out(sheet_id, out);
         handled
@@ -7174,7 +7184,7 @@ impl Workspace {
         picture: egui::Rect,
     ) -> bool {
         let open = self.desk.page == Page::Color
-            && crate::panels::color::window_overlay::on_window_palette(self.color.palette);
+            && crate::panels::color::window_overlay::on_window_palette(*self.color.palette_mut());
         let shown = if open {
             self.grade_shown(sheet_id).and_then(|(of, _, stored)| {
                 let n = self.color.current_grade_node(&stored)?;
@@ -7202,12 +7212,7 @@ impl Workspace {
             base,
             unsent: self.color.grade_unsent(),
         };
-        let mut state = crate::panels::color::window_overlay::OverlayState {
-            grab: &mut self.color.window_grab,
-            drawing: &mut self.color.window_drawing,
-            points: &mut self.color.window_points,
-            window: &mut self.color.window,
-        };
+        let mut state = self.color.window_overlay_state();
         let out = crate::panels::color::window_overlay::window_controls(&mut state, &env, ui, resp);
         for (of, n, grade) in out.holds {
             self.hold_grade(sheet_id, &of, n, grade);
@@ -7219,7 +7224,8 @@ impl Workspace {
     }
 
     pub(crate) fn delete_window_points(&mut self, sheet_id: &SheetId) -> bool {
-        let open = crate::panels::color::window_overlay::on_window_palette(self.color.palette);
+        let open =
+            crate::panels::color::window_overlay::on_window_palette(*self.color.palette_mut());
         let shown = if open {
             self.grade_shown(sheet_id).and_then(|(of, _, stored)| {
                 let n = self.color.current_grade_node(&stored)?;
@@ -7234,7 +7240,7 @@ impl Workspace {
             None => 0,
         };
         let (handled, hold) = crate::panels::color::window_overlay::delete_window_points(
-            &mut self.color.window_points,
+            self.color.window_points_mut(),
             open,
             shown.as_ref().map(|(of, g, n)| (of, g, *n)),
             keyed,
@@ -7275,19 +7281,19 @@ impl Workspace {
 
     pub(crate) fn shown_album(&self) -> Option<vidcut_project::model::AlbumId> {
         self.color
-            .gallery
+            .gallery()
             .shown_album(self.project(), &self.snap.powergrades)
     }
 
     pub(crate) fn active_wipe_still_id(&self) -> Option<vidcut_project::model::StillId> {
         let snap = self.gallery_snap(self.project());
-        self.color.gallery.active_wipe_still_id(&snap)
+        self.color.gallery().active_wipe_still_id(&snap)
     }
 
     pub(crate) fn wipe_target(&self) -> Option<(PathBuf, vidcut_project::model::WipeParams)> {
         let snap = self.gallery_snap(self.project());
         self.color
-            .gallery
+            .gallery()
             .wipe_target(self.desk.page == Page::Color, &snap)
     }
 
@@ -7302,7 +7308,7 @@ impl Workspace {
         album_sort_order: Option<vidcut_project::model::SortOrder>,
         preview_memory: Option<bool>,
     ) -> Result<(), String> {
-        self.color.gallery.set_gallery(
+        self.color.gallery_mut().set_gallery(
             self.snap.project(),
             &self.snap.powergrades,
             album,
@@ -7327,7 +7333,7 @@ impl Workspace {
             selected_clips: &self.snap.selection.clips,
             position: self.snap.timeline.position,
         };
-        self.color.gallery.set_wipe(&snap, set)
+        self.color.gallery_mut().set_wipe(&snap, set)
     }
 
     pub(crate) fn toggle_wipe(&mut self) {
@@ -7340,7 +7346,7 @@ impl Workspace {
             selected_clips: &self.snap.selection.clips,
             position: self.snap.timeline.position,
         };
-        self.color.gallery.toggle_wipe(&snap);
+        self.color.gallery_mut().toggle_wipe(&snap);
     }
 
     pub(crate) fn step_wipe_still(&mut self, delta: isize) {
@@ -7353,18 +7359,18 @@ impl Workspace {
             selected_clips: &self.snap.selection.clips,
             position: self.snap.timeline.position,
         };
-        self.color.gallery.step_wipe_still(&snap, delta);
+        self.color.gallery_mut().step_wipe_still(&snap, delta);
     }
 
     pub(crate) fn toggle_preview_memory(&mut self, sheet_id: &SheetId) {
-        let on = self.color.gallery.preview_memory.is_none();
+        let on = self.color.gallery_mut().preview_memory.is_none();
         self.set_preview_memory(sheet_id, on);
     }
 
     pub(crate) fn set_preview_memory(&mut self, sheet_id: &SheetId, on: bool) {
         let level = self.shown_level(sheet_id);
         let color_clip = self.color_clip();
-        if let Some(req) = self.color.gallery.set_preview_memory(
+        if let Some(req) = self.color.gallery_mut().set_preview_memory(
             self.snap.project(),
             sheet_id,
             level,
@@ -7397,7 +7403,7 @@ impl Workspace {
             color_clip,
             live: &self.live,
         };
-        let out = self.color.gallery.gallery_panel(ui, &env);
+        let out = self.color.gallery_mut().gallery_panel(ui, &env);
         for req in out.send {
             self.send_request(req);
         }
@@ -7406,11 +7412,11 @@ impl Workspace {
         }
         if let Some(req) = out.ask_album {
             let answer = self.send_request_answered(req);
-            self.color.gallery.set_pending_album(answer);
+            self.color.gallery_mut().set_pending_album(answer);
         }
         if let Some(req) = out.ask_move {
             let answer = self.send_request_answered(req);
-            self.color.gallery.set_pending_move(answer);
+            self.color.gallery_mut().set_pending_move(answer);
         }
         if let Some((album, with_output_lut)) = out.pick_import {
             let filters: [(&str, &[&str]); 1] = [(
@@ -7424,7 +7430,7 @@ impl Workspace {
                 .desk
                 .pickers
                 .pick_files("Import Stills", Path::new(""), &filters);
-            self.color.gallery.queue_import(
+            self.color.gallery_mut().queue_import(
                 album,
                 with_output_lut,
                 crate::controls::ask::PickedFiles::ask(ui.ctx(), fut),
@@ -7436,7 +7442,7 @@ impl Workspace {
     }
 
     pub(crate) fn gallery_import_tick(&mut self) {
-        for req in self.color.gallery.gallery_import_tick() {
+        for req in self.color.gallery_mut().gallery_import_tick() {
             self.send_request(req);
         }
     }
@@ -7503,7 +7509,7 @@ impl Workspace {
         let snap = self.gallery_snap(self.project());
         self.send_request(
             self.color
-                .gallery
+                .gallery()
                 .grab_still(&snap, self.shown_level(sheet_id)),
         );
     }
@@ -7523,9 +7529,13 @@ impl Workspace {
             selected_clips: &self.snap.selection.clips,
             position: self.snap.timeline.position,
         };
-        self.color
-            .gallery
-            .wipe_controls(self.desk.page == Page::Color, &snap, ui, resp, picture)
+        self.color.gallery_mut().wipe_controls(
+            self.desk.page == Page::Color,
+            &snap,
+            ui,
+            resp,
+            picture,
+        )
     }
 
     pub(crate) fn split_screen_view(
@@ -7537,7 +7547,7 @@ impl Workspace {
         let project = self.shown_project();
         let level = self.shown_level(sheet_id);
         let active_clip = self.color_clip();
-        let active_node = self.color.grade_nodes.last().copied().unwrap_or(1);
+        let active_node = self.color.grade_nodes_mut().last().copied().unwrap_or(1);
         let colors = self.timeline_colors();
         let split_key = self
             .snap
@@ -7565,7 +7575,10 @@ impl Workspace {
             cells: &mut self.desk.cells,
             drawer: self.desk.drawer.as_ref(),
         };
-        let out = self.color.gallery.split_screen_view(ui, area, &mut env);
+        let out = self
+            .color
+            .gallery_mut()
+            .split_screen_view(ui, area, &mut env);
         for req in out.send {
             self.send_request(req);
         }
@@ -7585,7 +7598,7 @@ impl Workspace {
             selected_clips: &self.snap.selection.clips,
             position: self.snap.timeline.position,
         };
-        self.color.gallery.wipe_header_menu(ui, &snap);
+        self.color.gallery_mut().wipe_header_menu(ui, &snap);
     }
 
     pub(crate) fn split_screen_menu(&mut self, ui: &mut egui::Ui) {
@@ -7594,7 +7607,7 @@ impl Workspace {
             .bindings
             .first(vidcut_settings::shortcuts::Action::SplitScreen)
             .unwrap_or_default();
-        self.color.gallery.split_screen_menu(ui, &key);
+        self.color.gallery_mut().split_screen_menu(ui, &key);
     }
 
     pub(crate) fn tray_height(
@@ -11637,6 +11650,20 @@ impl Workspace {
             out.send.extend(jobs_out.send);
         } else {
             self.desk.jobs_window.close();
+        }
+        if let Some(dialog) = self.export.export_dialog_prompt(&env)
+            && let Some(reply) = crate::frame::dialogs::export::show(ctx, &dialog)
+        {
+            let reply_out = self
+                .export
+                .answer_export_dialog(sheet_id, ctx, &self.live, &env, reply);
+            out.send.extend(reply_out.send);
+            if reply_out.say.is_some() {
+                out.say = reply_out.say;
+            }
+            if reply_out.remember_exports.is_some() {
+                out.remember_exports = reply_out.remember_exports;
+            }
         }
         self.apply_export_out(out);
     }

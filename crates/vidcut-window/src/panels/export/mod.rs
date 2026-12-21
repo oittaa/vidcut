@@ -29,7 +29,7 @@ use crate::controls::dialog::escape_cancels;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::panels::export::export_page::{AddChoice, QueueStep};
+use crate::panels::export::export_page::QueueStep;
 
 pub(crate) use crate::controls::ask::{Ask, Dialogs, Picked, RfdDialogs};
 
@@ -1719,29 +1719,8 @@ impl ExportUi {
             }
         }
         if !s.existing.is_empty() {
-            let rename = !s.params.per_clip;
-            match crate::panels::export::export_page::ask_add_replace(ctx, &s.existing, rename) {
-                Some(AddChoice::Replace) => {
-                    s.existing.clear();
-                    s.params.overwrite = true;
-                    self.send_now(sheet_id, ctx, live, env, &mut s);
-                }
-                Some(AddChoice::Rename) => {
-                    s.existing.clear();
-                    let output = &s.params.output;
-                    let folder = output.parent().map(Path::to_path_buf).unwrap_or_default();
-                    let file = output.file_name().map(|f| f.to_string_lossy().to_string());
-                    let ext = output.extension().map(|e| e.to_string_lossy().to_string());
-                    let (file, ext) = (file.unwrap_or_default(), ext.unwrap_or_default());
-                    let dialogs = env.pickers;
-                    s.rename = Some(Picked::ask(
-                        ctx,
-                        dialogs.save_file("Rename", &folder, &file, &[ext.as_str()]),
-                    ));
-                }
-                Some(AddChoice::Cancel) => return,
-                None => {}
-            }
+            self.starting = Some(s);
+            return;
         }
         if let Some(p) = &s.rename
             && let Some(choice) = p.take()

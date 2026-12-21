@@ -49,7 +49,7 @@ impl Workspace {
         if self.desk.page != Page::Color {
             return None;
         }
-        let h = self.color.graded.as_ref()?;
+        let h = self.color.graded().as_ref()?;
         let id = h.of.clip()?;
         let p = self.project()?;
         let c = p.clip(&p.open_sheet(), id)?;
@@ -99,15 +99,15 @@ impl Workspace {
     }
 
     pub(crate) fn timeline_grade_wanted(&self) -> Option<Grade> {
-        let h = self.color.graded.as_ref()?;
+        let h = self.color.graded().as_ref()?;
         let on = self.desk.page == Page::Color && h.of == GradeOf::Timeline;
         on.then(|| h.grade.clone())
     }
 
     pub(crate) fn set_grading(&mut self, sheet_id: &SheetId, level: GradeLevel) {
-        if level != self.color.grading {
-            self.color.graded = None;
-            self.color.grading = level;
+        if level != *self.color.grading() {
+            *self.color.graded_mut() = None;
+            *self.color.grading_mut() = level;
             self.sync_grade_preview(sheet_id);
         }
     }
@@ -117,9 +117,9 @@ impl Workspace {
         if !(1..=count).contains(&layer) {
             return Err(format!("The project has {count} node stack layers"));
         }
-        if layer != self.color.layer {
-            self.color.graded = None;
-            self.color.layer = layer;
+        if layer != *self.color.layer_mut() {
+            *self.color.graded_mut() = None;
+            *self.color.layer_mut() = layer;
         }
         Ok(())
     }
@@ -131,7 +131,7 @@ impl Workspace {
     }
 
     pub(crate) fn shown_layer(&self) -> usize {
-        self.color.layer.clamp(1, self.layer_names().len())
+        (*self.color.layer()).clamp(1, self.layer_names().len())
     }
 
     pub(super) fn shot_place(&self, sheet_id: &SheetId, of: &GradeOf) -> ShotPlace {
@@ -186,7 +186,7 @@ impl Workspace {
     }
 
     pub(crate) fn shown_level(&self, sheet_id: &SheetId) -> GradeLevel {
-        match self.color.grading {
+        match *self.color.grading() {
             GradeLevel::PreClip | GradeLevel::PostClip if self.color_group(sheet_id).is_none() => {
                 GradeLevel::Clip
             }
@@ -264,7 +264,7 @@ impl Workspace {
         let mut left = ui.new_child(egui::UiBuilder::new().id_salt("color-palette").max_rect(
             Rect::from_min_max(room.min, egui::pos2(keys.left(), room.bottom())),
         ));
-        let cap = match (self.color.palette, full) {
+        let cap = match (*self.color.palette_mut(), full) {
             (GradePalette::Primaries, _) | (_, None) => inner,
             (_, Some(h)) => h.min(inner),
         };
@@ -296,7 +296,7 @@ impl Workspace {
     }
 
     pub(crate) fn hold_grade(&mut self, sheet_id: &SheetId, of: &GradeOf, n: u32, grade: Grade) {
-        self.color.graded = Some(Graded {
+        *self.color.graded_mut() = Some(Graded {
             of: of.clone(),
             node: n,
             frame: self.grade_frame(sheet_id, of),
@@ -465,15 +465,20 @@ impl Workspace {
         self.settle_grade(sheet_id, of, stored);
         let node = self.color.current_grade_node(stored);
         let frame = self.grade_frame(sheet_id, of);
-        if let Some(h) = &self.color.graded
+        if let Some(h) = self.color.graded()
             && graded_is_stale(h, of, stored, node, frame, Instant::now())
         {
-            self.color.graded = None;
+            *self.color.graded_mut() = None;
         }
-        if self.color.graded.as_ref().is_some_and(|h| h.sent.is_some()) {
+        if self
+            .color
+            .graded()
+            .as_ref()
+            .is_some_and(|h| h.sent.is_some())
+        {
             ui.ctx().request_repaint_after(LANDING);
         }
-        let (grade, frame, at) = match &self.color.graded {
+        let (grade, frame, at) = match self.color.graded() {
             Some(h) => (h.grade.clone(), h.frame, h.at),
             None => (stored.clone(), frame, self.snap.timeline.position),
         };
@@ -481,23 +486,23 @@ impl Workspace {
     }
 
     fn clear_stale_graded(&mut self, sheet_id: &SheetId, ui: &Ui) {
-        if self.color.graded.is_some() {
+        if self.color.graded_mut().is_some() {
             match self.grade_shown(sheet_id) {
                 Some((of, _, stored)) => {
                     self.settle_and_prune_graded(sheet_id, ui, &of, &stored);
                 }
-                None => self.color.graded = None,
+                None => *self.color.graded_mut() = None,
             }
         }
     }
 
     pub(super) fn palette(&mut self, sheet_id: &SheetId, ui: &mut Ui) -> bool {
-        if self.color.palette == GradePalette::CameraRaw {
+        if *self.color.palette_mut() == GradePalette::CameraRaw {
             self.clear_stale_graded(sheet_id, ui);
             self.camera_raw_palette(sheet_id, ui);
             return false;
         }
-        if self.color.palette == GradePalette::Sizing {
+        if *self.color.palette_mut() == GradePalette::Sizing {
             self.clear_stale_graded(sheet_id, ui);
             self.sizing_palette(sheet_id, ui);
             return false;
@@ -506,7 +511,7 @@ impl Workspace {
         let choice = self.grade_choice(sheet_id);
         let mut picked = None;
         let Some((of, name, stored)) = self.grade_shown(sheet_id) else {
-            self.color.graded = None;
+            *self.color.graded_mut() = None;
             ui.horizontal(|ui| {
                 ui.label(match level {
                     GradeLevel::Timeline => "No Timeline",
@@ -559,7 +564,7 @@ impl Workspace {
             }
             return false;
         };
-        let (palette, mode) = (self.color.palette, self.color.primaries);
+        let (palette, mode) = (*self.color.palette_mut(), *self.color.primaries_mut());
         let (mut palette_picked, mut mode_picked) = (None, None);
         let mut changes: Vec<Change> = Vec::new();
         let mut reset = false;
@@ -573,7 +578,7 @@ impl Workspace {
                 .zip(p.marks(sheet_id).mark_out)
                 .is_some()
         });
-        let strokes = !self.color.mask.hide_strokes;
+        let strokes = !self.color.mask_mut().hide_strokes;
         let chosen = self.color.mask_choice(&of, &grade, n).is_some();
         ui.horizontal(|ui| {
             ui.strong(name);
@@ -688,7 +693,7 @@ impl Workspace {
                     ui,
                     &mut changes,
                     qualifier_now,
-                    (&mut self.color.qualifier_op, &mut self.color.show_3d_paths),
+                    self.color.qualifier_flags_mut(),
                 );
                 None
             }
@@ -726,8 +731,8 @@ impl Workspace {
             self.window_act(&of, &grade, (n, frame, at), act);
         }
         if reset && !locked {
-            self.color.graded = None;
-            self.color.window_name = None;
+            *self.color.graded_mut() = None;
+            *self.color.window_name_mut() = None;
             self.send_request(Request::Color(ColorCommand::GradeClear(GradeClear {
                 target,
                 node: Some(n),
@@ -738,7 +743,7 @@ impl Workspace {
             return palette == GradePalette::Primaries;
         }
         if auto && !locked {
-            self.color.graded = None;
+            *self.color.graded_mut() = None;
             self.auto_color(&of, n);
             return true;
         }
@@ -762,7 +767,7 @@ impl Workspace {
                 d.change_key_input_at(frame, |i| inputs.iter().fold(i, key_inputted));
                 d.change_qualifier_at(frame, |q| quals.iter().fold(q, qualified));
             }
-            self.color.graded = Some(Graded {
+            *self.color.graded_mut() = Some(Graded {
                 of: of.clone(),
                 node: n,
                 frame,
@@ -775,7 +780,7 @@ impl Workspace {
         let ready = if palette == GradePalette::Effects {
             None
         } else {
-            match &mut self.color.graded {
+            match self.color.graded_mut() {
                 Some(h) if h.sent.is_none() && !down => {
                     h.sent = Some(Instant::now());
                     ui.ctx().request_repaint_after(LANDING);
@@ -820,11 +825,12 @@ impl Workspace {
                     && node_change == GradeNodeChange::default()
                     && sets.is_empty() =>
             {
-                self.color.graded = None;
+                *self.color.graded_mut() = None;
             }
             Some((change, node_change, sets)) => {
                 let clip = grade_target(&of);
-                let frame_mode = self.color.tracker.frame_mode && !matches!(of, GradeOf::Group(..));
+                let frame_mode =
+                    self.color.tracker_mut().frame_mode && !matches!(of, GradeOf::Group(..));
                 for (i, set, by) in sets {
                     let split = match frame_mode {
                         true => frame_split(set, (&stored, n, i, frame), &by),
@@ -868,7 +874,7 @@ impl Workspace {
         stored: &Grade,
         n: u32,
     ) {
-        let hist = self.color.curve_histogram;
+        let hist = *self.color.curve_histogram_mut();
         if hist == CurveHistogram::Off {
             return;
         }
@@ -884,7 +890,7 @@ impl Workspace {
                 hist == CurveHistogram::Output,
             ),
         };
-        self.color.curve_hist_want = Some(CurveHistWanted {
+        *self.color.curve_hist_want_mut() = Some(CurveHistWanted {
             of: target_of,
             node,
             output,
@@ -899,8 +905,8 @@ impl Workspace {
         reset: &mut bool,
         changes: &mut Vec<Change>,
     ) {
-        let shown = self.color.curve_mode;
-        let hist = self.color.curve_histogram;
+        let shown = *self.color.curve_mode_mut();
+        let hist = *self.color.curve_histogram_mut();
         let modes_out = grade_curves::modes(ui, shown, expanded, hist);
         let mut curve_edit = None;
         let mut soft_clip_edit = None;
@@ -910,7 +916,7 @@ impl Workspace {
         match shown.hsl() {
             Some(c) => {
                 if let Some(points) =
-                    grade_curves::hsl(ui, c, g.hsl(c), hist, self.color.curve_hist.as_ref())
+                    grade_curves::hsl(ui, c, g.hsl(c), hist, self.color.curve_hist_mut().as_ref())
                 {
                     changes.push(Change {
                         field: c.field(),
@@ -926,11 +932,11 @@ impl Workspace {
                         handles: &g.curve_handles,
                         intensity: g.curve_intensity,
                         soft_clip: g.soft_clip,
-                        edit: self.color.curve,
-                        soft_clip_edit: self.color.soft_clip,
-                        splines: self.color.curve_splines,
+                        edit: *self.color.curve_mut(),
+                        soft_clip_edit: *self.color.soft_clip_mut(),
+                        splines: *self.color.curve_splines_mut(),
                         histogram: hist,
-                        bins: self.color.curve_hist.as_ref(),
+                        bins: self.color.curve_hist_mut().as_ref(),
                     },
                 );
                 if let Some((c, h)) = out.curves {
@@ -980,10 +986,10 @@ impl Workspace {
     }
 
     pub(crate) fn expanded_curves_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        if !self.color.curve_expanded || self.desk.page != Page::Color {
+        if !*self.color.curve_expanded_mut() || self.desk.page != Page::Color {
             return;
         }
-        let title = grade_curves::mode_title(self.color.curve_mode);
+        let title = grade_curves::mode_title(*self.color.curve_mode_mut());
         let mut open = true;
         egui::Window::new(title)
             .id(egui::Id::unique("expanded_curves_window"))
@@ -991,7 +997,7 @@ impl Workspace {
             .resizable(true)
             .show(ctx, |ui| {
                 let Some((of, name, stored)) = self.grade_shown(sheet_id) else {
-                    self.color.graded = None;
+                    *self.color.graded_mut() = None;
                     ui.label(match self.shown_level(sheet_id) {
                         GradeLevel::Timeline => "No Timeline",
                         _ => "No Clip at the Playhead",
@@ -1026,7 +1032,7 @@ impl Workspace {
                         .into_iter()
                         .fold(g, |g, c| changed_corrector(g, c.field, c.value));
                     let next = with_corrector(&grade, n, frame, c);
-                    self.color.graded = Some(Graded {
+                    *self.color.graded_mut() = Some(Graded {
                         of: of.clone(),
                         node: n,
                         frame,
@@ -1036,7 +1042,7 @@ impl Workspace {
                     });
                 }
                 let down = ui.input(|i| i.pointer.any_down());
-                if let Some(h) = &mut self.color.graded
+                if let Some(h) = self.color.graded_mut()
                     && h.sent.is_none()
                     && !down
                 {
@@ -1047,7 +1053,7 @@ impl Workspace {
                         _ => GradeChange::default(),
                     };
                     if change == GradeChange::default() {
-                        self.color.graded = None;
+                        *self.color.graded_mut() = None;
                     } else {
                         self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
                             target: grade_targets(&of),
@@ -1110,7 +1116,7 @@ impl Workspace {
             return;
         }
         if reset {
-            self.color.graded = None;
+            *self.color.graded_mut() = None;
             self.send_request(Request::Color(ColorCommand::GradeClear(GradeClear {
                 target: grade_targets(of),
                 node: Some(n),
@@ -1128,7 +1134,7 @@ impl Workspace {
                     d.change_mix_at(frame, *i, |m| mixed(m, c));
                 }
             }
-            self.color.graded = Some(Graded {
+            *self.color.graded_mut() = Some(Graded {
                 of: of.clone(),
                 node: n,
                 frame,
@@ -1138,7 +1144,7 @@ impl Workspace {
             });
         }
         let down = ui.input(|i| i.pointer.any_down());
-        let ready = match &mut self.color.graded {
+        let ready = match self.color.graded_mut() {
             Some(h) if h.sent.is_none() && !down => {
                 h.sent = Some(Instant::now());
                 ui.ctx().request_repaint_after(LANDING);
@@ -1147,7 +1153,7 @@ impl Workspace {
             _ => None,
         };
         match ready {
-            Some(sets) if sets.is_empty() => self.color.graded = None,
+            Some(sets) if sets.is_empty() => *self.color.graded_mut() = None,
             Some(sets) => {
                 let target = grade_targets(of);
                 let commands = (sets.into_iter())
@@ -1192,12 +1198,12 @@ impl Workspace {
             let height = pixels.next_multiple_of(SHOT_STEP);
             let keep = self
                 .color
-                .shots_want
+                .shots_want_mut()
                 .as_ref()
                 .filter(|w| w.of == target_of)
                 .map_or(height, |w| w.height.max(height));
             let playing = self.snap.timeline.playing;
-            self.color.shots_want = Some(ShotsWanted {
+            *self.color.shots_want_mut() = Some(ShotsWanted {
                 of: target_of,
                 height: keep,
                 refresh: !(self.snap.disable_thumbnail_refresh && playing),
@@ -1218,7 +1224,7 @@ impl Workspace {
             self.switch_grade(l);
         }
         let shot = shot_of(
-            &self.color.node_shots,
+            self.color.node_shots(),
             grade,
             n,
             self.shot_place(sheet_id, of),
@@ -1327,7 +1333,7 @@ impl Workspace {
             return;
         }
         if reset {
-            self.color.graded = None;
+            *self.color.graded_mut() = None;
             self.send_request(Request::Color(ColorCommand::GradeClear(GradeClear {
                 target: grade_targets(of),
                 node: Some(n),
@@ -1337,7 +1343,7 @@ impl Workspace {
             return;
         }
         if instant != GradeNodeChange::default() {
-            self.color.graded = None;
+            *self.color.graded_mut() = None;
             self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
                 target: grade_targets(of),
                 node: Some(n),
@@ -1351,7 +1357,7 @@ impl Workspace {
             if let Some(GradeTool::Matte(matte)) = next.node_mut(n).map(|d| &mut d.tool) {
                 matte.transform = tr;
             }
-            self.color.graded = Some(Graded {
+            *self.color.graded_mut() = Some(Graded {
                 of: of.clone(),
                 node: n,
                 frame,
@@ -1361,7 +1367,7 @@ impl Workspace {
             });
         }
         let down = ui.input(|i| i.pointer.any_down());
-        let ready = match &mut self.color.graded {
+        let ready = match self.color.graded_mut() {
             Some(h) if h.sent.is_none() && !down => {
                 h.sent = Some(Instant::now());
                 ui.ctx().request_repaint_after(LANDING);
@@ -1372,7 +1378,7 @@ impl Workspace {
             _ => None,
         };
         match ready {
-            Some(change) if change == GradeNodeChange::default() => self.color.graded = None,
+            Some(change) if change == GradeNodeChange::default() => *self.color.graded_mut() = None,
             Some(change) => {
                 self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
                     target: grade_targets(of),
@@ -1396,11 +1402,11 @@ impl Workspace {
         let windows = node.map_or_else(Vec::new, |d| d.windows_changed_at(frame));
         let windows = windows.as_slice();
         let locked = node.is_some_and(|d| d.locked);
-        let current = self.color.window.min(windows.len().saturating_sub(1));
+        let current = (*self.color.window()).min(windows.len().saturating_sub(1));
         let size = self.project().map_or([0.0; 2], Project::frame_size);
         let usual = (windows.get(current)).map(|w| GradeWindow::new(w.shape.kind(), size));
         let shown = (windows, current, usual.as_ref());
-        let mut editing = (self.color.window_name.take())
+        let mut editing = (self.color.window_name_mut().take())
             .filter(|e| e.of == *of && e.node == n && e.index < windows.len() && !locked)
             .map(|e| (e.index, e.text));
         let copied = self.snap.window_clipboard;
@@ -1409,7 +1415,7 @@ impl Workspace {
             .map(|p| lookup::motion::available_paths(p, sheet_id))
             .unwrap_or_default();
         let acts = grade_windows::window_palette(ui, shown, (&mut editing, locked), copied, &paths);
-        self.color.window_name = editing.map(|(index, text)| WindowName {
+        *self.color.window_name_mut() = editing.map(|(index, text)| WindowName {
             of: of.clone(),
             node: n,
             index,
@@ -1426,10 +1432,10 @@ impl Workspace {
         act: WindowAct,
     ) {
         let windows = (grade.node(n)).map_or_else(Vec::new, |d| d.windows_changed_at(frame));
-        let current = self.color.window.min(windows.len().saturating_sub(1));
+        let current = (*self.color.window()).min(windows.len().saturating_sub(1));
         let target = grade_target(of);
         let send_set = |this: &mut Self, window: usize, change: GradeWindowChange| {
-            this.color.graded = None;
+            *this.color.graded_mut() = None;
             this.send_request(Request::Color(ColorCommand::GradeWindowSet(
                 GradeWindowSet {
                     target: target.clone(),
@@ -1442,12 +1448,12 @@ impl Workspace {
             )));
         };
         if !matches!(act, WindowAct::Pick(_) | WindowAct::Rename(..)) {
-            self.color.window_name = None;
+            *self.color.window_name_mut() = None;
         }
         match act {
             WindowAct::Add(shape) => {
-                self.color.window = windows.len();
-                self.color.graded = None;
+                *self.color.window_mut() = windows.len();
+                *self.color.graded_mut() = None;
                 self.send_request(Request::Color(ColorCommand::GradeWindowAdd {
                     target,
                     node: n,
@@ -1459,8 +1465,8 @@ impl Workspace {
                     self.say("This window can't be deleted. Turn it off instead.");
                 }
                 Some(w) => {
-                    self.color.window = grade_windows::first_of(w.shape.kind());
-                    self.color.graded = None;
+                    *self.color.window_mut() = grade_windows::first_of(w.shape.kind());
+                    *self.color.graded_mut() = None;
                     self.send_request(Request::Color(ColorCommand::GradeWindowRemove {
                         target,
                         node: n,
@@ -1469,9 +1475,9 @@ impl Workspace {
                 }
                 None => {}
             },
-            WindowAct::Pick(i) => self.color.window = i,
+            WindowAct::Pick(i) => *self.color.window_mut() = i,
             WindowAct::Toggle(i) => {
-                self.color.window = i;
+                *self.color.window_mut() = i;
                 if let Some(w) = windows.get(i) {
                     send_set(
                         self,
@@ -1529,7 +1535,7 @@ impl Workspace {
                 let copied = self.snap.window_clipboard;
                 let onto = windows.get(current).map(|w| w.shape.kind());
                 if append || onto != copied {
-                    self.color.window = windows.len();
+                    *self.color.window_mut() = windows.len();
                 }
                 let mut cmd = GradeWindowPaste::new(n);
                 cmd.target = target;
@@ -1537,15 +1543,15 @@ impl Workspace {
                 if !append {
                     cmd.window = Some(current);
                 }
-                self.color.graded = None;
+                *self.color.graded_mut() = None;
                 self.send_request(Request::Color(ColorCommand::GradeWindowPaste(cmd)));
             }
             WindowAct::Convert => {
-                self.color.window = match current < WindowKind::ALL.len() {
+                *self.color.window_mut() = match current < WindowKind::ALL.len() {
                     true => windows.len(),
                     false => windows.len() - 1,
                 };
-                self.color.graded = None;
+                *self.color.graded_mut() = None;
                 self.send_request(Request::Color(ColorCommand::GradeWindowConvert {
                     target,
                     node: n,
@@ -1557,7 +1563,7 @@ impl Workspace {
                 if let Some(d) = next.node_mut(n) {
                     d.change_window_at(frame, i, |w| grade_windows::with_value(w, f, v));
                 }
-                self.color.graded = Some(Graded {
+                *self.color.graded_mut() = Some(Graded {
                     of: of.clone(),
                     node: n,
                     frame,
@@ -1596,7 +1602,7 @@ impl Workspace {
             return;
         };
         let frame = self.grade_frame(sheet_id, &of);
-        if let Some(h) = &mut self.color.graded
+        if let Some(h) = self.color.graded_mut()
             && h.of == of
             && h.node == n
             && key_at(&g, n, h.frame) == key_at(&g, n, frame)
@@ -1644,7 +1650,7 @@ impl Workspace {
             .bindings
             .first(Action::PreviewMemory)
             .unwrap_or_default();
-        let mut previewing = self.color.gallery.preview_memory.is_some();
+        let mut previewing = self.color.gallery_mut().preview_memory.is_some();
         let button = egui::Button::selectable(previewing, "Preview Memory").shortcut_text(key);
         if ui.add(button).clicked() {
             previewing = !previewing;
@@ -1723,7 +1729,7 @@ impl Workspace {
         if ui.add_enabled(ripple.is_some(), button).clicked() {
             if let Some(cmd) = ripple {
                 self.send_request(Request::Color(ColorCommand::GradeRipple(cmd)));
-                self.color.ripple_base = None;
+                *self.color.ripple_base_mut() = None;
             }
             ui.close();
         }
@@ -1732,7 +1738,7 @@ impl Workspace {
         if ui.add_enabled(ripple_group.is_some(), button).clicked() {
             if let Some(cmd) = ripple_group {
                 self.send_request(Request::Color(ColorCommand::GradeRipple(cmd)));
-                self.color.ripple_base = None;
+                *self.color.ripple_base_mut() = None;
             }
             ui.close();
         }
@@ -1824,24 +1830,24 @@ impl Workspace {
     ) {
         let stored_effect = stored.node(n).and_then(|d| d.effect.as_ref());
         let effect = grade.node(n).and_then(|d| d.effect.as_ref());
-        let show_library = effect.is_none() || self.color.color_fx_library;
+        let show_library = effect.is_none() || *self.color.color_fx_library_mut();
         ui.horizontal(|ui| {
             if ui.selectable_label(show_library, "Library").clicked() {
-                self.color.color_fx_library = true;
+                *self.color.color_fx_library_mut() = true;
             }
             ui.add_enabled_ui(effect.is_some(), |ui| {
                 if ui.selectable_label(!show_library, "Settings").clicked() {
-                    self.color.color_fx_library = false;
+                    *self.color.color_fx_library_mut() = false;
                 }
             });
             if show_library {
                 ui.separator();
-                ui.toggle_value(&mut self.color.color_fx_favorites, "Favorites");
+                ui.toggle_value(self.color.color_fx_favorites_mut(), "Favorites");
             }
         });
         ui.separator();
         if show_library {
-            let favorites_only = self.color.color_fx_favorites;
+            let favorites_only = *self.color.color_fx_favorites_mut();
             let active_kind = effect.map(|e| e.kind());
             let card_size = egui::vec2(104.0, 56.0);
             let cell = egui::vec2(
@@ -1926,8 +1932,8 @@ impl Workspace {
                 self.toggle_favorite_effect(&key);
             }
             if let Some(kind) = picked {
-                self.color.graded = None;
-                self.color.color_fx_library = false;
+                *self.color.graded_mut() = None;
+                *self.color.color_fx_library_mut() = false;
                 self.send_request(Request::Color(ColorCommand::GradeEffectAdd {
                     target: grade_target(of),
                     node: Some(n),
@@ -1965,12 +1971,12 @@ impl Workspace {
                     self.hold_grade(sheet_id, of, n, live.clone());
                 }
                 crate::panels::inspector::NodeEffectAct::CancelPreview => {
-                    self.color.graded = None;
+                    *self.color.graded_mut() = None;
                 }
                 crate::panels::inspector::NodeEffectAct::Land(change) => {
                     if let Some(h) = self
                         .color
-                        .graded
+                        .graded_mut()
                         .as_mut()
                         .filter(|h| h.of == *of && h.node == n)
                     {
@@ -1985,7 +1991,7 @@ impl Workspace {
                     }));
                 }
                 crate::panels::inspector::NodeEffectAct::Set(change) => {
-                    self.color.graded = None;
+                    *self.color.graded_mut() = None;
                     self.send_request(Request::Color(ColorCommand::GradeEffectSet {
                         target: grade_target(of),
                         node: Some(n),
@@ -1994,7 +2000,7 @@ impl Workspace {
                     }));
                 }
                 crate::panels::inspector::NodeEffectAct::Key(ease) => {
-                    self.color.graded = None;
+                    *self.color.graded_mut() = None;
                     self.send_request(Request::Color(ColorCommand::GradeEffectKey {
                         target: grade_target(of),
                         node: Some(n),
@@ -2026,14 +2032,14 @@ impl Workspace {
                     }
                 }
                 crate::panels::inspector::NodeEffectAct::Reset => {
-                    self.color.graded = None;
+                    *self.color.graded_mut() = None;
                     self.send_request(Request::Color(ColorCommand::GradeEffectReset {
                         target: grade_target(of),
                         node: Some(n),
                     }));
                 }
                 crate::panels::inspector::NodeEffectAct::Remove => {
-                    self.color.graded = None;
+                    *self.color.graded_mut() = None;
                     self.send_request(Request::Color(ColorCommand::GradeEffectRemove {
                         target: grade_target(of),
                         node: Some(n),
@@ -2043,9 +2049,13 @@ impl Workspace {
         }
         if !ui.input(|i| i.pointer.any_down())
             && !self.inspector.node_effect_dragging()
-            && self.color.graded.as_ref().is_some_and(|h| h.sent.is_none())
+            && self
+                .color
+                .graded()
+                .as_ref()
+                .is_some_and(|h| h.sent.is_none())
         {
-            self.color.graded = None;
+            *self.color.graded_mut() = None;
         }
     }
 }

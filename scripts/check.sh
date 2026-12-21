@@ -639,9 +639,9 @@ panels/keyframe_editor/model.rs:Editor
 panels/sound/mod.rs:SoundUi
 panels/export/mod.rs:ExportUi
 pages/mod.rs:PagesUi
+pages/effects_page.rs:EffectsPage
 frame/dialogs/mod.rs:DialogsUi
 PANELS
-# pages/effects_page.rs:EffectsPage is temporarily pub(crate) during step 26 while color panels decouple
 )
 if [[ -n "$open_values" ]]; then
   echo "a panel's value is open to the others:" >&2

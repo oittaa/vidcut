@@ -43,38 +43,43 @@ impl Workspace {
             .flatten();
         let switching = self.snap.switching_clips;
         let page = &mut self.color;
-        let was = page.grade_nodes.last().copied();
-        let seen = page.grade_seen.as_ref();
+        let was = page.grade_nodes().last().copied();
+        let seen = page.grade_seen_mut().as_ref();
         if seen.is_none_or(|(t, o, _)| *t != open || o != of) {
-            if let (Some((t, o, _)), Some(n)) = (page.grade_seen.take(), was) {
-                page.grade_left.insert((t, o), n);
+            if let (Some((t, o, _)), Some(n)) = (page.grade_seen_mut().take(), was) {
+                page.grade_left_mut().insert((t, o), n);
             }
-            let kept = page.grade_left.get(&(open.clone(), of.clone())).copied();
+            let kept = page
+                .grade_left_mut()
+                .get(&(open.clone(), of.clone()))
+                .copied();
             page.pick_grade(vec![switched_to(g, switching, kept, was)], false);
-            page.grade_seen = Some((open, of.clone(), clip));
-            page.grade_coming = None;
-            page.grade_view.stop();
-            page.grade_spot = None;
-            page.grade_keys.forget();
+            *page.grade_seen_mut() = Some((open, of.clone(), clip));
+            *page.grade_coming_mut() = None;
+            page.grade_view_mut().stop();
+            *page.grade_spot_mut() = None;
+            page.grade_keys_mut().forget();
         } else if seen.is_some_and(|(_, _, c)| *c != clip) {
             let n = switched_to(g, switching, was, was);
             if Some(n) != was {
                 page.pick_grade(vec![n], false);
             }
-            page.grade_seen = Some((open, of.clone(), clip));
+            *page.grade_seen_mut() = Some((open, of.clone(), clip));
         }
-        if (page.grade_coming).is_some_and(|(n, t)| g.node(n).is_some() || t.elapsed() > LANDING) {
-            page.grade_coming = None;
+        if (*page.grade_coming_mut())
+            .is_some_and(|(n, t)| g.node(n).is_some() || t.elapsed() > LANDING)
+        {
+            *page.grade_coming_mut() = None;
         }
-        let coming = page.grade_coming.map(|(n, _)| n);
-        let before = page.grade_nodes.len();
-        let last = page.grade_nodes.last().copied();
-        page.grade_nodes
+        let coming = page.grade_coming_mut().map(|(n, _)| n);
+        let before = page.grade_nodes_mut().len();
+        let last = page.grade_nodes().last().copied();
+        page.grade_nodes_mut()
             .retain(|n| g.node(*n).is_some() || Some(*n) == coming);
-        if page.grade_nodes.last().copied() != last || page.grade_nodes.len() < 2 {
-            page.grade_loose = false;
+        if page.grade_nodes().last().copied() != last || page.grade_nodes_mut().len() < 2 {
+            *page.grade_loose_mut() = false;
         }
-        if page.grade_nodes.is_empty() && before > 0 {
+        if page.grade_nodes_mut().is_empty() && before > 0 {
             page.pick_grade(last_corrector(g, |_| true).into_iter().collect(), false);
         }
         self.keep_ripple_base(sheet_id, of, g);
@@ -88,14 +93,14 @@ impl Workspace {
         let key = n
             .filter(|_| matches!(of, GradeOf::Clip(..)))
             .map(|n| (of.clone(), n));
-        if self.color.ripple_base.as_ref().map(|(k, _)| k) == key.as_ref() {
+        if self.color.ripple_base().as_ref().map(|(k, _)| k) == key.as_ref() {
             return;
         }
         let base = key.and_then(|(of, n)| {
             let copied = lookup::grade::copy(self.project()?, sheet_id, &of, n).ok()?;
             Some(((of, n), copied))
         });
-        self.color.ripple_base = base;
+        *self.color.ripple_base_mut() = base;
     }
 
     pub(super) fn ripple_request(&self, sheet_id: &SheetId) -> Option<GradeRipple> {
@@ -104,7 +109,7 @@ impl Workspace {
             return None;
         };
         let n = self.color.current_grade_node(&g)?;
-        let ((at, node), before) = self.color.ripple_base.as_ref()?;
+        let ((at, node), before) = self.color.ripple_base().as_ref()?;
         if *at != of || *node != n {
             return None;
         }
@@ -127,7 +132,7 @@ impl Workspace {
             return None;
         };
         let n = self.color.current_grade_node(&g)?;
-        let ((at, node), before) = self.color.ripple_base.as_ref()?;
+        let ((at, node), before) = self.color.ripple_base().as_ref()?;
         if *at != of || *node != n {
             return None;
         }
@@ -169,7 +174,7 @@ impl Workspace {
             return;
         };
         self.color.pick_grade(vec![n], false);
-        self.color.grade_coming = Some((n, Instant::now()));
+        *self.color.grade_coming_mut() = Some((n, Instant::now()));
     }
 
     pub(crate) fn qualifier_controls(
@@ -179,16 +184,16 @@ impl Workspace {
         resp: &Response,
         picture: Rect,
     ) -> bool {
-        if self.desk.page != Page::Color || self.color.palette != GradePalette::Qualifier {
-            self.color.pick_drag = None;
+        if self.desk.page != Page::Color || *self.color.palette_mut() != GradePalette::Qualifier {
+            *self.color.pick_drag_mut() = None;
             return false;
         }
         let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
-            self.color.pick_drag = None;
+            *self.color.pick_drag_mut() = None;
             return false;
         };
         let Some(n) = self.color.current_grade_node(&stored) else {
-            self.color.pick_drag = None;
+            *self.color.pick_drag_mut() = None;
             return false;
         };
         let frame = self.grade_frame(sheet_id, &of);
@@ -197,7 +202,7 @@ impl Workspace {
             .node(n)
             .is_some_and(|d| !d.tool.is_mixer() && !d.locked);
         let Some(q) = qualifier_held(grade, n, frame) else {
-            self.color.pick_drag = None;
+            *self.color.pick_drag_mut() = None;
             return false;
         };
         if of.clip().is_none()
@@ -207,7 +212,7 @@ impl Workspace {
                 QualifierMode::Rgb | QualifierMode::Lum | QualifierMode::ThreeD
             )
         {
-            self.color.pick_drag = None;
+            *self.color.pick_drag_mut() = None;
             return false;
         }
         let painter = ui.painter_at(picture);
@@ -217,7 +222,7 @@ impl Workspace {
                 picture.top() + pt[1] as f32 * picture.height(),
             )
         };
-        if q.mode == QualifierMode::ThreeD && self.color.show_3d_paths {
+        if q.mode == QualifierMode::ThreeD && *self.color.show_3d_paths_mut() {
             for s in &q.strokes {
                 let base = match s.add {
                     true => Color32::from_rgb(70, 150, 255),
@@ -245,7 +250,7 @@ impl Workspace {
         } else if shift {
             QualifierPickOp::Add
         } else {
-            self.color.qualifier_op
+            *self.color.qualifier_op_mut()
         };
         let to_norm = |p: egui::Pos2| {
             let rel = (p - picture.left_top()) / picture.size();
@@ -257,10 +262,10 @@ impl Workspace {
         if resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(p) = resp.interact_pointer_pos().filter(|p| picture.contains(*p))
         {
-            self.color.pick_drag = Some(vec![to_norm(p)]);
+            *self.color.pick_drag_mut() = Some(vec![to_norm(p)]);
         }
         if resp.dragged_by(egui::PointerButton::Primary)
-            && let Some(pts) = self.color.pick_drag.as_mut()
+            && let Some(pts) = self.color.pick_drag_mut().as_mut()
             && let Some(p) = resp.interact_pointer_pos()
         {
             let next = to_norm(p);
@@ -284,7 +289,7 @@ impl Workspace {
             }
         }
         if resp.drag_stopped_by(egui::PointerButton::Primary)
-            && let Some(pts) = self.color.pick_drag.take()
+            && let Some(pts) = self.color.pick_drag_mut().take()
             && !pts.is_empty()
             && let Some(target) = grade_group_target(&of)
         {
@@ -301,7 +306,7 @@ impl Workspace {
             && let Some(p) = resp.interact_pointer_pos().filter(|p| picture.contains(*p))
             && let Some(target) = grade_group_target(&of)
         {
-            self.color.pick_drag = None;
+            *self.color.pick_drag_mut() = None;
             let at = to_norm(p);
             self.send_request(Request::Color(ColorCommand::GradeQualifierPick(
                 GradeQualifierPick {
@@ -523,7 +528,7 @@ impl Workspace {
             self.delete_grade_nodes(&of, &g, &picked);
         }
         if struck(Action::SwitchSelectedNodes) {
-            let picked = self.color.grade_nodes.clone();
+            let picked = self.color.grade_nodes_mut().clone();
             let label = "Enable/Disable Selected Nodes";
             self.switch_grade_nodes(&of, &g, Some(&picked), label);
         }
@@ -595,7 +600,7 @@ impl Workspace {
                 }))
             })
             .collect();
-        self.color.graded = None;
+        *self.color.graded_mut() = None;
         self.send_requests(commands, Some(label.into()));
     }
 
@@ -631,7 +636,7 @@ impl Workspace {
         }
         let last = last_corrector(&left, |_| true);
         self.color.pick_grade(last.into_iter().collect(), false);
-        self.color.graded = None;
+        *self.color.graded_mut() = None;
         self.send_requests(commands, Some("Delete Node".into()));
     }
 
@@ -783,7 +788,7 @@ impl Workspace {
             }
             NodeAct::Label => {
                 let page = &mut self.color;
-                page.grade_view.name(Port::Node(n), d.label.clone());
+                page.grade_view_mut().name(Port::Node(n), d.label.clone());
                 return;
             }
             NodeAct::DeleteShared(shared) => {
@@ -889,7 +894,7 @@ impl Workspace {
                 extract: true,
             }),
         };
-        self.color.graded = None;
+        *self.color.graded_mut() = None;
         self.send_request(req);
     }
 
@@ -904,7 +909,7 @@ impl Workspace {
                 return;
             }
             FieldAct::Wide => {
-                let wide = !self.color.grade_wide;
+                let wide = !*self.color.grade_wide_mut();
                 self.send_request(Request::Window(WindowCommand::GuiNodeView {
                     zoom: None,
                     list: None,
@@ -914,7 +919,7 @@ impl Workspace {
             }
             FieldAct::Cleanup => Request::Color(ColorCommand::GradeCleanup {
                 target: grade_target(of),
-                area: self.color.grade_view.area(),
+                area: self.color.grade_view_mut().area(),
             }),
             FieldAct::AlphaAdd => {
                 let Some(target) = grade_clip_target(of) else {
@@ -929,7 +934,7 @@ impl Workspace {
                 Request::Color(ColorCommand::GradeAlphaRemove { target })
             }
             FieldAct::Corrector | FieldAct::KeyMixer | FieldAct::Splitter | FieldAct::Combiner => {
-                let at = self.color.grade_spot.unwrap_or_default();
+                let at = self.color.grade_spot_mut().unwrap_or_default();
                 let add = match act {
                     FieldAct::KeyMixer => GradeAdd::KeyMixer,
                     FieldAct::Splitter => GradeAdd::Splitter,
@@ -962,7 +967,7 @@ impl Workspace {
                     return;
                 };
                 self.color.pick_grade(vec![1], false);
-                self.color.graded = None;
+                *self.color.graded_mut() = None;
                 self.send_request(Request::Color(ColorCommand::GradeClear(GradeClear {
                     target: GradeTargets {
                         clips: Some(OneOrMany::One(ClipRef::Id(*id))),
@@ -974,7 +979,7 @@ impl Workspace {
                 return;
             }
         };
-        self.color.graded = None;
+        *self.color.graded_mut() = None;
         self.send_request(req);
     }
 
@@ -992,7 +997,7 @@ impl Workspace {
         self.settle_grade(sheet_id, &of, &stored);
         let switching = self.snap.switching_clips;
         let mut switch_to = None;
-        let listed = self.color.grade_list;
+        let listed = *self.color.grade_list_mut();
         let mut list_to = None;
         let mut thumbnails = self.snap.show_thumbnails;
         let mut held = self.snap.disable_thumbnail_refresh;
@@ -1057,7 +1062,7 @@ impl Workspace {
         if self.snap.show_thumbnails {
             let zoom = match listed {
                 true => 1.0,
-                false => self.color.grade_view.zoom().max(1.0),
+                false => self.color.grade_view_mut().zoom().max(1.0),
             };
             let pixels = SHOT_HEIGHT * zoom * ui.ctx().pixels_per_point();
             let playing = self.snap.timeline.playing;
@@ -1068,11 +1073,11 @@ impl Workspace {
             let height = (pixels.ceil() as u32).next_multiple_of(SHOT_STEP);
             let keep = self
                 .color
-                .shots_want
+                .shots_want_mut()
                 .as_ref()
                 .filter(|w| w.of == target_of)
                 .map_or(height, |w| w.height.max(height));
-            self.color.shots_want = Some(ShotsWanted {
+            *self.color.shots_want_mut() = Some(ShotsWanted {
                 of: target_of,
                 height: keep,
                 refresh: !(self.snap.disable_thumbnail_refresh && playing),
@@ -1089,13 +1094,13 @@ impl Workspace {
         let selected: Vec<Port> = (self.color.picked_grade().iter())
             .map(|n| Port::Node(*n))
             .collect();
-        let current = self.color.grade_nodes.last().map(|n| Port::Node(*n));
+        let current = self.color.grade_nodes_mut().last().map(|n| Port::Node(*n));
         let graph = Graph {
             salt,
             tiles: tiles(
                 &stored,
                 (self.snap.show_thumbnails)
-                    .then(|| (&self.color.node_shots, self.shot_place(sheet_id, &of))),
+                    .then(|| (self.color.node_shots(), self.shot_place(sheet_id, &of))),
             ),
             wires: wires(&stored),
             selected: &selected,
@@ -1132,8 +1137,8 @@ impl Workspace {
         let clip = matches!(of, GradeOf::Clip(..));
         let alpha = clip.then_some(stored.alpha.is_some());
         let done = match listed {
-            true => node_editor::list(ui, &mut self.color.grade_view, &graph, menu),
-            false => node_editor::show(ui, &mut self.color.grade_view, &graph, menu, |ui| {
+            true => node_editor::list(ui, self.color.grade_view_mut(), &graph, menu),
+            false => node_editor::show(ui, self.color.grade_view_mut(), &graph, menu, |ui| {
                 field_menu(ui, &mut field_act, (clip, alpha))
             }),
         };
@@ -1147,7 +1152,7 @@ impl Workspace {
                     _ => None,
                 })
                 .collect();
-            let current = self.color.grade_nodes.last().copied();
+            let current = self.color.grade_nodes_mut().last().copied();
             let mut picked = self.color.picked_grade().to_vec();
             match off {
                 true => picked.retain(|n| !inside.contains(n) || Some(*n) == current),
@@ -1156,7 +1161,7 @@ impl Workspace {
             self.send_grade_pick(picked, current);
         }
         if let Some(at) = done.spot {
-            self.color.grade_spot = Some(at);
+            *self.color.grade_spot_mut() = Some(at);
         }
         let mut commands = done
             .link
@@ -1216,7 +1221,7 @@ impl Workspace {
         if let Some(act) = field_act {
             self.grade_field_act(&of, &stored, act);
         }
-        let mut current = self.color.grade_nodes.last().copied();
+        let mut current = self.color.grade_nodes_mut().last().copied();
         let mut picked = self.color.picked_grade().to_vec();
         match done.picked {
             Some((Port::Node(n), Pick::Active)) => {
@@ -1247,7 +1252,7 @@ impl Workspace {
     pub(super) fn send_grade_pick(&mut self, picked: Vec<u32>, current: Option<u32>) {
         let (nodes, loose) = grade_pick(picked, current);
         let page = &self.color;
-        if nodes == page.grade_nodes && loose == page.grade_loose {
+        if nodes == (*page.grade_nodes()) && loose == (*page.grade_loose()) {
             return;
         }
         let (nodes, current) = match nodes.split_last() {

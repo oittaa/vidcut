@@ -144,79 +144,79 @@ type Wants = (
 );
 
 pub(crate) struct EffectsPage {
-    pub(crate) nodes: Vec<String>,
-    pub(crate) loose: bool,
-    pub(crate) element: u8,
-    pub(crate) seen: Option<ClipId>,
-    pub(crate) viewed: Lru<ClipId, [Option<String>; 2], VIEWERS_KEPT>,
-    pub(crate) shown: Viewers,
-    pub(crate) active_viewer: Option<usize>,
-    pub(crate) viewer_rects: [Option<Rect>; 2],
-    pub(crate) alone: [Option<Alone>; 2],
-    pub(crate) cells: Option<crate::controls::video::Cells>,
-    pub(crate) held: Option<Held>,
-    pub(crate) graded: Option<crate::pages::color_page::Graded>,
-    pub(crate) grading: GradeLevel,
-    pub(crate) layer: usize,
-    pub(crate) palette: GradePalette,
-    pub(crate) color_fx_library: bool,
-    pub(crate) color_fx_favorites: bool,
-    pub(crate) primaries: PrimariesView,
-    pub(crate) curve: vidcut_commands::CurveEdit,
-    pub(crate) curve_mode: vidcut_commands::CurveMode,
-    pub(crate) curve_splines: bool,
-    pub(crate) curve_histogram: vidcut_commands::CurveHistogram,
-    pub(crate) curve_expanded: bool,
-    pub(crate) soft_clip: vidcut_commands::SoftClipEdit,
-    pub(crate) window: usize,
-    pub(crate) window_name: Option<crate::pages::color_page::WindowName>,
-    pub(crate) window_grab: Option<crate::panels::color::window_overlay::WindowGrab>,
-    pub(crate) window_drawing: Option<crate::panels::color::window_overlay::Drawing>,
-    pub(crate) window_points: Option<crate::panels::color::window_overlay::PointPick>,
-    pub(crate) qualifier_op: vidcut_project::model::QualifierPickOp,
-    pub(crate) show_3d_paths: bool,
-    pub(crate) pick_drag: Option<Vec<[f64; 2]>>,
-    pub(crate) mask: crate::panels::color::magic_mask::MaskPalette,
-    pub(crate) tracker: crate::panels::color::window_tracker::TrackerPalette,
-    pub(crate) grade_nodes: Vec<u32>,
-    pub(crate) grade_loose: bool,
-    pub(crate) grade_seen: Option<(Option<SheetKey>, GradeOf, Option<ClipId>)>,
-    pub(crate) grade_left: Lru<(Option<SheetKey>, GradeOf), u32, GRADES_LEFT_KEPT>,
-    pub(crate) grade_coming: Option<(u32, Instant)>,
-    pub(crate) ripple_base: Option<((GradeOf, u32), Copied<CopiedNode>)>,
-    pub(crate) grade_view: NodeView<Port>,
-    pub(crate) grade_list: bool,
-    pub(crate) grade_wide: bool,
-    pub(crate) grade_spot: Option<[f64; 2]>,
-    pub(crate) grade_keys: crate::panels::color::grade_keys::GradeKeys,
-    pub(crate) boxed: Option<Boxed>,
-    pub(crate) move_offsets: bool,
-    pub(crate) path_pick: Option<crate::panels::color::tracker_paths::PathPick>,
-    pub(crate) path_points: Vec<crate::panels::color::tracker_paths::PathPoint>,
-    pub(crate) path_points_on: Option<vidcut_project::model::MotionPath>,
-    pub(crate) path_tool: vidcut_commands::PathTool,
-    pub(crate) bending: Option<crate::panels::color::tracker_paths::Bending>,
-    pub(crate) graph: NodeView<String>,
-    pub(crate) asked: Vec<(Answer, Then)>,
-    pub(crate) renaming: Option<Renaming>,
-    pub(crate) replacing: Option<(ClipId, String)>,
-    pub(crate) select_tool: SelectTool,
-    pub(crate) spot: Option<(ClipId, [f64; 2])>,
-    pub(crate) copied: Vec<Node>,
-    pub(crate) away: Option<Away>,
-    pub(crate) view: (f64, f64),
-    pub(crate) zooming: Option<Zoom>,
-    pub(crate) bounds: Option<((i64, i64), (bool, bool))>,
-    pub(crate) scope_pictures: ScopePictures,
-    pub(crate) scope_want: Vec<(vidcut_settings::preferences::Scope, [i32; 2])>,
-    pub(crate) node_shots: NodeShots,
-    pub(crate) shots_want: Option<vidcut_project::scopes::ShotsWanted>,
-    pub(crate) curve_hist: Option<vidcut_project::scopes::CurveHistogramBins>,
-    pub(crate) curve_hist_want: Option<vidcut_project::scopes::CurveHistWanted>,
-    pub(crate) gallery: crate::panels::gallery::Gallery,
-    pub(crate) groups: crate::panels::color_groups::ColorGroups,
-    pub(crate) versions: crate::panels::color::versions::Versions,
-    pub(crate) registers: Option<crate::panels::color::registers::RegistersDialog>,
+    nodes: Vec<String>,
+    loose: bool,
+    element: u8,
+    seen: Option<ClipId>,
+    viewed: Lru<ClipId, [Option<String>; 2], VIEWERS_KEPT>,
+    shown: Viewers,
+    active_viewer: Option<usize>,
+    viewer_rects: [Option<Rect>; 2],
+    alone: [Option<Alone>; 2],
+    cells: Option<crate::controls::video::Cells>,
+    held: Option<Held>,
+    graded: Option<crate::pages::color_page::Graded>,
+    grading: GradeLevel,
+    layer: usize,
+    palette: GradePalette,
+    color_fx_library: bool,
+    color_fx_favorites: bool,
+    primaries: PrimariesView,
+    curve: vidcut_commands::CurveEdit,
+    curve_mode: vidcut_commands::CurveMode,
+    curve_splines: bool,
+    curve_histogram: vidcut_commands::CurveHistogram,
+    curve_expanded: bool,
+    soft_clip: vidcut_commands::SoftClipEdit,
+    window: usize,
+    window_name: Option<crate::pages::color_page::WindowName>,
+    window_grab: Option<crate::panels::color::window_overlay::WindowGrab>,
+    window_drawing: Option<crate::panels::color::window_overlay::Drawing>,
+    window_points: Option<crate::panels::color::window_overlay::PointPick>,
+    qualifier_op: vidcut_project::model::QualifierPickOp,
+    show_3d_paths: bool,
+    pick_drag: Option<Vec<[f64; 2]>>,
+    mask: crate::panels::color::magic_mask::MaskPalette,
+    tracker: crate::panels::color::window_tracker::TrackerPalette,
+    grade_nodes: Vec<u32>,
+    grade_loose: bool,
+    grade_seen: Option<(Option<SheetKey>, GradeOf, Option<ClipId>)>,
+    grade_left: Lru<(Option<SheetKey>, GradeOf), u32, GRADES_LEFT_KEPT>,
+    grade_coming: Option<(u32, Instant)>,
+    ripple_base: Option<((GradeOf, u32), Copied<CopiedNode>)>,
+    grade_view: NodeView<Port>,
+    grade_list: bool,
+    grade_wide: bool,
+    grade_spot: Option<[f64; 2]>,
+    grade_keys: crate::panels::color::grade_keys::GradeKeys,
+    boxed: Option<Boxed>,
+    move_offsets: bool,
+    path_pick: Option<crate::panels::color::tracker_paths::PathPick>,
+    path_points: Vec<crate::panels::color::tracker_paths::PathPoint>,
+    path_points_on: Option<vidcut_project::model::MotionPath>,
+    path_tool: vidcut_commands::PathTool,
+    bending: Option<crate::panels::color::tracker_paths::Bending>,
+    graph: NodeView<String>,
+    asked: Vec<(Answer, Then)>,
+    renaming: Option<Renaming>,
+    replacing: Option<(ClipId, String)>,
+    select_tool: SelectTool,
+    spot: Option<(ClipId, [f64; 2])>,
+    copied: Vec<Node>,
+    away: Option<Away>,
+    view: (f64, f64),
+    zooming: Option<Zoom>,
+    bounds: Option<((i64, i64), (bool, bool))>,
+    scope_pictures: ScopePictures,
+    scope_want: Vec<(vidcut_settings::preferences::Scope, [i32; 2])>,
+    node_shots: NodeShots,
+    shots_want: Option<vidcut_project::scopes::ShotsWanted>,
+    curve_hist: Option<vidcut_project::scopes::CurveHistogramBins>,
+    curve_hist_want: Option<vidcut_project::scopes::CurveHistWanted>,
+    gallery: crate::panels::gallery::Gallery,
+    groups: crate::panels::color_groups::ColorGroups,
+    versions: crate::panels::color::versions::Versions,
+    registers: Option<crate::panels::color::registers::RegistersDialog>,
 }
 
 impl Default for EffectsPage {
@@ -1529,5 +1529,327 @@ impl crate::pages::effects_page::EffectsPage {
         if resp.drag_stopped() {
             self.zooming = None;
         }
+    }
+}
+
+pub(crate) type PageBounds = Option<((i64, i64), (bool, bool))>;
+
+impl EffectsPage {
+    pub(crate) fn window_overlay_state(
+        &mut self,
+    ) -> crate::panels::color::window_overlay::OverlayState<'_> {
+        crate::panels::color::window_overlay::OverlayState {
+            grab: &mut self.window_grab,
+            drawing: &mut self.window_drawing,
+            points: &mut self.window_points,
+            window: &mut self.window,
+        }
+    }
+
+    pub(crate) fn graph_split_mut(
+        &mut self,
+    ) -> (&mut NodeView<String>, &[String], bool, [Option<Rect>; 2]) {
+        (&mut self.graph, &self.nodes, self.loose, self.viewer_rects)
+    }
+
+    pub(crate) fn qualifier_flags_mut(
+        &mut self,
+    ) -> (&mut vidcut_project::model::QualifierPickOp, &mut bool) {
+        (&mut self.qualifier_op, &mut self.show_3d_paths)
+    }
+    pub(crate) fn active_viewer(&self) -> &Option<usize> {
+        &self.active_viewer
+    }
+    pub(crate) fn active_viewer_mut(&mut self) -> &mut Option<usize> {
+        &mut self.active_viewer
+    }
+    pub(crate) fn alone_mut(&mut self) -> &mut [Option<Alone>; 2] {
+        &mut self.alone
+    }
+    pub(crate) fn asked(&self) -> &Vec<(Answer, Then)> {
+        &self.asked
+    }
+    pub(crate) fn asked_mut(&mut self) -> &mut Vec<(Answer, Then)> {
+        &mut self.asked
+    }
+    pub(crate) fn away(&self) -> &Option<Away> {
+        &self.away
+    }
+    pub(crate) fn away_mut(&mut self) -> &mut Option<Away> {
+        &mut self.away
+    }
+    pub(crate) fn bounds_mut(&mut self) -> &mut PageBounds {
+        &mut self.bounds
+    }
+    pub(crate) fn boxed(&self) -> &Option<Boxed> {
+        &self.boxed
+    }
+    pub(crate) fn boxed_mut(&mut self) -> &mut Option<Boxed> {
+        &mut self.boxed
+    }
+    pub(crate) fn cells_mut(&mut self) -> &mut Option<crate::controls::video::Cells> {
+        &mut self.cells
+    }
+    pub(crate) fn color_fx_favorites_mut(&mut self) -> &mut bool {
+        &mut self.color_fx_favorites
+    }
+    pub(crate) fn color_fx_library_mut(&mut self) -> &mut bool {
+        &mut self.color_fx_library
+    }
+    pub(crate) fn copied_mut(&mut self) -> &mut Vec<Node> {
+        &mut self.copied
+    }
+    pub(crate) fn curve_mut(&mut self) -> &mut vidcut_commands::CurveEdit {
+        &mut self.curve
+    }
+    pub(crate) fn curve_expanded_mut(&mut self) -> &mut bool {
+        &mut self.curve_expanded
+    }
+    pub(crate) fn curve_hist_mut(
+        &mut self,
+    ) -> &mut Option<vidcut_project::scopes::CurveHistogramBins> {
+        &mut self.curve_hist
+    }
+    pub(crate) fn curve_hist_want_mut(
+        &mut self,
+    ) -> &mut Option<vidcut_project::scopes::CurveHistWanted> {
+        &mut self.curve_hist_want
+    }
+    pub(crate) fn curve_histogram_mut(&mut self) -> &mut vidcut_commands::CurveHistogram {
+        &mut self.curve_histogram
+    }
+    pub(crate) fn curve_mode_mut(&mut self) -> &mut vidcut_commands::CurveMode {
+        &mut self.curve_mode
+    }
+    pub(crate) fn curve_splines_mut(&mut self) -> &mut bool {
+        &mut self.curve_splines
+    }
+    pub(crate) fn gallery(&self) -> &crate::panels::gallery::Gallery {
+        &self.gallery
+    }
+    pub(crate) fn gallery_mut(&mut self) -> &mut crate::panels::gallery::Gallery {
+        &mut self.gallery
+    }
+    pub(crate) fn grade_coming_mut(&mut self) -> &mut Option<(u32, Instant)> {
+        &mut self.grade_coming
+    }
+    pub(crate) fn grade_keys(&self) -> &crate::panels::color::grade_keys::GradeKeys {
+        &self.grade_keys
+    }
+    pub(crate) fn grade_keys_mut(&mut self) -> &mut crate::panels::color::grade_keys::GradeKeys {
+        &mut self.grade_keys
+    }
+    pub(crate) fn grade_list_mut(&mut self) -> &mut bool {
+        &mut self.grade_list
+    }
+    pub(crate) fn grade_nodes(&self) -> &Vec<u32> {
+        &self.grade_nodes
+    }
+    pub(crate) fn grade_nodes_mut(&mut self) -> &mut Vec<u32> {
+        &mut self.grade_nodes
+    }
+    pub(crate) fn grade_spot_mut(&mut self) -> &mut Option<[f64; 2]> {
+        &mut self.grade_spot
+    }
+    pub(crate) fn grade_view(&self) -> &NodeView<Port> {
+        &self.grade_view
+    }
+    pub(crate) fn grade_view_mut(&mut self) -> &mut NodeView<Port> {
+        &mut self.grade_view
+    }
+    pub(crate) fn grade_wide_mut(&mut self) -> &mut bool {
+        &mut self.grade_wide
+    }
+    pub(crate) fn graded(&self) -> &Option<crate::pages::color_page::Graded> {
+        &self.graded
+    }
+    pub(crate) fn graded_mut(&mut self) -> &mut Option<crate::pages::color_page::Graded> {
+        &mut self.graded
+    }
+    pub(crate) fn grading(&self) -> &GradeLevel {
+        &self.grading
+    }
+    pub(crate) fn grading_mut(&mut self) -> &mut GradeLevel {
+        &mut self.grading
+    }
+    pub(crate) fn graph(&self) -> &NodeView<String> {
+        &self.graph
+    }
+    pub(crate) fn graph_mut(&mut self) -> &mut NodeView<String> {
+        &mut self.graph
+    }
+    pub(crate) fn groups(&self) -> &crate::panels::color_groups::ColorGroups {
+        &self.groups
+    }
+    pub(crate) fn groups_mut(&mut self) -> &mut crate::panels::color_groups::ColorGroups {
+        &mut self.groups
+    }
+    pub(crate) fn held(&self) -> &Option<Held> {
+        &self.held
+    }
+    pub(crate) fn held_mut(&mut self) -> &mut Option<Held> {
+        &mut self.held
+    }
+    pub(crate) fn layer(&self) -> &usize {
+        &self.layer
+    }
+    pub(crate) fn layer_mut(&mut self) -> &mut usize {
+        &mut self.layer
+    }
+    pub(crate) fn loose_mut(&mut self) -> &mut bool {
+        &mut self.loose
+    }
+    pub(crate) fn mask(&self) -> &crate::panels::color::magic_mask::MaskPalette {
+        &self.mask
+    }
+    pub(crate) fn mask_mut(&mut self) -> &mut crate::panels::color::magic_mask::MaskPalette {
+        &mut self.mask
+    }
+    pub(crate) fn move_offsets(&self) -> &bool {
+        &self.move_offsets
+    }
+    pub(crate) fn move_offsets_mut(&mut self) -> &mut bool {
+        &mut self.move_offsets
+    }
+    pub(crate) fn node_shots(&self) -> &NodeShots {
+        &self.node_shots
+    }
+    pub(crate) fn nodes_mut(&mut self) -> &mut Vec<String> {
+        &mut self.nodes
+    }
+    pub(crate) fn palette(&self) -> &GradePalette {
+        &self.palette
+    }
+    pub(crate) fn palette_mut(&mut self) -> &mut GradePalette {
+        &mut self.palette
+    }
+    pub(crate) fn path_pick(&self) -> &Option<crate::panels::color::tracker_paths::PathPick> {
+        &self.path_pick
+    }
+    pub(crate) fn path_pick_mut(
+        &mut self,
+    ) -> &mut Option<crate::panels::color::tracker_paths::PathPick> {
+        &mut self.path_pick
+    }
+    pub(crate) fn path_tool_mut(&mut self) -> &mut vidcut_commands::PathTool {
+        &mut self.path_tool
+    }
+    pub(crate) fn pick_drag_mut(&mut self) -> &mut Option<Vec<[f64; 2]>> {
+        &mut self.pick_drag
+    }
+    pub(crate) fn primaries_mut(&mut self) -> &mut PrimariesView {
+        &mut self.primaries
+    }
+    pub(crate) fn qualifier_op_mut(&mut self) -> &mut vidcut_project::model::QualifierPickOp {
+        &mut self.qualifier_op
+    }
+    pub(crate) fn registers_mut(
+        &mut self,
+    ) -> &mut Option<crate::panels::color::registers::RegistersDialog> {
+        &mut self.registers
+    }
+    pub(crate) fn renaming_mut(&mut self) -> &mut Option<Renaming> {
+        &mut self.renaming
+    }
+    pub(crate) fn replacing_mut(&mut self) -> &mut Option<(ClipId, String)> {
+        &mut self.replacing
+    }
+    pub(crate) fn ripple_base(&self) -> &Option<((GradeOf, u32), Copied<CopiedNode>)> {
+        &self.ripple_base
+    }
+    pub(crate) fn ripple_base_mut(&mut self) -> &mut Option<((GradeOf, u32), Copied<CopiedNode>)> {
+        &mut self.ripple_base
+    }
+    pub(crate) fn scope_pictures(&self) -> &ScopePictures {
+        &self.scope_pictures
+    }
+    pub(crate) fn scope_want_mut(
+        &mut self,
+    ) -> &mut Vec<(vidcut_settings::preferences::Scope, [i32; 2])> {
+        &mut self.scope_want
+    }
+    pub(crate) fn seen(&self) -> &Option<ClipId> {
+        &self.seen
+    }
+    pub(crate) fn seen_mut(&mut self) -> &mut Option<ClipId> {
+        &mut self.seen
+    }
+    pub(crate) fn select_tool_mut(&mut self) -> &mut SelectTool {
+        &mut self.select_tool
+    }
+    pub(crate) fn shots_want_mut(&mut self) -> &mut Option<vidcut_project::scopes::ShotsWanted> {
+        &mut self.shots_want
+    }
+    pub(crate) fn show_3d_paths_mut(&mut self) -> &mut bool {
+        &mut self.show_3d_paths
+    }
+    pub(crate) fn shown(&self) -> &Viewers {
+        &self.shown
+    }
+    pub(crate) fn shown_mut(&mut self) -> &mut Viewers {
+        &mut self.shown
+    }
+    pub(crate) fn soft_clip_mut(&mut self) -> &mut vidcut_commands::SoftClipEdit {
+        &mut self.soft_clip
+    }
+    pub(crate) fn spot(&self) -> &Option<(ClipId, [f64; 2])> {
+        &self.spot
+    }
+    pub(crate) fn spot_mut(&mut self) -> &mut Option<(ClipId, [f64; 2])> {
+        &mut self.spot
+    }
+    pub(crate) fn tracker(&self) -> &crate::panels::color::window_tracker::TrackerPalette {
+        &self.tracker
+    }
+    pub(crate) fn tracker_mut(
+        &mut self,
+    ) -> &mut crate::panels::color::window_tracker::TrackerPalette {
+        &mut self.tracker
+    }
+    pub(crate) fn versions_mut(&mut self) -> &mut crate::panels::color::versions::Versions {
+        &mut self.versions
+    }
+    pub(crate) fn view_mut(&mut self) -> &mut (f64, f64) {
+        &mut self.view
+    }
+    pub(crate) fn viewed(&self) -> &Lru<ClipId, [Option<String>; 2], VIEWERS_KEPT> {
+        &self.viewed
+    }
+    pub(crate) fn viewed_mut(&mut self) -> &mut Lru<ClipId, [Option<String>; 2], VIEWERS_KEPT> {
+        &mut self.viewed
+    }
+    pub(crate) fn viewer_rects_mut(&mut self) -> &mut [Option<Rect>; 2] {
+        &mut self.viewer_rects
+    }
+    pub(crate) fn window(&self) -> &usize {
+        &self.window
+    }
+    pub(crate) fn window_mut(&mut self) -> &mut usize {
+        &mut self.window
+    }
+    pub(crate) fn window_name_mut(&mut self) -> &mut Option<crate::pages::color_page::WindowName> {
+        &mut self.window_name
+    }
+    pub(crate) fn window_points_mut(
+        &mut self,
+    ) -> &mut Option<crate::panels::color::window_overlay::PointPick> {
+        &mut self.window_points
+    }
+
+    pub(crate) fn grade_seen_mut(
+        &mut self,
+    ) -> &mut Option<(Option<SheetKey>, GradeOf, Option<ClipId>)> {
+        &mut self.grade_seen
+    }
+    pub(crate) fn grade_left_mut(
+        &mut self,
+    ) -> &mut Lru<(Option<SheetKey>, GradeOf), u32, GRADES_LEFT_KEPT> {
+        &mut self.grade_left
+    }
+    pub(crate) fn grade_loose(&self) -> &bool {
+        &self.grade_loose
+    }
+    pub(crate) fn grade_loose_mut(&mut self) -> &mut bool {
+        &mut self.grade_loose
     }
 }
