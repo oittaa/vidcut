@@ -458,11 +458,9 @@ impl Workspace {
             .collect()
     }
 
-    pub(super) const METER_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
-
     pub(crate) fn keep_meters_live(&self, ctx: &egui::Context, levels: &[f32]) {
         if self.sound.meters_live(levels, self.snap.timeline.playing) {
-            ctx.request_repaint_after(Self::METER_FRAME);
+            ctx.request_repaint_after(super::METER_FRAME);
         }
     }
 
@@ -749,7 +747,7 @@ impl Workspace {
             .sound
             .meters_live(&meters.mix, self.snap.timeline.playing)
         {
-            ui.ctx().request_repaint_after(Self::METER_FRAME);
+            ui.ctx().request_repaint_after(super::METER_FRAME);
         }
     }
 
@@ -891,7 +889,9 @@ impl Workspace {
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
             self.isolation_controls(sheet_id, ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);
-            self.ducking_controls(ui, p, sheet_id, t);
+            for req in self.sound.ducking_controls(ui, p, sheet_id, t) {
+                self.send_request(req);
+            }
             let trim_active = t.polarity || t.trim_db != 0.0;
             if ui
                 .selectable_label(trim_active, RichText::new("Input").small())
@@ -904,7 +904,11 @@ impl Workspace {
             for stage in t.effects_order.stages() {
                 match stage {
                     StripStage::Fx => self.inserts_row(ui, t),
-                    StripStage::Dy => self.dynamics_controls(ui, t),
+                    StripStage::Dy => {
+                        if let Some(req) = self.sound.dynamics_controls(ui, p, t) {
+                            self.send_request(req);
+                        }
+                    }
                     StripStage::Eq => {
                         if let Some(req) = self.sound.equalizer_controls(ui, p, t) {
                             self.send_request(req);
@@ -1098,9 +1102,13 @@ impl Workspace {
             self.effects_order_row(ui, Fader::Bus(b.id), b.effects_order);
             if b.effects_order.fx_before_dy() {
                 self.bus_inserts_row(ui, b);
-                self.bus_dynamics_controls(ui, b);
+                if let Some(req) = self.sound.bus_dynamics_controls(ui, p, b) {
+                    self.send_request(req);
+                }
             } else {
-                self.bus_dynamics_controls(ui, b);
+                if let Some(req) = self.sound.bus_dynamics_controls(ui, p, b) {
+                    self.send_request(req);
+                }
                 self.bus_inserts_row(ui, b);
             }
             if !b.outputs.is_empty() || !b.sends.is_empty() {
@@ -1572,7 +1580,7 @@ impl Workspace {
         }
         let playing = self.snap.active().playing;
         if self.sound.meters_live(&level, playing) {
-            ui.ctx().request_repaint_after(Self::METER_FRAME);
+            ui.ctx().request_repaint_after(super::METER_FRAME);
         }
     }
 }

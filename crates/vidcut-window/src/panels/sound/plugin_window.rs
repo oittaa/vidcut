@@ -19,7 +19,6 @@ use crate::controls::number::slider;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::controls::video::wake;
-use crate::frame::workspace::Workspace;
 
 const NATIVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
@@ -514,14 +513,15 @@ impl PluginDialog {
     }
 }
 
-impl Workspace {
+impl crate::panels::sound::SoundUi {
     pub(crate) fn open_clip_plugin(
         &mut self,
+        project: Option<&Project>,
         clip: ClipId,
         index: usize,
         native: Option<bool>,
     ) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
+        let p = project.ok_or("Open a project first")?;
         let c = p
             .clip(&p.open_sheet(), clip)
             .ok_or_else(|| format!("no clip {clip}"))?;
@@ -532,7 +532,7 @@ impl Workspace {
             .ok_or_else(|| format!("{clip} has no audio plugin {index}"))?
             .clone();
         let target = PluginTarget::Clip { clip, index };
-        if let Some(d) = self.sound.plugin.as_mut()
+        if let Some(d) = self.plugin.as_mut()
             && d.target == target
             && d.same_plugin(&plug)
         {
@@ -547,11 +547,11 @@ impl Workspace {
                 p.tracks(&p.open_sheet()).at(ti).format.channels() as u16
             })
             .max(1);
-        self.sound.plugin = Some(PluginDialog::open(
+        self.plugin = Some(PluginDialog::open(
             target,
             plug,
-            self.sound.plugins.catalog.as_ref(),
-            &self.sound.plugins.prefs,
+            self.plugins.catalog.as_ref(),
+            &self.plugins.prefs,
             rate,
             ch,
             native,
@@ -559,18 +559,23 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn plugin_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.sound.plugin.take() else {
-            return;
+    pub(crate) fn plugin_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        let Some(mut d) = self.plugin.take() else {
+            return Vec::new();
         };
-        let Some(p) = self.project_shared() else {
-            return;
+        let Some(p) = project else {
+            return Vec::new();
         };
-        let Some(latest) = d.current(&p, sheet_id).cloned() else {
-            return;
+        let Some(latest) = d.current(p, sheet_id).cloned() else {
+            return Vec::new();
         };
         if !d.same_plugin(&latest) {
-            return;
+            return Vec::new();
         }
         d.ensure_started(ctx);
         let mut commits: Vec<Request> = Vec::new();
@@ -605,7 +610,7 @@ impl Workspace {
         let mut do_copy = false;
         let mut do_paste = false;
         let can_paste = matches!(
-            &self.sound.mixer.copied_effect,
+            &self.mixer.copied_effect,
             Some(CopiedEffect::Plugin(copied)) if d.same_plugin(copied)
         );
 
@@ -796,10 +801,10 @@ impl Workspace {
             });
 
         if do_copy {
-            self.sound.mixer.copied_effect = Some(CopiedEffect::Plugin(d.spec.clone()));
+            self.mixer.copied_effect = Some(CopiedEffect::Plugin(d.spec.clone()));
         }
         if do_paste
-            && let Some(CopiedEffect::Plugin(copied)) = self.sound.mixer.copied_effect.clone()
+            && let Some(CopiedEffect::Plugin(copied)) = self.mixer.copied_effect.clone()
             && let Some(commit) = d.paste_settings(&copied)
         {
             commits.push(commit);
@@ -845,11 +850,15 @@ impl Workspace {
                 commits.push(d.commit_request(None, &params, state.as_deref(), false));
             }
         }
-        for req in commits {
-            d.sent.push(self.send_request_answered(req));
-        }
         if open {
-            self.sound.plugin = Some(d);
+            self.plugin = Some(d);
+        }
+        commits
+    }
+
+    pub(crate) fn plugin_record_sent(&mut self, answers: impl IntoIterator<Item = Answer>) {
+        if let Some(d) = self.plugin.as_mut() {
+            d.sent.extend(answers);
         }
     }
 }

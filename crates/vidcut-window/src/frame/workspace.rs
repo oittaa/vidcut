@@ -5366,6 +5366,71 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    pub(crate) fn toggle_duck(&mut self, sheet_id: &SheetId, track: TrackId) {
+        let project = self.project_shared();
+        if let Some(req) = self.sound.toggle_duck(project.as_deref(), sheet_id, track) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn ducking_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let playhead = self.drawn_playhead();
+        let at = self.glided_playhead(playhead);
+        for req in self.sound.ducking_windows(
+            self.snap.project(),
+            &self.live,
+            (playhead, at),
+            sheet_id,
+            ctx,
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn open_track_dynamics(
+        &mut self,
+        id: vidcut_project::model::BusOrTrack,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        self.sound.open_track_dynamics(project.as_deref(), id)
+    }
+
+    pub(crate) fn track_dynamics_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let out = self.sound.track_dynamics_window(
+            self.snap.project(),
+            &self.live,
+            self.snap.timeline.playing,
+            sheet_id,
+            ctx,
+        );
+        if let Some(req) = out.send {
+            self.send_request(req);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn open_clip_plugin(
+        &mut self,
+        clip: ClipId,
+        index: usize,
+        native: Option<bool>,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        self.sound
+            .open_clip_plugin(project.as_deref(), clip, index, native)
+    }
+
+    pub(crate) fn plugin_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let commits = self.sound.plugin_window(self.snap.project(), sheet_id, ctx);
+        let answers: Vec<_> = commits
+            .into_iter()
+            .map(|req| self.send_request_answered(req))
+            .collect();
+        self.sound.plugin_record_sent(answers);
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

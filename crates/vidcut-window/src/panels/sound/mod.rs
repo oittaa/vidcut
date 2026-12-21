@@ -23,6 +23,8 @@ use vidcut_project::model::{Strip, TrackId, TrackOrVca};
 use vidcut_project::playback::Levels;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo};
 
+pub(super) const METER_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
 #[derive(Default)]
 pub(crate) struct SoundUi {
     levels: Option<vidcut_project::playback::Levels>,
