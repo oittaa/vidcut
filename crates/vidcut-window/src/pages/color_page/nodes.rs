@@ -26,10 +26,10 @@ use super::model::{
     SWITCHING, WINDOW_ADDS, last_corrector, qualifier_held, stepped, switched_to,
 };
 use super::qualifiers::{
-    from_number, grade_clip_target, grade_group_target, grade_target, grade_targets,
-    grade_timeline_target, to_number,
+    from_number, grade_clip_target, grade_group_target, grade_target, to_number,
 };
 use super::wheels::layer_dots;
+use crate::controls::grade_target::{grade_targets, grade_timeline_target};
 use vidcut_project::lookup;
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::grade_mattes;
