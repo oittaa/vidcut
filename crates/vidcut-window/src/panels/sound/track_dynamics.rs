@@ -27,7 +27,6 @@ use crate::controls::dialog;
 use crate::controls::kept::landing;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 
 const WIDTH: f32 = 800.0;
 const GRAPH_SIZE: f32 = 150.0;
@@ -595,9 +594,19 @@ fn to_dynamics_set(d: &TrackDynamics) -> TrackDynamicsSet {
     }
 }
 
-impl Workspace {
-    pub(crate) fn open_track_dynamics(&mut self, id: BusOrTrack) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
+#[derive(Default)]
+pub(crate) struct DynamicsOut {
+    pub(crate) send: Option<Request>,
+    pub(crate) say: Option<String>,
+}
+
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn open_track_dynamics(
+        &mut self,
+        project: Option<&Project>,
+        id: BusOrTrack,
+    ) -> Result<(), String> {
+        let p = project.ok_or("Open a project first")?;
         match id {
             BusOrTrack::Bus(bus) => {
                 if p.bus(bus).is_none() {
@@ -615,7 +624,7 @@ impl Workspace {
             }
         }
         let users = crate::bridge::ask().dynamics_user_presets();
-        self.sound.track_dynamics = TrackDynamicsUi {
+        self.track_dynamics = TrackDynamicsUi {
             open: Some(id),
             users,
             ..TrackDynamicsUi::default()
@@ -623,8 +632,14 @@ impl Workspace {
         Ok(())
     }
 
-    pub(super) fn dynamics_controls(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
+    pub(super) fn dynamics_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        t: TrackView<'_>,
+    ) -> Option<Request> {
         let d = t.dynamics.clone().unwrap_or_else(dynamics::first);
+        let mut send = None;
         ui.horizontal(|ui| {
             ui.label("DY");
             let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
@@ -632,9 +647,9 @@ impl Workspace {
             plot(ui, rect, &d, false);
             let r = r.on_hover_text("Dynamics: Click To Bypass, Double-Click To Open");
             if r.double_clicked() {
-                let _ = self.open_track_dynamics(BusOrTrack::Track(t.id));
+                let _ = self.open_track_dynamics(Some(p), BusOrTrack::Track(t.id));
             } else if r.clicked() {
-                self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                send = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                     dynamics: Some(Some(Box::new(TrackDynamicsSet {
                         on: Some(!d.on),
                         ..TrackDynamicsSet::default()
@@ -643,10 +658,17 @@ impl Workspace {
                 })));
             }
         });
+        send
     }
 
-    pub(super) fn bus_dynamics_controls(&mut self, ui: &mut egui::Ui, b: &Bus) {
+    pub(super) fn bus_dynamics_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        b: &Bus,
+    ) -> Option<Request> {
         let d = b.dynamics.clone().unwrap_or_else(dynamics::first);
+        let mut send = None;
         ui.horizontal(|ui| {
             ui.label("DY");
             let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
@@ -654,9 +676,9 @@ impl Workspace {
             plot(ui, rect, &d, true);
             let r = r.on_hover_text("Dynamics: Click To Bypass, Double-Click To Open");
             if r.double_clicked() {
-                let _ = self.open_track_dynamics(BusOrTrack::Bus(b.id));
+                let _ = self.open_track_dynamics(Some(p), BusOrTrack::Bus(b.id));
             } else if r.clicked() {
-                self.send_request(Request::Sound(SoundCommand::BusSet(BusSet {
+                send = Some(Request::Sound(SoundCommand::BusSet(BusSet {
                     dynamics: Some(Some(Box::new(TrackDynamicsSet {
                         on: Some(!d.on),
                         ..TrackDynamicsSet::default()
@@ -665,20 +687,17 @@ impl Workspace {
                 })));
             }
         });
+        send
     }
 
     fn live_dynamics_meters(
         &self,
         p: &Project,
+        playing: bool,
         id: BusOrTrack,
         source: Option<BusOrTrack>,
     ) -> MeterView {
-        let Some(levels) = self
-            .sound
-            .levels
-            .as_ref()
-            .filter(|_| self.snap.timeline.playing)
-        else {
+        let Some(levels) = self.levels.as_ref().filter(|_| playing) else {
             return MeterView::default();
         };
         let own = levels.strips.iter().find(|s| s.id == id);
@@ -705,18 +724,26 @@ impl Workspace {
         out
     }
 
-    pub(crate) fn track_dynamics_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.sound.track_dynamics.open else {
-            return;
+    pub(crate) fn track_dynamics_window(
+        &mut self,
+        project: Option<&Project>,
+        live: &crate::bridge::Bridge,
+        playing: bool,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> DynamicsOut {
+        let mut out = DynamicsOut::default();
+        let Some(id) = self.track_dynamics.open else {
+            return out;
         };
-        let Some(p) = self.project_shared() else {
-            return;
+        let Some(p) = project else {
+            return out;
         };
-        let Some((stored, name, bus)) = stored(&p, sheet_id, id) else {
-            self.sound.track_dynamics = TrackDynamicsUi::default();
-            return;
+        let Some((stored, name, bus)) = stored(p, sheet_id, id) else {
+            self.track_dynamics = TrackDynamicsUi::default();
+            return out;
         };
-        let draft = self.sound.track_dynamics.draft.take().filter(|d| {
+        let draft = self.track_dynamics.draft.take().filter(|d| {
             d.owners == [id]
                 && d.since
                     .is_none_or(|s| landing(&d.to, s.elapsed(), &d.from, &stored).is_some())
@@ -725,9 +752,9 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| stored.clone(), |d| d.to.clone());
         let mut d = shown.clone();
-        let sources = sources(&p, sheet_id, id);
-        let users = self.sound.track_dynamics.users.clone();
-        let meters = self.live_dynamics_meters(&p, id, d.sidechain.source);
+        let sources = sources(p, sheet_id, id);
+        let users = self.track_dynamics.users.clone();
+        let meters = self.live_dynamics_meters(p, playing, id, d.sidechain.source);
         let mut open = true;
         let (mut held, mut reset_clicked, mut close) = (false, false, false);
         let mut preset_action = PresetAction::None;
@@ -764,35 +791,34 @@ impl Workspace {
             });
         });
         if let Some(res) = self
-            .sound
             .track_dynamics
             .pending
             .as_ref()
             .and_then(crate::controls::ask::Ask::take)
         {
-            self.sound.track_dynamics.pending = None;
+            self.track_dynamics.pending = None;
             match res {
                 Ok(_) => {
-                    self.sound.track_dynamics.users = crate::bridge::ask().dynamics_user_presets();
+                    self.track_dynamics.users = crate::bridge::ask().dynamics_user_presets();
                 }
-                Err(e) => self.say(e.message),
+                Err(e) => out.say = Some(e.message),
             }
         }
         match preset_action {
             PresetAction::None => {}
             PresetAction::Save => {
-                self.sound.track_dynamics.confirm_replace = None;
-                self.sound.track_dynamics.save_prompt = Some((String::new(), true));
+                self.track_dynamics.confirm_replace = None;
+                self.track_dynamics.save_prompt = Some((String::new(), true));
             }
             PresetAction::Delete(preset_name) => {
-                self.sound.track_dynamics.pending = Some(crate::controls::ask::Ask::send_request(
-                    &self.live,
+                self.track_dynamics.pending = Some(crate::controls::ask::Ask::send_request(
+                    live,
                     ctx,
                     Request::Sound(SoundCommand::DynamicsPresetsDelete { name: preset_name }),
                 ));
             }
         }
-        if let Some((mut preset_name, mut focus)) = self.sound.track_dynamics.save_prompt.take() {
+        if let Some((mut preset_name, mut focus)) = self.track_dynamics.save_prompt.take() {
             let prompt = dialog::NamePrompt {
                 title: "Save Dynamics Preset",
                 form_id: "dynamics-preset-save-form",
@@ -803,18 +829,17 @@ impl Workspace {
                 Some(true) => {
                     let want = preset_name.trim().to_lowercase();
                     let exists = self
-                        .sound
                         .track_dynamics
                         .users
                         .iter()
                         .any(|p| p.name.to_lowercase() == want);
                     if exists {
-                        self.sound.track_dynamics.confirm_replace =
+                        self.track_dynamics.confirm_replace =
                             Some((preset_name.trim().to_string(), d.clone()));
                     } else {
-                        self.sound.track_dynamics.pending =
+                        self.track_dynamics.pending =
                             Some(crate::controls::ask::Ask::send_request(
-                                &self.live,
+                                live,
                                 ctx,
                                 Request::Sound(SoundCommand::DynamicsPresetsSave {
                                     name: preset_name,
@@ -826,10 +851,10 @@ impl Workspace {
                     }
                 }
                 Some(false) => {}
-                None => self.sound.track_dynamics.save_prompt = Some((preset_name, focus)),
+                None => self.track_dynamics.save_prompt = Some((preset_name, focus)),
             }
         }
-        if let Some((replace_name, snap)) = self.sound.track_dynamics.confirm_replace.take() {
+        if let Some((replace_name, snap)) = self.track_dynamics.confirm_replace.take() {
             let (mut keep, mut replace) = (true, false);
             let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
             dialog::window(ctx, "Replace Preset", &mut keep, |ui| {
@@ -840,8 +865,8 @@ impl Workspace {
                 });
             });
             if replace {
-                self.sound.track_dynamics.pending = Some(crate::controls::ask::Ask::send_request(
-                    &self.live,
+                self.track_dynamics.pending = Some(crate::controls::ask::Ask::send_request(
+                    live,
                     ctx,
                     Request::Sound(SoundCommand::DynamicsPresetsSave {
                         name: replace_name,
@@ -851,12 +876,12 @@ impl Workspace {
                     }),
                 ));
             } else if keep && !cancel {
-                self.sound.track_dynamics.confirm_replace = Some((replace_name, snap));
+                self.track_dynamics.confirm_replace = Some((replace_name, snap));
             }
         }
-        let send_dynamics = |ws: &mut Workspace, set: Option<TrackDynamicsSet>| {
+        let dynamics_req = |set: Option<TrackDynamicsSet>| {
             let dynamics = Some(set.map(Box::new));
-            let req = match id {
+            match id {
                 BusOrTrack::Bus(bid) => Request::Sound(SoundCommand::BusSet(BusSet {
                     dynamics,
                     ..BusSet::new(bid)
@@ -865,8 +890,7 @@ impl Workspace {
                     dynamics,
                     ..TrackSet::new(tid.into())
                 })),
-            };
-            ws.send_request(req);
+            }
         };
         let now = Some(Instant::now());
         let draft_of = |from: TrackDynamics, to: TrackDynamics, since| Draft {
@@ -875,20 +899,20 @@ impl Workspace {
             to,
             since,
         };
-        self.sound.track_dynamics.draft = if reset_clicked {
+        self.track_dynamics.draft = if reset_clicked {
             let to = reset(&stored);
             let set = match to.sidechain.source {
                 Some(_) => change(&stored, &to, bus),
                 None => None,
             };
-            send_dynamics(self, set);
+            out.send = Some(dynamics_req(set));
             Some(draft_of(stored.clone(), to, now))
         } else if held {
             Some(draft_of(stored.clone(), d, None))
         } else if d != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {
             match change(&stored, &d, bus) {
                 Some(set) => {
-                    send_dynamics(self, Some(set));
+                    out.send = Some(dynamics_req(Some(set)));
                     Some(draft_of(stored.clone(), d, now))
                 }
                 None => None,
@@ -896,12 +920,13 @@ impl Workspace {
         } else {
             draft
         };
-        if self.snap.timeline.playing {
-            ctx.request_repaint_after(Self::METER_FRAME);
+        if playing {
+            ctx.request_repaint_after(super::METER_FRAME);
         }
         if !open || close {
-            self.sound.track_dynamics = TrackDynamicsUi::default();
+            self.track_dynamics = TrackDynamicsUi::default();
         }
+        out
     }
 }
 

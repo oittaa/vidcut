@@ -2,14 +2,14 @@ pub(crate) mod bus_assign;
 pub(crate) mod bus_format;
 pub(crate) mod bus_sends;
 pub(crate) mod compressor;
-mod ducking;
+pub(crate) mod ducking;
 pub(crate) mod equalizer;
 pub(crate) mod inserts;
 pub(crate) mod loudness;
 pub(crate) mod mixer;
 pub(crate) mod plugin_window;
 pub(crate) mod recording;
-mod track_dynamics;
+pub(crate) mod track_dynamics;
 pub(crate) mod track_equalizer;
 mod track_leveler;
 pub(crate) mod track_pan;
@@ -22,6 +22,8 @@ use vidcut_project::automation::Param;
 use vidcut_project::model::{Strip, TrackId, TrackOrVca};
 use vidcut_project::playback::Levels;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo};
+
+pub(super) const METER_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 
 #[derive(Default)]
 pub(crate) struct SoundUi {

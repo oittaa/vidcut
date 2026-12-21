@@ -891,7 +891,9 @@ impl Workspace {
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
             self.isolation_controls(sheet_id, ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);
-            self.ducking_controls(ui, p, sheet_id, t);
+            if let Some(req) = self.sound.ducking_controls(ui, p, sheet_id, t) {
+                self.send_request(req);
+            }
             let trim_active = t.polarity || t.trim_db != 0.0;
             if ui
                 .selectable_label(trim_active, RichText::new("Input").small())
@@ -904,7 +906,11 @@ impl Workspace {
             for stage in t.effects_order.stages() {
                 match stage {
                     StripStage::Fx => self.inserts_row(ui, t),
-                    StripStage::Dy => self.dynamics_controls(ui, t),
+                    StripStage::Dy => {
+                        if let Some(req) = self.sound.dynamics_controls(ui, p, t) {
+                            self.send_request(req);
+                        }
+                    }
                     StripStage::Eq => {
                         if let Some(req) = self.sound.equalizer_controls(ui, p, t) {
                             self.send_request(req);
@@ -1098,9 +1104,13 @@ impl Workspace {
             self.effects_order_row(ui, Fader::Bus(b.id), b.effects_order);
             if b.effects_order.fx_before_dy() {
                 self.bus_inserts_row(ui, b);
-                self.bus_dynamics_controls(ui, b);
+                if let Some(req) = self.sound.bus_dynamics_controls(ui, p, b) {
+                    self.send_request(req);
+                }
             } else {
-                self.bus_dynamics_controls(ui, b);
+                if let Some(req) = self.sound.bus_dynamics_controls(ui, p, b) {
+                    self.send_request(req);
+                }
                 self.bus_inserts_row(ui, b);
             }
             if !b.outputs.is_empty() || !b.sends.is_empty() {

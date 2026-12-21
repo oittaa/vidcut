@@ -596,7 +596,9 @@ impl Workspace {
                     }
                     row_label(ui, "Ducking", t.duck.as_ref().is_some_and(|d| d.on));
                     ui.horizontal(|ui| {
-                        self.ducking_controls(ui, p, sheet_id, t);
+                        if let Some(req) = self.sound.ducking_controls(ui, p, sheet_id, t) {
+                            self.send_request(req);
+                        }
                     });
                     ui.end_row();
                 },
