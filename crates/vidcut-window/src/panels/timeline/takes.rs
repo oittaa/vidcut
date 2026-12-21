@@ -69,7 +69,7 @@ impl crate::panels::timeline::TimelineView {
         req
     }
 
-    pub(crate) fn close_takes(&mut self, p: &Project, sheet_id: &SheetId) -> Option<Request> {
+    fn close_takes(&mut self, p: &Project, sheet_id: &SheetId) -> Option<Request> {
         let panel = self.takes.take()?;
         let current = (p.clip(sheet_id, panel.clip))
             .and_then(|c| c.clip.takes.as_ref())
@@ -95,34 +95,35 @@ impl crate::panels::timeline::TimelineView {
     ) -> Option<Request> {
         let edit = page == Page::Edit;
         let one = match selected_clips {
-            &[id] => project.and_then(|p| p.clip(sheet_id, id).map(|c| c.clip.clone())),
+            &[id] => project.and_then(|p| p.clip(sheet_id, id).map(|c| c.clip)),
             _ => None,
         };
         let one = one.filter(|_| edit);
-        let able = (one.as_ref())
+        let able = one
             .is_some_and(|c| project.is_some_and(|p| lookup::takes::able(p, sheet_id, c).is_ok()));
+        let mut req = None;
         if ui
             .add_enabled(able, egui::Button::new("Take Selector"))
             .clicked()
-            && let Some(c) = &one
+            && let Some(c) = one
         {
+            req = self.open_takes(c);
             ui.close();
-            return self.open_takes(c);
         }
-        let selector = (one.as_ref())
+        let selector = one
             .and_then(|c| c.takes.as_ref())
             .is_some_and(|t| t.list.len() > 1);
         if ui
             .add_enabled(selector, egui::Button::new("Finalize Take"))
             .clicked()
-            && let Some(c) = &one
+            && let Some(c) = one
         {
-            ui.close();
-            return Some(Request::Edit(EditCommand::TakeFinalize {
+            req = Some(Request::Edit(EditCommand::TakeFinalize {
                 clip: ClipRef::Id(c.id),
             }));
+            ui.close();
         }
-        None
+        req
     }
 
     pub(crate) fn take_panel(
@@ -284,9 +285,7 @@ impl crate::panels::timeline::TimelineView {
         }
         sent
     }
-}
 
-impl crate::panels::timeline::TimelineView {
     pub(super) fn take_drop(&mut self, pos: egui::Pos2) -> Option<ClipId> {
         let panel = self.takes.as_mut()?;
         if !panel.rect.contains(pos) {
