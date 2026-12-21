@@ -4525,6 +4525,345 @@ impl Workspace {
         self.export
             .strip_grades(self.snap.timeline.position, &self.snap.selection.thumbnails)
     }
+
+    fn gallery_snap<'a>(
+        &'a self,
+        project: Option<&'a Project>,
+    ) -> crate::panels::gallery::GallerySnap<'a> {
+        crate::panels::gallery::GallerySnap {
+            project,
+            powergrades: &self.snap.powergrades,
+            still_dir: &self.snap.still_dir,
+            powergrades_dir: &self.snap.powergrades_dir,
+            selected_stills: &self.snap.selection.stills,
+            selected_clips: &self.snap.selection.clips,
+            position: self.snap.timeline.position,
+        }
+    }
+
+    pub(crate) fn shown_album(&self) -> Option<vidcut_project::model::AlbumId> {
+        self.color
+            .gallery
+            .shown_album(self.project(), &self.snap.powergrades)
+    }
+
+    pub(crate) fn active_wipe_still_id(&self) -> Option<vidcut_project::model::StillId> {
+        let snap = self.gallery_snap(self.project());
+        self.color.gallery.active_wipe_still_id(&snap)
+    }
+
+    pub(crate) fn wipe_target(&self) -> Option<(PathBuf, vidcut_project::model::WipeParams)> {
+        let snap = self.gallery_snap(self.project());
+        self.color
+            .gallery
+            .wipe_target(self.desk.page == Page::Color, &snap)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_gallery(
+        &mut self,
+        sheet_id: &SheetId,
+        album: Option<vidcut_project::model::AlbumId>,
+        albums: Option<bool>,
+        memories: Option<bool>,
+        album_sort: Option<vidcut_project::model::AlbumSort>,
+        album_sort_order: Option<vidcut_project::model::SortOrder>,
+        preview_memory: Option<bool>,
+    ) -> Result<(), String> {
+        self.color.gallery.set_gallery(
+            self.snap.project(),
+            &self.snap.powergrades,
+            album,
+            albums,
+            memories,
+            album_sort,
+            album_sort_order,
+        )?;
+        if let Some(on) = preview_memory {
+            self.set_preview_memory(sheet_id, on);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_wipe(&mut self, set: crate::panels::gallery::WipeSet) -> Result<(), String> {
+        let snap = crate::panels::gallery::GallerySnap {
+            project: self.snap.project(),
+            powergrades: &self.snap.powergrades,
+            still_dir: &self.snap.still_dir,
+            powergrades_dir: &self.snap.powergrades_dir,
+            selected_stills: &self.snap.selection.stills,
+            selected_clips: &self.snap.selection.clips,
+            position: self.snap.timeline.position,
+        };
+        self.color.gallery.set_wipe(&snap, set)
+    }
+
+    pub(crate) fn toggle_wipe(&mut self) {
+        let snap = crate::panels::gallery::GallerySnap {
+            project: self.snap.project(),
+            powergrades: &self.snap.powergrades,
+            still_dir: &self.snap.still_dir,
+            powergrades_dir: &self.snap.powergrades_dir,
+            selected_stills: &self.snap.selection.stills,
+            selected_clips: &self.snap.selection.clips,
+            position: self.snap.timeline.position,
+        };
+        self.color.gallery.toggle_wipe(&snap);
+    }
+
+    pub(crate) fn step_wipe_still(&mut self, delta: isize) {
+        let snap = crate::panels::gallery::GallerySnap {
+            project: self.snap.project(),
+            powergrades: &self.snap.powergrades,
+            still_dir: &self.snap.still_dir,
+            powergrades_dir: &self.snap.powergrades_dir,
+            selected_stills: &self.snap.selection.stills,
+            selected_clips: &self.snap.selection.clips,
+            position: self.snap.timeline.position,
+        };
+        self.color.gallery.step_wipe_still(&snap, delta);
+    }
+
+    pub(crate) fn toggle_preview_memory(&mut self, sheet_id: &SheetId) {
+        let on = self.color.gallery.preview_memory.is_none();
+        self.set_preview_memory(sheet_id, on);
+    }
+
+    pub(crate) fn set_preview_memory(&mut self, sheet_id: &SheetId, on: bool) {
+        let level = self.shown_level(sheet_id);
+        let color_clip = self.color_clip();
+        if let Some(req) = self.color.gallery.set_preview_memory(
+            self.snap.project(),
+            sheet_id,
+            level,
+            color_clip,
+            on,
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn gallery_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let level = self.shown_level(sheet_id);
+        let layer = self.shown_layer();
+        let color_clip = self.color_clip();
+        let grade_target = self.grade_shown(sheet_id).map(|(of, _, _)| (of, 0, 0));
+        let env = crate::panels::gallery::GalleryPanelEnv {
+            snap: crate::panels::gallery::GallerySnap {
+                project: project.as_deref(),
+                powergrades: &self.snap.powergrades,
+                still_dir: &self.snap.still_dir,
+                powergrades_dir: &self.snap.powergrades_dir,
+                selected_stills: &self.snap.selection.stills,
+                selected_clips: &self.snap.selection.clips,
+                position: self.snap.timeline.position,
+            },
+            project: project.clone(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            level,
+            layer,
+            color_clip,
+            grade_target,
+            live: &self.live,
+        };
+        let out = self.color.gallery.gallery_panel(ui, &env);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some(req) = out.ask_album {
+            let answer = self.send_request_answered(req);
+            self.color.gallery.set_pending_album(answer);
+        }
+        if let Some(req) = out.ask_move {
+            let answer = self.send_request_answered(req);
+            self.color.gallery.set_pending_move(answer);
+        }
+        if let Some((album, with_output_lut)) = out.pick_import {
+            let filters: [(&str, &[&str]); 1] = [(
+                "Gallery Stills",
+                &[
+                    "drx", "dpx", "cin", "tif", "tiff", "jpg", "jpeg", "png", "ppm", "bmp", "xpm",
+                    "exr",
+                ],
+            )];
+            let fut = self
+                .desk
+                .pickers
+                .pick_files("Import Stills", Path::new(""), &filters);
+            self.color.gallery.queue_import(
+                album,
+                with_output_lut,
+                crate::controls::ask::PickedFiles::ask(ui.ctx(), fut),
+            );
+        }
+        if out.preview_memory {
+            self.toggle_preview_memory(sheet_id);
+        }
+    }
+
+    pub(crate) fn gallery_import_tick(&mut self) {
+        for req in self.color.gallery.gallery_import_tick() {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn save_memory(&self, sheet_id: &SheetId, slot: char) {
+        let req = crate::panels::gallery::Gallery::save_memory(
+            self.snap.timeline.position,
+            self.shown_level(sheet_id),
+            slot,
+        );
+        self.send_request(req);
+    }
+
+    pub(crate) fn apply_still(&self, sheet_id: &SheetId, id: vidcut_project::model::StillId) {
+        self.send_request(crate::panels::gallery::Gallery::apply_still(
+            self.shown_level(sheet_id),
+            id,
+        ));
+    }
+
+    pub(crate) fn apply_still_keys(
+        &self,
+        sheet_id: &SheetId,
+        id: vidcut_project::model::StillId,
+        keys: vidcut_project::model::ApplyKeys,
+    ) {
+        self.send_request(crate::panels::gallery::Gallery::apply_still_keys(
+            self.snap.timeline.position,
+            self.shown_level(sheet_id),
+            id,
+            keys,
+        ));
+    }
+
+    pub(crate) fn load_memory(&self, sheet_id: &SheetId, slot: char) {
+        if let Some(req) = crate::panels::gallery::Gallery::load_memory(
+            self.project(),
+            self.shown_level(sheet_id),
+            self.shown_layer(),
+            slot,
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn append_still_at(
+        &self,
+        sheet_id: &SheetId,
+        id: vidcut_project::model::StillId,
+        target: Option<(u32, usize)>,
+        compound: bool,
+    ) {
+        let grade_target = self.grade_shown(sheet_id).map(|(of, _, _)| (of, 0, 0));
+        self.send_request(crate::panels::gallery::Gallery::append_still_at(
+            self.shown_level(sheet_id),
+            grade_target.as_ref(),
+            id,
+            target,
+            compound,
+        ));
+    }
+
+    pub(crate) fn grab_still(&self, sheet_id: &SheetId) {
+        let snap = self.gallery_snap(self.project());
+        self.send_request(
+            self.color
+                .gallery
+                .grab_still(&snap, self.shown_level(sheet_id)),
+        );
+    }
+
+    pub(crate) fn wipe_controls(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: egui::Rect,
+    ) -> bool {
+        let snap = crate::panels::gallery::GallerySnap {
+            project: self.snap.project(),
+            powergrades: &self.snap.powergrades,
+            still_dir: &self.snap.still_dir,
+            powergrades_dir: &self.snap.powergrades_dir,
+            selected_stills: &self.snap.selection.stills,
+            selected_clips: &self.snap.selection.clips,
+            position: self.snap.timeline.position,
+        };
+        self.color
+            .gallery
+            .wipe_controls(self.desk.page == Page::Color, &snap, ui, resp, picture)
+    }
+
+    pub(crate) fn split_screen_view(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        area: egui::Rect,
+    ) {
+        let project = self.shown_project();
+        let level = self.shown_level(sheet_id);
+        let active_clip = self.color_clip();
+        let active_node = self.color.grade_nodes.last().copied().unwrap_or(1);
+        let colors = self.timeline_colors();
+        let split_key = self
+            .snap
+            .bindings
+            .first(vidcut_settings::shortcuts::Action::SplitScreen)
+            .unwrap_or_default()
+            .to_owned();
+        let mut env = crate::panels::gallery::SplitEnv {
+            snap: crate::panels::gallery::GallerySnap {
+                project: self.snap.project(),
+                powergrades: &self.snap.powergrades,
+                still_dir: &self.snap.still_dir,
+                powergrades_dir: &self.snap.powergrades_dir,
+                selected_stills: &self.snap.selection.stills,
+                selected_clips: &self.snap.selection.clips,
+                position: self.snap.timeline.position,
+            },
+            project,
+            sheet_id,
+            level,
+            active_clip,
+            active_node,
+            colors,
+            split_key,
+            live: &self.live,
+            cells: &mut self.desk.cells,
+            drawer: self.desk.drawer.as_ref(),
+        };
+        let out = self.color.gallery.split_screen_view(ui, area, &mut env);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if out.draw_footer {
+            self.clip_edge_hint(sheet_id, ui);
+            self.transport(sheet_id, ui, crate::bridge::PlayerId::Timeline, None);
+        }
+    }
+
+    pub(crate) fn wipe_header_menu(&mut self, ui: &mut egui::Ui) {
+        let snap = crate::panels::gallery::GallerySnap {
+            project: self.snap.project(),
+            powergrades: &self.snap.powergrades,
+            still_dir: &self.snap.still_dir,
+            powergrades_dir: &self.snap.powergrades_dir,
+            selected_stills: &self.snap.selection.stills,
+            selected_clips: &self.snap.selection.clips,
+            position: self.snap.timeline.position,
+        };
+        self.color.gallery.wipe_header_menu(ui, &snap);
+    }
+
+    pub(crate) fn split_screen_menu(&mut self, ui: &mut egui::Ui) {
+        let key = self
+            .snap
+            .bindings
+            .first(vidcut_settings::shortcuts::Action::SplitScreen)
+            .unwrap_or_default();
+        self.color.gallery.split_screen_menu(ui, &key);
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
