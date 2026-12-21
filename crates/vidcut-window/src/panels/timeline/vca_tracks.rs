@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 use vidcut_commands::{Request, SoundCommand, VcaSet};
 use vidcut_project::automation::Param;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Project, TrackOrVca, Vca, VcaId};
+use vidcut_project::model::{Project, TrackOrVca, Vca};
 
 use super::automation::Lane;
 use super::geometry::Scale;
@@ -22,16 +22,7 @@ pub(super) struct VcaTracksUi {
     pub(super) panel_height: Option<f32>,
 }
 
-fn member_count(p: &Project, sheet_id: &SheetId, id: VcaId) -> usize {
-    let tracks = p
-        .tracks(sheet_id)
-        .iter()
-        .filter(|t| t.has_sound() && t.vca == Some(id))
-        .count();
-    let buses = p.buses().iter().filter(|b| b.vca == Some(id)).count();
-    let vcas = p.vcas().iter().filter(|v| v.vca == Some(id)).count();
-    tracks + buses + vcas
-}
+use vidcut_project::lookup::buses::vca_member_count as member_count;
 
 impl Workspace {
     pub(crate) fn vca_tracks_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {

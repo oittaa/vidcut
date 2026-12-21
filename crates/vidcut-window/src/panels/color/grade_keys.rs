@@ -291,33 +291,7 @@ fn key_commands(
         .collect()
 }
 
-fn keyed_nodes(g: &Grade) -> Vec<u32> {
-    (g.nodes.iter().zip(1u32..))
-        .filter(|(d, _)| d.takes_keyframes())
-        .map(|(_, n)| n)
-        .collect()
-}
-
-fn keys_of(g: &Grade, s: Option<&InputSizing>, track: Option<u32>) -> Vec<(i64, bool)> {
-    match track {
-        Some(SIZING) => s.map_or_else(Vec::new, InputSizing::marks),
-        Some(n) => g.node(n).map_or(Vec::new(), GradeNode::marks),
-        None => {
-            let mut marks: Vec<(i64, bool)> = (g.nodes.iter().flat_map(GradeNode::marks))
-                .chain(s.map_or_else(Vec::new, InputSizing::marks))
-                .collect();
-            marks.sort_unstable_by_key(|m| (m.0, !m.1));
-            marks.dedup_by_key(|m| m.0);
-            marks
-        }
-    }
-}
-
-fn has_marks(g: &Grade, track: Option<u32>) -> bool {
-    (g.nodes.iter().zip(1u32..))
-        .filter(|(_, n)| track.is_none_or(|t| t == *n))
-        .any(|(d, _)| d.has_edl_keys())
-}
+use vidcut_project::lookup::grade::{has_marks, keyed_nodes, keys_of};
 
 fn paint_glyph(painter: &Painter, at: Pos2, glyph: &str, tint: Color32) {
     let font = egui::FontId::proportional(11.0);

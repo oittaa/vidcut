@@ -2572,6 +2572,25 @@ fn zoom_checked(z: &DynamicZoom) -> Result<()> {
     Ok(())
 }
 
+pub fn topmost(p: &Project, sheet_id: &SheetId, at: i64) -> Option<ClipId> {
+    topmost_by(p, sheet_id, at, has_picture)
+}
+
+pub fn topmost_by(
+    p: &Project,
+    sheet_id: &SheetId,
+    at: i64,
+    keep: fn(&Clip) -> bool,
+) -> Option<ClipId> {
+    p.tracks(sheet_id)
+        .iter()
+        .rev()
+        .filter(|t| t.kind == crate::model::TrackKind::Video && t.video_enabled)
+        .filter_map(|t| t.clips.under(at))
+        .find(|c| c.enabled && keep(c))
+        .map(|c| c.id)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::model::TextPlus;

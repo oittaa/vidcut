@@ -70,15 +70,7 @@ fn number_outline(graded: bool, versions: usize) -> NumberOutline {
     }
 }
 
-fn active_version_count(p: &Project, c: &Clip) -> usize {
-    match &c.versions {
-        Some(v) if v.remote => p
-            .clip_media(c)
-            .map_or(1, |m| m.remote_versions.len().max(1)),
-        Some(v) => v.local.len().max(1),
-        None => 1,
-    }
-}
+use vidcut_project::lookup::grade_versions::active_version_count;
 
 fn paint_rainbow_box(painter: &egui::Painter, rect: Rect) {
     let (l, r, t, b) = (rect.left(), rect.right(), rect.top(), rect.bottom());

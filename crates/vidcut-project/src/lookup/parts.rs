@@ -31,3 +31,10 @@ pub fn lead(p: &Project, media: &Media, part: MarkPart, video_only: bool, audio_
     let on = |f: i64| p.on_timeline(media, (f, f + 1)).0.0;
     on(start) - on(span.0)
 }
+
+pub fn eligible_offline_media(p: &Project) -> Vec<&crate::model::Media> {
+    p.media
+        .iter()
+        .filter(|m| !m.removed && m.matte.is_none() && m.info.video.is_some())
+        .collect()
+}

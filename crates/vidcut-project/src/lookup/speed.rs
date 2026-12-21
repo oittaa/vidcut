@@ -121,3 +121,30 @@ pub fn changes(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
     leads.retain(|&id| p.clip(sheet_id, id).is_some_and(|c| c.takes_speed()));
     leads
 }
+
+pub fn rate_stretch_bounds(c: &crate::model::Clip) -> (i64, i64) {
+    let mut min_s = f64::INFINITY;
+    let mut max_s = 0.0_f64;
+    if let Some(speed) = &c.speed {
+        for sec in speed.sections.iter() {
+            let s = sec.speed.abs();
+            if s > 0.0 {
+                min_s = min_s.min(s);
+                max_s = max_s.max(s);
+            }
+        }
+    } else {
+        min_s = 1.0;
+        max_s = 1.0;
+    }
+    if max_s <= 0.0 || !min_s.is_finite() {
+        return (1, i64::MAX / 4);
+    }
+    let min_dur = ((c.duration as f64 * max_s) / *crate::model::Speed::RANGE.end())
+        .ceil()
+        .max(1.0) as i64;
+    let max_dur = ((c.duration as f64 * min_s) / *crate::model::Speed::RANGE.start())
+        .floor()
+        .clamp(min_dur as f64, (i64::MAX / 4) as f64) as i64;
+    (min_dur, max_dur)
+}

@@ -352,3 +352,10 @@ pub fn track_checked(t: &WindowTrack) -> Result<()> {
         None => Ok(()),
     }
 }
+
+pub fn trackable(grade: &crate::model::Grade, n: u32, i: usize) -> bool {
+    let d = grade.node(n);
+    let w = d.and_then(|d| d.windows.get(i));
+    !d.is_some_and(|d| d.locked)
+        && w.is_some_and(|w| w.on && !matches!(w.shape, WindowShape::Gradient { .. }))
+}

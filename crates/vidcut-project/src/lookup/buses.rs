@@ -74,3 +74,14 @@ pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
     }
     crate::model::bus_order(&targets)
 }
+
+pub fn vca_member_count(p: &Project, sheet_id: &SheetId, id: crate::model::VcaId) -> usize {
+    let tracks = p
+        .tracks(sheet_id)
+        .iter()
+        .filter(|t| t.has_sound() && t.vca == Some(id))
+        .count();
+    let buses = p.buses().iter().filter(|b| b.vca == Some(id)).count();
+    let vcas = p.vcas().iter().filter(|v| v.vca == Some(id)).count();
+    tracks + buses + vcas
+}

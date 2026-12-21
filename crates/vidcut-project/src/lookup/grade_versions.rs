@@ -42,3 +42,17 @@ pub fn local_problem(v: &crate::model::GradeVersions) -> Option<String> {
         .find_map(|r| r.err())
         .map(|e| format!("a version of its grade: {}", e.message))
 }
+
+pub fn remote_in_use(c: &Clip) -> Option<usize> {
+    c.versions.as_ref().filter(|v| v.remote).map(|v| v.current)
+}
+
+pub fn active_version_count(p: &Project, c: &Clip) -> usize {
+    match &c.versions {
+        Some(v) if v.remote => p
+            .clip_media(c)
+            .map_or(1, |m| m.remote_versions.len().max(1)),
+        Some(v) => v.local.len().max(1),
+        None => 1,
+    }
+}
