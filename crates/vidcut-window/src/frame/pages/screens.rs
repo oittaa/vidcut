@@ -130,7 +130,7 @@ impl Workspace {
                 crate::controls::dialog::why(ui, "this system lists no displays");
             }
             for d in all {
-                let now = self.pages.primary_display().as_deref() == Some(d.name.as_str());
+                let now = self.pages.primary_display() == Some(d.name.as_str());
                 if ui.selectable_label(now, &d.name).clicked() {
                     let s = Screens {
                         dual: None,

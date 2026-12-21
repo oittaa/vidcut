@@ -272,10 +272,6 @@ impl PagesUi {
         self.primary_display = name;
     }
 
-    pub(crate) fn locked_mut(&mut self) -> &mut bool {
-        &mut self.layout_locked
-    }
-
     pub(crate) fn active_layout(&self) -> &str {
         &self.active_layout
     }
@@ -350,10 +346,6 @@ impl PagesUi {
             snap_locked,
             snap_active,
         )
-    }
-
-    pub(crate) fn layout_prefs_rev_mut(&mut self) -> &mut u64 {
-        &mut self.layout_prefs_rev
     }
 
     pub(crate) fn take_layout_pool_sync(&mut self) -> bool {

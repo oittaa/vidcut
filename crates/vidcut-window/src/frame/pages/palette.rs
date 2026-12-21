@@ -856,9 +856,7 @@ impl Workspace {
                 self.pages.palette().picker.is_some()
                     || match active_filter {
                         PaletteFilter::All => true,
-                        PaletteFilter::Recent => {
-                            self.pages.palette().recent_rank(&e.key).is_some()
-                        }
+                        PaletteFilter::Recent => self.pages.palette().recent_rank(&e.key).is_some(),
                         f => e.filter == f,
                     }
             })
