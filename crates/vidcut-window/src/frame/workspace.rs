@@ -8095,8 +8095,8 @@ impl Workspace {
         if let Some(msg) = out.say {
             self.say(msg);
         }
-        if !out.send.is_empty() {
-            self.send_requests(out.send, None);
+        for batch in out.batches {
+            self.send_requests(batch, None);
         }
         if let Some(to) = out.seek {
             self.seek(PlayerId::Timeline, to, false);
@@ -8181,19 +8181,20 @@ impl Workspace {
     }
 
     pub(crate) fn title_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
-        let p = self.project_shared();
+        let p = self.snap.project();
         let pos = self.snap.timeline.position;
-        let fps = p.as_ref().map_or_else(
-            || vidcut_project::time::Rational::new(24, 1).unwrap(),
-            |p| p.fps(),
-        );
-        let start = p.as_ref().map_or(0, |p| p.start_tc());
-        let drop_frame = p.as_ref().is_some_and(|p| p.settings.counts_drop_frame());
-        let tc = |f: i64| vidcut_project::time::format_timecode(f, fps, start, drop_frame);
-        let src_tc = |f: i64| vidcut_project::time::format_timecode(f, fps, 0, drop_frame);
-        let (shown, out) =
-            self.inspector
-                .title_form(p.as_deref(), sheet_id, ui, &self.live, pos, &tc, &src_tc);
+        let default_fps = vidcut_project::time::Rational::new(24, 1).unwrap();
+        let tc = |f: i64| match p {
+            Some(p) => p.timecode(f),
+            None => vidcut_project::time::format_timecode(f, default_fps, 0, false),
+        };
+        let src_tc = |f: i64| match p {
+            Some(p) => p.length_timecode(f),
+            None => vidcut_project::time::format_timecode(f, default_fps, 0, false),
+        };
+        let (shown, out) = self
+            .inspector
+            .title_form(p, sheet_id, ui, &self.live, pos, &tc, &src_tc);
         self.apply_title_out(sheet_id, out);
         shown
     }
