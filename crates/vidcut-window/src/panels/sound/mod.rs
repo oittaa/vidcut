@@ -1,6 +1,6 @@
-mod bus_assign;
-mod bus_format;
-mod bus_sends;
+pub(crate) mod bus_assign;
+pub(crate) mod bus_format;
+pub(crate) mod bus_sends;
 pub(crate) mod compressor;
 mod ducking;
 pub(crate) mod equalizer;
@@ -12,8 +12,8 @@ pub(crate) mod recording;
 mod track_dynamics;
 pub(crate) mod track_equalizer;
 mod track_leveler;
-mod track_pan;
-mod vca_assign;
+pub(crate) mod track_pan;
+pub(crate) mod vca_assign;
 
 use crate::bridge::{GuiChange, GuiState};
 use eframe::egui;

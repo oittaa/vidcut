@@ -5219,6 +5219,149 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    pub(crate) fn open_bus_sends(
+        &mut self,
+        id: vidcut_project::model::BusOrTrack,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        self.sound.open_bus_sends(project.as_deref(), id)
+    }
+
+    pub(crate) fn bus_sends_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        for req in self
+            .sound
+            .bus_sends_window(project.as_deref(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn open_track_pan(
+        &mut self,
+        id: vidcut_project::model::BusOrTrack,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        self.sound.open_track_pan(project.as_deref(), id)
+    }
+
+    pub(crate) fn track_pan_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        for req in self
+            .sound
+            .track_pan_window(project.as_deref(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn open_vca_assign(&mut self) -> Result<(), String> {
+        let project = self.project_shared();
+        self.sound.open_vca_assign(project.as_deref())
+    }
+
+    pub(crate) fn vca_assign_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        for req in self
+            .sound
+            .vca_assign_window(project.as_deref(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn open_bus_assign(&mut self) -> Result<(), String> {
+        let project = self.project_shared();
+        self.sound.open_bus_assign(project.as_deref())
+    }
+
+    pub(crate) fn bus_assign_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        for req in self
+            .sound
+            .bus_assign_window(project.as_deref(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn audio_header_outputs(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: egui::Rect,
+        p: &Project,
+        t: vidcut_project::model::TrackView<'_>,
+    ) {
+        if let Some(req) = self.sound.audio_header_outputs(ui, at, p, t) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn audio_header_bus_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        t: vidcut_project::model::TrackView<'_>,
+    ) {
+        if let Some(req) = self.sound.audio_header_bus_menu(ui, p, t) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn monitor_menu(
+        &self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> egui::Response {
+        let (resp, req) = crate::panels::sound::bus_format::monitor_menu(ui, p, sheet_id);
+        if let Some(req) = req {
+            self.send_request(req);
+        }
+        resp
+    }
+
+    pub(crate) fn audio_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let can = self.project().is_some_and(|p| p.compound_path.is_empty());
+        if ui
+            .add_enabled(can, egui::Button::new("Bus Format…"))
+            .clicked()
+        {
+            self.open_bus_format();
+            ui.close();
+        }
+        if ui
+            .add_enabled(can, egui::Button::new("Bus Assign…"))
+            .clicked()
+        {
+            let _ = self.open_bus_assign();
+            ui.close();
+        }
+        if ui
+            .add_enabled(can, egui::Button::new("VCA Assign…"))
+            .clicked()
+        {
+            let _ = self.open_vca_assign();
+            ui.close();
+        }
+        ui.menu_button("Automation", |ui| self.automation_edit_menu(sheet_id, ui));
+    }
+
+    pub(crate) fn open_bus_format(&mut self) {
+        let project = self.project_shared();
+        self.sound.open_bus_format(project.as_deref());
+    }
+
+    pub(crate) fn bus_format_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        for req in self
+            .sound
+            .bus_format_window(project.as_deref(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

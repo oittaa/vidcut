@@ -7,7 +7,6 @@ use vidcut_project::model::{Bus, BusOrTrack, Project, TrackView};
 use crate::controls::dialog;
 use crate::controls::number::slider;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 
 const WIDTH: f32 = 340.0;
 const SLIDER_WIDTH: f32 = 150.0;
@@ -149,95 +148,109 @@ fn pan_field(ui: &mut egui::Ui, value: f64) -> Option<f64> {
         .flatten()
 }
 
-impl Workspace {
-    pub(crate) fn open_track_pan(&mut self, id: BusOrTrack) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
-        PanOf::of(&p, &p.open_sheet(), id)?;
-        self.sound.track_pan = TrackPanUi {
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn open_track_pan(
+        &mut self,
+        project: Option<&Project>,
+        id: BusOrTrack,
+    ) -> Result<(), String> {
+        let p = project.ok_or("Open a project first")?;
+        PanOf::of(p, &p.open_sheet(), id)?;
+        self.track_pan = TrackPanUi {
             open: Some(id),
             dragging: None,
         };
         Ok(())
     }
 
-    fn put_pan(&mut self, it: &PanOf, pan: f64) {
-        self.sound.track_pan.dragging = None;
-        if pan != it.pan {
-            self.send_request(it.request(Some(pan), None));
-        }
+    fn put_pan(&mut self, it: &PanOf, pan: f64) -> Option<Request> {
+        self.track_pan.dragging = None;
+        (pan != it.pan).then(|| it.request(Some(pan), None))
     }
 
-    pub(super) fn pan_controls(&mut self, ui: &mut egui::Ui, it: PanOf) -> Option<Option<f64>> {
+    pub(super) fn pan_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        it: PanOf,
+    ) -> (Option<Option<f64>>, Option<Request>) {
         let pan = match it.automated {
             true => it.pan,
-            false => self.sound.shown_pan(&it),
+            false => self.shown_pan(&it),
         };
-        ui.horizontal(|ui| {
-            ui.label("Pan");
-            let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
-            let (rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
-            let c = theme::colors();
-            let painter = ui.painter_at(rect);
-            painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
-            painter.vline(rect.center().x, rect.y_range(), Stroke::new(1.0, c.line));
-            let half = (rect.width() / 2.0 - DOT).max(1.0);
-            let x = rect.center().x + half * (pan / *PAN.end()) as f32;
-            let color = match (it.on, it.look) {
-                (Some(false), _) => c.text_dim,
-                (_, Some(look)) => look,
-                _ if it.automated => theme::AUTOMATION,
-                _ => c.selection,
-            };
-            painter.circle_filled(pos2(x, rect.center().y), DOT, color);
-            if it.automated && !it.records {
-                return None;
-            }
-            let r = r.on_hover_text("Drag To Pan, Double-Click To Open");
-            if r.double_clicked() {
-                self.sound.track_pan.dragging = None;
-                let _ = self.open_track_pan(it.id);
-            } else if r.dragged() {
-                let moved = f64::from(r.drag_delta().x / half) * *PAN.end();
-                let to = (pan + moved).clamp(*PAN.start(), *PAN.end());
-                self.sound.track_pan.dragging = Some((it.id, to));
-            }
-            if it.records {
-                if r.dragged() {
-                    return Some(Some(self.sound.shown_pan(&it)));
+        let mut send = None;
+        let dragged = ui
+            .horizontal(|ui| {
+                ui.label("Pan");
+                let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+                let (rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
+                let c = theme::colors();
+                let painter = ui.painter_at(rect);
+                painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+                painter.vline(rect.center().x, rect.y_range(), Stroke::new(1.0, c.line));
+                let half = (rect.width() / 2.0 - DOT).max(1.0);
+                let x = rect.center().x + half * (pan / *PAN.end()) as f32;
+                let color = match (it.on, it.look) {
+                    (Some(false), _) => c.text_dim,
+                    (_, Some(look)) => look,
+                    _ if it.automated => theme::AUTOMATION,
+                    _ => c.selection,
+                };
+                painter.circle_filled(pos2(x, rect.center().y), DOT, color);
+                if it.automated && !it.records {
+                    return None;
                 }
-                if self
-                    .sound
-                    .track_pan
-                    .dragging
-                    .as_ref()
-                    .is_some_and(|(o, _)| o == &it.id)
-                {
-                    self.sound.track_pan.dragging = None;
-                    return Some(None);
+                let r = r.on_hover_text("Drag To Pan, Double-Click To Open");
+                if r.double_clicked() {
+                    self.track_pan.dragging = None;
+                    let _ = self.open_track_pan(Some(p), it.id);
+                } else if r.dragged() {
+                    let moved = f64::from(r.drag_delta().x / half) * *PAN.end();
+                    let to = (pan + moved).clamp(*PAN.start(), *PAN.end());
+                    self.track_pan.dragging = Some((it.id, to));
                 }
-                return None;
-            }
-            if r.drag_stopped() {
-                self.put_pan(&it, self.sound.shown_pan(&it).round());
-            }
-            None
-        })
-        .inner
+                if it.records {
+                    if r.dragged() {
+                        return Some(Some(self.shown_pan(&it)));
+                    }
+                    if self
+                        .track_pan
+                        .dragging
+                        .as_ref()
+                        .is_some_and(|(o, _)| o == &it.id)
+                    {
+                        self.track_pan.dragging = None;
+                        return Some(None);
+                    }
+                    return None;
+                }
+                if r.drag_stopped() {
+                    send = self.put_pan(&it, self.shown_pan(&it).round());
+                }
+                None
+            })
+            .inner;
+        (dragged, send)
     }
 
-    pub(crate) fn track_pan_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.sound.track_pan.open else {
-            return;
+    pub(crate) fn track_pan_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        let Some(id) = self.track_pan.open else {
+            return Vec::new();
         };
-        let Some(p) = self.project_shared() else {
-            return;
+        let Some(p) = project else {
+            return Vec::new();
         };
-        let Ok(it) = PanOf::of(&p, sheet_id, id) else {
-            self.sound.track_pan = TrackPanUi::default();
-            return;
+        let Ok(it) = PanOf::of(p, sheet_id, id) else {
+            self.track_pan = TrackPanUi::default();
+            return Vec::new();
         };
         let mut on = it.on.unwrap_or(true);
-        let mut value = self.sound.shown_pan(&it);
+        let mut value = self.shown_pan(&it);
         let (mut sliding, mut slid, mut typed) = (false, false, None);
         let (mut reset, mut close, mut open) = (false, false, true);
         let title = format!("Pan - {}", it.name);
@@ -269,28 +282,34 @@ impl Workspace {
                     .clicked();
             });
         });
+        let mut send = Vec::new();
         if reset {
-            self.sound.track_pan.dragging = None;
+            self.track_pan.dragging = None;
             let req = match it.on {
                 Some(_) => it.request(Some(0.0), Some(true)),
                 None => it.request(Some(0.0), None),
             };
-            self.send_request(req);
+            send.push(req);
         } else {
             if it.on.is_some_and(|was| was != on) {
-                self.send_request(it.request(None, Some(on)));
+                send.push(it.request(None, Some(on)));
             }
             if let Some(v) = typed {
-                self.put_pan(&it, v);
+                if let Some(req) = self.put_pan(&it, v) {
+                    send.push(req);
+                }
             } else if slid {
-                self.put_pan(&it, value);
+                if let Some(req) = self.put_pan(&it, value) {
+                    send.push(req);
+                }
             } else if sliding {
-                self.sound.track_pan.dragging = Some((id, value));
+                self.track_pan.dragging = Some((id, value));
             }
         }
         if !open || close {
-            self.sound.track_pan = TrackPanUi::default();
+            self.track_pan = TrackPanUi::default();
         }
+        send
     }
 }
 

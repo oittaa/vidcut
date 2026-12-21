@@ -916,7 +916,10 @@ impl Workspace {
             if let Some(r) = &rec_pan {
                 pan = pan.at(r.value).recording(pass.is_some(), r.color());
             }
-            let dragged = self.pan_controls(ui, pan);
+            let (dragged, send) = self.sound.pan_controls(ui, p, pan);
+            if let Some(req) = send {
+                self.send_request(req);
+            }
             if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_pan, dragged) {
                 let src = egui::Id::unique(("mixer-pan", &t.id));
                 self.sound
@@ -1101,7 +1104,12 @@ impl Workspace {
                 self.bus_inserts_row(ui, b);
             }
             if !b.outputs.is_empty() || !b.sends.is_empty() {
-                self.pan_controls(ui, super::track_pan::PanOf::bus(b));
+                let (_, send) = self
+                    .sound
+                    .pan_controls(ui, p, super::track_pan::PanOf::bus(b));
+                if let Some(req) = send {
+                    self.send_request(req);
+                }
             }
             self.outputs_row(ui, p, Fader::Bus(b.id), &b.outputs);
             if self.sound.mixer.options.vca {

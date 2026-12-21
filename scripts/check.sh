@@ -753,12 +753,6 @@ panels/pool/sync_clips.rs upward
 panels/pool/timelines.rs cross:viewer
 panels/pool/timelines.rs impl_workspace
 panels/pool/timelines.rs upward
-panels/sound/bus_assign.rs impl_workspace
-panels/sound/bus_assign.rs upward
-panels/sound/bus_format.rs impl_workspace
-panels/sound/bus_format.rs upward
-panels/sound/bus_sends.rs impl_workspace
-panels/sound/bus_sends.rs upward
 panels/sound/ducking.rs impl_workspace
 panels/sound/ducking.rs upward
 panels/sound/equalizer.rs cross:inspector
@@ -776,10 +770,6 @@ panels/sound/track_dynamics.rs upward
 panels/sound/track_leveler.rs cross:inspector
 panels/sound/track_leveler.rs impl_workspace
 panels/sound/track_leveler.rs upward
-panels/sound/track_pan.rs impl_workspace
-panels/sound/track_pan.rs upward
-panels/sound/vca_assign.rs impl_workspace
-panels/sound/vca_assign.rs upward
 panels/text/subtitles.rs cross:inspector
 panels/text/subtitles.rs impl_workspace
 panels/text/subtitles.rs upward
