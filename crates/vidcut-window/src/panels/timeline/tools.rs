@@ -423,15 +423,7 @@ pub(crate) fn faster(speed: f64, dir: f64, step: f64) -> f64 {
     }
 }
 
-pub(crate) fn first_clip<'a>(
-    p: &'a Project,
-    sheet_id: &SheetId,
-    ids: &[ClipId],
-) -> Option<Timed<&'a vidcut_project::model::Clip>> {
-    ids.iter()
-        .filter_map(|&id| p.clip(sheet_id, id))
-        .min_by_key(|c| c.start)
-}
+pub(crate) use crate::controls::edit_sel::first_clip;
 
 pub(super) fn nearer_end(at: i64, start: i64, end: i64) -> bool {
     (end - at).abs() <= (at - start).abs()

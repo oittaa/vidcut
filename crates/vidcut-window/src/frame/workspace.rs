@@ -158,6 +158,13 @@ fn decoding(hwdec: &str) -> Option<String> {
 }
 
 impl Workspace {
+    pub(crate) fn timeline_overlay_drag(
+        &self,
+    ) -> Option<crate::controls::edit_source::OverlayDrag> {
+        let d = self.timeline.drag()?;
+        crate::panels::timeline::gesture::overlay_drag(&d.drag.gesture)
+    }
+
     pub(crate) fn fit_row<T: Copy + PartialEq>(
         &mut self,
         ui: &mut egui::Ui,

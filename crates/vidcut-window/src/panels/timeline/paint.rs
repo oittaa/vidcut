@@ -215,14 +215,7 @@ pub(super) fn cache_reasons(rect: Rect, scale: &Scale, line: &[Part], pos: Pos2)
     })
 }
 
-pub(crate) fn preview_mark(painter: &Painter, x: f32, top: f32, bottom: f32) {
-    let color = theme::colors().clip.lerp_to_gamma(Color32::WHITE, 0.5);
-    let stroke = Stroke::new(1.5, color);
-    painter.line_segment([pos2(x, top), pos2(x, bottom)], stroke);
-    for y in [top, bottom] {
-        painter.line_segment([pos2(x - 3.0, y), pos2(x + 3.0, y)], stroke);
-    }
-}
+pub(crate) use crate::controls::edit_sel::preview_mark;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ruler(

@@ -1,8 +1,7 @@
-use crate::controls::edit_source::EditSource;
+use crate::controls::edit_sel::split_whole;
+use crate::controls::edit_source::{EditSource, OverlayDrag};
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::timeline::gesture::Gesture;
-use crate::panels::timeline::gesture::split_whole;
 use eframe::egui;
 use eframe::egui::Align2;
 use eframe::egui::FontId;
@@ -13,8 +12,8 @@ use eframe::egui::pos2;
 use eframe::egui::vec2;
 use std::sync::Arc;
 use vidcut_commands::{Page, Request, SourceParams, ViewerMode, ViewerSet, WindowCommand};
-use vidcut_project::model::{MediaId, SheetId};
-use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
+use vidcut_project::model::SheetId;
+use vidcut_project::time::TimeSpec;
 
 const OVERLAY_WIDTH: f32 = 150.0;
 const OVERLAY_ROW: f32 = 34.0;
@@ -31,22 +30,6 @@ const OVERLAY: [(&str, Option<&str>); 7] = [
 const OVERWRITE: usize = 1;
 const VIEWER_GAP: f32 = 6.0;
 
-fn dragged(g: &Gesture) -> Option<(MediaId, (i64, i64))> {
-    let Gesture::Media {
-        media,
-        range,
-        rest,
-        grab,
-        ..
-    } = g
-    else {
-        return None;
-    };
-    std::iter::once((*media, *range))
-        .chain(rest.iter().copied())
-        .nth(*grab)
-}
-
 fn overlay_rows(area: Rect) -> impl Iterator<Item = Rect> {
     let n = OVERLAY.len() as f32;
     let width = OVERLAY_WIDTH.min(area.width() * 0.4);
@@ -61,34 +44,13 @@ fn overlay_rows(area: Rect) -> impl Iterator<Item = Rect> {
     })
 }
 
-pub(crate) fn overlay_source(g: &Gesture) -> Option<SourceParams> {
-    if let Some((media, range)) = dragged(g) {
-        return Some(SourceParams {
-            media: Some(media),
-            range: Some(RangeSpec {
-                start: TimeSpec::Frames(range.0),
-                end: RangeEnd::At(TimeSpec::Frames(range.1)),
-            }),
-            ..Default::default()
-        });
-    }
-    match g {
-        Gesture::Compound {
-            compound, nested, ..
-        } => Some(crate::panels::timeline::gesture::compound_source(
-            *compound, *nested,
-        )),
-        _ => None,
-    }
-}
-
 impl Workspace {
-    pub(crate) fn overlay_item(&self, pos: Pos2, g: &Gesture) -> Option<usize> {
+    pub(crate) fn overlay_item(&self, pos: Pos2, _drag: OverlayDrag) -> Option<usize> {
         let area = self
             .viewer
             .overlay_area
             .filter(|_| self.desk.page == Page::Edit)?;
-        if !area.contains(pos) || overlay_source(g).is_none() {
+        if !area.contains(pos) {
             return None;
         }
         Some(
@@ -98,9 +60,9 @@ impl Workspace {
         )
     }
 
-    pub(crate) fn overlay_drop(&mut self, sheet_id: &SheetId, item: usize, g: &Gesture) {
+    pub(crate) fn overlay_drop(&mut self, sheet_id: &SheetId, item: usize, drag: OverlayDrag) {
         if OVERLAY[item].1 == Some("edit.replace_clip") {
-            if let Some((media, range)) = dragged(g) {
+            if let Some((media, range)) = drag.media() {
                 let frame = match self.snap.source_at() {
                     Some((m, f)) if m == media => f,
                     _ => range.0,
@@ -117,9 +79,10 @@ impl Workspace {
             }
             return;
         }
-        if let (Some(method), Some(mut source)) = (OVERLAY[item].1, overlay_source(g)) {
+        if let Some(method) = OVERLAY[item].1 {
+            let mut source = drag.source();
             let keep_marks = method == "edit.ripple_overwrite";
-            if let Some((media, range)) = dragged(g) {
+            if let Some((media, range)) = drag.media() {
                 if self.backtimed(media) {
                     source.backtime = true;
                 }
@@ -139,12 +102,12 @@ impl Workspace {
     }
 
     pub(crate) fn edit_overlay(&self, ctx: &egui::Context) {
-        let (Some(d), Some(area)) = (self.timeline.drag(), self.viewer.overlay_area) else {
+        let (Some(_), Some(area)) = (self.timeline.drag(), self.viewer.overlay_area) else {
             return;
         };
         let Some(lit) = ctx
             .input(|i| i.pointer.latest_pos())
-            .and_then(|pos| self.overlay_item(pos, &d.drag.gesture))
+            .and_then(|pos| self.overlay_item(pos, self.timeline_overlay_drag()?))
         else {
             return;
         };

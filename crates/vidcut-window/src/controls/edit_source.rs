@@ -1,5 +1,8 @@
 use vidcut_commands::SourceParams;
-use vidcut_project::time::TimeSpec;
+use vidcut_project::model::{MediaId, TimelineId};
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
+
+use crate::controls::edit_sel::compound_source;
 
 pub(crate) struct EditSource {
     pub(crate) source: SourceParams,
@@ -13,6 +16,35 @@ impl From<SourceParams> for EditSource {
             source,
             keep_marks: false,
             source_at: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OverlayDrag {
+    Media(MediaId, (i64, i64)),
+    Compound { compound: TimelineId, nested: bool },
+}
+
+impl OverlayDrag {
+    pub(crate) fn media(self) -> Option<(MediaId, (i64, i64))> {
+        match self {
+            Self::Media(media, range) => Some((media, range)),
+            Self::Compound { .. } => None,
+        }
+    }
+
+    pub(crate) fn source(self) -> SourceParams {
+        match self {
+            Self::Media(media, range) => SourceParams {
+                media: Some(media),
+                range: Some(RangeSpec {
+                    start: TimeSpec::Frames(range.0),
+                    end: RangeEnd::At(TimeSpec::Frames(range.1)),
+                }),
+                ..Default::default()
+            },
+            Self::Compound { compound, nested } => compound_source(compound, nested),
         }
     }
 }

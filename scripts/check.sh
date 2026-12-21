@@ -697,7 +697,6 @@ panels/timeline/cues.rs impl_workspace
 panels/timeline/cues.rs upward
 panels/timeline/dialogs.rs impl_workspace
 panels/timeline/dialogs.rs upward
-panels/timeline/drag.rs cross:viewer
 panels/timeline/drag.rs impl_workspace
 panels/timeline/drag.rs upward
 panels/timeline/flags.rs upward
@@ -713,7 +712,6 @@ panels/timeline/pane.rs upward
 panels/timeline/tools.rs impl_workspace
 panels/timeline/tools.rs upward
 panels/timeline/view.rs upward
-panels/viewer/edit_viewers.rs cross:timeline
 panels/viewer/edit_viewers.rs impl_workspace
 panels/viewer/edit_viewers.rs upward
 panels/viewer/mod.rs cross:timeline

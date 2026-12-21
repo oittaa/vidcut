@@ -1956,27 +1956,27 @@ fn page_drop(
     }
 }
 
-pub(crate) fn split_whole(p: &Project, media: MediaId, range: (i64, i64)) -> Option<&Media> {
-    p.media(media).filter(|m| {
-        let v = m.marks.video();
-        let whole = (
-            v.mark_in.unwrap_or(0),
-            v.mark_out.unwrap_or(p.clip_frames(m)),
-        );
-        m.marks.audio.is_some() && range == whole
-    })
-}
+pub(crate) use crate::controls::edit_sel::{compound_source, split_whole};
 
-pub(crate) fn compound_source(compound: TimelineId, nested: bool) -> vidcut_commands::SourceParams {
-    match nested {
-        true => vidcut_commands::SourceParams {
-            timeline: Some(vidcut_commands::TimelineRef::Id(compound)),
-            ..Default::default()
-        },
-        false => vidcut_commands::SourceParams {
-            compound: Some(vidcut_commands::TimelineRef::Id(compound)),
-            ..Default::default()
-        },
+pub(crate) fn overlay_drag(g: &Gesture) -> Option<crate::controls::edit_source::OverlayDrag> {
+    match g {
+        Gesture::Media {
+            media,
+            range,
+            rest,
+            grab,
+            ..
+        } => std::iter::once((*media, *range))
+            .chain(rest.iter().copied())
+            .nth(*grab)
+            .map(|(m, r)| crate::controls::edit_source::OverlayDrag::Media(m, r)),
+        Gesture::Compound {
+            compound, nested, ..
+        } => Some(crate::controls::edit_source::OverlayDrag::Compound {
+            compound: *compound,
+            nested: *nested,
+        }),
+        _ => None,
     }
 }
 

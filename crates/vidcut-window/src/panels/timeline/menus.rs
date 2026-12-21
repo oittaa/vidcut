@@ -985,7 +985,11 @@ impl Workspace {
         } else {
             0.0
         };
-        if d.preview.request.is_none() && self.overlay_item(pos, &d.drag.gesture).is_none() {
+        if d.preview.request.is_none()
+            && crate::panels::timeline::gesture::overlay_drag(&d.drag.gesture)
+                .and_then(|o| self.overlay_item(pos, o))
+                .is_none()
+        {
             painter.text(
                 at + vec2(0.0, 20.0 + extra_y),
                 Align2::LEFT_TOP,

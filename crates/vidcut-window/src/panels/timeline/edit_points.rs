@@ -1,22 +1,15 @@
 use super::geometry::{Hit, Rows, Scale};
 use super::gesture::Gesture;
 use eframe::egui::Pos2;
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project, TrackId, TrackKind, TrackSlot, TrackView};
+use vidcut_project::model::{Clip, ClipId, Project, TrackKind, TrackSlot, TrackView};
 
 use super::{geometry, track_of_clip};
 use vidcut_project::lookup;
 use vidcut_project::model::Edge;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Side {
-    Out,
-    In,
-    Both,
-    Audio,
-}
+pub(crate) use crate::controls::edit_sel::{EditSel, Side};
 
 pub(crate) fn edit_points_on(p: &Project, sheet_id: &SheetId, auto_select: bool) -> Vec<i64> {
     let mut v: Vec<i64> = p
@@ -85,21 +78,6 @@ pub(super) fn nearest_edit_on(
     candidates
         .into_iter()
         .min_by_key(|&(at, _)| ((at - now).abs(), at))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct EditSel {
-    pub(crate) at: i64,
-    pub(crate) side: Side,
-    pub(crate) track: TrackId,
-}
-
-impl EditSel {
-    pub(super) fn same(&self, other: &Self) -> bool {
-        self.track == other.track
-            && self.at == other.at
-            && (self.side == Side::Audio) == (other.side == Side::Audio)
-    }
 }
 
 pub(super) fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {

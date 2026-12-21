@@ -1459,9 +1459,9 @@ impl Workspace {
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         area: Rect,
-        e: crate::panels::timeline::EditSel,
+        e: crate::controls::edit_sel::EditSel,
     ) {
-        use crate::panels::timeline::Side;
+        use crate::controls::edit_sel::Side;
         let Some(p) = self.shown_project() else {
             return;
         };
@@ -1469,7 +1469,7 @@ impl Workspace {
             self.timeline.set_edit(None);
             return;
         }
-        let band = crate::panels::timeline::trim_strips::band_height(area);
+        let band = crate::controls::edit_sel::band_height(area);
         let pictures = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - band - 6.0));
         let dragged = self.strip_drawn(&p, sheet_id);
         let (drawn, at) = match &dragged {
@@ -1545,7 +1545,8 @@ impl Workspace {
     }
 
     fn dynamic_view(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: Rect) {
-        use crate::panels::timeline::tools::{DynamicTarget, dynamic_preview, first_clip};
+        use crate::controls::edit_sel::first_clip;
+        use crate::panels::timeline::tools::{DynamicTarget, dynamic_preview};
         let (Some(target), Some(p)) = (self.dynamic_target(sheet_id), self.shown_project()) else {
             return;
         };
@@ -1570,7 +1571,7 @@ impl Workspace {
             (DynamicTarget::Edits(_), None) => {}
             (DynamicTarget::Clips(ids), None) => {
                 let Some((track, start, end)) = first_clip(&p, &shown, ids).and_then(|c| {
-                    let track = crate::panels::timeline::track_of_clip(&p, &shown, c.id)?;
+                    let track = vidcut_project::lookup::tracks::track_of_clip(&p, &shown, c.id)?;
                     Some((track, c.start, c.end()))
                 }) else {
                     return;
@@ -1964,7 +1965,7 @@ impl Workspace {
             };
             if let Some(f) = drawn_at {
                 let top = rect.bottom() - 12.0;
-                crate::panels::timeline::paint::preview_mark(
+                crate::controls::edit_sel::preview_mark(
                     &painter,
                     x(at(f)),
                     top,
@@ -2378,7 +2379,7 @@ impl Workspace {
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         id: PlayerId,
-        trim: Option<crate::panels::timeline::EditSel>,
+        trim: Option<crate::controls::edit_sel::EditSel>,
     ) {
         let name = match id {
             PlayerId::Source => "source-transport",
@@ -2404,7 +2405,7 @@ impl Workspace {
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         id: PlayerId,
-        trim: Option<crate::panels::timeline::EditSel>,
+        trim: Option<crate::controls::edit_sel::EditSel>,
     ) {
         profiling::function_scope!();
         use Transport as T;
@@ -2618,10 +2619,10 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
-        e: crate::panels::timeline::EditSel,
+        e: crate::controls::edit_sel::EditSel,
         outgoing: bool,
     ) {
-        use crate::panels::timeline::Side;
+        use crate::controls::edit_sel::Side;
         let mine = if outgoing { Side::Out } else { Side::In };
         let (has_out, has_in) = self
             .project()
