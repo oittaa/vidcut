@@ -21,13 +21,12 @@ use vidcut_interop::otio::{self, Locations};
 use vidcut_plan::render::{self, RenderPlan};
 use vidcut_project::Project;
 use vidcut_project::conform::Rates;
-use vidcut_project::export::color::{self, ColorChoice, PictureKind, PictureShare};
-use vidcut_project::export::metadata::{Measured, PieceMeta};
+use vidcut_project::export::color::{self, ColorChoice, PictureShare};
 use vidcut_project::export::notes::Progress;
 use vidcut_project::export::{
     Container, EncoderChoice, ExportOverride, ExportParams, ExportSettings, FILENAME_DIGITS,
-    FlatPass, HdrMetadata, HdrMode, LevelsFrom, MoreRefused, Numbering, SubtitlesAs, UniqueAs,
-    VideoSettings, apply_overrides, is_otio, validate,
+    FlatPass, LevelsFrom, MoreRefused, Numbering, SubtitlesAs, UniqueAs, VideoSettings,
+    apply_overrides, is_otio, validate,
 };
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::model::{
@@ -36,6 +35,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::{TimeContext, TimeSpec};
 use vidcut_render::audio::Unheard;
+#[cfg(test)]
 use vidcut_render::light::{Lights, Span};
 use vidcut_render::renderer::Finish;
 use vidcut_render::video::Sizes;
@@ -1995,69 +1995,40 @@ pub(crate) fn prepare(
     })
 }
 
-fn picture_kind(p: &Project, piece: &render::VideoPiece) -> PictureKind {
-    let render::VideoPiece::Source { media, .. } = piece else {
-        return PictureKind::default();
-    };
-    (media.and_then(|id| p.media(id)))
-        .and_then(|m| m.video_as_read())
-        .map_or(PictureKind::default(), |v| PictureKind {
-            hdr: v.hdr,
-            depth: vidcut_media::probe::pixel_depth(&v.pix_fmt),
-        })
-}
-
-fn piece_meta(p: &Project, piece: &render::VideoPiece) -> PieceMeta {
-    let render::VideoPiece::Source { media, .. } = piece else {
-        return PieceMeta::default();
-    };
-    (media.and_then(|id| p.media(id)))
-        .and_then(|m| m.video_as_read())
-        .map_or(PieceMeta::default(), |v| PieceMeta {
-            hdr: v.hdr,
-            mastering: v.mastering,
-            light: v.light,
-            hdr10plus: v.hdr10plus,
-            dolby_vision: v.dolby_vision,
-            measured: Measured::No,
-        })
-}
-
-fn fill_hdr_metadata(p: &mut Project, ids: &[MediaId], decoding: &crate::system::GpuDecoding) {
-    let mut decoder = None;
-    for &id in ids {
-        let Some(m) = p.media.get_mut(id) else {
-            continue;
-        };
-        let Some(v) = m.info.video.as_mut() else {
-            continue;
-        };
-        let bare = v.hdr.is_some()
-            && v.mastering.is_none()
-            && v.light.is_none()
-            && !v.hdr10plus
-            && v.dolby_vision.is_none();
-        if !bare || m.sequence.is_some() || !m.color_space.is_tagged() {
-            continue;
-        }
-        let decoder = decoder.get_or_insert_with(|| decoding.own_decoder());
-        if let Some(probed) = vidcut_media::probe::probe(&m.path, decoder.as_ref())
-            .ok()
-            .and_then(|i| i.video)
-        {
-            v.mastering = probed.hdr.mastering;
-            v.light = probed.hdr.light;
-            v.hdr10plus = probed.hdr.hdr10plus;
-            v.dolby_vision = probed.hdr.dolby_vision;
-        }
-    }
-}
-
 pub(crate) struct Measuring<'a> {
     pub decoder: Option<&'a vidcut_media::hw::GpuDecoder>,
     pub control: &'a vidcut_media::control::RenderControl,
     pub caches: &'a vidcut_render::Caches,
     pub progress: &'a mut dyn FnMut(f64),
+}
+
+fn plan_outputs(outputs: &mut [Output]) -> Vec<engine::plan::PlanOutput<'_>> {
+    outputs
+        .iter_mut()
+        .map(|o| engine::plan::PlanOutput {
+            plan: &o.plan,
+            path: &o.path,
+            range: o.range,
+            clip_mode: o.clip.is_some(),
+            subtitles: &o.subtitles,
+            settings: &mut o.settings,
+            color: &mut o.color,
+            metadata: &mut o.metadata,
+            hdr10plus_shots: &mut o.hdr10plus_shots,
+            more: o
+                .more
+                .iter_mut()
+                .map(|m| engine::plan::PlanMore {
+                    path: &m.path,
+                    asked: &m.asked,
+                    settings: &mut m.settings,
+                    color: &mut m.color,
+                    metadata: &mut m.metadata,
+                    hdr10plus_shots: &mut m.hdr10plus_shots,
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 pub(crate) fn choose_colors(
@@ -2068,267 +2039,32 @@ pub(crate) fn choose_colors(
     measure: Option<Measuring<'_>>,
     decoding: &crate::system::GpuDecoding,
 ) -> Result<()> {
-    let lights = Lights::default();
-    let todo = choose_once(prepared, p, available, &lights, false, decoding);
-    let Some(mut m) = measure else {
-        return Ok(());
-    };
-    if !todo.is_empty() {
-        measure_spans(&todo, &lights, &mut m)?;
-        choose_once(prepared, p, available, &lights, true, decoding);
-    }
-    measure_outputs(prepared, p, sheet_id, available, &mut m)
-}
-
-fn primary_shots(p: &Project, sheet_id: &SheetId, range: (i64, i64)) -> Vec<(i64, i64)> {
-    let (start, end) = range;
-    if end <= start {
-        return Vec::new();
-    }
-    let len = end - start;
-    let mut cuts = vec![0i64, len];
-    for t in p.tracks(sheet_id) {
-        if t.kind != vidcut_project::model::TrackKind::Video || !t.video_enabled {
-            continue;
-        }
-        for c in &t.clips {
-            if !c.enabled || c.is_adjustment() || c.title().is_some() {
-                continue;
-            }
-            if c.end() <= start || c.start >= end {
-                continue;
-            }
-            cuts.push((c.start - start).clamp(0, len));
-            cuts.push((c.end() - start).clamp(0, len));
-        }
-    }
-    cuts.sort_unstable();
-    cuts.dedup();
-    cuts.windows(2)
-        .filter(|w| w[1] > w[0])
-        .map(|w| (w[0], w[1]))
-        .collect()
-}
-
-fn measure_outputs(
-    prepared: &mut Prepared,
-    p: &Project,
-    sheet_id: &SheetId,
-    available: &Availability,
-    m: &mut Measuring<'_>,
-) -> Result<()> {
-    enum Work {
-        Light,
-        Shots,
-    }
-    let needs_light = |plan: &RenderPlan, s: &ExportSettings, c: bool| {
-        c && s
-            .video
-            .as_ref()
-            .is_some_and(|v| engine::needs_output_light(plan, v))
-    };
-    let needs_shots = |meta: Option<&vidcut_project::export::metadata::MetadataChoice>| {
-        meta.is_some_and(|c| {
-            c.values == vidcut_project::export::HdrValues::Manual && c.mode.hdr10plus()
-        })
-    };
-    let mut todo: Vec<(usize, Option<usize>, Work)> = Vec::new();
-    for (i, o) in prepared.outputs.iter().enumerate() {
-        if needs_light(&o.plan, &o.settings, o.metadata.is_some()) {
-            todo.push((i, None, Work::Light));
-        }
-        if needs_shots(o.metadata.as_ref()) {
-            todo.push((i, None, Work::Shots));
-        }
-        for (k, more) in o.more.iter().enumerate() {
-            if needs_light(&o.plan, &more.settings, more.metadata.is_some()) {
-                todo.push((i, Some(k), Work::Light));
-            }
-            if needs_shots(more.metadata.as_ref()) {
-                todo.push((i, Some(k), Work::Shots));
-            }
-        }
-    }
-    let count = todo.len() as f64;
-    for (done, (i, k, work)) in todo.into_iter().enumerate() {
-        let o = &mut prepared.outputs[i];
-        let plan = &o.plan;
-        let subtitles = &o.subtitles;
-        let clip_mode = o.clip.is_some();
-        let range = o.range;
-        let (settings, metadata, hdr10plus_shots, path) = match k {
-            None => (
-                &mut o.settings,
-                &mut o.metadata,
-                &mut o.hdr10plus_shots,
-                &o.path,
-            ),
-            Some(k) => {
-                let more = &mut o.more[k];
-                (
-                    &mut more.settings,
-                    &mut more.metadata,
-                    &mut more.hdr10plus_shots,
-                    &more.path,
-                )
-            }
-        };
-        match work {
-            Work::Light => {
-                let light = engine::output_light(
-                    plan,
-                    settings,
-                    available,
-                    m.decoder,
-                    subtitles,
-                    m.control,
-                    m.caches,
-                    &mut |share| (m.progress)((done as f64 + share) / count),
-                )
-                .map_err(|e| match vidcut_media::cancel::is_cancelled(&e) {
-                    true => Error::new(ErrorCode::Cancelled, "export cancelled"),
-                    false => av_error(&e, ErrorCode::Export, format!("{}: ", path.display())),
-                })?;
-                if let (Some(c), Some(v)) = (metadata.as_mut(), settings.video.as_mut()) {
-                    c.measured(light);
-                    c.apply(v);
-                }
-            }
-            Work::Shots => {
-                let ranges = if clip_mode {
-                    vec![(0, plan.frames)]
-                } else {
-                    primary_shots(p, sheet_id, range)
-                };
-                let measured = engine::output_hdr10plus_shots(
-                    plan,
-                    settings,
-                    &ranges,
-                    available,
-                    m.decoder,
-                    subtitles,
-                    m.control,
-                    m.caches,
-                    &mut |share| (m.progress)((done as f64 + share) / count),
-                )
-                .map_err(|e| match vidcut_media::cancel::is_cancelled(&e) {
-                    true => Error::new(ErrorCode::Cancelled, "export cancelled"),
-                    false => av_error(&e, ErrorCode::Export, format!("{}: ", path.display())),
-                })?;
-                *hdr10plus_shots = Some(measured);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn filled_project(
-    prepared: &Prepared,
-    p: &Project,
-    decoding: &crate::system::GpuDecoding,
-) -> Project {
-    let ids: Vec<MediaId> = prepared
-        .outputs
-        .iter()
-        .flat_map(|o| &o.plan.video)
-        .flat_map(render::VideoPiece::with_flat_pieces)
-        .flat_map(render::VideoPiece::layers)
-        .filter_map(|(piece, _)| match piece {
-            render::VideoPiece::Source {
-                media: Some(media),
-                path,
-                ..
-            } if p.media(*media).is_some_and(|m| m.path == **path) => Some(*media),
-            _ => None,
-        })
-        .collect();
-    let mut filled = p.clone();
-    fill_hdr_metadata(&mut filled, &ids, decoding);
-    filled
-}
-
-struct Chosen {
-    settings: ExportSettings,
-    color: Option<ColorChoice>,
-    metadata: Option<vidcut_project::export::metadata::MetadataChoice>,
-}
-
-fn choose_piece_kind(
-    p: &Project,
-    probed: &mut dyn FnMut(&render::VideoPiece) -> PictureKind,
-    piece: &render::VideoPiece,
-) -> PictureKind {
-    if let render::VideoPiece::Source { media, path, .. } = piece
-        && media
-            .and_then(|id| p.media(id))
-            .is_some_and(|m| m.path != **path)
-    {
-        return probed(piece);
-    }
-    picture_kind(p, piece)
-}
-
-fn choose_piece_meta(
-    p: &Project,
-    filled: &Project,
-    probed: &mut dyn FnMut(&render::VideoPiece) -> PieceMeta,
-    piece: &render::VideoPiece,
-) -> PieceMeta {
-    if let render::VideoPiece::Source { media, path, .. } = piece
-        && media
-            .and_then(|id| p.media(id))
-            .is_some_and(|m| m.path != **path)
-    {
-        return probed(piece);
-    }
-    piece_meta(filled, piece)
-}
-
-struct Probed<'a> {
-    kinds: &'a mut dyn FnMut(&render::VideoPiece) -> PictureKind,
-    files: &'a mut dyn FnMut(&render::VideoPiece) -> PieceMeta,
-}
-
-fn choose_output(
-    plan: &RenderPlan,
-    asked: &ExportSettings,
-    (p, filled): (&Project, &Project),
-    available: &Availability,
-    (lights, measured): (&Lights, bool),
-    probed: &mut Probed<'_>,
-    todo: &mut Vec<Span>,
-) -> Chosen {
-    let mut settings = asked.clone();
-    let color = vidcut_export::export::choose_color(plan, &settings, available, |piece| {
-        choose_piece_kind(p, probed.kinds, piece)
+    let mut outputs = plan_outputs(&mut prepared.outputs);
+    let measure = measure.map(|m| engine::plan::Measuring {
+        decoder: m.decoder,
+        control: m.control,
+        caches: m.caches,
+        progress: m.progress,
     });
-    if let (Some(c), Some(v)) = (&color, settings.video.as_mut()) {
-        c.apply(v);
-    }
-    let fps = plan.fps;
-    let colored = settings.video.clone();
-    let metadata = vidcut_export::export::choose_metadata(plan, &settings, |piece| {
-        let mut m = choose_piece_meta(p, filled, probed.files, piece);
-        if let Some(v) = &colored {
-            m.measured = engine::measured_light(lights, piece, fps, v, &m, false, None, None);
-            if m.measured == Measured::Pending {
-                if measured {
-                    m.measured = Measured::Failed;
-                } else {
-                    todo.extend(Span::of(piece, fps, vidcut_render::piece_stamp(piece)));
-                }
-            }
+    engine::plan::choose_colors(
+        &prepared.settings,
+        &mut outputs,
+        p,
+        sheet_id,
+        available,
+        measure,
+        &mut || decoding.own_decoder(),
+    )
+    .map_err(|e| {
+        if vidcut_media::cancel::is_cancelled(&e.error) {
+            Error::new(ErrorCode::Cancelled, "export cancelled")
+        } else {
+            let prefix = e
+                .path
+                .map_or_else(String::new, |path| format!("{}: ", path.display()));
+            av_error(&e.error, ErrorCode::Export, prefix)
         }
-        m
-    });
-    if let (Some(c), Some(v)) = (&metadata, settings.video.as_mut()) {
-        c.apply(v);
-    }
-    Chosen {
-        settings,
-        color,
-        metadata,
-    }
+    })
 }
 
 fn planned_passes(p: vidcut_export::export::encode::Passes) -> PlannedPasses {
@@ -2348,104 +2084,21 @@ pub(crate) fn auto_picks(
     gpu: bool,
     decoding: &crate::system::GpuDecoding,
 ) -> Option<AutoPicks> {
-    prepared.settings.video.as_ref()?;
-    let filled = filled_project(prepared, p, decoding);
-    let lights = Lights::default();
-    let mut kinds = engine::probed_kinds(None);
-    let mut files = engine::probed_files(None);
-    let mut probed = Probed {
-        kinds: &mut kinds,
-        files: &mut files,
-    };
-    let mut pick = |reset: &dyn Fn(&mut VideoSettings),
-                    read: &dyn Fn(&Chosen) -> Option<AutoVal>| {
-        let mut asked = prepared.settings.clone();
-        if let Some(v) = asked.video.as_mut() {
-            reset(v);
-            preferred(v, gpu);
-        }
-        let mut out = Vec::new();
-        for o in &prepared.outputs {
-            let chosen = choose_output(
-                &o.plan,
-                &asked,
-                (p, &filled),
-                available,
-                (&lights, false),
-                &mut probed,
-                &mut Vec::new(),
-            );
-            if let Some(x) = read(&chosen)
-                && !out.contains(&x)
-            {
-                out.push(x);
-            }
-        }
-        out
-    };
-    #[derive(PartialEq)]
-    enum AutoVal {
-        Enc(String),
-        Passes(PlannedPasses),
-        Bits(u8),
-        Hdr(HdrMode),
-        Meta(HdrMetadata),
-    }
-    let encoder = |c: &Chosen| {
-        c.settings
-            .video
-            .as_ref()
-            .and_then(|v| vidcut_export::export::encode::resolve_video(v, available).ok())
-    };
+    let plans: Vec<&RenderPlan> = prepared.outputs.iter().map(|o| &o.plan).collect();
+    let picks =
+        engine::plan::auto_picks(&prepared.settings, &plans, p, available, gpu, &mut || {
+            decoding.own_decoder()
+        })?;
     Some(AutoPicks {
-        encoder: pick(&|v| v.encoder = EncoderChoice::Auto, &|c| {
-            encoder(c).map(|e| AutoVal::Enc(e.name))
-        })
-        .into_iter()
-        .filter_map(|v| match v {
-            AutoVal::Enc(s) => Some(s),
-            _ => None,
-        })
-        .collect(),
-        passes: pick(&|v| v.passes = None, &|c| {
-            encoder(c).map(|e| AutoVal::Passes(planned_passes(e.passes)))
-        })
-        .into_iter()
-        .filter_map(|v| match v {
-            AutoVal::Passes(p) => Some(p),
-            _ => None,
-        })
-        .collect(),
-        bit_depth: pick(&|v| v.bit_depth = None, &|c| {
-            c.color.as_ref().map(|c| AutoVal::Bits(c.bit_depth))
-        })
-        .into_iter()
-        .filter_map(|v| match v {
-            AutoVal::Bits(b) => Some(b),
-            _ => None,
-        })
-        .collect(),
-        hdr: pick(&|v| v.hdr = HdrMode::Auto, &|c| {
-            c.color.as_ref().map(|c| AutoVal::Hdr(c.hdr))
-        })
-        .into_iter()
-        .filter_map(|v| match v {
-            AutoVal::Hdr(h) => Some(h),
-            _ => None,
-        })
-        .collect(),
-        metadata: pick(&|v| v.hdr_metadata = HdrMetadata::Auto, &|c| {
-            c.metadata.as_ref().map(|m| AutoVal::Meta(m.mode))
-        })
-        .into_iter()
-        .filter_map(|v| match v {
-            AutoVal::Meta(m) => Some(m),
-            _ => None,
-        })
-        .collect(),
+        encoder: picks.encoder,
+        passes: picks.passes.into_iter().map(planned_passes).collect(),
+        bit_depth: picks.bit_depth,
+        hdr: picks.hdr,
+        metadata: picks.metadata,
     })
 }
 
+#[cfg(test)]
 fn choose_once(
     prepared: &mut Prepared,
     p: &Project,
@@ -2454,99 +2107,16 @@ fn choose_once(
     measured: bool,
     decoding: &crate::system::GpuDecoding,
 ) -> Vec<Span> {
-    let filled = filled_project(prepared, p, decoding);
-    let mut kinds = engine::probed_kinds(None);
-    let mut files = engine::probed_files(None);
-    let mut probed = Probed {
-        kinds: &mut kinds,
-        files: &mut files,
-    };
-    let mut todo: Vec<Span> = Vec::new();
-    for o in &mut prepared.outputs {
-        let chosen = choose_output(
-            &o.plan,
-            &prepared.settings,
-            (p, &filled),
-            available,
-            (lights, measured),
-            &mut probed,
-            &mut todo,
-        );
-        o.settings = chosen.settings;
-        o.color = chosen.color;
-        o.metadata = chosen.metadata;
-        for m in &mut o.more {
-            let chosen = choose_output(
-                &o.plan,
-                &m.asked,
-                (p, &filled),
-                available,
-                (lights, measured),
-                &mut probed,
-                &mut todo,
-            );
-            m.settings = chosen.settings;
-            m.color = chosen.color;
-            m.metadata = chosen.metadata;
-        }
-        if o.plan.colors.is_sdr_range() {
-            continue;
-        }
-        let fps = o.plan.fps;
-        let is_manual = |meta: &Option<vidcut_project::export::metadata::MetadataChoice>| {
-            meta.as_ref()
-                .is_some_and(|c| c.values == vidcut_project::export::HdrValues::Manual)
-        };
-        let videos: Vec<&VideoSettings> = std::iter::once((&o.settings, &o.metadata))
-            .chain(o.more.iter().map(|m| (&m.settings, &m.metadata)))
-            .filter(|(_, meta)| !is_manual(meta))
-            .filter_map(|(s, _)| s.video.as_ref())
-            .collect();
-        for (piece, _) in o.plan.video.iter().flat_map(render::VideoPiece::layers) {
-            let meta = choose_piece_meta(p, &filled, probed.files, piece);
-            if !videos.iter().any(|v| engine::makes_hdr10plus(v, &meta)) {
-                continue;
-            }
-            if let Some(span) = Span::of(piece, fps, vidcut_render::piece_stamp(piece))
-                && !matches!(
-                    lights.analysis(&span, false, None, None, &mut |_| {}),
-                    Ok(Some(_))
-                )
-            {
-                todo.push(span);
-            }
-        }
-    }
-    let mut unique: Vec<Span> = Vec::new();
-    for s in todo {
-        if !unique.contains(&s) {
-            unique.push(s);
-        }
-    }
-    unique
-}
-
-fn measure_spans(todo: &[Span], lights: &Lights, m: &mut Measuring<'_>) -> Result<()> {
-    let weight = |s: &Span| {
-        let d = s.to - s.from;
-        if d.is_finite() { d.max(0.04) } else { 0.04 }
-    };
-    let total: f64 = todo.iter().map(weight).sum();
-    let mut done = 0.0;
-    for s in todo {
-        let w = weight(s);
-        let measured = lights.analysis(s, true, m.decoder, Some(m.control), &mut |share| {
-            (m.progress)((done + share * w) / total)
-        });
-        if let Err(e) = measured
-            && vidcut_media::cancel::is_cancelled(&e)
-        {
-            return Err(Error::new(ErrorCode::Cancelled, "export cancelled"));
-        }
-        done += w;
-        (m.progress)(done / total);
-    }
-    Ok(())
+    let mut outputs = plan_outputs(&mut prepared.outputs);
+    engine::plan::choose_once(
+        &prepared.settings,
+        &mut outputs,
+        p,
+        available,
+        lights,
+        measured,
+        &mut || decoding.own_decoder(),
+    )
 }
 
 pub(crate) fn notes(prepared: &Prepared, available: &Availability) -> Vec<ExportNote> {
@@ -3012,32 +2582,17 @@ pub(crate) fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
 
 pub(crate) fn as_preferred(prepared: &mut Prepared, gpu: bool) {
     if let Some(v) = prepared.settings.video.as_mut()
-        && let Some(why) = preferred(v, gpu)
+        && let Some(why) = engine::plan::preferred(v, gpu)
     {
         prepared.encoder_changed = Some(why);
     }
     for m in prepared.outputs.iter_mut().flat_map(|o| &mut o.more) {
         for s in [&mut m.asked, &mut m.settings] {
             if let Some(v) = s.video.as_mut() {
-                preferred(v, gpu);
+                engine::plan::preferred(v, gpu);
             }
         }
     }
-}
-
-fn preferred(v: &mut VideoSettings, gpu: bool) -> Option<String> {
-    if !gpu {
-        v.encoder = EncoderChoice::Cpu;
-        return None;
-    }
-    let g = vidcut_media::gpus::in_use().filter(|g| !g.encodes_with(v.encoder))?;
-    let why = format!(
-        "{} isn't on the GPU in use ({}): it encodes with its own, or the CPU does",
-        v.encoder.title(),
-        g.name
-    );
-    v.encoder = EncoderChoice::Auto;
-    Some(why)
 }
 
 pub(crate) fn unavailable(
@@ -3045,16 +2600,7 @@ pub(crate) fn unavailable(
     available: &Availability,
     gpu: bool,
 ) -> Option<String> {
-    let video = settings
-        .video
-        .as_ref()
-        .and_then(|v| video_unavailable(v, available, gpu));
-    let audio = settings.audio.as_ref().and_then(|a| {
-        vidcut_export::export::encode::resolve_audio(a, 48_000, 2)
-            .err()
-            .map(|e| e.to_string())
-    });
-    video.or(audio)
+    engine::plan::unavailable(settings, available, gpu)
 }
 
 fn video_unavailable(
@@ -3062,13 +2608,7 @@ fn video_unavailable(
     available: &Availability,
     gpu: bool,
 ) -> Option<String> {
-    let mut v = v.clone();
-    if !gpu {
-        v.encoder = EncoderChoice::Cpu;
-    }
-    vidcut_export::export::encode::resolve_video(&v, available)
-        .err()
-        .map(|e| e.to_string())
+    engine::plan::video_unavailable(v, available, gpu)
 }
 
 pub(crate) fn encoders_list_answer(
@@ -3260,17 +2800,12 @@ pub(crate) fn run(
 }
 
 fn check(prepared: &Prepared, available: &Availability) -> Result<()> {
-    for o in &prepared.outputs {
-        let more = o.more.iter().map(|m| (&m.settings, &m.path));
-        for (settings, path) in std::iter::once((&o.settings, &o.path)).chain(more) {
-            if let Some(v) = &settings.video {
-                vidcut_export::export::encode::resolve_video(v, available).map_err(|e| {
-                    av_error(&e, ErrorCode::Export, format!("{}: ", path.display()))
-                })?;
-            }
-        }
-    }
-    Ok(())
+    let targets = prepared.outputs.iter().flat_map(|o| {
+        std::iter::once((&o.settings, o.path.as_path()))
+            .chain(o.more.iter().map(|m| (&m.settings, m.path.as_path())))
+    });
+    engine::plan::check(targets, available)
+        .map_err(|(path, e)| av_error(&e, ErrorCode::Export, format!("{}: ", path.display())))
 }
 
 pub(crate) fn from_av(e: vidcut_media::error::Error) -> Error {
@@ -4426,11 +3961,11 @@ mod tests {
         p.tracks_mut(&p.open_sheet()).push(v2);
 
         assert_eq!(
-            primary_shots(&p, &p.open_sheet(), (0, 120)),
+            engine::plan::primary_shots(&p, &p.open_sheet(), (0, 120)),
             vec![(0, 48), (48, 72), (72, 120)]
         );
         assert_eq!(
-            primary_shots(&p, &p.open_sheet(), (10, 90)),
+            engine::plan::primary_shots(&p, &p.open_sheet(), (10, 90)),
             vec![(0, 38), (38, 62), (62, 80)]
         );
     }
