@@ -142,11 +142,28 @@ impl Workspace {
                         });
                 });
                 let graph = vec2(plot.width, h);
+                let mut rows_out = super::rows::RowsOut::default();
+                let playhead = self.snap.timeline.position;
                 ui.allocate_ui_with_layout(graph, Layout::top_down(Align::Min), |ui| {
-                    let active = self.curve_graph(ui, &clip, &lanes, plot, &frame, shift.as_ref());
+                    let active = self.keys.curve_graph(
+                        ui,
+                        &clip,
+                        &lanes,
+                        plot,
+                        (&frame, shift.as_ref()),
+                        (Some(&p), playhead, &mut rows_out),
+                    );
                     let lane = lanes.iter().find(|l| Some(l.param) == active);
-                    self.graph_keys(ui, &clip, lane, plot, shift.as_ref());
+                    self.keys.graph_keys(
+                        ui,
+                        &clip,
+                        lane,
+                        plot,
+                        shift.as_ref(),
+                        (Some(&p), playhead, &mut rows_out),
+                    );
                 });
+                self.apply_rows_out(rows_out);
             });
         } else {
             let tray = self.keys.tray(&self.snap.selection.order, sheet_id, &p);
@@ -371,11 +388,28 @@ impl Workspace {
                     });
                 }
                 let graph = vec2(plot.width, h);
+                let mut rows_out = super::rows::RowsOut::default();
+                let playhead = self.snap.timeline.position;
                 ui.allocate_ui_with_layout(graph, Layout::top_down(Align::Min), |ui| {
-                    let active = self.curve_graph(ui, &clip, &lanes, plot, &frame, shift.as_ref());
+                    let active = self.keys.curve_graph(
+                        ui,
+                        &clip,
+                        &lanes,
+                        plot,
+                        (&frame, shift.as_ref()),
+                        (Some(&p), playhead, &mut rows_out),
+                    );
                     let lane = lanes.iter().find(|l| Some(l.param) == active);
-                    self.graph_keys(ui, &clip, lane, plot, shift.as_ref());
+                    self.keys.graph_keys(
+                        ui,
+                        &clip,
+                        lane,
+                        plot,
+                        shift.as_ref(),
+                        (Some(&p), playhead, &mut rows_out),
+                    );
                 });
+                self.apply_rows_out(rows_out);
             });
         } else {
             egui::ScrollArea::vertical()
@@ -415,6 +449,18 @@ impl Workspace {
         }
     }
 
+    fn apply_rows_out(&self, out: super::rows::RowsOut) {
+        for req in out.send {
+            self.send_request(req);
+        }
+        for req in out.drag_send {
+            self.send_request_drag(req);
+        }
+        if let Some(t) = out.seek {
+            self.seek(PlayerId::Timeline, t, false);
+        }
+    }
+
     pub(super) fn key_rows(
         &mut self,
         ui: &mut egui::Ui,
@@ -426,6 +472,9 @@ impl Workspace {
     ) {
         let graph = self.keys.graphing(plot);
         let all = lanes_of(self.project(), clip, false);
+        let mut rows_out = super::rows::RowsOut::default();
+        let playhead = self.snap.timeline.position;
+        let project = self.snap.project();
         for group in groups_of(clip) {
             let members: Vec<&Lane> = lanes
                 .iter()
@@ -434,19 +483,35 @@ impl Workspace {
             if members.is_empty() {
                 continue;
             }
-            self.group_row(ui, clip, &members, plot, shift);
+            self.keys
+                .group_row(ui, clip, &members, plot, shift, playhead);
             if self.keys.closed.contains(&group) {
                 continue;
             }
             for lane in &members {
                 let rows = shown_lane(lane, shift);
-                self.track_row(ui, clip, lane, &rows, plot, hue(&all, lane.param));
+                self.keys.track_row(
+                    ui,
+                    clip,
+                    lane,
+                    &rows,
+                    (plot, hue(&all, lane.param)),
+                    (project, playhead, &mut rows_out),
+                );
                 let curve = !plot.tray && self.keys.curves.contains(&lane.param);
                 if !graph && curve && (!lane.keys.is_empty() || lane.param.is_speed()) {
-                    self.curve_row(ui, clip, (lane, &rows), plot, frame, shift);
+                    self.keys.curve_row(
+                        ui,
+                        clip,
+                        (lane, &rows),
+                        plot,
+                        (frame, shift),
+                        (project, playhead, &mut rows_out),
+                    );
                 }
             }
         }
+        self.apply_rows_out(rows_out);
     }
 
     pub(crate) fn keys_in_view(&self) -> bool {
@@ -1359,7 +1424,9 @@ impl Workspace {
             return;
         }
         if let Some(s) = &shift.scaled {
-            self.commit_shape(clip, rev, shift, s);
+            let mut rows_out = super::rows::RowsOut::default();
+            self.keys.commit_shape(clip, rev, shift, s, &mut rows_out);
+            self.apply_rows_out(rows_out);
             return;
         }
         let mut parts = Vec::new();

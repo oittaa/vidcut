@@ -735,8 +735,6 @@ panels/inspector/upscale.rs upward
 panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
-panels/keyframe_editor/rows.rs impl_workspace
-panels/keyframe_editor/rows.rs upward
 panels/pool/clip_filter.rs cross:timeline
 panels/pool/clip_info.rs impl_workspace
 panels/pool/clip_info.rs upward
