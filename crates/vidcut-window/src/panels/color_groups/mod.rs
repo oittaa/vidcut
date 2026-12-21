@@ -5,7 +5,6 @@ use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, ColorGroupId, Project};
 
 use crate::controls::dialog;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::color_groups::proposed_name;
 use vidcut_project::lookup::group_versions;
 
@@ -102,36 +101,51 @@ pub(crate) fn group_items(
     });
 }
 
-impl Workspace {
-    pub(crate) fn current_color_group(&self) -> Option<ColorGroupId> {
-        let p = self.project()?;
-        let id = self.color.groups.current?;
+pub(crate) enum GroupReply {
+    None,
+    Send(Box<Request>),
+    NameVersion(ColorGroupId, Option<usize>),
+}
+
+impl ColorGroups {
+    pub(crate) fn current(&self, project: Option<&Project>) -> Option<ColorGroupId> {
+        let p = project?;
+        let id = self.current?;
         p.color_group(id).map(|g| g.id)
     }
 
-    pub(crate) fn keep_color_group(&mut self, sheet_id: &SheetId) {
-        let clip = self.color_clip();
-        if clip == self.color.groups.seen {
+    pub(crate) fn keep(&mut self, clip: Option<ClipId>, clip_group: Option<ColorGroupId>) {
+        if clip == self.seen {
             return;
         }
-        self.color.groups.seen = clip;
-        if let Some(id) = self.color_group(sheet_id) {
-            self.color.groups.current = Some(id);
+        self.seen = clip;
+        if let Some(id) = clip_group {
+            self.current = Some(id);
         }
     }
 
-    pub(crate) fn set_color_group(&mut self, id: ColorGroupId) -> Result<(), String> {
-        let known = self.project().is_some_and(|p| p.color_group(id).is_some());
+    pub(crate) fn set(
+        &mut self,
+        project: Option<&Project>,
+        id: ColorGroupId,
+    ) -> Result<(), String> {
+        let known = project.is_some_and(|p| p.color_group(id).is_some());
         if !known {
             return Err(format!("No color group {id}"));
         }
-        self.color.groups.current = Some(id);
+        self.current = Some(id);
         Ok(())
     }
 
-    pub(crate) fn group_act(&mut self, sheet_id: &SheetId, act: GroupAct, clips: Vec<ClipId>) {
-        let Some(p) = self.project_shared() else {
-            return;
+    pub(crate) fn act(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        act: GroupAct,
+        clips: Vec<ClipId>,
+    ) -> GroupReply {
+        let Some(p) = project else {
+            return GroupReply::None;
         };
         let grouped: Vec<ClipId> = (clips.iter().copied())
             .filter(|&id| {
@@ -140,90 +154,109 @@ impl Workspace {
             })
             .collect();
         if grouped.is_empty() && matches!(act, GroupAct::Collapse | GroupAct::Remove) {
-            return;
+            return GroupReply::None;
         }
         let clip_refs = |list: &[ClipId]| -> OneOrMany<ClipRef> {
             OneOrMany::Many(list.iter().copied().map(ClipRef::Id).collect())
         };
         match act {
             GroupAct::Collapse => {
-                self.send_request(Request::Color(ColorCommand::ColorGroupCollapse {
+                GroupReply::Send(Box::new(Request::Color(ColorCommand::ColorGroupCollapse {
                     clips: clip_refs(&grouped),
-                }))
+                })))
             }
             GroupAct::Remove => {
-                self.send_request(Request::Color(ColorCommand::ColorGroupUnassign {
+                GroupReply::Send(Box::new(Request::Color(ColorCommand::ColorGroupUnassign {
                     clips: clip_refs(&grouped),
-                }))
+                })))
             }
             GroupAct::AddCurrent => {
-                if let Some(group) = self.current_color_group() {
-                    self.send_request(Request::Color(ColorCommand::ColorGroupAssign {
+                if let Some(group) = self.current(Some(p)) {
+                    GroupReply::Send(Box::new(Request::Color(ColorCommand::ColorGroupAssign {
                         group,
                         clips: clip_refs(&clips),
-                    }));
+                    })))
+                } else {
+                    GroupReply::None
                 }
             }
             GroupAct::Assign(group) => {
-                self.send_request(Request::Color(ColorCommand::ColorGroupAssign {
+                self.current = Some(group);
+                GroupReply::Send(Box::new(Request::Color(ColorCommand::ColorGroupAssign {
                     group,
                     clips: clip_refs(&clips),
-                }));
-                self.color.groups.current = Some(group);
+                })))
             }
             GroupAct::AddNew => {
-                self.color.groups.naming = Some(Naming {
+                self.naming = Some(Naming {
                     group: None,
                     clips,
-                    text: proposed_name(&p),
+                    text: proposed_name(p),
                     focus: true,
                 });
+                GroupReply::None
             }
             GroupAct::Rename(group) => {
                 let Some(g) = p.color_group(group) else {
-                    return;
+                    return GroupReply::None;
                 };
-                self.color.groups.naming = Some(Naming {
+                self.naming = Some(Naming {
                     text: g.name.clone(),
                     group: Some(group),
                     clips: Vec::new(),
                     focus: true,
                 });
+                GroupReply::None
             }
-            GroupAct::Load(group) => self.color.groups.current = Some(group),
-            GroupAct::Delete(group) => self.color.groups.deleting = Some(group),
-            GroupAct::CreateVersion(group) => self.name_group_version(group, None),
-            GroupAct::RenameVersion(group, n) => self.name_group_version(group, Some(n)),
-            GroupAct::LoadVersion(group, n) => {
-                self.send_request(Request::Color(ColorCommand::ColorGroupVersionLoad {
-                    group,
-                    version: n,
-                }))
+            GroupAct::Load(group) => {
+                self.current = Some(group);
+                GroupReply::None
             }
+            GroupAct::Delete(group) => {
+                self.deleting = Some(group);
+                GroupReply::None
+            }
+            GroupAct::CreateVersion(group) => GroupReply::NameVersion(group, None),
+            GroupAct::RenameVersion(group, n) => GroupReply::NameVersion(group, Some(n)),
+            GroupAct::LoadVersion(group, n) => GroupReply::Send(Box::new(Request::Color(
+                ColorCommand::ColorGroupVersionLoad { group, version: n },
+            ))),
             GroupAct::DeleteVersions(group) => {
-                self.color.groups.deleting_version = Some((group, None));
+                self.deleting_version = Some((group, None));
+                GroupReply::None
             }
             GroupAct::DeleteVersion(group, n) => {
-                self.color.groups.deleting_version = Some((group, Some(n)));
+                self.deleting_version = Some((group, Some(n)));
+                GroupReply::None
             }
         }
     }
 
-    pub(crate) fn color_group_windows(&mut self, ctx: &egui::Context) {
-        self.group_name_window(ctx);
-        self.delete_group_window(ctx);
-        self.delete_group_version_window(ctx);
+    pub(crate) fn windows(
+        &mut self,
+        project: Option<&Project>,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        let mut out = Vec::new();
+        if let Some(req) = self.group_name_window(project, ctx) {
+            out.push(req);
+        }
+        if let Some(req) = self.delete_group_window(project, ctx) {
+            out.push(req);
+        }
+        if let Some(req) = self.delete_group_version_window(project, ctx) {
+            out.push(req);
+        }
+        out
     }
 
-    fn delete_group_version_window(&mut self, ctx: &egui::Context) {
-        let Some((id, n)) = self.color.groups.deleting_version.take() else {
-            return;
-        };
-        let Some(v) =
-            (self.project()).and_then(|p| Some(group_versions::listed(p.color_group(id)?)))
-        else {
-            return;
-        };
+    fn delete_group_version_window(
+        &mut self,
+        project: Option<&Project>,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let (id, n) = self.deleting_version.take()?;
+        let v = project.and_then(|p| Some(group_versions::listed(p.color_group(id)?)))?;
         let name = |n: usize| (v.list.get(n - 1)).map_or_else(String::new, |x| x.name.clone());
         let (title, text) = match n {
             Some(n) => ("Delete Group Version?", format!("Delete {}?", name(n))),
@@ -241,20 +274,25 @@ impl Workspace {
             });
         });
         if delete {
-            self.send_request(Request::Color(ColorCommand::ColorGroupVersionRemove {
+            Some(Request::Color(ColorCommand::ColorGroupVersionRemove {
                 group: id,
                 version: n,
-            }));
-        } else if open && !cancel {
-            self.color.groups.deleting_version = Some((id, n));
+            }))
+        } else {
+            if open && !cancel {
+                self.deleting_version = Some((id, n));
+            }
+            None
         }
     }
 
-    fn group_name_window(&mut self, ctx: &egui::Context) {
-        let Some(n) = &mut self.color.groups.naming else {
-            return;
-        };
-        let Some(ok) = dialog::name_window(
+    fn group_name_window(
+        &mut self,
+        project: Option<&Project>,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let n = self.naming.as_mut()?;
+        let ok = dialog::name_window(
             ctx,
             dialog::NamePrompt {
                 title: "Group Name",
@@ -265,43 +303,36 @@ impl Workspace {
             &mut n.text,
             &mut n.focus,
             |_, _| {},
-        ) else {
-            return;
-        };
-        let Some(n) = self.color.groups.naming.take() else {
-            return;
-        };
+        )?;
+        let n = self.naming.take()?;
         if !ok {
-            return;
+            return None;
         }
         let name = n.text.trim();
         match n.group {
-            Some(group) => {
-                self.send_request(Request::Color(ColorCommand::ColorGroupRename {
-                    group,
-                    name: name.to_owned(),
-                }));
-            }
+            Some(group) => Some(Request::Color(ColorCommand::ColorGroupRename {
+                group,
+                name: name.to_owned(),
+            })),
             None => {
-                let next = (self.project()).map(|p| p.next_id.peek_color_group());
+                let next = project.map(|p| p.next_id.peek_color_group());
                 let clips = OneOrMany::Many(n.clips.into_iter().map(ClipRef::Id).collect());
-                self.send_request(Request::Color(ColorCommand::ColorGroupAdd {
+                self.current = next;
+                Some(Request::Color(ColorCommand::ColorGroupAdd {
                     clips,
                     name: Some(name.to_owned()),
-                }));
-                self.color.groups.current = next;
+                }))
             }
         }
     }
 
-    fn delete_group_window(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.color.groups.deleting.take() else {
-            return;
-        };
-        let Some(name) = (self.project()).and_then(|p| Some(p.color_group(id)?.name.clone()))
-        else {
-            return;
-        };
+    fn delete_group_window(
+        &mut self,
+        project: Option<&Project>,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let id = self.deleting.take()?;
+        let name = project.and_then(|p| Some(p.color_group(id)?.name.clone()))?;
         let (mut open, mut delete, mut cancel) = (true, false, false);
         dialog::window(ctx, "Delete Clip Group?", &mut open, |ui| {
             ui.label(format!("Delete {name}?"));
@@ -311,9 +342,12 @@ impl Workspace {
             });
         });
         if delete {
-            self.send_request(Request::Color(ColorCommand::ColorGroupRemove { group: id }));
-        } else if open && !cancel {
-            self.color.groups.deleting = Some(id);
+            Some(Request::Color(ColorCommand::ColorGroupRemove { group: id }))
+        } else {
+            if open && !cancel {
+                self.deleting = Some(id);
+            }
+            None
         }
     }
 }

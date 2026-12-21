@@ -1,11 +1,16 @@
 pub(crate) mod ask;
+pub(crate) mod command;
 pub(crate) mod dialog;
+pub(crate) mod drag;
 pub(crate) mod folders;
 pub(crate) mod fonts;
+pub(crate) mod grid;
 pub(crate) mod kept;
 pub(crate) mod number;
 pub(crate) mod reach;
 pub(crate) mod row;
+pub(crate) mod text;
 pub(crate) mod theme;
 pub(crate) mod tiles;
+pub(crate) mod timecode;
 pub(crate) mod video;

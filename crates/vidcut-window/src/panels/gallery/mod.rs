@@ -25,10 +25,13 @@ use vidcut_project::time::TimeSpec;
 
 use crate::bridge;
 use crate::bridge::CellLook;
+use crate::controls::ask::{Picked, PickedFiles};
 use crate::controls::dialog;
-use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::viewer::grid_pictures;
+use crate::controls::drag::DraggedStills;
+use crate::controls::grid::grid_pictures;
+use crate::controls::theme::{self, dim};
+use crate::controls::video::wake;
+use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::gallery::{is_powergrade_album, numbered_in};
 use vidcut_project::lookup::grade::{GradeOf, PRESERVED_NODES};
@@ -42,12 +45,9 @@ const SLOT_GAP: f32 = 4.0;
 const ALBUMS_WIDTH: f32 = 132.0;
 
 type Loading = ((PathBuf, u32), bridge::Pending<Option<Image>>);
-type PickingImport = (Option<AlbumId>, bool, crate::panels::export::PickedFiles);
+type PickingImport = (Option<AlbumId>, bool, PickedFiles);
 
 type Texture = (egui::TextureId, egui::Vec2);
-
-#[derive(Clone)]
-pub(crate) struct Dragged(pub(crate) Vec<StillId>);
 
 #[derive(Clone, Copy)]
 struct DraggedMemory(char);
@@ -71,7 +71,7 @@ struct ExportStills {
     prefix: String,
     format: StillFormat,
     with_display_lut: bool,
-    picking_folder: Option<crate::panels::export::Picked>,
+    picking_folder: Option<Picked>,
 }
 
 #[derive(Clone)]
@@ -197,11 +197,7 @@ impl Gallery {
         if self.loading.is_some() {
             return None;
         }
-        let pending = live.still_picture_bg(
-            path.to_path_buf(),
-            bucket,
-            crate::frame::workspace::wake(ctx),
-        );
+        let pending = live.still_picture_bg(path.to_path_buf(), bucket, wake(ctx));
         self.loading = Some((key, pending));
         None
     }
@@ -673,11 +669,11 @@ impl Workspace {
                 let corner = rect.left_top() + vec2(3.0, 1.0);
                 let letter = slot.to_string();
                 painter.text(corner, Align2::LEFT_TOP, letter, font.clone(), colors.text);
-                if r.dnd_hover_payload::<Dragged>().is_some() {
+                if r.dnd_hover_payload::<DraggedStills>().is_some() {
                     let stroke = Stroke::new(2.0, colors.accent);
                     painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
                 }
-                if let Some(dropped) = r.dnd_release_payload::<Dragged>()
+                if let Some(dropped) = r.dnd_release_payload::<DraggedStills>()
                     && let Some(first) = dropped.0.first()
                 {
                     *act = Some(Act::ToMemory(*first, slot));
@@ -830,7 +826,7 @@ impl Workspace {
                             true => selected.clone(),
                             false => vec![s.id],
                         };
-                        picture.dnd_set_drag_payload(Dragged(mine.clone()));
+                        picture.dnd_set_drag_payload(DraggedStills(mine.clone()));
                         if picture.double_clicked() || under_dbl {
                             *act = Some(Act::WipeStill(s.id));
                         } else if picture.clicked() {
@@ -963,10 +959,7 @@ impl Workspace {
                         }
                     }
                     if ui.button("Browse").clicked() {
-                        dlg.picking_folder = Some(crate::panels::export::Picked::folder(
-                            ui.ctx(),
-                            "Export Folder",
-                        ));
+                        dlg.picking_folder = Some(Picked::folder(ui.ctx(), "Export Folder"));
                     }
                 });
                 dialog::row(ui, "Format", |ui| {
@@ -1215,7 +1208,7 @@ impl Workspace {
                 self.color.gallery.picking_import.push((
                     album,
                     with_output_lut,
-                    crate::panels::export::PickedFiles::ask(ctx, fut),
+                    PickedFiles::ask(ctx, fut),
                 ));
             }
             Some(Act::Export(stills, album, with_display_lut)) => {
@@ -2272,14 +2265,14 @@ impl crate::pages::effects_page::EffectsPage {
         let on = shown == Some(a.id);
         let item = egui::Button::selectable(on, a.name.as_str()).truncate();
         let r = ui.add_sized([ALBUMS_WIDTH, ui.spacing().interact_size.y], item);
-        let hovering = r.dnd_hover_payload::<Dragged>().is_some()
+        let hovering = r.dnd_hover_payload::<DraggedStills>().is_some()
             || r.dnd_hover_payload::<DraggedMemory>().is_some();
         if hovering {
             let stroke = Stroke::new(2.0, colors.accent);
             ui.painter()
                 .rect_stroke(r.rect, 2.0, stroke, egui::StrokeKind::Inside);
         }
-        if let Some(moved) = r.dnd_release_payload::<Dragged>() {
+        if let Some(moved) = r.dnd_release_payload::<DraggedStills>() {
             *act = Some(Act::Move(moved.0.clone(), a.id));
         } else if let Some(mem) = r.dnd_release_payload::<DraggedMemory>() {
             *act = Some(Act::MemoryToStill(mem.0, a.id));

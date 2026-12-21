@@ -706,8 +706,6 @@ panels/color/window_overlay.rs impl_workspace
 panels/color/window_overlay.rs upward
 panels/color/window_tracker.rs impl_workspace
 panels/color/window_tracker.rs upward
-panels/color_groups/mod.rs impl_workspace
-panels/color_groups/mod.rs upward
 panels/export/export_page.rs impl_workspace
 panels/export/export_page.rs upward
 panels/export/mod.rs cross:inspector
@@ -719,8 +717,6 @@ panels/export/thumbnail_timeline.rs cross:color
 panels/export/thumbnail_timeline.rs cross:color_groups
 panels/export/thumbnail_timeline.rs impl_workspace
 panels/export/thumbnail_timeline.rs upward
-panels/gallery/mod.rs cross:export
-panels/gallery/mod.rs cross:viewer
 panels/gallery/mod.rs impl_workspace
 panels/gallery/mod.rs upward
 panels/inspector/actions.rs cross:keyframe_editor
@@ -813,9 +809,6 @@ panels/library/title_browser.rs impl_workspace
 panels/library/title_browser.rs upward
 panels/library/transition_browser.rs impl_workspace
 panels/library/transition_browser.rs upward
-panels/node_editor/mod.rs cross:gallery
-panels/node_editor/mod.rs cross:viewer
-panels/node_editor/mod.rs upward
 panels/pool/clip_filter.rs cross:timeline
 panels/pool/clip_info.rs cross:export
 panels/pool/clip_info.rs cross:inspector
@@ -858,8 +851,6 @@ panels/pool/timelines.rs cross:timeline
 panels/pool/timelines.rs cross:viewer
 panels/pool/timelines.rs impl_workspace
 panels/pool/timelines.rs upward
-panels/scopes/mod.rs impl_workspace
-panels/scopes/mod.rs upward
 panels/sound/bus_assign.rs impl_workspace
 panels/sound/bus_assign.rs upward
 panels/sound/bus_format.rs impl_workspace
@@ -1015,7 +1006,6 @@ panels/viewer/edit_viewers.rs upward
 panels/viewer/effect_overlay.rs cross:timeline
 panels/viewer/effect_overlay.rs impl_workspace
 panels/viewer/effect_overlay.rs upward
-panels/viewer/mod.rs cross:gallery
 panels/viewer/mod.rs cross:pool
 panels/viewer/mod.rs cross:timeline
 panels/viewer/mod.rs impl_workspace

@@ -4,7 +4,6 @@ use vidcut_project::model::{CueId, MediaId, SheetId};
 use vidcut_project::when::{LocalTime, local_time};
 
 use eframe::egui::{self, Key, RichText};
-use serde_json::Value;
 use vidcut_commands::{
     CacheDelete, ClipRef, ClipSet, CueRef, EditCommand, EditDeleteRange, Envelope, GuiPage,
     MarkersAdd, MediaCommand, MediaMarksSet, OneOrMany, Page, PlayerStep, ProjectCommand,
@@ -3339,32 +3338,86 @@ enum Status {
 
 const NOTICE_FADE: f64 = 1.0;
 
+impl Workspace {
+    pub(crate) fn scopes_menu(&self, ui: &mut egui::Ui) {
+        crate::panels::scopes::scopes_menu(self.snap.scopes, &self.live, ui);
+    }
+
+    pub(crate) fn scope_column(
+        &mut self,
+        area: egui::Rect,
+        shows: bool,
+        ppp: f32,
+    ) -> (
+        egui::Rect,
+        Vec<(vidcut_settings::preferences::Scope, egui::Rect)>,
+    ) {
+        let layout = crate::panels::scopes::scope_column(self.snap.scopes, area, shows, ppp);
+        self.color.scope_want = layout.want;
+        (layout.picture, layout.plots)
+    }
+
+    pub(crate) fn paint_scopes(
+        &self,
+        ui: &egui::Ui,
+        plots: &[(vidcut_settings::preferences::Scope, egui::Rect)],
+    ) {
+        crate::panels::scopes::paint_scopes(
+            self.snap.scopes,
+            &self.color.scope_pictures,
+            &self.live,
+            ui,
+            plots,
+        );
+    }
+
+    pub(crate) fn current_color_group(&self) -> Option<vidcut_project::model::ColorGroupId> {
+        self.color.groups.current(self.project())
+    }
+
+    pub(crate) fn keep_color_group(&mut self, sheet_id: &SheetId) {
+        let clip = self.color_clip();
+        let group = self.color_group(sheet_id);
+        self.color.groups.keep(clip, group);
+    }
+
+    pub(crate) fn set_color_group(
+        &mut self,
+        id: vidcut_project::model::ColorGroupId,
+    ) -> Result<(), String> {
+        self.color.groups.set(self.snap.project(), id)
+    }
+
+    pub(crate) fn group_act(
+        &mut self,
+        sheet_id: &SheetId,
+        act: crate::panels::color_groups::GroupAct,
+        clips: Vec<ClipId>,
+    ) {
+        match self
+            .color
+            .groups
+            .act(self.snap.project(), sheet_id, act, clips)
+        {
+            crate::panels::color_groups::GroupReply::None => {}
+            crate::panels::color_groups::GroupReply::Send(req) => self.send_request(*req),
+            crate::panels::color_groups::GroupReply::NameVersion(group, n) => {
+                self.name_group_version(group, n)
+            }
+        }
+    }
+
+    pub(crate) fn color_group_windows(&mut self, ctx: &egui::Context) {
+        let reqs = self.color.groups.windows(self.snap.project(), ctx);
+        for req in reqs {
+            self.send_request(req);
+        }
+    }
+}
+
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
 
-pub(crate) fn vidcut_command(
-    project: Option<&std::path::Path>,
-    method: &str,
-    params: &Value,
-) -> String {
-    let params = shell_quote(&params.to_string());
-    match project {
-        Some(p) => format!(
-            "vidcut -p {} rpc {method} {params}",
-            shell_quote(&p.display().to_string())
-        ),
-        None => format!("vidcut rpc {method} {params}"),
-    }
-}
-
-fn shell_quote(s: &str) -> String {
-    if s.chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_./:@%+=,".contains(c))
-    {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    }
-}
+pub(crate) use crate::controls::command::vidcut_command;
 
 pub(crate) use crate::controls::theme::{dim, fit};
 

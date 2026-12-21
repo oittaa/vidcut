@@ -1,10 +1,8 @@
 use super::geometry::{Hit, Rows, Scale};
 use super::gesture::Gesture;
-use eframe::egui;
 use eframe::egui::Pos2;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use std::time::Duration;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, Project, TrackId, TrackKind, TrackSlot, TrackView};
 
@@ -204,9 +202,7 @@ pub(super) fn hit_edit(p: &Project, sheet_id: &SheetId, what: &Hit) -> Option<Ed
     Some(EditSel { at, side, track })
 }
 
-pub(crate) fn repaint_in(ctx: &egui::Context, wait: Duration) {
-    ctx.request_repaint_after(wait);
-}
+pub(crate) use crate::controls::video::repaint_in;
 
 pub(super) fn audio_edge(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge) -> Option<i64> {
     let c = p.clip(sheet_id, id)?;

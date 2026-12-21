@@ -31,7 +31,7 @@ const STEPS: usize = 24;
 const FADED: f32 = 0.4;
 const NOTE: Vec2 = vec2(140.0, 18.0);
 const LIT: Color32 = Color32::from_rgb(110, 170, 255);
-const CURRENT_ROW: Color32 = crate::panels::viewer::ACTIVE_ANGLE;
+const CURRENT_ROW: Color32 = crate::controls::theme::ACTIVE_ANGLE;
 pub(crate) const PICTURE_KNOT: Color32 = Color32::from_rgb(230, 200, 60);
 pub(crate) const MASK_KNOT: Color32 = Color32::from_rgb(90, 140, 230);
 pub(crate) const RGB_KNOT: Color32 = Color32::from_rgb(120, 210, 120);
@@ -607,8 +607,7 @@ pub(crate) fn list<K: Clone + PartialEq + Hash + Debug>(
             if !editing && !text.is_empty() {
                 let color = c.text.gamma_multiply(fade);
                 let width = right - left;
-                let shown =
-                    crate::frame::dialogs::history::one_line(ui, &text, width, font.clone(), color);
+                let shown = crate::controls::text::one_line(ui, &text, width, font.clone(), color);
                 painter.galley(
                     pos2(left, r.center().y - shown.size().y / 2.0),
                     shown,
@@ -808,7 +807,7 @@ pub(crate) fn show<K: Clone + PartialEq + Hash + Debug>(
         .map(|(k, _)| k)
         .filter(|k| wires[*k].drops);
     let still_hover = resp
-        .dnd_hover_payload::<crate::panels::gallery::Dragged>()
+        .dnd_hover_payload::<crate::controls::drag::DraggedStills>()
         .is_some();
     let still_wire = still_hover
         .then(|| pointer.and_then(wire_at).map(|(k, _)| k))
@@ -903,7 +902,7 @@ pub(crate) fn show<K: Clone + PartialEq + Hash + Debug>(
         let font = FontId::proportional(12.0 * z.clamp(0.6, 1.4));
         let color = c.text.gamma_multiply(fade);
         let room = r.width() - 4.0 * KNOT * z;
-        let shown = crate::frame::dialogs::history::one_line(ui, &t.label, room, font, color);
+        let shown = crate::controls::text::one_line(ui, &t.label, room, font, color);
         let label = align.anchor_size(at, shown.size());
         painter.galley(label.min, shown.clone(), color);
         if let Some(shot) = &t.shot {
@@ -947,13 +946,12 @@ pub(crate) fn show<K: Clone + PartialEq + Hash + Debug>(
         );
         if !editing && !t.note.is_empty() {
             let color = c.text.gamma_multiply(fade);
-            let shown =
-                crate::frame::dialogs::history::one_line(ui, &t.note, r.width(), font, color);
+            let shown = crate::controls::text::one_line(ui, &t.note, r.width(), font, color);
             let at = r.left_top() - vec2(0.0, shown.size().y + 2.0);
             let place = Rect::from_min_size(at, shown.size());
             painter.galley(at, shown.clone(), color);
             let note = ui.interact(place, id.with("note"), Sense::click());
-            crate::frame::dialogs::history::full_on_hover(&note, &shown, &t.note);
+            crate::controls::text::full_on_hover(&note, &shown, &t.note);
             if note.double_clicked() {
                 naming = Some(Naming {
                     key: t.key.clone(),
@@ -1190,7 +1188,7 @@ pub(crate) fn show<K: Clone + PartialEq + Hash + Debug>(
         done.spot = Some(grid_at(at));
     }
     resp.context_menu(field_menu);
-    if let Some(dragged) = resp.dnd_release_payload::<crate::panels::gallery::Dragged>()
+    if let Some(dragged) = resp.dnd_release_payload::<crate::controls::drag::DraggedStills>()
         && let Some(id) = dragged.0.first()
     {
         let target = pointer
