@@ -78,10 +78,10 @@ fn where_in(pieces: &[Piece], t: f64) -> Option<(usize, f64)> {
 }
 
 pub(crate) fn transcribe(
-    inputs: &[(&[f32], u16)],
+    channels_list: &[u16],
     asked: &Asked,
     options: &Options,
-    started: Instant,
+    hear: transcribe::Hear<'_>,
 ) -> Result<Vec<Speech>> {
     let company = asked.model.company();
     let key = || {
@@ -141,6 +141,7 @@ pub(crate) fn transcribe(
             }));
         }
     }
+    let started = Instant::now();
     let service = match asked.model {
         SpeechModel::Google => "google",
         _ => "xai",
@@ -148,10 +149,10 @@ pub(crate) fn transcribe(
     let mut telling =
         transcribe::Telling::new(asked, service, Some(format!("{company}'s servers")));
     let vad = transcribe::vad_path(asked, options.models)?;
-    let channels = inputs.first().map_or(1, |&(_, c)| usize::from(c.max(1)));
-    if let Some(other) = inputs
+    let channels = channels_list.first().map_or(1, |&c| usize::from(c.max(1)));
+    if let Some(other) = channels_list
         .iter()
-        .map(|&(_, c)| usize::from(c.max(1)))
+        .map(|&c| usize::from(c.max(1)))
         .find(|&c| c != channels)
     {
         return Err(Error::Invalid(format!(
@@ -159,18 +160,19 @@ pub(crate) fn transcribe(
              takes one count: transcribe them separately"
         )));
     }
-    let mut warnings: Vec<Vec<String>> = vec![Vec::new(); inputs.len()];
+    let mut warnings: Vec<Vec<String>> = vec![Vec::new(); channels_list.len()];
     let mut joined: Vec<f32> = Vec::new();
     let mut pieces: Vec<Piece> = Vec::new();
     let mut found = (asked.find.unwrap_or_default(), None);
     let gap = (GAP * f64::from(RATE)) as usize * channels;
     let store = crate::models::store()?;
     let upload = store.upload_dir()?;
-    for (i, &(pcm, _)) in inputs.iter().enumerate() {
+    for (i, warnings_i) in warnings.iter_mut().enumerate() {
+        let pcm = hear(i, &upload, started)?;
         let total = (pcm.len() / channels) as i64;
         let stretches = match channels {
             1 => {
-                let f = transcribe::find_speech(&vad, pcm, asked, &mut warnings[i])?;
+                let f = transcribe::find_speech(&vad, &pcm, asked, warnings_i)?;
                 found = (f.found, (f.found == FindSpeech::Sound).then_some(f.floor));
                 padded(&f.stretches, total)
             }
@@ -271,7 +273,7 @@ pub(crate) fn transcribe(
     }
     let channel_speakers = asked.speakers && asked.xai.as_ref().is_some_and(|x| x.multichannel);
     let service_speakers = asked.speakers && !channel_speakers;
-    let mut per_file: Vec<Vec<Word>> = vec![Vec::new(); inputs.len()];
+    let mut per_file: Vec<Vec<Word>> = vec![Vec::new(); channels_list.len()];
     for w in words {
         let Some((file, start)) = where_in(&pieces, w.start) else {
             continue;
