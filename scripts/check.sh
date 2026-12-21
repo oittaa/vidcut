@@ -956,7 +956,6 @@ if [[ -n "$draw_reads" ]]; then
 fi
 
 step "vidcut-project uses no files, threads or clock"
-# playback.rs holds an Instant field only (never reads a clock; step 25).
 project_io=$(
   grep -E '^crates/vidcut-project/src/.*\.rs$' "$tmp_check/rs_files" \
     | grep -v -E '^crates/vidcut-project/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
@@ -999,7 +998,7 @@ project_io=$(
       {
         s = clean($0)
         if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+std::/) in_std_use = 1
-        if (s ~ /(^|[^A-Za-z0-9_])(std::fs|std::thread|SystemTime|Instant::now|vidcut_system)([^A-Za-z0-9_]|$)/ ||
+        if (s ~ /(^|[^A-Za-z0-9_])(std::fs|std::thread|SystemTime|Instant|vidcut_system)([^A-Za-z0-9_]|$)/ ||
             (in_std_use && s ~ /(^|[^A-Za-z0-9_])(fs|thread)([^A-Za-z0-9_]|$)/) ||
             s ~ /\.(is_file|is_dir|exists|metadata|read_dir|canonicalize)\(/) {
           printf "%s:%d:%s\n", FILENAME, FNR, $0

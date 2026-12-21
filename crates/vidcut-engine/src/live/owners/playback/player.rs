@@ -933,7 +933,11 @@ impl Player {
             speed: status.as_ref().map_or(0.0, |s| s.speed),
             hwdec: hwdec(status.as_ref().map_or(c.decoder, |s| s.decoder)).into(),
             error: c.error.clone().or_else(|| status.and_then(|s| s.error)),
-            glide,
+            glide: glide.map(|g| vidcut_bridge::Glide {
+                fraction: g.fraction,
+                rate: g.rate,
+                at: g.at,
+            }),
         }
     }
 }

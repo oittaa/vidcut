@@ -52,6 +52,13 @@ impl PlayerId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glide {
+    pub fraction: f64,
+    pub rate: f64,
+    pub at: std::time::Instant,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct PlayerSnap {
     pub loaded: bool,
@@ -64,7 +71,7 @@ pub struct PlayerSnap {
     pub hwdec: String,
     pub error: Option<String>,
     #[serde(skip)]
-    pub glide: Option<vidcut_project::playback::Glide>,
+    pub glide: Option<Glide>,
 }
 
 impl PlayerSnap {
