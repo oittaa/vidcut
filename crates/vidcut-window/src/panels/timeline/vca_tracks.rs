@@ -6,11 +6,11 @@ use vidcut_project::model::{Project, TrackOrVca, Vca};
 
 use super::automation::Lane;
 use super::geometry::Scale;
+use crate::controls::mixer::{fader_text, own_fader, shown_fader};
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::panels::sound::mixer::{fader_text, own_fader, shown_fader};
 use vidcut_project::lookup::automation::Strip;
 
 pub(crate) const ROW_HEIGHT: f32 = 64.0;

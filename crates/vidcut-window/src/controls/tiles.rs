@@ -1,12 +1,12 @@
 use std::collections::HashSet;
 
-use eframe::egui::{Color32, Painter, Rect, TextureId, pos2, vec2};
+use eframe::egui::{self, Color32, Painter, Rect, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use vidcut_project::model::{MediaId, Project};
+use vidcut_project::model::{Media, MediaId, Project};
 use vidcut_project::pace::Pace;
 
-use crate::bridge::{Picture, Sheets, Strips};
+use crate::bridge::{Picture, Sheets, Strips, TileKey, Tiled};
 
 pub(crate) trait TilePages {
     fn add_page(&mut self, id: TextureId, view: &wgpu::TextureView);
@@ -85,6 +85,38 @@ pub(crate) fn tile_frame(source_in: i64, phase: f64, pace: &Pace, edge: f64, fra
 
 pub(crate) fn tile_height(px: f32) -> u32 {
     ((px / 16.0).ceil().max(1.0) as u32) * 16
+}
+
+pub(crate) fn tile_key(
+    ctx: &egui::Context,
+    m: &Media,
+    frame: i64,
+    px: f32,
+) -> Option<(TileKey, u32)> {
+    let aspect = m.aspect()?;
+    let height = tile_height(px * ctx.pixels_per_point());
+    let width = (height as f32 * aspect).round().max(1.0) as u32;
+    let key = TileKey {
+        of: Tiled::Media(m.id),
+        frame,
+        height,
+    };
+    Some((key, width))
+}
+
+pub(crate) fn tile_picture(
+    t: &dyn Strips,
+    ctx: &egui::Context,
+    p: &Project,
+    m: &Media,
+    frame: i64,
+    px: f32,
+    within: i64,
+) -> Option<Picture> {
+    let (key, width) = tile_key(ctx, m, frame, px)?;
+    t.want(p, m, &key, width)
+        .or_else(|| t.nearest(m.id, key.height, frame, within))
+        .or_else(|| t.nearest_any_height(m.id, frame))
 }
 
 #[cfg(test)]

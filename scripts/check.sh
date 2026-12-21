@@ -727,7 +727,6 @@ panels/inspector/titles.rs upward
 panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
-panels/pool/clip_filter.rs cross:timeline
 panels/pool/mod.rs cross:library
 panels/pool/mod.rs cross:timeline
 panels/pool/mod.rs impl_workspace
@@ -739,7 +738,6 @@ panels/pool/sync_clips.rs upward
 panels/pool/timelines.rs cross:viewer
 panels/pool/timelines.rs impl_workspace
 panels/pool/timelines.rs upward
-panels/sound/equalizer.rs cross:inspector
 panels/sound/equalizer.rs impl_workspace
 panels/sound/equalizer.rs upward
 panels/sound/inserts.rs impl_workspace
@@ -759,7 +757,6 @@ panels/text/transcription.rs impl_workspace
 panels/text/transcription.rs upward
 panels/timeline/actions.rs impl_workspace
 panels/timeline/actions.rs upward
-panels/timeline/automation.rs cross:sound
 panels/timeline/automation.rs impl_workspace
 panels/timeline/automation.rs upward
 panels/timeline/cues.rs cross:text
@@ -771,7 +768,6 @@ panels/timeline/drag.rs cross:pool
 panels/timeline/drag.rs cross:viewer
 panels/timeline/drag.rs impl_workspace
 panels/timeline/drag.rs upward
-panels/timeline/edit_index.rs cross:pool
 panels/timeline/edit_index.rs impl_workspace
 panels/timeline/edit_index.rs upward
 panels/timeline/edits.rs upward
@@ -781,7 +777,6 @@ panels/timeline/fades.rs upward
 panels/timeline/flags.rs upward
 panels/timeline/gesture.rs cross:library
 panels/timeline/headers.rs cross:pool
-panels/timeline/headers.rs cross:sound
 panels/timeline/headers.rs impl_workspace
 panels/timeline/headers.rs upward
 panels/timeline/menus.rs cross:inspector
@@ -808,7 +803,6 @@ panels/timeline/stacked.rs upward
 panels/timeline/tools.rs cross:viewer
 panels/timeline/tools.rs impl_workspace
 panels/timeline/tools.rs upward
-panels/timeline/vca_tracks.rs cross:sound
 panels/timeline/vca_tracks.rs impl_workspace
 panels/timeline/vca_tracks.rs upward
 panels/timeline/view.rs impl_workspace
@@ -826,7 +820,6 @@ panels/viewer/onscreen.rs upward
 panels/viewer/placing.rs cross:color
 panels/viewer/placing.rs impl_workspace
 panels/viewer/placing.rs upward
-panels/viewer/reframe.rs cross:inspector
 panels/viewer/reframe.rs impl_workspace
 panels/viewer/reframe.rs upward
 panels/viewer/shuttle.rs upward

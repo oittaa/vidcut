@@ -1548,7 +1548,7 @@ impl Workspace {
         let vca = p.vca_level(t.vca);
         let solo = ui.put(
             at,
-            crate::panels::sound::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
+            crate::controls::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
         );
         let name = format!("Solo {}", t.place());
         solo.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, &name));

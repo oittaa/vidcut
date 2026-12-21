@@ -22,5 +22,5 @@ mod text_modifiers;
 
 pub(crate) use controls::Inspector;
 use controls::{KeyClick, key_buttons, link_toggle, mark};
-pub(crate) use controls::{group, label, next_key, reset, switched_fold, switched_group};
+pub(crate) use controls::{label, next_key, reset, switched_group};
 pub(crate) use effects::{NodeEffectAct, node_effect_controls};

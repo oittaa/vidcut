@@ -23,10 +23,10 @@ use crate::controls::folders::Kind;
 use crate::controls::reach::Reach;
 use crate::controls::theme;
 use crate::controls::theme::dim;
+use crate::controls::theme::marker_color;
 use crate::controls::tiles;
 use crate::frame::workspace::Workspace;
 use crate::panels::timeline::RowTrack;
-use crate::panels::timeline::paint::marker_color;
 use vidcut_project::lookup;
 use vidcut_project::lookup::index::{IndexRow, MarkerRow};
 
@@ -89,7 +89,7 @@ fn marker_thumb(
     let mid = row.media?;
     let frame = row.source_frame?;
     let m = p.media(mid)?;
-    crate::panels::pool::tile_picture(tiles, ctx, p, m, frame, px, 24)
+    tiles::tile_picture(tiles, ctx, p, m, frame, px, 24)
 }
 
 #[derive(Debug, Clone)]
