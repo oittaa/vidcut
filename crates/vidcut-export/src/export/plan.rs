@@ -506,7 +506,7 @@ pub fn auto_picks(
     })
 }
 
-fn choose_once(
+pub fn choose_once(
     asked: &ExportSettings,
     outputs: &mut [PlanOutput<'_>],
     p: &Project,
@@ -556,8 +556,7 @@ fn choose_once(
         }
         let fps = o.plan.fps;
         let is_manual = |meta: &Option<MetadataChoice>| {
-            meta.as_ref()
-                .is_some_and(|c| c.values == HdrValues::Manual)
+            meta.as_ref().is_some_and(|c| c.values == HdrValues::Manual)
         };
         let videos: Vec<&VideoSettings> = std::iter::once((&*o.settings, &*o.metadata))
             .chain(o.more.iter().map(|m| (&*m.settings, &*m.metadata)))
@@ -626,7 +625,11 @@ pub fn preferred(v: &mut VideoSettings, gpu: bool) -> Option<String> {
     Some(why)
 }
 
-pub fn unavailable(settings: &ExportSettings, available: &Availability, gpu: bool) -> Option<String> {
+pub fn unavailable(
+    settings: &ExportSettings,
+    available: &Availability,
+    gpu: bool,
+) -> Option<String> {
     let video = settings
         .video
         .as_ref()
@@ -639,11 +642,7 @@ pub fn unavailable(settings: &ExportSettings, available: &Availability, gpu: boo
     video.or(audio)
 }
 
-pub fn video_unavailable(
-    v: &VideoSettings,
-    available: &Availability,
-    gpu: bool,
-) -> Option<String> {
+pub fn video_unavailable(v: &VideoSettings, available: &Availability, gpu: bool) -> Option<String> {
     let mut v = v.clone();
     if !gpu {
         v.encoder = EncoderChoice::Cpu;
