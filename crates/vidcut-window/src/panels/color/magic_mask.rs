@@ -17,10 +17,10 @@ use vidcut_project::model::{
 use vidcut_project::time::TimeSpec;
 
 use crate::bridge;
+use crate::controls::grade_target::grade_mask_target;
 use crate::controls::number::{Number, slider};
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::pages::color_page::grade_mask_target;
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::grade_masks::{
     MOST_BLUR, MOST_ITERATIONS, MOST_POINTS, MOST_RADIUS, time_at,

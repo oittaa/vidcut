@@ -6,6 +6,7 @@ use vidcut_project::model::{Grade, GradeWindow, WindowTrack};
 use vidcut_project::time::TimeSpec;
 
 use super::magic_mask::{clip_frames, ruler};
+use crate::controls::grade_target::grade_timeline_target;
 use crate::controls::number::slider;
 use crate::controls::theme;
 use crate::panels::color::window_tracker::TrackerPalette;
@@ -141,21 +142,6 @@ pub(crate) fn tracker_options(
         }
     });
     out
-}
-
-fn grade_timeline_target(of: &GradeOf) -> Option<vidcut_commands::GradeTimelineTarget> {
-    match of {
-        GradeOf::Clip(id, layer) => Some(vidcut_commands::GradeTimelineTarget {
-            clip: Some(vidcut_commands::ClipRef::Id(*id)),
-            layer: (*layer > 1).then_some(*layer),
-            timeline: false,
-        }),
-        GradeOf::Group(..) => None,
-        GradeOf::Timeline => Some(vidcut_commands::GradeTimelineTarget {
-            timeline: true,
-            ..Default::default()
-        }),
-    }
 }
 
 impl TrackerPalette {

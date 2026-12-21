@@ -686,9 +686,6 @@ pages/layouts.rs upward
 pages/mod.rs upward
 pages/palette.rs upward
 pages/screens.rs upward
-panels/color/grade_keys.rs cross:keyframe_editor
-panels/color/grade_keys.rs impl_workspace
-panels/color/grade_keys.rs upward
 panels/color/magic_mask.rs cross:timeline
 panels/color/magic_mask.rs impl_workspace
 panels/color/magic_mask.rs upward

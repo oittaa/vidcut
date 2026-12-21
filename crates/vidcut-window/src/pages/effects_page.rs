@@ -371,6 +371,32 @@ impl EffectsPage {
             d.struck = crate::panels::color::registers::quick_digit(ctx);
         }
     }
+
+    pub(crate) fn grade_key_node(
+        &self,
+        of: &vidcut_project::lookup::grade::GradeOf,
+        g: &vidcut_project::model::Grade,
+        mode: crate::panels::color::grade_keys::KeyMode,
+    ) -> Result<Option<u32>, &'static str> {
+        use crate::panels::color::grade_keys::{KeyMode, SIZING};
+        let clip = matches!(of, vidcut_project::lookup::grade::GradeOf::Clip(..));
+        match mode {
+            KeyMode::All if vidcut_project::lookup::grade::keyed_nodes(g).is_empty() && !clip => {
+                Err("The grade has no corrector")
+            }
+            KeyMode::All => Ok(None),
+            KeyMode::Sizing if !clip => Err("Move the playhead over a clip"),
+            KeyMode::Sizing => Ok(Some(SIZING)),
+            KeyMode::Color => self
+                .current_grade_node(g)
+                .filter(|n| {
+                    g.node(*n)
+                        .is_some_and(vidcut_project::model::GradeNode::takes_keyframes)
+                })
+                .map(Some)
+                .ok_or("Select a corrector or a key mixer"),
+        }
+    }
 }
 
 struct Alone {

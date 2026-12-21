@@ -3964,6 +3964,139 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    fn grade_keys_view<'a>(
+        &'a self,
+        sheet_id: &'a SheetId,
+        shown: Option<(
+            vidcut_project::lookup::grade::GradeOf,
+            vidcut_project::model::Grade,
+        )>,
+        play_tc: &'a str,
+        mode: crate::panels::color::grade_keys::KeyMode,
+    ) -> crate::panels::color::grade_keys::GradeKeysView<'a> {
+        let current_node = shown
+            .as_ref()
+            .and_then(|(_, g)| self.color.current_grade_node(g));
+        let key_node = shown
+            .as_ref()
+            .map_or(Err("Move the playhead over a clip"), |(of, g)| {
+                self.color.grade_key_node(of, g, mode)
+            });
+        crate::panels::color::grade_keys::GradeKeysView {
+            project: self.snap.project(),
+            sheet_id,
+            page: self.desk.page,
+            shown,
+            level: self.shown_level(sheet_id),
+            current_node,
+            key_node,
+            play: self.snap.timeline.position,
+            fps: self.fps().as_f64(),
+            play_tc,
+        }
+    }
+
+    fn apply_grade_keys_reply(&mut self, reply: crate::panels::color::grade_keys::GradeKeysReply) {
+        if let Some((at, fast)) = reply.seek {
+            self.seek(crate::bridge::PlayerId::Timeline, at, fast);
+        }
+        for (send, label) in reply.batches {
+            self.send_requests(send, label);
+        }
+    }
+
+    pub(crate) fn grade_key_cmd_why(
+        &self,
+        sheet_id: &SheetId,
+        cmd: crate::controls::keyframe::KeyCmd,
+    ) -> Option<&'static str> {
+        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+        let view = self.grade_keys_view(sheet_id, shown, "", self.color.grade_keys.mode);
+        crate::panels::color::grade_keys::grade_key_cmd_why(&view, cmd)
+    }
+
+    pub(crate) fn grade_key_times(&self, sheet_id: &SheetId) -> Option<Vec<i64>> {
+        if self.desk.page != Page::Color {
+            return None;
+        }
+        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+        let view = self.grade_keys_view(sheet_id, shown, "", self.color.grade_keys.mode);
+        crate::panels::color::grade_keys::grade_key_times(&view)
+    }
+
+    pub(crate) fn grade_key_cmd(
+        &mut self,
+        sheet_id: &SheetId,
+        cmd: crate::controls::keyframe::KeyCmd,
+    ) {
+        if cmd == crate::controls::keyframe::KeyCmd::Add {
+            self.add_grade_key(sheet_id, vidcut_project::model::GradeKeyKind::Dynamic);
+            return;
+        }
+        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+        let mut keys = std::mem::take(&mut self.color.grade_keys);
+        let reply = {
+            let view = self.grade_keys_view(sheet_id, shown, "", keys.mode);
+            keys.cmd(&view, cmd)
+        };
+        self.color.grade_keys = keys;
+        self.apply_grade_keys_reply(reply);
+    }
+
+    pub(crate) fn add_grade_key(
+        &mut self,
+        sheet_id: &SheetId,
+        kind: vidcut_project::model::GradeKeyKind,
+    ) {
+        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
+            return;
+        };
+        if matches!(of, vidcut_project::lookup::grade::GradeOf::Group(..)) {
+            return;
+        }
+        self.settle_grade(sheet_id, &of, &g);
+        let mut keys = std::mem::take(&mut self.color.grade_keys);
+        let reply = {
+            let view = self.grade_keys_view(sheet_id, Some((of, g)), "", keys.mode);
+            keys.add_key(&view, kind)
+        };
+        self.color.grade_keys = keys;
+        self.apply_grade_keys_reply(reply);
+    }
+
+    pub(crate) fn static_key_item(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        if self.desk.page != Page::Color {
+            return;
+        }
+        let shortcut = self
+            .snap
+            .bindings
+            .first(vidcut_settings::shortcuts::Action::AddStaticKeyframe);
+        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+        let clicked = {
+            let view = self.grade_keys_view(sheet_id, shown, "", self.color.grade_keys.mode);
+            crate::panels::color::grade_keys::static_key_item(ui, &view, shortcut)
+        };
+        if clicked {
+            self.add_grade_key(sheet_id, vidcut_project::model::GradeKeyKind::Static);
+        }
+    }
+
+    pub(crate) fn grade_keys_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let shown = self.grade_shown(sheet_id).map(|(of, _, g)| (of, g));
+        if let Some((of, g)) = &shown {
+            self.settle_grade(sheet_id, of, g);
+        }
+        let play_tc = self.tc(self.snap.timeline.position);
+        let mut keys = std::mem::take(&mut self.color.grade_keys);
+        let reply = {
+            let view = self.grade_keys_view(sheet_id, shown, &play_tc, keys.mode);
+            keys.panel(ui, &view)
+        };
+        self.color.grade_keys = keys;
+        self.apply_grade_keys_reply(reply);
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

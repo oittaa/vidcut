@@ -29,12 +29,13 @@ use super::model::{
     differences, held, key_at, key_input_held, key_output_held, qualifier_held, with_corrector,
 };
 use super::qualifiers::{
-    PRINTER_COLORS, frame_split, grade_target, grade_targets, key_input, key_inputted, key_mix_row,
-    key_output, keyed, kind, matte_transform_changes, mixed, mixer_sets, primaries_body,
-    printer_label, put_key_changes, put_key_input_changes, qualified, qualifier_body,
-    qualifier_changes, qualifier_key, window_sets,
+    PRINTER_COLORS, frame_split, grade_target, key_input, key_inputted, key_mix_row, key_output,
+    keyed, kind, matte_transform_changes, mixed, mixer_sets, primaries_body, printer_label,
+    put_key_changes, put_key_input_changes, qualified, qualifier_body, qualifier_changes,
+    qualifier_key, window_sets,
 };
 use super::wheels::{GradeChoice, grade_switch, layer_menu, palette_bar, slider};
+use crate::controls::grade_target::grade_targets;
 use vidcut_project::lookup;
 use vidcut_project::lookup::color_groups;
 use vidcut_project::lookup::grade::GradeOf;

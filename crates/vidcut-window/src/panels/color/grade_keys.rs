@@ -9,17 +9,11 @@ use vidcut_project::grade_keys::{Dissolve, LAST_PROFILE};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, GradeKeyKind, GradeNode, InputSizing, Project, Timed};
 use vidcut_project::time::TimeSpec;
-use vidcut_settings::shortcuts::Action;
 
-use crate::pages::color_page::{grade_keys_target, grade_targets};
-
-use crate::bridge::PlayerId;
-use crate::controls::keyframe::diamond;
-use crate::controls::keyframe::dot;
+use crate::controls::grade_target::{grade_keys_target, grade_targets};
+use crate::controls::keyframe::{KeyCmd, diamond, dot};
 use crate::controls::number::slider;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
-use crate::panels::keyframe_editor::KeyCmd;
 use vidcut_project::lookup::grade::GradeOf;
 
 const LABEL: f32 = 112.0;
@@ -42,7 +36,7 @@ const COLOR_BAR: Color32 = Color32::from_rgb(70, 190, 110);
 
 const SIZING_BAR: Color32 = Color32::from_rgb(70, 130, 230);
 
-const SIZING: u32 = u32::MAX;
+pub(crate) const SIZING: u32 = u32::MAX;
 
 const PICKED: Color32 = Color32::from_rgb(230, 50, 50);
 
@@ -104,7 +98,7 @@ struct Dynamics {
 
 #[derive(Default)]
 pub(crate) struct GradeKeys {
-    mode: KeyMode,
+    pub(crate) mode: KeyMode,
     picked: Vec<Picked>,
     dragging: Option<(Picked, f32)>,
     band: Option<(Option<u32>, f32)>,
@@ -352,145 +346,178 @@ fn curve(ui: &mut Ui, start: u8, end: u8) {
     painter.add(egui::Shape::line(points, Stroke::new(1.5, c.accent)));
 }
 
-impl Workspace {
-    fn no_grade(&self, sheet_id: &SheetId) -> &'static str {
-        match self.shown_level(sheet_id) {
-            GradeLevel::Timeline => "Open a timeline",
-            _ => "Move the playhead over a clip",
+#[derive(Default)]
+pub(crate) struct GradeKeysReply {
+    pub(crate) batches: Vec<(Vec<Request>, Option<String>)>,
+    pub(crate) seek: Option<(i64, bool)>,
+}
+
+impl GradeKeysReply {
+    fn push_batch(&mut self, send: Vec<Request>, label: Option<&str>) {
+        if !send.is_empty() {
+            self.batches.push((send, label.map(String::from)));
         }
     }
+}
 
-    pub(crate) fn grade_key_cmd_why(
-        &self,
-        sheet_id: &SheetId,
-        cmd: KeyCmd,
-    ) -> Option<&'static str> {
-        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
-            return Some(self.no_grade(sheet_id));
-        };
-        if matches!(of, GradeOf::Group(..)) {
-            return Some("A group grade has no keyframes");
-        }
-        let Some(span) = self.project().and_then(|p| Span::of(p, sheet_id, &of)) else {
-            return Some(self.no_grade(sheet_id));
-        };
-        let play = self.snap.timeline.position as f64;
-        let mut frames = g.key_frames();
-        frames.extend(sizing_frames(span.sizing()));
-        match cmd {
-            KeyCmd::Add => self.color.grade_key_node(&of, &g).err(),
-            KeyCmd::Delete if !frames.iter().any(|f| span.time(*f).round() == play) => {
-                Some("No keyframe at the playhead")
-            }
-            KeyCmd::DeleteAll if frames.is_empty() => Some("The grade has no keyframes"),
-            _ => None,
-        }
+pub(crate) struct GradeKeysView<'a> {
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) sheet_id: &'a SheetId,
+    pub(crate) page: Page,
+    pub(crate) shown: Option<(GradeOf, Grade)>,
+    pub(crate) level: GradeLevel,
+    pub(crate) current_node: Option<u32>,
+    pub(crate) key_node: Result<Option<u32>, &'static str>,
+    pub(crate) play: i64,
+    pub(crate) fps: f64,
+    pub(crate) play_tc: &'a str,
+}
+
+fn no_grade(level: GradeLevel) -> &'static str {
+    match level {
+        GradeLevel::Timeline => "Open a timeline",
+        _ => "Move the playhead over a clip",
     }
+}
 
-    pub(crate) fn grade_key_times(&self, sheet_id: &SheetId) -> Option<Vec<i64>> {
-        if self.desk.page != Page::Color {
-            return None;
-        }
-        let (of, _, g) = self.grade_shown(sheet_id)?;
-        let span = Span::of(self.project()?, sheet_id, &of)?;
-        let mut times: Vec<i64> = (g.key_frames().into_iter())
-            .chain(sizing_frames(span.sizing()))
-            .map(|f| span.time(f).round())
-            .filter(|t| (span.lo..span.hi).contains(t))
-            .map(|t| t as i64)
-            .collect();
-        times.sort_unstable();
-        times.dedup();
-        Some(times)
+pub(crate) fn grade_key_cmd_why(view: &GradeKeysView<'_>, cmd: KeyCmd) -> Option<&'static str> {
+    let Some((of, g)) = &view.shown else {
+        return Some(no_grade(view.level));
+    };
+    if matches!(of, GradeOf::Group(..)) {
+        return Some("A group grade has no keyframes");
     }
-
-    pub(crate) fn grade_key_cmd(&mut self, sheet_id: &SheetId, cmd: KeyCmd) {
-        if self.grade_key_cmd_why(sheet_id, cmd).is_some() {
-            return;
+    let Some(span) = view.project.and_then(|p| Span::of(p, view.sheet_id, of)) else {
+        return Some(no_grade(view.level));
+    };
+    let play = view.play as f64;
+    let mut frames = g.key_frames();
+    frames.extend(sizing_frames(span.sizing()));
+    match cmd {
+        KeyCmd::Add => view.key_node.err(),
+        KeyCmd::Delete if !frames.iter().any(|f| span.time(*f).round() == play) => {
+            Some("No keyframe at the playhead")
         }
-        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
-            return;
+        KeyCmd::DeleteAll if frames.is_empty() => Some("The grade has no keyframes"),
+        _ => None,
+    }
+}
+
+pub(crate) fn static_key_item(
+    ui: &mut Ui,
+    view: &GradeKeysView<'_>,
+    shortcut: Option<String>,
+) -> bool {
+    if view.page != Page::Color {
+        return false;
+    }
+    let why = grade_key_cmd_why(view, KeyCmd::Add);
+    let mut button = egui::Button::new("Make Static Keyframe");
+    if let Some(key) = shortcut {
+        button = button.shortcut_text(key);
+    }
+    let r = ui.add_enabled(why.is_none(), button);
+    let r = match why {
+        Some(why) => r.on_disabled_hover_text(why),
+        None => r,
+    };
+    if r.clicked() {
+        ui.close();
+        return true;
+    }
+    false
+}
+
+pub(crate) fn grade_key_times(view: &GradeKeysView<'_>) -> Option<Vec<i64>> {
+    if view.page != Page::Color {
+        return None;
+    }
+    let (of, g) = view.shown.as_ref()?;
+    let span = Span::of(view.project?, view.sheet_id, of)?;
+    let mut times: Vec<i64> = (g.key_frames().into_iter())
+        .chain(sizing_frames(span.sizing()))
+        .map(|f| span.time(f).round())
+        .filter(|t| (span.lo..span.hi).contains(t))
+        .map(|t| t as i64)
+        .collect();
+    times.sort_unstable();
+    times.dedup();
+    Some(times)
+}
+
+impl GradeKeys {
+    pub(crate) fn cmd(&mut self, view: &GradeKeysView<'_>, cmd: KeyCmd) -> GradeKeysReply {
+        let mut reply = GradeKeysReply::default();
+        if grade_key_cmd_why(view, cmd).is_some() {
+            return reply;
+        }
+        let Some((of, g)) = &view.shown else {
+            return reply;
         };
-        let Some(span) = self.project().and_then(|p| Span::of(p, sheet_id, &of)) else {
-            return;
+        let Some(span) = view.project.and_then(|p| Span::of(p, view.sheet_id, of)) else {
+            return reply;
         };
         let mut frames = g.key_frames();
         frames.extend(sizing_frames(span.sizing()));
         frames.sort_unstable();
         frames.dedup();
-        let play = self.snap.timeline.position as f64;
+        let play = view.play as f64;
         let chosen: Vec<i64> = match cmd {
-            KeyCmd::Add => return self.add_grade_key(sheet_id, GradeKeyKind::Dynamic),
+            KeyCmd::Add => return self.add_key(view, GradeKeyKind::Dynamic),
             KeyCmd::Delete => (frames.into_iter())
                 .filter(|f| span.time(*f).round() == play)
                 .collect(),
             KeyCmd::DeleteAll => frames,
         };
-        let parts = (&of, &g, span.sizing());
-        let commands = key_commands(parts, KeyOp::Remove, None, Some(&chosen));
-        self.send_requests(commands, Some("Delete Keyframes".into()));
-        self.color.grade_keys.forget();
-    }
-
-    pub(crate) fn add_grade_key(&mut self, sheet_id: &SheetId, kind: GradeKeyKind) {
-        if self.grade_key_cmd_why(sheet_id, KeyCmd::Add).is_some() {
-            return;
-        }
-        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
-            return;
-        };
-        self.settle_grade(sheet_id, &of, &g);
-        let Ok(node) = self.color.grade_key_node(&of, &g) else {
-            return;
-        };
-        let Some(span) = self.project().and_then(|p| Span::of(p, sheet_id, &of)) else {
-            return;
-        };
-        let at = self.snap.timeline.position;
-        let commands = key_commands(
-            (&of, &g, span.sizing()),
-            KeyOp::Add { kind, at },
-            node,
-            None,
+        let parts = (of, g, span.sizing());
+        reply.push_batch(
+            key_commands(parts, KeyOp::Remove, None, Some(&chosen)),
+            Some("Delete Keyframes"),
         );
-        self.send_requests(commands, Some("Add Keyframe".into()));
+        self.forget();
+        reply
     }
 
-    pub(crate) fn static_key_item(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
-        if self.desk.page != Page::Color {
-            return;
+    pub(crate) fn add_key(
+        &mut self,
+        view: &GradeKeysView<'_>,
+        kind: GradeKeyKind,
+    ) -> GradeKeysReply {
+        let mut reply = GradeKeysReply::default();
+        if grade_key_cmd_why(view, KeyCmd::Add).is_some() {
+            return reply;
         }
-        let why = self.grade_key_cmd_why(sheet_id, KeyCmd::Add);
-        let mut button = egui::Button::new("Make Static Keyframe");
-        if let Some(key) = self.snap.bindings.first(Action::AddStaticKeyframe) {
-            button = button.shortcut_text(key);
-        }
-        let r = ui.add_enabled(why.is_none(), button);
-        let r = match why {
-            Some(why) => r.on_disabled_hover_text(why),
-            None => r,
+        let Some((of, g)) = &view.shown else {
+            return reply;
         };
-        if r.clicked() {
-            self.add_grade_key(sheet_id, GradeKeyKind::Static);
-            ui.close();
-        }
+        let Ok(node) = view.key_node else {
+            return reply;
+        };
+        let Some(span) = view.project.and_then(|p| Span::of(p, view.sheet_id, of)) else {
+            return reply;
+        };
+        let at = view.play;
+        reply.push_batch(
+            key_commands((of, g, span.sizing()), KeyOp::Add { kind, at }, node, None),
+            Some("Add Keyframe"),
+        );
+        reply
     }
 
-    pub(crate) fn grade_keys_panel(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
-        self.dynamics_window(sheet_id, ui.ctx());
-        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
+    pub(crate) fn panel(&mut self, ui: &mut Ui, view: &GradeKeysView<'_>) -> GradeKeysReply {
+        let mut reply = self.dynamics_window(ui.ctx(), view);
+        let Some((of, g)) = &view.shown else {
             ui.strong("Keyframes");
-            return;
+            return reply;
         };
-        self.settle_grade(sheet_id, &of, &g);
         if matches!(of, GradeOf::Group(..)) {
             ui.add_enabled_ui(false, |ui| ui.strong("Keyframes"));
-            return;
+            return reply;
         }
-        let Some(span) = self.project().and_then(|p| Span::of(p, sheet_id, &of)) else {
-            return;
+        let Some(span) = view.project.and_then(|p| Span::of(p, view.sheet_id, of)) else {
+            return reply;
         };
-        let mut mode = self.color.grade_keys.mode;
+        let mut mode = self.mode;
         ui.horizontal(|ui| {
             ui.strong("Keyframes");
             ui.separator();
@@ -506,33 +533,35 @@ impl Workspace {
                 }
             });
         });
-        self.color.grade_keys.mode = mode;
-        let current = self
-            .color
-            .current_grade_node(&g)
+        self.mode = mode;
+        let current = view
+            .current_node
             .filter(|n| g.node(*n).is_some_and(GradeNode::takes_keyframes));
         let sizing = matches!(of, GradeOf::Clip(..)).then_some(Some(SIZING));
         let tracks: Vec<Option<u32>> = std::iter::once(None)
-            .chain(keyed_nodes(&g).into_iter().map(Some))
+            .chain(keyed_nodes(g).into_iter().map(Some))
             .chain(sizing)
             .collect();
         let mut act = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                act = self.key_tracks(ui, (&of, &g, &span), &tracks, current);
+                act = self.key_tracks(ui, view, (of, g, &span), &tracks, current, &mut reply);
             });
         if let Some(act) = act {
-            self.grade_key_act((&of, &g, span.sizing()), act);
+            self.grade_key_act(view, (of, g, span.sizing()), act, &mut reply);
         }
+        reply
     }
 
     fn key_tracks(
         &mut self,
         ui: &mut Ui,
+        view: &GradeKeysView<'_>,
         (of, g, span): (&GradeOf, &Grade, &Span),
         tracks: &[Option<u32>],
         current: Option<u32>,
+        reply: &mut GradeKeysReply,
     ) -> Option<KeyAct> {
         let c = theme::colors();
         let height = RULER + ROW * tracks.len() as f32;
@@ -545,7 +574,7 @@ impl Workspace {
             width: (rect.right() - left - 2.0 * INSET).max(1.0),
         };
         let painter = ui.painter_at(rect);
-        let play = self.snap.timeline.position;
+        let play = view.play;
         let font = egui::FontId::proportional(11.0);
         let ruler = Rect::from_min_max(
             pos2(left, rect.top()),
@@ -554,14 +583,11 @@ impl Workspace {
         painter.text(
             pos2(rect.left() + 2.0, ruler.center().y),
             egui::Align2::LEFT_CENTER,
-            self.tc(play),
+            view.play_tc,
             font.clone(),
             c.text_dim,
         );
-        let step = tick_frames(
-            self.fps().as_f64(),
-            map.width / (span.hi - span.lo).max(1.0) as f32,
-        );
+        let step = tick_frames(view.fps, map.width / (span.hi - span.lo).max(1.0) as f32);
         let mut t = (span.lo as i64).div_euclid(step) * step;
         while (t as f64) <= span.hi {
             if (t as f64) >= span.lo {
@@ -582,7 +608,7 @@ impl Workspace {
             && let Some(p) = r.interact_pointer_pos()
         {
             let at = map.t(p.x).round().clamp(span.lo, span.hi - 1.0) as i64;
-            self.seek(PlayerId::Timeline, at, r.dragged());
+            reply.seek = Some((at, r.dragged()));
         }
         let mut act = None;
         let timeline = *of == GradeOf::Timeline;
@@ -591,7 +617,7 @@ impl Workspace {
             let row = Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + ROW));
             let lane = Rect::from_min_max(pos2(left, top), row.max);
             painter.line_segment([row.left_top(), row.right_top()], Stroke::new(1.0, c.line));
-            let bar = match (self.color.grade_keys.mode, track) {
+            let bar = match (self.mode, track) {
                 (KeyMode::All, None) => Some(ALL_BAR),
                 (KeyMode::Sizing, Some(SIZING)) => Some(SIZING_BAR),
                 (KeyMode::Color, Some(n)) if Some(n) == current => Some(COLOR_BAR),
@@ -652,13 +678,12 @@ impl Workspace {
                     .filter(|f| (x_of(*f) - p.x).abs() <= NEAR)
                     .min_by(|a, b| (x_of(*a) - p.x).abs().total_cmp(&(x_of(*b) - p.x).abs()))
             };
-            let state = &self.color.grade_keys;
             for &(f, moving) in &keys {
                 let at = pos2(x_of(f), row.center().y);
                 if !lane.x_range().contains(at.x) {
                     continue;
                 }
-                let on = state.shows(track, f);
+                let on = self.shows(track, f);
                 let color = if on { PICKED } else { c.text };
                 match moving {
                     true => diamond(&painter, at, if on { 6.0 } else { 4.5 }, color),
@@ -671,7 +696,6 @@ impl Workspace {
                 Sense::click_and_drag(),
             );
             let pointer = r.interact_pointer_pos().or(r.hover_pos());
-            let keys_state = &mut self.color.grade_keys;
             let origin = match r.drag_started() {
                 true => ui.input(|i| i.pointer.press_origin()).or(pointer),
                 false => None,
@@ -683,18 +707,18 @@ impl Workspace {
                             node: track,
                             frame: f,
                         };
-                        if !keys_state.picked.contains(&picked) {
-                            keys_state.picked = vec![picked];
+                        if !self.picked.contains(&picked) {
+                            self.picked = vec![picked];
                         }
-                        keys_state.dragging = Some((picked, o.x));
+                        self.dragging = Some((picked, o.x));
                     }
                     None => {
-                        keys_state.picked.clear();
-                        keys_state.band = Some((track, o.x));
+                        self.picked.clear();
+                        self.band = Some((track, o.x));
                     }
                 }
             }
-            if let Some((_, from)) = keys_state.band.filter(|(t, _)| *t == track)
+            if let Some((_, from)) = self.band.filter(|(t, _)| *t == track)
                 && let Some(p) = pointer
             {
                 let (a, b) = (from.min(p.x), from.max(p.x));
@@ -710,8 +734,8 @@ impl Workspace {
                     egui::StrokeKind::Inside,
                 );
                 if r.drag_stopped() {
-                    keys_state.band = None;
-                    keys_state.picked = (keys.iter())
+                    self.band = None;
+                    self.picked = (keys.iter())
                         .filter(|(f, _)| (a..=b).contains(&x_of(*f)))
                         .map(|(f, _)| Picked {
                             node: track,
@@ -720,29 +744,29 @@ impl Workspace {
                         .collect();
                 }
             }
-            if let Some((d, from)) = keys_state.dragging.filter(|(d, _)| d.node == track)
+            if let Some((d, from)) = self.dragging.filter(|(d, _)| d.node == track)
                 && let Some(p) = pointer
             {
-                let moving = keys_state.frames_in(track);
+                let moving = self.frames_in(track);
                 for &f in &moving {
                     let x = x_of(f) + p.x - from;
                     let ghost = pos2(x.clamp(lane.left(), lane.right()), row.center().y);
                     diamond(&painter, ghost, 4.0, PICKED.gamma_multiply(0.5));
                 }
                 if r.drag_stopped() {
-                    keys_state.dragging = None;
+                    self.dragging = None;
                     let by = (map.t(p.x) - map.t(from)).round() as i64;
                     if by != 0 {
                         let parts = (of, g, span.sizing());
-                        let commands =
-                            key_commands(parts, KeyOp::Move { by }, d.node, Some(&moving));
-                        self.send_requests(commands, Some("Move Keyframes".into()));
+                        reply.push_batch(
+                            key_commands(parts, KeyOp::Move { by }, d.node, Some(&moving)),
+                            Some("Move Keyframes"),
+                        );
                     }
                 }
             }
-            let keys_state = &mut self.color.grade_keys;
             if r.clicked() {
-                keys_state.picked = (pointer.and_then(hit).into_iter())
+                self.picked = (pointer.and_then(hit).into_iter())
                     .map(|f| Picked {
                         node: track,
                         frame: f,
@@ -750,22 +774,22 @@ impl Workspace {
                     .collect();
             }
             if r.secondary_clicked() {
-                keys_state.aim = Some(match pointer.and_then(hit) {
+                self.aim = Some(match pointer.and_then(hit) {
                     Some(f) => {
                         let picked = Picked {
                             node: track,
                             frame: f,
                         };
-                        if !keys_state.picked.contains(&picked) {
-                            keys_state.picked = vec![picked];
+                        if !self.picked.contains(&picked) {
+                            self.picked = vec![picked];
                         }
                         Aim::Key(picked)
                     }
                     None => Aim::Track(track),
                 });
             }
-            let aim = keys_state.aim;
-            let frames = keys_state.frames_in(track);
+            let aim = self.aim;
+            let frames = self.frames_in(track);
             let marks = timeline.then(|| has_marks(g, track));
             r.context_menu(|ui| {
                 let chosen = match aim {
@@ -791,14 +815,23 @@ impl Workspace {
         act
     }
 
-    fn grade_key_act(&mut self, parts: (&GradeOf, &Grade, Option<&InputSizing>), act: KeyAct) {
+    fn grade_key_act(
+        &mut self,
+        view: &GradeKeysView<'_>,
+        parts: (&GradeOf, &Grade, Option<&InputSizing>),
+        act: KeyAct,
+        reply: &mut GradeKeysReply,
+    ) {
         let (of, g, sized) = parts;
         let req = match act {
             KeyAct::Add(node, kind) => {
-                let at = self.snap.timeline.position;
-                let commands = key_commands(parts, KeyOp::Add { kind, at }, node, None);
-                self.color.grade_keys.forget();
-                return self.send_requests(commands, Some("Add Keyframe".into()));
+                let at = view.play;
+                reply.push_batch(
+                    key_commands(parts, KeyOp::Add { kind, at }, node, None),
+                    Some("Add Keyframe"),
+                );
+                self.forget();
+                return;
             }
             KeyAct::Kind(node, frames, kind) => {
                 let op = KeyOp::Set {
@@ -806,14 +839,20 @@ impl Workspace {
                     start: None,
                     end: None,
                 };
-                let commands = key_commands(parts, op, node, Some(&frames));
-                self.color.grade_keys.forget();
-                return self.send_requests(commands, Some("Change Keyframes".into()));
+                reply.push_batch(
+                    key_commands(parts, op, node, Some(&frames)),
+                    Some("Change Keyframes"),
+                );
+                self.forget();
+                return;
             }
             KeyAct::Delete(node, frames) => {
-                let commands = key_commands(parts, KeyOp::Remove, node, Some(&frames));
-                self.color.grade_keys.forget();
-                return self.send_requests(commands, Some("Delete Keyframes".into()));
+                reply.push_batch(
+                    key_commands(parts, KeyOp::Remove, node, Some(&frames)),
+                    Some("Delete Keyframes"),
+                );
+                self.forget();
+                return;
             }
             KeyAct::Marks(node, on) => {
                 let Some(base) = grade_keys_target(of) else {
@@ -843,12 +882,15 @@ impl Workspace {
                     Flag::Locked => node_change.locked = Some(on),
                     Flag::AutoKey => node_change.auto_key = Some(on),
                 }
-                self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
-                    target: grade_targets(of),
-                    node: Some(n),
-                    node_change: Box::new(node_change),
-                    ..Default::default()
-                })));
+                reply.push_batch(
+                    vec![Request::Color(ColorCommand::GradeSet(GradeSet {
+                        target: grade_targets(of),
+                        node: Some(n),
+                        node_change: Box::new(node_change),
+                        ..Default::default()
+                    }))],
+                    None,
+                );
                 return;
             }
             KeyAct::Attributes(k) => {
@@ -861,7 +903,7 @@ impl Workspace {
                     .find_map(|(d, _)| d.keys_on(k.frame).first().copied())
                     .or(sizing_key);
                 if let Some((_, start, end)) = key {
-                    self.color.grade_keys.dynamics = Some(Dynamics {
+                    self.dynamics = Some(Dynamics {
                         of: of.clone(),
                         key: k,
                         start,
@@ -871,13 +913,14 @@ impl Workspace {
                 return;
             }
         };
-        self.color.grade_keys.forget();
-        self.send_request(req);
+        self.forget();
+        reply.push_batch(vec![req], None);
     }
 
-    fn dynamics_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.color.grade_keys.dynamics.take() else {
-            return;
+    fn dynamics_window(&mut self, ctx: &egui::Context, view: &GradeKeysView<'_>) -> GradeKeysReply {
+        let mut reply = GradeKeysReply::default();
+        let Some(mut d) = self.dynamics.take() else {
+            return reply;
         };
         let mut open = true;
         let (mut ok, mut cancel) = (false, false);
@@ -902,17 +945,19 @@ impl Workspace {
                 start: Some(d.start),
                 end: Some(d.end),
             };
-            let shown = self.grade_shown(sheet_id).filter(|(of, ..)| *of == d.of);
-            let span = self.project().and_then(|p| Span::of(p, sheet_id, &d.of));
-            if let (Some((of, _, g)), Some(span)) = (shown, span) {
+            let shown = view.shown.as_ref().filter(|(of, _)| *of == d.of);
+            let span = view.project.and_then(|p| Span::of(p, view.sheet_id, &d.of));
+            if let (Some((of, g)), Some(span)) = (shown, span) {
                 let frames = [d.key.frame];
-                let commands =
-                    key_commands((&of, &g, span.sizing()), op, d.key.node, Some(&frames));
-                self.send_requests(commands, Some("Change Keyframes".into()));
+                reply.push_batch(
+                    key_commands((of, g, span.sizing()), op, d.key.node, Some(&frames)),
+                    Some("Change Keyframes"),
+                );
             }
         } else if open && !cancel {
-            self.color.grade_keys.dynamics = Some(d);
+            self.dynamics = Some(d);
         }
+        reply
     }
 }
 
@@ -968,21 +1013,4 @@ fn track_menu(ui: &mut Ui, track: Option<u32>, marks: Option<bool>) -> Option<Ke
         }
     }
     act
-}
-
-impl crate::pages::effects_page::EffectsPage {
-    fn grade_key_node(&self, of: &GradeOf, g: &Grade) -> Result<Option<u32>, &'static str> {
-        let clip = matches!(of, GradeOf::Clip(..));
-        match self.grade_keys.mode {
-            KeyMode::All if keyed_nodes(g).is_empty() && !clip => Err("The grade has no corrector"),
-            KeyMode::All => Ok(None),
-            KeyMode::Sizing if !clip => Err("Move the playhead over a clip"),
-            KeyMode::Sizing => Ok(Some(SIZING)),
-            KeyMode::Color => self
-                .current_grade_node(g)
-                .filter(|n| g.node(*n).is_some_and(GradeNode::takes_keyframes))
-                .map(Some)
-                .ok_or("Select a corrector or a key mixer"),
-        }
-    }
 }
