@@ -8275,21 +8275,19 @@ impl Workspace {
         sheet_id: &SheetId,
     ) -> Vec<(ClipId, vidcut_project::model::Picture)> {
         let project = self.project_shared();
-        let wanted = self.picture_wanted(sheet_id);
-        let env = self.inspector_actions_env(project.as_ref(), &wanted);
+        let env = self.inspector_actions_env(project.as_ref(), &[]);
         self.inspector.inspector_wanted(sheet_id, &env)
     }
 
     pub(crate) fn settle_inspector(&mut self, sheet_id: &SheetId) {
         let project = self.project_shared();
-        let wanted = self.picture_wanted(sheet_id);
         let env = crate::panels::inspector::actions::ActionsEnv {
             project: project.as_ref(),
             page: self.desk.page,
             timeline_pos: self.snap.timeline.position,
             selected_clips: &self.snap.selection.clips,
             selected_cues: &self.snap.selection.cues,
-            wanted: &wanted,
+            wanted: &[],
             dropped: self.dropped(),
             zoom_tool: self.viewer.zoom_tool(),
         };
