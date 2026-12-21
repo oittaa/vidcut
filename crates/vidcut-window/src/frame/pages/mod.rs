@@ -1,6 +1,9 @@
 mod audio_page;
 mod bar;
+mod color_nodes;
+mod color_palettes;
 mod edit_page;
+mod effects_page;
 mod layouts;
 mod palette;
 mod screens;

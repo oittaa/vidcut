@@ -15,9 +15,9 @@ use super::wheels::{bars, logs, primaries, slider, wheel};
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::model::PrinterColor;
 
-pub(super) const KEY_SWATCH: Vec2 = Vec2::new(96.0, 54.0);
+pub(crate) const KEY_SWATCH: Vec2 = Vec2::new(96.0, 54.0);
 
-pub(super) fn key_output(ui: &mut Ui, changes: &mut Vec<Change>, (title, key): (&str, KeyOutput)) {
+pub(crate) fn key_output(ui: &mut Ui, changes: &mut Vec<Change>, (title, key): (&str, KeyOutput)) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(KEY_SWATCH, Sense::hover());
         let level = (key.of(1.0) * 255.0).round() as u8;
@@ -58,7 +58,7 @@ pub(super) fn key_output(ui: &mut Ui, changes: &mut Vec<Change>, (title, key): (
     });
 }
 
-pub(super) fn key_input(ui: &mut Ui, changes: &mut Vec<Change>, input: KeyInput) {
+pub(crate) fn key_input(ui: &mut Ui, changes: &mut Vec<Change>, input: KeyInput) {
     ui.horizontal(|ui| {
         ui.strong("Key Input");
         let mut invert = input.invert;
@@ -101,7 +101,7 @@ pub(super) fn key_input(ui: &mut Ui, changes: &mut Vec<Change>, input: KeyInput)
     });
 }
 
-pub(super) fn qualifier_key(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier) {
+pub(crate) fn qualifier_key(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier) {
     ui.horizontal(|ui| {
         ui.strong("Qualifier");
         let mut invert = q.key_invert;
@@ -125,7 +125,7 @@ pub(super) fn qualifier_key(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier
     });
 }
 
-pub(super) fn qualifier_part(
+pub(crate) fn qualifier_part(
     ui: &mut Ui,
     changes: &mut Vec<Change>,
     (text, field): (&str, &'static str),
@@ -140,23 +140,23 @@ pub(super) fn qualifier_part(
     }
 }
 
-pub(super) const QUALIFIER_MODES: [(QualifierMode, &str); 4] = [
+pub(crate) const QUALIFIER_MODES: [(QualifierMode, &str); 4] = [
     (QualifierMode::Hsl, "HSL"),
     (QualifierMode::Rgb, "RGB"),
     (QualifierMode::Lum, "LUM"),
     (QualifierMode::ThreeD, "3D"),
 ];
 
-pub(super) const QUALIFIER_MORPH_MODES: [(MorphMode, &str); 4] = [
+pub(crate) const QUALIFIER_MORPH_MODES: [(MorphMode, &str); 4] = [
     (MorphMode::Shrink, "Shrink"),
     (MorphMode::Grow, "Grow"),
     (MorphMode::Opening, "Opening"),
     (MorphMode::Closing, "Closing"),
 ];
 
-pub(super) const RANGE_TEXTS: [&str; 4] = ["Low", "High", "L.Soft", "H.Soft"];
+pub(crate) const RANGE_TEXTS: [&str; 4] = ["Low", "High", "L.Soft", "H.Soft"];
 
-pub(super) const RGB_ROWS: [(&str, &str, [&str; 4]); 3] = [
+pub(crate) const RGB_ROWS: [(&str, &str, [&str; 4]); 3] = [
     (
         "Red",
         "qualifier_red",
@@ -189,7 +189,7 @@ pub(super) const RGB_ROWS: [(&str, &str, [&str; 4]); 3] = [
     ),
 ];
 
-pub(super) fn qualifier_row(
+pub(crate) fn qualifier_row(
     ui: &mut Ui,
     changes: &mut Vec<Change>,
     (part, on): ((&str, &'static str), bool),
@@ -203,7 +203,7 @@ pub(super) fn qualifier_row(
     });
 }
 
-pub(super) fn qualifier_body(
+pub(crate) fn qualifier_body(
     ui: &mut Ui,
     changes: &mut Vec<Change>,
     q: Qualifier,
@@ -367,7 +367,7 @@ fn qualifier_finesse(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
     });
 }
 
-pub(super) fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
+pub(crate) fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
     ui.horizontal(|ui| {
         ui.label("Space");
         egui::ComboBox::from_id_salt("qual-3d-space")
@@ -541,7 +541,7 @@ pub(super) fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qual
     }
 }
 
-pub(super) fn key_mix_row(ui: &mut Ui, changes: &mut Vec<Change>, (i, m): (usize, KeyMix)) {
+pub(crate) fn key_mix_row(ui: &mut Ui, changes: &mut Vec<Change>, (i, m): (usize, KeyMix)) {
     ui.horizontal(|ui| {
         ui.strong(format!("Input Link {}", i + 1));
         let mut invert = m.invert;
@@ -564,7 +564,7 @@ pub(super) fn key_mix_row(ui: &mut Ui, changes: &mut Vec<Change>, (i, m): (usize
     });
 }
 
-pub(super) fn primaries_body(
+pub(crate) fn primaries_body(
     ui: &mut Ui,
     (g, mode): (&Corrector, PrimariesView),
     changes: &mut Vec<Change>,
@@ -634,7 +634,7 @@ pub(super) fn primaries_body(
     point
 }
 
-pub(super) fn keyed(mut key: KeyOutput, c: &Change) -> KeyOutput {
+pub(crate) fn keyed(mut key: KeyOutput, c: &Change) -> KeyOutput {
     match (c.field, &c.value) {
         ("key_gain", ChangeValue::Float(v)) => key.gain = *v,
         ("key_offset", ChangeValue::Float(v)) => key.offset = *v,
@@ -644,7 +644,7 @@ pub(super) fn keyed(mut key: KeyOutput, c: &Change) -> KeyOutput {
     key
 }
 
-pub(super) fn key_inputted(mut input: KeyInput, c: &Change) -> KeyInput {
+pub(crate) fn key_inputted(mut input: KeyInput, c: &Change) -> KeyInput {
     match (c.field, &c.value) {
         ("key_input_gain", ChangeValue::Float(v)) => input.gain = *v,
         ("key_input_offset", ChangeValue::Float(v)) => input.offset = *v,
@@ -657,7 +657,7 @@ pub(super) fn key_inputted(mut input: KeyInput, c: &Change) -> KeyInput {
     input
 }
 
-pub(super) fn qualified(mut q: Qualifier, c: &Change) -> Qualifier {
+pub(crate) fn qualified(mut q: Qualifier, c: &Change) -> Qualifier {
     let Some(field) = c.field.strip_prefix("qualifier_") else {
         return q;
     };
@@ -722,7 +722,7 @@ pub(super) fn qualified(mut q: Qualifier, c: &Change) -> Qualifier {
     q
 }
 
-pub(super) fn qualifier_changes(from: &Qualifier, to: &Qualifier) -> GradeNodeChange {
+pub(crate) fn qualifier_changes(from: &Qualifier, to: &Qualifier) -> GradeNodeChange {
     let mut out = GradeNodeChange::default();
     if from == to {
         return out;
@@ -881,7 +881,7 @@ pub(super) fn qualifier_changes(from: &Qualifier, to: &Qualifier) -> GradeNodeCh
     out
 }
 
-pub(super) fn mixed(mut m: KeyMix, c: &Change) -> KeyMix {
+pub(crate) fn mixed(mut m: KeyMix, c: &Change) -> KeyMix {
     match (c.field, &c.value) {
         ("mix_gain", ChangeValue::Float(v)) => m.gain = *v,
         ("mix_offset", ChangeValue::Float(v)) => m.offset = *v,
@@ -892,7 +892,7 @@ pub(super) fn mixed(mut m: KeyMix, c: &Change) -> KeyMix {
     m
 }
 
-pub(super) fn put_key_input_changes(from: KeyInput, to: KeyInput, out: &mut GradeNodeChange) {
+pub(crate) fn put_key_input_changes(from: KeyInput, to: KeyInput, out: &mut GradeNodeChange) {
     if from.gain != to.gain {
         out.key_input_gain = Some(to.gain);
     }
@@ -913,7 +913,7 @@ pub(super) fn put_key_input_changes(from: KeyInput, to: KeyInput, out: &mut Grad
     }
 }
 
-pub(super) fn mix_changes(from: KeyMix, to: KeyMix) -> GradeNodeChange {
+pub(crate) fn mix_changes(from: KeyMix, to: KeyMix) -> GradeNodeChange {
     let mut out = GradeNodeChange::default();
     if from.invert != to.invert {
         out.mix_invert = Some(to.invert);
@@ -930,7 +930,7 @@ pub(super) fn mix_changes(from: KeyMix, to: KeyMix) -> GradeNodeChange {
     out
 }
 
-pub(super) fn mixer_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Vec<GradeNodeChange> {
+pub(crate) fn mixer_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Vec<GradeNodeChange> {
     let (Some(a), Some(b)) = (from.node(n), to.node(n)) else {
         return Vec::new();
     };
@@ -958,7 +958,7 @@ pub(super) fn mixer_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Ve
     out
 }
 
-pub(super) fn matte_transform_changes(a: &MatteNode, b: &MatteNode) -> GradeNodeChange {
+pub(crate) fn matte_transform_changes(a: &MatteNode, b: &MatteNode) -> GradeNodeChange {
     let mut out = GradeNodeChange::default();
     let (was, now) = (&a.transform, &b.transform);
     if was.pan != now.pan {
@@ -988,9 +988,9 @@ pub(super) fn matte_transform_changes(a: &MatteNode, b: &MatteNode) -> GradeNode
     out
 }
 
-pub(super) type WindowSet = (usize, GradeWindowChange, WindowMove);
+pub(crate) type WindowSet = (usize, GradeWindowChange, WindowMove);
 
-pub(super) fn window_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Vec<WindowSet> {
+pub(crate) fn window_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Vec<WindowSet> {
     let (Some(a), Some(b)) = (from.node(n), to.node(n)) else {
         return Vec::new();
     };
@@ -1009,7 +1009,7 @@ pub(super) fn window_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> V
         .collect()
 }
 
-pub(super) fn frame_split(
+pub(crate) fn frame_split(
     mut set: GradeWindowChange,
     (stored, n, i, frame): (&Grade, u32, usize, i64),
     by: &WindowMove,
@@ -1039,7 +1039,7 @@ pub(super) fn frame_split(
         .collect()
 }
 
-pub(super) fn put_key_changes(from: KeyOutput, to: KeyOutput, out: &mut GradeNodeChange) {
+pub(crate) fn put_key_changes(from: KeyOutput, to: KeyOutput, out: &mut GradeNodeChange) {
     if from.gain != to.gain {
         out.key_gain = Some(to.gain);
     }
@@ -1051,7 +1051,7 @@ pub(super) fn put_key_changes(from: KeyOutput, to: KeyOutput, out: &mut GradeNod
     }
 }
 
-pub(super) const BAR: Vec2 = Vec2::new(16.0, 110.0);
+pub(crate) const BAR: Vec2 = Vec2::new(16.0, 110.0);
 
 pub(crate) fn grade_target(of: &GradeOf) -> GradeTarget {
     match of {
@@ -1100,7 +1100,7 @@ pub(crate) fn grade_clip_target(of: &GradeOf) -> Option<GradeClipTarget> {
     }
 }
 
-pub(super) const PRINTER_COLORS: [PrinterColor; 7] = [
+pub(crate) const PRINTER_COLORS: [PrinterColor; 7] = [
     PrinterColor::Master,
     PrinterColor::Red,
     PrinterColor::Green,
@@ -1110,7 +1110,7 @@ pub(super) const PRINTER_COLORS: [PrinterColor; 7] = [
     PrinterColor::Yellow,
 ];
 
-pub(super) fn printer_label(color: PrinterColor, points: f64) -> String {
+pub(crate) fn printer_label(color: PrinterColor, points: f64) -> String {
     let name = match color {
         PrinterColor::Master => "Master",
         PrinterColor::Red => "Red",
@@ -1123,14 +1123,14 @@ pub(super) fn printer_label(color: PrinterColor, points: f64) -> String {
     format!("{name} {}", if points > 0.0 { "+" } else { "-" })
 }
 
-pub(super) fn port(v: u32) -> Port {
+pub(crate) fn port(v: u32) -> Port {
     match v {
         0 => Port::Source,
         n => Port::Node(n),
     }
 }
 
-pub(super) fn from_number(p: Port) -> Option<u32> {
+pub(crate) fn from_number(p: Port) -> Option<u32> {
     match p {
         Port::Source => Some(0),
         Port::Node(n) => Some(n),
@@ -1138,7 +1138,7 @@ pub(super) fn from_number(p: Port) -> Option<u32> {
     }
 }
 
-pub(super) fn to_number(p: Port) -> Option<u32> {
+pub(crate) fn to_number(p: Port) -> Option<u32> {
     match p {
         Port::Node(n) => Some(n),
         Port::Output | Port::Alpha => Some(0),
@@ -1146,7 +1146,7 @@ pub(super) fn to_number(p: Port) -> Option<u32> {
     }
 }
 
-pub(super) fn kind(tool: &GradeTool) -> &'static str {
+pub(crate) fn kind(tool: &GradeTool) -> &'static str {
     match tool {
         GradeTool::Corrector(_) => "Corrector",
         GradeTool::ParallelMixer => "Parallel Mixer",

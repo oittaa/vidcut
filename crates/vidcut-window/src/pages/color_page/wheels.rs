@@ -15,16 +15,16 @@ use vidcut_project::lookup;
 use vidcut_project::model::PrinterColor;
 
 pub(crate) struct GradeChoice {
-    pub(super) level: GradeLevel,
-    pub(super) layer: usize,
-    pub(super) names: Vec<String>,
-    pub(super) grouped: bool,
+    pub(crate) level: GradeLevel,
+    pub(crate) layer: usize,
+    pub(crate) names: Vec<String>,
+    pub(crate) grouped: bool,
 }
 
-pub(super) const PRE_CLIP: &str = "Group Pre Clip";
-pub(super) const POST_CLIP: &str = "Group Post Clip";
+pub(crate) const PRE_CLIP: &str = "Group Pre Clip";
+pub(crate) const POST_CLIP: &str = "Group Post Clip";
 
-pub(super) fn levels(choice: &GradeChoice) -> Vec<((GradeLevel, usize), String)> {
+pub(crate) fn levels(choice: &GradeChoice) -> Vec<((GradeLevel, usize), String)> {
     let layer = choice.layer;
     let group = |level, text: &str| (choice.grouped).then(|| ((level, layer), text.to_string()));
     let clip = (choice.names.iter().enumerate()).map(|(i, name)| {
@@ -41,7 +41,7 @@ pub(super) fn levels(choice: &GradeChoice) -> Vec<((GradeLevel, usize), String)>
         .collect()
 }
 
-pub(super) fn chosen(choice: &GradeChoice, (level, layer): (GradeLevel, usize)) -> bool {
+pub(crate) fn chosen(choice: &GradeChoice, (level, layer): (GradeLevel, usize)) -> bool {
     choice.level == level && (level != GradeLevel::Clip || choice.layer == layer)
 }
 
@@ -49,7 +49,7 @@ pub(crate) fn layer_label(name: &str) -> String {
     format!("Clip - {name}")
 }
 
-pub(super) fn layer_menu(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLevel, usize)> {
+pub(crate) fn layer_menu(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLevel, usize)> {
     let mut picked = None;
     ui.menu_button("Switch to Node Layer", |ui| {
         let mut item = |ui: &mut Ui, (on, open): (bool, bool), text: String, to| {
@@ -89,7 +89,7 @@ pub(super) fn layer_menu(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLeve
     picked
 }
 
-pub(super) fn layer_dots(
+pub(crate) fn layer_dots(
     ui: &mut Ui,
     room: Rect,
     choice: &GradeChoice,
@@ -114,7 +114,7 @@ pub(super) fn layer_dots(
     picked
 }
 
-pub(super) fn palette_bar(ui: &mut Ui, palette: GradePalette) -> Option<GradePalette> {
+pub(crate) fn palette_bar(ui: &mut Ui, palette: GradePalette) -> Option<GradePalette> {
     let mut picked = None;
     for (p, text) in [
         (GradePalette::CameraRaw, "Camera Raw"),
@@ -135,7 +135,7 @@ pub(super) fn palette_bar(ui: &mut Ui, palette: GradePalette) -> Option<GradePal
     picked
 }
 
-pub(super) fn grade_switch(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLevel, usize)> {
+pub(crate) fn grade_switch(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLevel, usize)> {
     let levels = levels(choice);
     let mut picked = None;
     let right = egui::Layout::right_to_left(egui::Align::Center);
@@ -172,7 +172,7 @@ pub(super) fn grade_switch(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLe
     picked
 }
 
-pub(super) fn usual(field: &str) -> f64 {
+pub(crate) fn usual(field: &str) -> f64 {
     if let Some(f) = field.strip_prefix("key_input_") {
         let d = KeyInput::default();
         return match f {
@@ -256,12 +256,12 @@ pub(super) fn usual(field: &str) -> f64 {
     }
 }
 
-pub(super) fn name(ui: &mut Ui, text: &str) -> Response {
+pub(crate) fn name(ui: &mut Ui, text: &str) -> Response {
     ui.add(Label::new(text).sense(Sense::click_and_drag()))
         .on_hover_cursor(CursorIcon::ResizeHorizontal)
 }
 
-pub(super) fn number(ui: &mut Ui, (text, v): (&str, &mut f64), w: &Wheel) -> bool {
+pub(crate) fn number(ui: &mut Ui, (text, v): (&str, &mut f64), w: &Wheel) -> bool {
     let mut out = false;
     ui.vertical(|ui| {
         let n = name(ui, text);
@@ -284,7 +284,7 @@ pub(super) fn number(ui: &mut Ui, (text, v): (&str, &mut f64), w: &Wheel) -> boo
     out
 }
 
-pub(super) fn dial(ui: &mut Ui, values: &mut [f64], w: &Wheel) -> bool {
+pub(crate) fn dial(ui: &mut Ui, values: &mut [f64], w: &Wheel) -> bool {
     let (rect, resp) = ui.allocate_exact_size(DIAL, Sense::drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, rect.height() / 2.0, Color32::from_gray(40));
@@ -311,7 +311,7 @@ pub(super) fn dial(ui: &mut Ui, values: &mut [f64], w: &Wheel) -> bool {
     true
 }
 
-pub(super) fn heading(ui: &mut Ui, w: &Wheel, values: &mut [f64]) -> bool {
+pub(crate) fn heading(ui: &mut Ui, w: &Wheel, values: &mut [f64]) -> bool {
     let mut reset = false;
     ui.horizontal(|ui| {
         ui.label(w.name);
@@ -323,7 +323,7 @@ pub(super) fn heading(ui: &mut Ui, w: &Wheel, values: &mut [f64]) -> bool {
     reset
 }
 
-pub(super) fn strip(ui: &mut Ui, v: &mut f64, w: &Wheel, color: Color32) -> bool {
+pub(crate) fn strip(ui: &mut Ui, v: &mut f64, w: &Wheel, color: Color32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(BAR, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 2.0, Color32::from_gray(28));
@@ -352,14 +352,14 @@ pub(super) fn strip(ui: &mut Ui, v: &mut f64, w: &Wheel, color: Color32) -> bool
     false
 }
 
-pub(super) fn arrow(ui: &mut Ui, (glyph, sign): (&str, &str), i: usize) -> bool {
+pub(crate) fn arrow(ui: &mut Ui, (glyph, sign): (&str, &str), i: usize) -> bool {
     let (_, color) = PRINTED[i];
     ui.small_button(glyph)
         .on_hover_text(format!("{sign} {color}"))
         .clicked()
 }
 
-pub(super) fn bars(ui: &mut Ui, w: &Wheel) -> (Option<Vec<f64>>, Option<(PrinterColor, f64)>) {
+pub(crate) fn bars(ui: &mut Ui, w: &Wheel) -> (Option<Vec<f64>>, Option<(PrinterColor, f64)>) {
     let mut values = w.values.clone();
     let mut out = false;
     let mut point = None;
@@ -407,12 +407,12 @@ pub(super) fn bars(ui: &mut Ui, w: &Wheel) -> (Option<Vec<f64>>, Option<(Printer
     (out.then_some(values), point)
 }
 
-pub(super) fn chroma(d: [f64; 3]) -> (f64, f64, f64) {
+pub(crate) fn chroma(d: [f64; 3]) -> (f64, f64, f64) {
     let y = (0..3).map(|i| d[i] * LUMA[i]).sum::<f64>();
     ((d[2] - y) / BLUE_AXIS[2], (d[0] - y) / RED_AXIS[0], y)
 }
 
-pub(super) fn ring_color(angle: f32) -> Color32 {
+pub(crate) fn ring_color(angle: f32) -> Color32 {
     let (cb, cr) = (f64::from(angle.cos()), f64::from(angle.sin()));
     let c = |i: usize| (0.5 + 0.3 * (cb * BLUE_AXIS[i] + cr * RED_AXIS[i])).clamp(0.0, 1.0);
     Color32::from_rgb(
@@ -422,7 +422,7 @@ pub(super) fn ring_color(angle: f32) -> Color32 {
     )
 }
 
-pub(super) fn slider(
+pub(crate) fn slider(
     ui: &mut Ui,
     changes: &mut Vec<Change>,
     (label, field): (&str, &'static str),
@@ -458,7 +458,7 @@ pub(super) fn slider(
     });
 }
 
-pub(super) fn wheel(ui: &mut Ui, w: &Wheel) -> Option<Vec<f64>> {
+pub(crate) fn wheel(ui: &mut Ui, w: &Wheel) -> Option<Vec<f64>> {
     let mut values = w.values.clone();
     let mut out = false;
     ui.vertical(|ui| {
@@ -551,7 +551,7 @@ pub(super) fn wheel(ui: &mut Ui, w: &Wheel) -> Option<Vec<f64>> {
     out.then_some(values)
 }
 
-pub(super) fn primaries(g: &Corrector) -> [Wheel; 4] {
+pub(crate) fn primaries(g: &Corrector) -> [Wheel; 4] {
     [
         Wheel {
             name: "Lift",
@@ -592,7 +592,7 @@ pub(super) fn primaries(g: &Corrector) -> [Wheel; 4] {
     ]
 }
 
-pub(super) fn logs(g: &Corrector) -> [Wheel; 4] {
+pub(crate) fn logs(g: &Corrector) -> [Wheel; 4] {
     let log = |name, field, values: [f64; 3]| Wheel {
         name,
         field,
