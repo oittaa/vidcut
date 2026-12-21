@@ -6,14 +6,15 @@ use vidcut_commands::{
     ClipRef, EditCommand, EditPlaceOnTop, EditSmartInsert, OneOrMany, Page, PictureCommand,
     PluginsAdd, Request,
 };
-use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, EffectType};
+use vidcut_project::model::{Clip, EffectType};
 use vidcut_project::time::TimeSpec;
 
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
-use crate::panels::library::{ADJUSTMENT_KEY, cards_area, effect_key, favorite_star, plugin_key};
+use crate::panels::library::{
+    ADJUSTMENT_KEY, LibraryAction, LibraryDrag, LibraryEnv, LibraryUi, cards_area, effect_key,
+    favorite_star, plugin_key,
+};
 use vidcut_project::lookup;
 
 type Card = (&'static str, EffectType);
@@ -258,44 +259,16 @@ fn card_frame(
     .inner
 }
 
-impl Workspace {
-    pub(super) fn pictured_selection(&self, sheet_id: &SheetId) -> Vec<ClipId> {
-        let Some(p) = self.project() else {
-            return Vec::new();
-        };
-        self.snap
-            .selection
-            .clips
-            .iter()
-            .copied()
-            .filter(|&id| {
-                p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
-                    lookup::picture::takes_effects(&p.tracks(sheet_id).at(ti).clips.at(ci))
-                })
-            })
-            .collect()
-    }
-
-    pub(super) fn audio_selection(&self, sheet_id: &SheetId) -> Vec<ClipId> {
-        let Some(p) = self.project() else {
-            return Vec::new();
-        };
-        self.snap
-            .selection
-            .clips
-            .iter()
-            .copied()
-            .filter(|&id| {
-                p.find_clip(sheet_id, id)
-                    .is_some_and(|(ti, ci)| p.tracks(sheet_id).at(ti).clips[ci].audio.is_some())
-            })
-            .collect()
-    }
-
-    pub(crate) fn effects_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        if self.project_shared().is_none() {
+impl LibraryUi {
+    pub(crate) fn effects_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+    ) -> Vec<LibraryAction> {
+        let mut out = Vec::new();
+        if env.project.is_none() {
             ui.label(dim("Open a project to add effects"));
-            return;
+            return out;
         }
         ui.horizontal(|ui| {
             for (tab, label) in [
@@ -305,41 +278,47 @@ impl Workspace {
                 (EffectsTab::Favorites, "Favorites"),
             ] {
                 if ui
-                    .selectable_label(self.library.effects_tab == tab, label)
+                    .selectable_label(self.effects_tab == tab, label)
                     .clicked()
                 {
-                    self.library.effects_tab = tab;
+                    self.effects_tab = tab;
                 }
             }
         });
-        if self.library.effects_tab == EffectsTab::Audio {
-            self.audio_plugin_cards(sheet_id, ui, false);
-            return;
+        if self.effects_tab == EffectsTab::Audio {
+            Self::audio_plugin_cards(ui, env, false, &mut out);
+            return out;
         }
-        if self.library.effects_tab == EffectsTab::Generators {
-            self.generators_panel(ui);
-            return;
+        if self.effects_tab == EffectsTab::Generators {
+            Self::generators_panel(ui, env, &mut out);
+            return out;
         }
-        if self.library.effects_tab == EffectsTab::Favorites {
-            self.favorites_cards(sheet_id, ui, false);
-            return;
+        if self.effects_tab == EffectsTab::Favorites {
+            self.favorites_cards(ui, env, false, &mut out);
+            return out;
         }
-        self.effect_cards(sheet_id, ui, false, (true, true));
+        Self::effect_cards(ui, env, false, (true, true), &mut out);
+        out
     }
 
-    pub(super) fn audio_plugin_cards(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, flat: bool) {
-        self.audio_plugin_cards_filtered(sheet_id, ui, flat, false);
+    pub(super) fn audio_plugin_cards(
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+        flat: bool,
+        out: &mut Vec<LibraryAction>,
+    ) {
+        Self::audio_plugin_cards_filtered(ui, env, flat, false, out);
     }
 
     pub(super) fn audio_plugin_cards_filtered(
-        &mut self,
-        sheet_id: &SheetId,
         ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
         flat: bool,
         favorites_only: bool,
+        out: &mut Vec<LibraryAction>,
     ) -> bool {
-        let groups = self.sound.plugins_by_category();
-        let selected = self.audio_selection(sheet_id);
+        let groups = env.audio_plugins;
+        let selected = env.audio_selection();
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
@@ -350,7 +329,7 @@ impl Workspace {
         let mut toggle_fav: Option<String> = None;
         let mut shown = false;
         cards_area(ui, flat, |ui| {
-            if !favorites_only && self.sound.scanning_plugins() {
+            if !favorites_only && env.scanning_plugins {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(dim("Scanning Audio Plugins"));
@@ -361,12 +340,11 @@ impl Workspace {
                 ui.label(dim("No Audio Plugins"));
                 return;
             }
-            for (category, plugins) in &groups {
+            for (category, plugins) in groups {
                 let items: Vec<_> = plugins
                     .iter()
                     .filter(|info| {
-                        !favorites_only
-                            || self.is_favorite_effect(&plugin_key(info.format, &info.id))
+                        !favorites_only || env.is_favorite(&plugin_key(info.format, &info.id))
                     })
                     .collect();
                 if items.is_empty() {
@@ -377,7 +355,7 @@ impl Workspace {
                 ui.horizontal_wrapped(|ui| {
                     for info in items {
                         let key = plugin_key(info.format, &info.id);
-                        let is_fav = self.is_favorite_effect(&key);
+                        let is_fav = env.is_favorite(&key);
                         let (resp, toggled) =
                             card_frame(ui, cell, &info.name, (is_fav, &key), |painter, rect| {
                                 paint_audio_plugin(painter, rect, info.format.label());
@@ -408,53 +386,58 @@ impl Workspace {
             }
         });
         if let Some(key) = toggle_fav {
-            self.toggle_favorite_effect(&key);
+            out.push(LibraryAction::ToggleFavorite(key));
         }
         if let Some((format, id, label, press)) = grabbed {
-            self.timeline
-                .start_audio_plugin_drag(format, id, label, press);
+            out.push(LibraryAction::StartDrag(LibraryDrag::AudioPlugin(
+                format, id, label, press,
+            )));
         }
         if let Some((format, id)) = doubled
             && let Some(&first) = selected.first()
         {
-            self.send_request(Request::Picture(PictureCommand::PluginsAdd(PluginsAdd {
-                format: Some(format),
-                ..PluginsAdd::new(OneOrMany::One(ClipRef::Id(first)), id)
-            })));
+            out.push(LibraryAction::Send(Box::new(Request::Picture(
+                PictureCommand::PluginsAdd(PluginsAdd {
+                    format: Some(format),
+                    ..PluginsAdd::new(OneOrMany::One(ClipRef::Id(first)), id)
+                }),
+            ))));
         }
         if let Some((format, id)) = added.filter(|_| !selected.is_empty()) {
             let clips = OneOrMany::Many(selected.into_iter().map(ClipRef::Id).collect());
-            self.send_request(Request::Picture(PictureCommand::PluginsAdd(PluginsAdd {
-                format: Some(format),
-                ..PluginsAdd::new(clips, id)
-            })));
+            out.push(LibraryAction::Send(Box::new(Request::Picture(
+                PictureCommand::PluginsAdd(PluginsAdd {
+                    format: Some(format),
+                    ..PluginsAdd::new(clips, id)
+                }),
+            ))));
         }
         shown
     }
 
     pub(super) fn effect_cards(
-        &mut self,
-        sheet_id: &SheetId,
         ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
         flat: bool,
         (adjustment, filters): (bool, bool),
+        out: &mut Vec<LibraryAction>,
     ) {
-        self.effect_cards_filtered(sheet_id, ui, flat, (adjustment, filters), false);
+        Self::effect_cards_filtered(ui, env, flat, (adjustment, filters), false, out);
     }
 
     pub(super) fn effect_cards_filtered(
-        &mut self,
-        sheet_id: &SheetId,
         ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
         flat: bool,
         (adjustment, filters): (bool, bool),
         favorites_only: bool,
+        out: &mut Vec<LibraryAction>,
     ) -> bool {
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
         );
-        let selected = self.pictured_selection(sheet_id);
+        let selected = env.pictured_selection();
         let mut adj_grab = None;
         let mut adj_smart = false;
         let mut adj_top = false;
@@ -464,7 +447,7 @@ impl Workspace {
         let mut toggle_fav: Option<String> = None;
         let mut shown = false;
         cards_area(ui, flat, |ui| {
-            let adj_fav = self.is_favorite_effect(ADJUSTMENT_KEY);
+            let adj_fav = env.is_favorite(ADJUSTMENT_KEY);
             if adjustment && (!favorites_only || adj_fav) {
                 shown = true;
                 ui.label(RichText::new("Effects").strong());
@@ -504,9 +487,7 @@ impl Workspace {
             for (group, cards) in GROUPS.into_iter().filter(|_| filters) {
                 let items: Vec<_> = cards
                     .iter()
-                    .filter(|(_, kind)| {
-                        !favorites_only || self.is_favorite_effect(effect_key(*kind))
-                    })
+                    .filter(|(_, kind)| !favorites_only || env.is_favorite(effect_key(*kind)))
                     .collect();
                 if items.is_empty() {
                     continue;
@@ -516,7 +497,7 @@ impl Workspace {
                 ui.horizontal_wrapped(|ui| {
                     for (label, kind) in items {
                         let key = effect_key(*kind);
-                        let is_fav = self.is_favorite_effect(key);
+                        let is_fav = env.is_favorite(key);
                         let (resp, toggled) =
                             card_frame(ui, cell, label, (is_fav, key), |painter, rect| {
                                 paint(painter, rect, *kind);
@@ -546,38 +527,48 @@ impl Workspace {
             }
         });
         if let Some(key) = toggle_fav {
-            self.toggle_favorite_effect(&key);
+            out.push(LibraryAction::ToggleFavorite(key));
         }
         if let Some(press) = adj_grab {
-            let len = self.project().map_or(150, lookup::titles::default_length);
-            self.timeline.start_adjustment_drag(len, press);
+            let len = env.project.map_or(150, lookup::titles::default_length);
+            out.push(LibraryAction::StartDrag(LibraryDrag::Adjustment(
+                len, press,
+            )));
         }
         if adj_smart {
-            let mut smart = EditSmartInsert::new(TimeSpec::Frames(self.snap.timeline.position));
+            let mut smart = EditSmartInsert::new(TimeSpec::Frames(env.position));
             smart.source.adjustment = true;
             smart.use_marks = false;
-            self.send_request(Request::Edit(EditCommand::EditSmartInsert(smart)));
+            out.push(LibraryAction::Send(Box::new(Request::Edit(
+                EditCommand::EditSmartInsert(smart),
+            ))));
         }
         if adj_top {
             let mut top = EditPlaceOnTop::default();
             top.source.adjustment = true;
-            top.to_edit = self.desk.page == Page::Cut;
-            self.send_request(Request::Edit(EditCommand::EditPlaceOnTop(top)));
+            top.to_edit = env.page == Page::Cut;
+            out.push(LibraryAction::Send(Box::new(Request::Edit(
+                EditCommand::EditPlaceOnTop(top),
+            ))));
         }
         if let Some((card, press)) = grabbed {
-            self.timeline.start_effect_drag(card, press);
+            out.push(LibraryAction::StartDrag(LibraryDrag::Effect(card, press)));
         }
         if let Some(kind) = doubled
             && let Some(&first) = selected.first()
         {
-            self.send_request(Request::Picture(PictureCommand::EffectsAdd {
-                clips: OneOrMany::One(ClipRef::Id(first)),
-                kind,
-            }));
+            out.push(LibraryAction::Send(Box::new(Request::Picture(
+                PictureCommand::EffectsAdd {
+                    clips: OneOrMany::One(ClipRef::Id(first)),
+                    kind,
+                },
+            ))));
         }
         if let Some(kind) = added.filter(|_| !selected.is_empty()) {
             let clips = OneOrMany::Many(selected.into_iter().map(ClipRef::Id).collect());
-            self.send_request(Request::Picture(PictureCommand::EffectsAdd { clips, kind }));
+            out.push(LibraryAction::Send(Box::new(Request::Picture(
+                PictureCommand::EffectsAdd { clips, kind },
+            ))));
         }
         shown
     }

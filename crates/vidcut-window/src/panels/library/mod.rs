@@ -9,16 +9,21 @@ pub(crate) mod transition_browser;
 use std::hash::Hash;
 use vidcut_project::model::SheetId;
 
-use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, pos2, vec2};
-use vidcut_commands::{PictureCommand, Request};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, pos2, vec2};
+use vidcut_commands::{EditDissolve, GeneratorSettings, Page, Request};
+use vidcut_project::lookup;
 use vidcut_project::model::{
-    AudioTransition, EffectType, FadeGain, GeneratorKind, PictureTransition, PluginFormat,
+    AudioTransition, ClipId, EffectType, FadeGain, GeneratorKind, PictureTransition, PluginFormat,
+    Project,
 };
+use vidcut_project::plugins::PluginInfo;
+use vidcut_settings::looks::Look;
 
+use crate::bridge::FreeTitle;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
-use crate::pages::edit_page::EditLeft;
+
+pub(crate) use effects_search::SearchEnv;
 
 #[derive(Default)]
 pub(crate) struct LibraryUi {
@@ -154,7 +159,7 @@ const BIN_LIST_WIDTH: f32 = 140.0;
 const BIN_INDENT: f32 = 14.0;
 
 impl Bin {
-    fn parts(self) -> &'static [Bin] {
+    pub(crate) fn parts(self) -> &'static [Bin] {
         match self {
             Bin::Toolbox => &[
                 Bin::VideoTransitions,
@@ -186,121 +191,214 @@ fn cards_area(ui: &mut egui::Ui, flat: bool, add: impl FnOnce(&mut egui::Ui)) {
     }
 }
 
-impl Workspace {
-    pub(crate) fn is_favorite_effect(&self, key: &str) -> bool {
-        self.snap.favorite_effects.iter().any(|k| k == key)
+pub(crate) struct LibraryEnv<'a> {
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) sheet_id: &'a SheetId,
+    pub(crate) page: Page,
+    pub(crate) position: i64,
+    pub(crate) selection: &'a [ClipId],
+    pub(crate) favorites: &'a [String],
+    pub(crate) audio_plugins: &'a [(String, Vec<PluginInfo>)],
+    pub(crate) scanning_plugins: bool,
+    pub(crate) title_looks: &'a [Look],
+    pub(crate) subtitle_looks: &'a [Look],
+    pub(crate) timeline_dragging: bool,
+    pub(crate) transition_params: &'a dyn Fn(&PictureTransition) -> Option<EditDissolve>,
+    pub(crate) audio_transition_params: &'a dyn Fn(AudioTransition) -> Option<EditDissolve>,
+}
+
+impl LibraryEnv<'_> {
+    pub(super) fn is_favorite(&self, key: &str) -> bool {
+        self.favorites.iter().any(|k| k == key)
     }
 
-    pub(crate) fn toggle_favorite_effect(&self, key: &str) {
-        self.send_request(Request::Picture(PictureCommand::EffectsFavorites {
-            add: None,
-            remove: None,
-            toggle: Some(key.to_string()),
-        }));
+    pub(super) fn pictured_selection(&self) -> Vec<ClipId> {
+        let Some(p) = self.project else {
+            return Vec::new();
+        };
+        pictured_selection(p, self.sheet_id, self.selection)
     }
 
-    pub(crate) fn library_titles_shown(&self) -> bool {
-        let e = self.pages.edit();
-        self.desk.page == vidcut_commands::Page::Edit
-            && e.visible(EditLeft::Effects)
-            && (e.bin.parts().contains(&Bin::Titles) || e.bin == Bin::Favorites)
+    pub(super) fn audio_selection(&self) -> Vec<ClipId> {
+        let Some(p) = self.project else {
+            return Vec::new();
+        };
+        audio_selection(p, self.sheet_id, self.selection)
     }
+}
 
-    pub(crate) fn library_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        self.pool.unfocus();
-        if self.project_shared().is_none() {
+pub(crate) fn pictured_selection(
+    p: &Project,
+    sheet_id: &SheetId,
+    selection: &[ClipId],
+) -> Vec<ClipId> {
+    selection
+        .iter()
+        .copied()
+        .filter(|&id| {
+            p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
+                lookup::picture::takes_effects(&p.tracks(sheet_id).at(ti).clips.at(ci))
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn audio_selection(
+    p: &Project,
+    sheet_id: &SheetId,
+    selection: &[ClipId],
+) -> Vec<ClipId> {
+    selection
+        .iter()
+        .copied()
+        .filter(|&id| {
+            p.find_clip(sheet_id, id)
+                .is_some_and(|(ti, ci)| p.tracks(sheet_id).at(ti).clips[ci].audio.is_some())
+        })
+        .collect()
+}
+
+pub(crate) enum LibraryDrag {
+    Adjustment(i64, Pos2),
+    Effect((EffectType, &'static str), Pos2),
+    AudioPlugin(PluginFormat, String, String, Pos2),
+    Generator((GeneratorKind, GeneratorSettings, String), i64, Pos2),
+    Transition((PictureTransition, &'static str), Pos2),
+    AudioTransition((AudioTransition, &'static str), Pos2),
+    Title(Box<title_browser::Template>, Pos2),
+    Look(String, Pos2),
+}
+
+pub(crate) enum LibraryAction {
+    Send(Box<Request>),
+    SendAsking(Box<Request>),
+    ToggleFavorite(String),
+    AddTitle(Box<title_browser::Template>),
+    TitlePreview(Option<Box<FreeTitle>>),
+    ShowBins(bool),
+    SetBin(Bin),
+    StartDrag(LibraryDrag),
+}
+
+impl LibraryUi {
+    pub(crate) fn panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+        bins: bool,
+        bin: Bin,
+    ) -> Vec<LibraryAction> {
+        let mut out = Vec::new();
+        if env.project.is_none() {
             ui.label(dim("Open a project to add effects"));
-            return;
+            return out;
         }
         ui.horizontal(|ui| {
-            let mut bins = self.pages.edit().bins;
-            if ui.toggle_value(&mut bins, "Bins").clicked() {
-                self.pages.show_bins(bins);
+            let mut next = bins;
+            if ui.toggle_value(&mut next, "Bins").clicked() {
+                out.push(LibraryAction::ShowBins(next));
             }
             ui.label(RichText::new("Effects Library").strong());
         });
         ui.separator();
         let area = ui.available_rect_before_wrap();
-        let split = match self.pages.edit().bins {
+        let split = match bins {
             true => (area.left() + BIN_LIST_WIDTH).min(area.right()),
             false => area.left(),
         };
-        if self.pages.edit().bins {
+        if bins {
             let list = Rect::from_min_max(area.min, pos2(split, area.bottom()));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list).id_salt("bins"));
-            self.bin_list(&mut child);
+            Self::bin_list(&mut child, bin, &mut out);
         }
         let rest = Rect::from_min_max(pos2(split + 6.0, area.top()), area.max);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rest).id_salt("bin"));
-        self.bin_cards(sheet_id, &mut child);
+        self.bin_cards(&mut child, env, bin, &mut out);
         ui.allocate_rect(area, egui::Sense::hover());
+        out
     }
 
-    fn bin_list(&mut self, ui: &mut egui::Ui) {
+    fn bin_list(ui: &mut egui::Ui, current: Bin, out: &mut Vec<LibraryAction>) {
         for (bin, label, child) in BINS {
             ui.horizontal(|ui| {
                 if child {
                     ui.add_space(BIN_INDENT);
                 }
-                if ui
-                    .selectable_label(self.pages.edit().bin == bin, label)
-                    .clicked()
-                {
-                    self.pages.set_bin(bin);
+                if ui.selectable_label(current == bin, label).clicked() {
+                    out.push(LibraryAction::SetBin(bin));
                 }
             });
         }
     }
 
-    fn bin_cards(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let parts = self.pages.edit().bin.parts();
+    fn bin_cards(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+        bin: Bin,
+        out: &mut Vec<LibraryAction>,
+    ) {
+        let parts = bin.parts();
         if let [one] = parts {
-            self.bin_part(sheet_id, ui, *one, false);
+            self.bin_part(ui, env, *one, false, out);
             return;
         }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for part in parts {
-                    self.bin_part(sheet_id, ui, *part, true);
+                    self.bin_part(ui, env, *part, true, out);
                     ui.add_space(10.0);
                 }
             });
     }
 
-    fn bin_part(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, part: Bin, flat: bool) {
+    fn bin_part(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+        part: Bin,
+        flat: bool,
+        out: &mut Vec<LibraryAction>,
+    ) {
         match part {
             Bin::VideoTransitions => {
                 if flat {
                     ui.label(RichText::new("Video Transitions").strong());
                 }
-                self.transitions_cards(sheet_id, ui, flat);
+                Self::transitions_cards(ui, env, flat, out);
             }
             Bin::AudioTransitions => {
                 if flat {
                     ui.label(RichText::new("Audio Transitions").strong());
                 }
-                self.audio_transitions_cards(sheet_id, ui, flat);
+                Self::audio_transitions_cards(ui, env, flat, out);
             }
-            Bin::Titles => self.titles_cards(ui, flat),
-            Bin::Generators => self.generators_cards(ui, flat),
-            Bin::Effects => self.effect_cards(sheet_id, ui, flat, (true, false)),
-            Bin::Filters => self.effect_cards(sheet_id, ui, flat, (false, true)),
-            Bin::AudioFx => self.audio_plugin_cards(sheet_id, ui, flat),
-            Bin::Favorites => self.favorites_cards(sheet_id, ui, flat),
+            Bin::Titles => self.titles_cards(ui, env, flat, out),
+            Bin::Generators => Self::generators_cards(ui, env, flat, out),
+            Bin::Effects => Self::effect_cards(ui, env, flat, (true, false), out),
+            Bin::Filters => Self::effect_cards(ui, env, flat, (false, true), out),
+            Bin::AudioFx => Self::audio_plugin_cards(ui, env, flat, out),
+            Bin::Favorites => self.favorites_cards(ui, env, flat, out),
             Bin::Toolbox | Bin::OpenFx => {}
         }
     }
 
-    fn favorites_cards(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, flat: bool) {
+    pub(super) fn favorites_cards(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+        flat: bool,
+        out: &mut Vec<LibraryAction>,
+    ) {
         let mut any = false;
         cards_area(ui, flat, |ui| {
-            any |= self.transitions_cards_filtered(sheet_id, ui, true, true);
-            any |= self.audio_transitions_cards_filtered(sheet_id, ui, true, true);
-            any |= self.titles_cards_filtered(ui, true, true);
-            any |= self.generators_cards_filtered(ui, true, true);
-            any |= self.effect_cards_filtered(sheet_id, ui, true, (true, true), true);
-            any |= self.audio_plugin_cards_filtered(sheet_id, ui, true, true);
+            any |= Self::transitions_cards_filtered(ui, env, true, true, out);
+            any |= Self::audio_transitions_cards_filtered(ui, env, true, true, out);
+            any |= self.titles_cards_filtered(ui, env, true, true, out);
+            any |= Self::generators_cards_filtered(ui, env, true, true, out);
+            any |= Self::effect_cards_filtered(ui, env, true, (true, true), true, out);
+            any |= Self::audio_plugin_cards_filtered(ui, env, true, true, out);
             if !any {
                 ui.label(dim("No Favorites"));
             }

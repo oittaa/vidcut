@@ -8,8 +8,9 @@ use vidcut_project::model::{Generator, GeneratorKind};
 
 use crate::bridge;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
-use crate::panels::library::{cards_area, favorite_star, generator_key};
+use crate::panels::library::{
+    LibraryAction, LibraryDrag, LibraryEnv, LibraryUi, cards_area, favorite_star, generator_key,
+};
 use vidcut_project::lookup::titles::default_length;
 
 type Card = (&'static str, GeneratorKind);
@@ -92,20 +93,30 @@ fn paint(ui: &egui::Ui, rect: Rect, kind: GeneratorKind) {
     }
 }
 
-impl Workspace {
-    pub(super) fn generators_panel(&mut self, ui: &mut egui::Ui) {
-        self.generators_cards(ui, false);
+impl LibraryUi {
+    pub(super) fn generators_panel(
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+        out: &mut Vec<LibraryAction>,
+    ) {
+        Self::generators_cards(ui, env, false, out);
     }
 
-    pub(super) fn generators_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
-        self.generators_cards_filtered(ui, flat, false);
+    pub(super) fn generators_cards(
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+        flat: bool,
+        out: &mut Vec<LibraryAction>,
+    ) {
+        Self::generators_cards_filtered(ui, env, flat, false, out);
     }
 
     pub(super) fn generators_cards_filtered(
-        &mut self,
         ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
         flat: bool,
         favorites_only: bool,
+        out: &mut Vec<LibraryAction>,
     ) -> bool {
         let cell = vec2(
             CARD_WIDTH,
@@ -113,7 +124,7 @@ impl Workspace {
         );
         let items: Vec<_> = CARDS
             .into_iter()
-            .filter(|(_, kind)| !favorites_only || self.is_favorite_effect(generator_key(*kind)))
+            .filter(|(_, kind)| !favorites_only || env.is_favorite(generator_key(*kind)))
             .collect();
         if items.is_empty() {
             return false;
@@ -126,7 +137,7 @@ impl Workspace {
             ui.horizontal_wrapped(|ui| {
                 for (label, kind) in items {
                     let key = generator_key(kind);
-                    let is_fav = self.is_favorite_effect(key);
+                    let is_fav = env.is_favorite(key);
                     ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
                         let (rect, resp) = ui.allocate_exact_size(
                             vec2(CARD_WIDTH, CARD_HEIGHT),
@@ -160,20 +171,25 @@ impl Workspace {
             ui.add_space(6.0);
         });
         if let Some(key) = toggle_fav {
-            self.toggle_favorite_effect(&key);
+            out.push(LibraryAction::ToggleFavorite(key));
         }
         if let Some(((kind, label), press)) = grabbed
-            && let Some(p) = self.project_shared()
+            && let Some(p) = env.project
         {
             let card = (kind, GeneratorSettings::default(), label.to_string());
-            self.timeline
-                .start_generator_drag(card, default_length(&p), press);
+            out.push(LibraryAction::StartDrag(LibraryDrag::Generator(
+                card,
+                default_length(p),
+                press,
+            )));
         }
         if let Some(kind) = doubled {
-            self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
-                generator: Some(kind),
-                ..ViewerLoad::default()
-            })));
+            out.push(LibraryAction::Send(Box::new(Request::Window(
+                WindowCommand::ViewerLoad(ViewerLoad {
+                    generator: Some(kind),
+                    ..ViewerLoad::default()
+                }),
+            ))));
         }
         true
     }

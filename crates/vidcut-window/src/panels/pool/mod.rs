@@ -3204,7 +3204,7 @@ impl Workspace {
             }
             LeftTab::Titles => {
                 self.pool.focus = false;
-                self.titles_panel(ui);
+                self.titles_panel(sheet_id, ui);
             }
             LeftTab::Effects => {
                 self.pool.focus = false;

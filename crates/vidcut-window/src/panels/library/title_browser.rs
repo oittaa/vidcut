@@ -1,4 +1,4 @@
-use crate::bridge::{FreeTitle, Preview};
+use crate::bridge::FreeTitle;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -8,19 +8,18 @@ use eframe::egui::{
     TextStyle, TextureHandle, TextureId, TextureOptions, vec2,
 };
 use vidcut_base::lru::Uncapped;
-use vidcut_commands::{Page, PictureCommand, Request};
+use vidcut_commands::Page;
 use vidcut_project::letters::Sprite;
 use vidcut_project::model::{Clip, ClipId, Project, SheetKey, Title, TitleAlign, TitleKind};
-use vidcut_project::time::TimeSpec;
-use vidcut_settings::looks::{Look, LookKind, Styled};
+use vidcut_settings::looks::{Look, Styled};
 
 use super::look_tiles::{Tiles, Took};
-use crate::controls::ask::Ask;
 use crate::controls::fonts::shown_fonts;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
-use crate::panels::library::{cards_area, favorite_star, title_key};
+use crate::panels::library::{
+    LibraryAction, LibraryDrag, LibraryEnv, LibraryUi, cards_area, favorite_star, title_key,
+};
 
 pub(super) const KINDS: [(&str, TitleKind, Option<TitleAlign>); 5] = [
     ("Text", TitleKind::Text, None),
@@ -172,7 +171,7 @@ pub(crate) enum LeftTab {
     Hidden,
 }
 
-fn tab_after_click(open: LeftTab, clicked: LeftTab) -> LeftTab {
+pub(crate) fn tab_after_click(open: LeftTab, clicked: LeftTab) -> LeftTab {
     if open == LeftTab::Pool && clicked == LeftTab::Pool {
         LeftTab::Hidden
     } else {
@@ -367,74 +366,51 @@ impl Thumbs {
     }
 }
 
-impl Workspace {
-    pub(crate) fn left_tabs(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            for (tab, label) in [
-                (LeftTab::Pool, "Media"),
-                (LeftTab::SyncBin, "Sync Bin"),
-                (LeftTab::Transitions, "Transitions"),
-                (LeftTab::Titles, "Titles"),
-                (LeftTab::Effects, "Effects"),
-                (LeftTab::Inspector, "Inspector"),
-                (LeftTab::Keyframes, "Keyframes"),
-            ] {
-                if ui.selectable_label(self.desk.left == tab, label).clicked() {
-                    self.desk.left = tab_after_click(self.desk.left, tab);
-                    ui.ctx().request_repaint();
-                    if tab == LeftTab::SyncBin {
-                        self.show_timeline();
-                    }
-                }
-            }
-        });
+impl LibraryUi {
+    pub(crate) fn end_title_hover(&mut self) -> bool {
+        self.titles.hovered.take().is_some()
     }
 
-    pub(crate) fn add_title_template(&mut self, ctx: &egui::Context, template: &Template) {
-        let mut add = template.titles_add();
-        add.at = Some(TimeSpec::Frames(self.snap.timeline.position));
-        if self.desk.page == Page::Edit {
-            add.gap = true;
-        }
-        self.inspector.add_title_after(Ask::send_request(
-            &self.live,
-            ctx,
-            Request::Picture(PictureCommand::TitlesAdd(add)),
-        ));
+    pub(crate) fn titles_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+    ) -> Vec<LibraryAction> {
+        let mut out = Vec::new();
+        self.titles_cards(ui, env, false, &mut out);
+        out
     }
 
-    pub(crate) fn end_title_hover(&mut self) {
-        if self.library.titles.hovered.take().is_some() {
-            self.live.preview(Preview::FreeTitle(None));
-        }
-    }
-
-    pub(crate) fn titles_panel(&mut self, ui: &mut egui::Ui) {
-        self.titles_cards(ui, false);
-    }
-
-    pub(super) fn titles_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
-        self.titles_cards_filtered(ui, flat, false);
+    pub(super) fn titles_cards(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+        flat: bool,
+        out: &mut Vec<LibraryAction>,
+    ) {
+        self.titles_cards_filtered(ui, env, flat, false, out);
     }
 
     pub(super) fn titles_cards_filtered(
         &mut self,
         ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
         flat: bool,
         favorites_only: bool,
+        out: &mut Vec<LibraryAction>,
     ) -> bool {
-        let Some(p) = self.project_shared() else {
+        let Some(p) = env.project else {
             if !favorites_only {
                 ui.label(dim("Open a project to add titles"));
             }
             return false;
         };
-        let all_templates = templates(self.inspector.looks(LookKind::Titles));
+        let all_templates = templates(env.title_looks);
         let keys: Vec<String> = all_templates.iter().map(card_key).collect();
-        self.library.titles.cards.retain(|k, _| keys.contains(k));
+        self.titles.cards.retain(|k, _| keys.contains(k));
         let shown_templates: Vec<Template> = all_templates
             .into_iter()
-            .filter(|t| !favorites_only || self.is_favorite_effect(&title_key(&t.label)))
+            .filter(|t| !favorites_only || env.is_favorite(&title_key(&t.label)))
             .collect();
         if favorites_only && shown_templates.is_empty() {
             return false;
@@ -442,7 +418,7 @@ impl Workspace {
         if !favorites_only {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Titles").strong());
-                ui.checkbox(&mut self.library.titles.hover_scrub, "Hover Scrub Preview");
+                ui.checkbox(&mut self.titles.hover_scrub, "Hover Scrub Preview");
             });
             ui.label(dim(
                 "Drag a title onto a timeline, or double-click to add it.",
@@ -468,8 +444,7 @@ impl Workspace {
         let animated: Vec<Look> = if favorites_only {
             Vec::new()
         } else {
-            self.inspector
-                .looks(LookKind::Subtitles)
+            env.subtitle_looks
                 .iter()
                 .filter(|l| matches!(&l.styled, Styled::Subtitles(s) if s.style.words.is_some()))
                 .cloned()
@@ -480,7 +455,7 @@ impl Workspace {
             ui.horizontal_wrapped(|ui| {
                 for t in &shown_templates {
                     let key = title_key(&t.label);
-                    let is_fav = self.is_favorite_effect(&key);
+                    let is_fav = env.is_favorite(&key);
                     ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
                         let (rect, resp) = ui
                             .allocate_exact_size(vec2(CARD_WIDTH, card_h), Sense::click_and_drag());
@@ -490,7 +465,7 @@ impl Workspace {
                         let fraction = across
                             .filter(|_| t.title.moves())
                             .map_or(0.5, |f| (f * STEPS).round() / STEPS);
-                        let tex = self.library.titles.card(ui.ctx(), t, size, fraction);
+                        let tex = self.titles.card(ui.ctx(), t, size, fraction);
                         ui.painter().image(
                             tex,
                             rect,
@@ -526,9 +501,7 @@ impl Workspace {
                 ui.add_space(10.0);
                 ui.label(RichText::new("Animated Subtitles").strong());
                 ui.add_space(4.0);
-                if let Some(Took::Drag(l, press)) =
-                    self.library.titles.animated.show(ui, &animated, "")
-                {
+                if let Some(Took::Drag(l, press)) = self.titles.animated.show(ui, &animated, "") {
                     look_grab = Some((l.name.clone(), press));
                 }
             }
@@ -537,35 +510,40 @@ impl Workspace {
             }
         });
         if let Some(key) = toggle_fav {
-            self.toggle_favorite_effect(&key);
+            out.push(LibraryAction::ToggleFavorite(key));
         }
         if let Some((name, press)) = look_grab {
-            self.timeline.start_look_drag(name, press);
+            out.push(LibraryAction::StartDrag(LibraryDrag::Look(name, press)));
         }
         if let Some((t, press)) = grabbed {
-            self.timeline.start_title_drag(&p, t.clone(), press);
+            out.push(LibraryAction::StartDrag(LibraryDrag::Title(
+                Box::new(t.clone()),
+                press,
+            )));
         }
         if let Some(t) = added {
-            self.add_title_template(ui.ctx(), t);
+            out.push(LibraryAction::AddTitle(Box::new(t.clone())));
         }
         let want = hovered
-            .filter(|_| self.library.titles.hover_scrub && self.timeline.drag().is_none())
+            .filter(|_| self.titles.hover_scrub && !env.timeline_dragging)
             .map(|(t, step)| (t, (card_key(t), step)));
         match want {
-            Some((t, w)) if Some(&w) != self.library.titles.hovered.as_ref() => {
-                let at = self.snap.timeline.position;
-                let gap = self.desk.page == Page::Edit;
+            Some((t, w)) if Some(&w) != self.titles.hovered.as_ref() => {
                 let shown = FreeTitle {
                     title: t.title.clone(),
-                    at,
+                    at: env.position,
                     fraction: w.1 as f64 / STEPS,
-                    gap,
+                    gap: env.page == Page::Edit,
                 };
-                self.live.preview(Preview::FreeTitle(Some(shown)));
-                self.library.titles.hovered = Some(w);
+                self.titles.hovered = Some(w);
+                out.push(LibraryAction::TitlePreview(Some(Box::new(shown))));
             }
             Some(_) => {}
-            None => self.end_title_hover(),
+            None => {
+                if self.end_title_hover() {
+                    out.push(LibraryAction::TitlePreview(None));
+                }
+            }
         }
         true
     }
