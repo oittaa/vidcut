@@ -45,17 +45,7 @@ fn switched_off(ui: &mut egui::Ui, count: usize, changed: bool) -> (bool, bool) 
     .inner
 }
 
-fn reset_targets(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -> Vec<ClipId> {
-    clips
-        .iter()
-        .copied()
-        .filter(|&id| {
-            p.clip(sheet_id, id)
-                .and_then(|c| c.clip.audio.as_ref())
-                .is_some_and(|a| a.dialogue_leveler.is_some())
-        })
-        .collect()
-}
+use vidcut_project::lookup::tracks::leveler_reset_targets as reset_targets;
 
 fn rows(
     ui: &mut egui::Ui,

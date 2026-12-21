@@ -5,7 +5,7 @@ use vidcut_commands::{
     WindowCommand,
 };
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Grade, TrackWay, WindowFind, WindowShape};
+use vidcut_project::model::{Grade, TrackWay, WindowFind};
 use vidcut_project::time::TimeSpec;
 
 use super::tracker_graph::{Boxed, COLORS};
@@ -72,12 +72,7 @@ pub(crate) enum TrackGo {
     Stop,
 }
 
-fn trackable(grade: &Grade, n: u32, i: usize) -> bool {
-    let d = grade.node(n);
-    let w = d.and_then(|d| d.windows.get(i));
-    !d.is_some_and(|d| d.locked)
-        && w.is_some_and(|w| w.on && !matches!(w.shape, WindowShape::Gradient { .. }))
-}
+use vidcut_project::lookup::grade_windows::trackable;
 
 impl Workspace {
     fn window_tracks_running(&self) -> Vec<JobId> {

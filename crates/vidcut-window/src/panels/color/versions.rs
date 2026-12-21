@@ -101,9 +101,7 @@ pub(crate) fn version_label(p: &Project, c: &Clip) -> String {
     }
 }
 
-pub(crate) fn remote_in_use(c: &Clip) -> Option<usize> {
-    c.versions.as_ref().filter(|v| v.remote).map(|v| v.current)
-}
+pub(crate) use vidcut_project::lookup::grade_versions::remote_in_use;
 
 fn item(ui: &mut egui::Ui, on: bool, text: &str, a: VersionAct, act: &mut Option<VersionAct>) {
     if ui.add_enabled(on, egui::Button::new(text)).clicked() {

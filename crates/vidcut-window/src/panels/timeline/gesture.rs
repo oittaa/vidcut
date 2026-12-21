@@ -15,8 +15,8 @@ use vidcut_project::fader::GAIN;
 use vidcut_project::fades::{X_LEVEL, X_POINT};
 use vidcut_project::model::{
     AudioTransition, Clip, ClipId, EffectType, GeneratorKind, Handle, KeyValue, Keyframe, MarkPart,
-    Marks, Media, MediaId, PictureTransition, Project, SoundFade, Speed, SubtitleSlot,
-    SubtitleTrackId, TrackId, TrackKind, TrackSlot, TrackView,
+    Marks, Media, MediaId, PictureTransition, Project, SoundFade, SubtitleSlot, SubtitleTrackId,
+    TrackId, TrackKind, TrackSlot, TrackView,
 };
 use vidcut_project::sound_sets::SoundFadeSet;
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
@@ -1057,32 +1057,7 @@ impl Drag {
     }
 }
 
-fn rate_stretch_bounds(c: &Clip) -> (i64, i64) {
-    let mut min_s = f64::INFINITY;
-    let mut max_s = 0.0_f64;
-    if let Some(speed) = &c.speed {
-        for sec in speed.sections.iter() {
-            let s = sec.speed.abs();
-            if s > 0.0 {
-                min_s = min_s.min(s);
-                max_s = max_s.max(s);
-            }
-        }
-    } else {
-        min_s = 1.0;
-        max_s = 1.0;
-    }
-    if max_s <= 0.0 || !min_s.is_finite() {
-        return (1, i64::MAX / 4);
-    }
-    let min_dur = ((c.duration as f64 * max_s) / *Speed::RANGE.end())
-        .ceil()
-        .max(1.0) as i64;
-    let max_dur = ((c.duration as f64 * min_s) / *Speed::RANGE.start())
-        .floor()
-        .clamp(min_dur as f64, (i64::MAX / 4) as f64) as i64;
-    (min_dur, max_dur)
-}
+use vidcut_project::lookup::speed::rate_stretch_bounds;
 
 pub(super) fn effective_ripple(p: &Project, how: Ripple, flipped: bool) -> Ripple {
     if !flipped {

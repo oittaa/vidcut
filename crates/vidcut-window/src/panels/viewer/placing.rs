@@ -715,24 +715,8 @@ pub(crate) fn target<'a>(
     })
 }
 
-pub(super) fn topmost(p: &Project, sheet_id: &SheetId, at: i64) -> Option<ClipId> {
-    topmost_by(p, sheet_id, at, has_picture)
-}
-
-pub(crate) fn topmost_by(
-    p: &Project,
-    sheet_id: &SheetId,
-    at: i64,
-    keep: fn(&Clip) -> bool,
-) -> Option<ClipId> {
-    p.tracks(sheet_id)
-        .iter()
-        .rev()
-        .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
-        .filter_map(|t| t.clips.under(at))
-        .find(|c| c.enabled && keep(c))
-        .map(|c| c.id)
-}
+pub(super) use vidcut_project::lookup::picture::topmost;
+pub(crate) use vidcut_project::lookup::picture::topmost_by;
 
 fn grade_has_follow(g: &vidcut_project::model::Grade) -> bool {
     g.every_node().any(|d| {

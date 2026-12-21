@@ -6,7 +6,7 @@ use vidcut_commands::{
     OfflineCompare, Page, Request, TimelineCommand, TimelineRef, TimelineSet, ViewerMode,
 };
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Media, MediaId, Project, TimelineId, WipeParams, WipeStyle};
+use vidcut_project::model::{MediaId, Project, TimelineId, WipeParams, WipeStyle};
 
 use crate::bridge::{CellLook, OfflineFrame, WipeSource};
 use crate::bridge::{OfflineRefState, PlayerId};
@@ -56,12 +56,7 @@ impl OfflineRefUi {
     }
 }
 
-pub(crate) fn eligible_offline_media(p: &Project) -> Vec<&Media> {
-    p.media
-        .iter()
-        .filter(|m| !m.removed && m.matte.is_none() && m.info.video.is_some())
-        .collect()
-}
+pub(crate) use vidcut_project::lookup::parts::eligible_offline_media;
 
 pub(super) fn route_edit_wipe(
     viewer: ViewerMode,

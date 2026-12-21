@@ -62,10 +62,7 @@ use vidcut_settings::shortcuts::Action;
 pub(crate) use actions::EditSource;
 pub(crate) use geometry::RowTrack;
 
-pub(crate) fn track_of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<TrackId> {
-    let (t, _) = p.find_clip(sheet_id, id)?;
-    Some(p.tracks(sheet_id).at(t).id)
-}
+pub(crate) use vidcut_project::lookup::tracks::track_of_clip;
 
 #[derive(Debug)]
 pub(super) struct DragPreviewCache {
