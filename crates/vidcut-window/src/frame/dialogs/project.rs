@@ -11,7 +11,7 @@ use crate::controls::theme;
 use crate::frame::workspace::Workspace;
 use crate::panels::export::{Ask, Picked};
 
-pub(crate) use crate::controls::project_format::{Format, LutAction, rate_text};
+use crate::controls::project_format::{Format, LutAction, rate_text};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct NewProject {

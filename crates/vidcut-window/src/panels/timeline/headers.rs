@@ -34,8 +34,8 @@ pub(crate) struct HeadersEnv<'a> {
     pub(crate) bus_assign_open: bool,
     pub(crate) key_tray: bool,
     pub(crate) open_bin: Option<&'a str>,
-    pub(crate) selected_strip_clips: Vec<ClipId>,
-    pub(crate) current_strip_clip: Option<&'a vidcut_project::model::Clip>,
+    pub(crate) selected_strip_clips: &'a dyn Fn() -> Vec<ClipId>,
+    pub(crate) current_strip_clip: &'a dyn Fn() -> Option<&'a vidcut_project::model::Clip>,
     pub(crate) meter_width: f32,
     pub(crate) subtitle_looks: &'a dyn Fn() -> Vec<vidcut_settings::looks::Look>,
 }
@@ -292,13 +292,13 @@ impl crate::panels::timeline::TimelineView {
                 }
                 T::Filter => {
                     let mut to = None;
-                    let ctx = crate::controls::clip_filter::Context {
-                        project: p,
-                        selected: env.selected_strip_clips.clone(),
-                        current: env.current_strip_clip,
-                        open_bin: env.open_bin,
-                    };
                     let r = ui.menu_button(icon::CLIP_FILTER, |ui| {
+                        let ctx = crate::controls::clip_filter::Context {
+                            project: p,
+                            selected: (env.selected_strip_clips)(),
+                            current: (env.current_strip_clip)(),
+                            open_bin: env.open_bin,
+                        };
                         to = crate::controls::clip_filter::menu(ui, &filter, &ctx);
                     });
                     if let Some(f) = to {
@@ -2081,6 +2081,10 @@ impl crate::panels::timeline::TimelineView {
         if !locked && let RowTrack::Track(tid) = id {
             self.forget_track(tid);
         }
+    }
+
+    pub(crate) fn has_delete_track(&self) -> bool {
+        self.delete_track.is_some()
     }
 
     pub(crate) fn delete_track_window(
