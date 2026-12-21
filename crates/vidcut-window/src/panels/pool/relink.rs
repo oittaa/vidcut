@@ -2,17 +2,16 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use vidcut_commands::{MediaCommand, OneOrMany, Request};
-use vidcut_project::model::MediaId;
+use vidcut_project::model::{MediaId, Project};
 
 use super::import;
-use crate::controls::ask::Ask;
-use crate::controls::ask::Picked;
-use crate::controls::folders::Kind;
+use crate::bridge;
+use crate::controls::ask::{Ask, Dialogs, Picked};
+use crate::controls::folders::{Folders, Kind};
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 
 #[derive(Default)]
-pub(super) struct RelinkUi {
+pub(crate) struct RelinkUi {
     state: Option<State>,
 }
 
@@ -31,39 +30,77 @@ struct Report {
     error: Option<String>,
 }
 
-impl Workspace {
-    pub(super) fn relink_missing(&mut self, ctx: &egui::Context) {
-        let (dialogs, folder) = (self.desk.pickers.clone(), self.media_folder());
-        self.pool.relink.state = Some(State::Folder(Picked::ask(
-            ctx,
-            dialogs.pick_folder("Where Is the Media?", &folder),
-        )));
-    }
+pub(crate) struct RelinkEnv<'a> {
+    pub(crate) pickers: &'a dyn Dialogs,
+    pub(crate) folders: &'a mut Folders,
+    pub(crate) project_folder: Option<PathBuf>,
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) live: &'a bridge::Bridge,
+    pub(crate) has_missing: bool,
+}
 
-    pub(super) fn relink_one(&mut self, ctx: &egui::Context, media: MediaId) {
-        let (dialogs, folder) = (self.desk.pickers.clone(), self.media_folder());
-        let types = import::media_types();
-        let picked = Picked::ask(ctx, dialogs.pick_file("Relink", &folder, &types));
-        self.pool.relink.state = Some(State::File(picked, media));
-    }
+#[derive(Default)]
+pub(crate) struct RelinkOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) say: Option<String>,
+}
 
-    fn media_folder(&self) -> PathBuf {
-        self.desk
-            .folders
+pub(crate) fn media_name(project: Option<&Project>, id: MediaId) -> String {
+    project
+        .and_then(|p| p.media(id))
+        .map_or_else(|| id.to_string(), |m| m.name.clone())
+}
+
+impl RelinkUi {
+    fn media_folder(folders: &Folders, project_folder: Option<PathBuf>) -> PathBuf {
+        folders
             .get(Kind::Media)
-            .or_else(|| self.project_folder())
+            .or(project_folder)
             .unwrap_or_default()
     }
 
-    pub(crate) fn relink_window(&mut self, ctx: &egui::Context) {
-        self.pool.relink.state = match self.pool.relink.state.take() {
+    pub(crate) fn relink_missing(
+        &mut self,
+        ctx: &egui::Context,
+        pickers: &dyn Dialogs,
+        folders: &Folders,
+        project_folder: Option<PathBuf>,
+    ) {
+        let folder = Self::media_folder(folders, project_folder);
+        self.state = Some(State::Folder(Picked::ask(
+            ctx,
+            pickers.pick_folder("Where Is the Media?", &folder),
+        )));
+    }
+
+    pub(crate) fn relink_one(
+        &mut self,
+        ctx: &egui::Context,
+        pickers: &dyn Dialogs,
+        folders: &Folders,
+        project_folder: Option<PathBuf>,
+        media: MediaId,
+    ) {
+        let folder = Self::media_folder(folders, project_folder);
+        let types = import::media_types();
+        let picked = Picked::ask(ctx, pickers.pick_file("Relink", &folder, &types));
+        self.state = Some(State::File(picked, media));
+    }
+
+    pub(crate) fn relink_window(
+        &mut self,
+        ctx: &egui::Context,
+        env: &mut RelinkEnv<'_>,
+    ) -> RelinkOut {
+        let mut out = RelinkOut::default();
+        self.state = match self.state.take() {
             Some(State::Folder(picked)) => match picked.take() {
                 None => Some(State::Folder(picked)),
                 Some(None) => None,
                 Some(Some(folder)) => {
-                    self.desk.folders.remember(Kind::Media, &folder);
+                    env.folders.remember(Kind::Media, &folder);
                     let ask = Ask::send_request(
-                        &self.live,
+                        env.live,
                         ctx,
                         Request::Media(MediaCommand::MediaRelink {
                             media: None,
@@ -78,9 +115,9 @@ impl Workspace {
                 None => Some(State::File(picked, media)),
                 Some(None) => None,
                 Some(Some(path)) => {
-                    self.desk.folders.remember(Kind::Media, &path);
+                    env.folders.remember(Kind::Media, &path);
                     let ask = Ask::send_request(
-                        &self.live,
+                        env.live,
                         ctx,
                         Request::Media(MediaCommand::MediaRelink {
                             media: Some(OneOrMany::One(media)),
@@ -98,40 +135,38 @@ impl Workspace {
                         vidcut_commands::MediaAnswer::MediaRelink(a),
                     ) = &r.result
                     {
-                        self.say(self.relinked_one(a));
+                        out.say = Some(Self::relinked_one(env.project, a));
                     }
                     None
                 }
                 Some(Err(e)) if folder.as_os_str().is_empty() => {
-                    self.say(format!("Relink: {}", e.message));
+                    out.say = Some(format!("Relink: {}", e.message));
                     None
                 }
-                Some(r) => Some(State::Report(self.report(folder, r))),
+                Some(r) => Some(State::Report(Self::report(env.project, folder, r))),
             },
-            Some(State::Report(report)) => self.report_window(ctx, report),
+            Some(State::Report(report)) => self.report_window(ctx, env, report, &mut out),
             None => None,
         };
+        out
     }
 
-    fn relinked_one(&self, result: &vidcut_commands::MediaRelinkAnswer) -> String {
+    fn relinked_one(
+        project: Option<&Project>,
+        result: &vidcut_commands::MediaRelinkAnswer,
+    ) -> String {
         let Some(r) = result.relinked.first() else {
             return String::new();
         };
-        let name = self.media_name(r.media);
+        let name = media_name(project, r.media);
         match &r.why {
             Some(why) => format!("Relinked {name} to a different file: {why}"),
             None => format!("Relinked {name}"),
         }
     }
 
-    pub(super) fn media_name(&self, id: MediaId) -> String {
-        self.project()
-            .and_then(|p| p.media(id))
-            .map_or_else(|| id.to_string(), |m| m.name.clone())
-    }
-
     fn report(
-        &self,
+        project: Option<&Project>,
         folder: PathBuf,
         result: vidcut_base::Result<vidcut_commands::Response>,
     ) -> Report {
@@ -152,7 +187,7 @@ impl Workspace {
                     report.different = a
                         .different
                         .into_iter()
-                        .map(|d| (d.media, self.media_name(d.media), d.path, d.why))
+                        .map(|d| (d.media, media_name(project, d.media), d.path, d.why))
                         .collect();
                     report.not_found = a.not_found.into_iter().map(|n| n.name).collect();
                 }
@@ -162,7 +197,13 @@ impl Workspace {
         report
     }
 
-    fn report_window(&mut self, ctx: &egui::Context, mut report: Report) -> Option<State> {
+    fn report_window(
+        &mut self,
+        ctx: &egui::Context,
+        env: &RelinkEnv<'_>,
+        mut report: Report,
+        out: &mut RelinkOut,
+    ) -> Option<State> {
         let (mut open, mut again, mut close) = (true, false, false);
         let mut anyway = None;
         crate::controls::dialog::window(ctx, "Relink Media", &mut open, |ui| {
@@ -202,23 +243,22 @@ impl Workspace {
             }
             crate::controls::dialog::footer(ui, |ui| {
                 close = crate::controls::dialog::main_button(ui, "Close", true);
-                if !self.snap.missing.is_empty() && ui.button("Choose Another Folder…").clicked()
-                {
+                if env.has_missing && ui.button("Choose Another Folder…").clicked() {
                     again = true;
                 }
             });
         });
         if let Some(i) = anyway {
             let (id, _, path, _) = report.different.remove(i);
-            self.send_request(Request::Media(MediaCommand::MediaRelink {
+            out.send.push(Request::Media(MediaCommand::MediaRelink {
                 media: Some(OneOrMany::One(id)),
                 path: Some(path),
                 search: Vec::new(),
             }));
         }
         if again {
-            self.relink_missing(ctx);
-            return self.pool.relink.state.take();
+            self.relink_missing(ctx, env.pickers, env.folders, env.project_folder.clone());
+            return self.state.take();
         }
         (open && !close).then_some(State::Report(report))
     }

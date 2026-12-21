@@ -4886,6 +4886,226 @@ impl Workspace {
         self.keys
             .tray_height(open, project, &self.snap.selection.order, sheet_id, spacing)
     }
+
+    fn mark_env<'a>(
+        &'a self,
+        sheet_id: &'a SheetId,
+        tape_order: &'a [vidcut_project::model::MediaId],
+    ) -> crate::panels::pool::marks::MarkEnv<'a> {
+        let hover = self.pool.hover();
+        let timeline_id = match hover {
+            Some(crate::panels::pool::PoolHover::Timeline(id, _)) => Some(*id),
+            _ => None,
+        };
+        let media = match (hover, self.snap.source_at()) {
+            (Some(crate::panels::pool::PoolHover::Media(m, _)), _) => Some(*m),
+            (Some(crate::panels::pool::PoolHover::Timeline(_, _)), _) => None,
+            (None, Some((m, _))) => Some(m),
+            (None, None) => None,
+        };
+        let ripple_across = matches!(
+            self.trim_ripple(),
+            crate::panels::timeline::edits::Ripple::Across
+        );
+        crate::panels::pool::marks::MarkEnv {
+            page: self.desk.page,
+            hover,
+            viewer: self.snap.viewer,
+            source_position: self.snap.source.position,
+            source_frames: self.snap.source.frames,
+            source_at: self.snap.source_at(),
+            timeline_position: self.snap.timeline.position,
+            open_timeline_clip: self.snap.open_timeline_clip().is_some(),
+            open_source_timeline: self.snap.open_source_timeline().map(|t| t.id),
+            viewer_marks: self.snap.viewer_marks().is_some(),
+            linked_selection: self.linked_selection(),
+            ripple_across,
+            active_tab_empty: self.active_tab_empty(),
+            render_mode: self.render_mode(),
+            project: self.project(),
+            sheet_id,
+            clip_frames: media.map_or(0, |m| self.clip_frames(m)),
+            timeline_frames: timeline_id.map_or(0, |id| self.timeline_frames(id)),
+            tape_order,
+        }
+    }
+
+    fn apply_mark_out(&self, sheet_id: &SheetId, out: crate::panels::pool::marks::MarkOut) {
+        match out {
+            crate::panels::pool::marks::MarkOut::None => {}
+            crate::panels::pool::marks::MarkOut::Send(req) => self.send_request(*req),
+            crate::panels::pool::marks::MarkOut::Batch(reqs) => self.send_requests(reqs, None),
+            crate::panels::pool::marks::MarkOut::ExportMark(is_in) => self.export_mark(is_in),
+            crate::panels::pool::marks::MarkOut::ExportClear => self.export_clear_marks(sheet_id),
+        }
+    }
+
+    pub(crate) fn mark_clip(&self, sheet_id: &SheetId) {
+        let env = self.mark_env(sheet_id, &[]);
+        let out = crate::panels::pool::marks::mark_clip(&env);
+        self.apply_mark_out(sheet_id, out);
+    }
+
+    pub(crate) fn mark(&self, is_in: bool) {
+        let sheet_id = self.shown_sheet();
+        let tape_order = if self.pool.hover().is_none()
+            && self.snap.viewer == vidcut_commands::ViewerMode::SourceTape
+        {
+            self.tape_order()
+        } else {
+            Vec::new()
+        };
+        let env = self.mark_env(&sheet_id, &tape_order);
+        let out = crate::panels::pool::marks::mark(&env, is_in);
+        self.apply_mark_out(&sheet_id, out);
+    }
+
+    pub(crate) fn mark_target(&self) -> (Option<vidcut_project::model::MediaId>, i64) {
+        let sheet_id = self.shown_sheet();
+        let env = self.mark_env(&sheet_id, &[]);
+        crate::panels::pool::marks::mark_target(&env)
+    }
+
+    pub(crate) fn clear_marks(&self, sheet_id: &SheetId) {
+        let env = self.mark_env(sheet_id, &[]);
+        let out = crate::panels::pool::marks::clear_marks(&env);
+        self.apply_mark_out(sheet_id, out);
+    }
+
+    pub(crate) fn relink_missing(&mut self, ctx: &egui::Context) {
+        let project_folder = self.project_folder();
+        self.pool.relink_missing(
+            ctx,
+            self.desk.pickers.as_ref(),
+            &self.desk.folders,
+            project_folder,
+        );
+    }
+
+    pub(crate) fn relink_one(
+        &mut self,
+        ctx: &egui::Context,
+        media: vidcut_project::model::MediaId,
+    ) {
+        let project_folder = self.project_folder();
+        self.pool.relink_one(
+            ctx,
+            self.desk.pickers.as_ref(),
+            &self.desk.folders,
+            project_folder,
+            media,
+        );
+    }
+
+    pub(crate) fn relink_window(&mut self, ctx: &egui::Context) {
+        let project_folder = self.project_folder();
+        let project = self.project_shared();
+        let mut env = crate::panels::pool::relink::RelinkEnv {
+            pickers: self.desk.pickers.as_ref(),
+            folders: &mut self.desk.folders,
+            project_folder,
+            project: project.as_deref(),
+            live: &self.live,
+            has_missing: !self.snap.missing.is_empty(),
+        };
+        let out = self.pool.relink_window(ctx, &mut env);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn media_name(&self, id: vidcut_project::model::MediaId) -> String {
+        crate::panels::pool::relink::media_name(self.project(), id)
+    }
+
+    fn source_clip(&self) -> Option<vidcut_project::model::MediaId> {
+        if self.snap.viewer != vidcut_commands::ViewerMode::SourceClip {
+            return None;
+        }
+        self.snap.source_at().map(|(media, _)| media)
+    }
+
+    fn source_marks(&self, media: vidcut_project::model::MediaId) -> vidcut_project::model::Marks {
+        match self.snap.open_timeline_clip() {
+            Some(t) if t.media == Some(media) => t.marks.clone(),
+            _ => self
+                .project()
+                .and_then(|p| p.media(media).map(|m| m.marks.clone()))
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn backtimed(&self, media: vidcut_project::model::MediaId) -> bool {
+        let marks = self.source_marks(media);
+        marks.mark_in.is_none() && marks.mark_out.is_some()
+    }
+
+    pub(crate) fn marked_range(&self, media: vidcut_project::model::MediaId) -> (i64, i64) {
+        let marks = self.source_marks(media);
+        (
+            marks.mark_in.unwrap_or(0),
+            marks.mark_out.unwrap_or(self.clip_frames(media)),
+        )
+    }
+
+    pub(crate) fn open_new_subclip(&mut self) {
+        if let Some(media) = self.source_clip() {
+            let range = self.marked_range(media);
+            self.pool.set_new_subclip(media, range);
+        }
+    }
+
+    pub(crate) fn create_subclip_button(&mut self, ui: &mut egui::Ui) {
+        let key = self
+            .snap
+            .bindings
+            .first(vidcut_settings::shortcuts::Action::CreateSubclip)
+            .unwrap_or_default();
+        let button = egui::Button::new("Create Subclip").shortcut_text(key);
+        if ui
+            .add_enabled(self.source_clip().is_some(), button)
+            .clicked()
+        {
+            self.open_new_subclip();
+            ui.close();
+        }
+    }
+
+    pub(crate) fn subclip_windows_tick(&mut self, ctx: &egui::Context) {
+        for req in self.pool.subclip_windows_tick(ctx, &self.snap.pool.bin) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn subclip_window(
+        &mut self,
+        ctx: &egui::Context,
+        title: &str,
+        extents: bool,
+        state: &mut Option<crate::panels::pool::subclip::NewSubclip>,
+    ) {
+        if let Some(req) = crate::panels::pool::subclip::subclip_window(
+            ctx,
+            title,
+            extents,
+            &self.snap.pool.bin,
+            state,
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn open_edit_subclip(&mut self, media: vidcut_project::model::MediaId) {
+        if let Some(edit) = self
+            .project()
+            .and_then(|p| crate::panels::pool::subclip::new_edit_subclip(p, media))
+        {
+            self.pool.set_edit_subclip(edit);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
