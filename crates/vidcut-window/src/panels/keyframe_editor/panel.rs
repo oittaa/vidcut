@@ -825,17 +825,22 @@ impl super::Editor {
     }
 
     pub(super) fn remove_marks(id: &KeyHolder, marks: &[Mark], out: &mut KeyOut) {
-        let parts = mark_groups(marks).into_iter().map(|(param, frames)| {
-            Request::Picture(PictureCommand::KeyframesRemove {
-                target: KeyframesPick {
-                    clips: OneOrMany::One(holder_ref(*id)),
-                    param,
-                    frames: Some(OneOrMany::Many(frames)),
-                    at: None,
-                },
+        let parts = mark_groups(marks)
+            .into_iter()
+            .map(|(param, frames)| {
+                Request::Picture(PictureCommand::KeyframesRemove {
+                    target: KeyframesPick {
+                        clips: OneOrMany::One(holder_ref(*id)),
+                        param,
+                        frames: Some(OneOrMany::Many(frames)),
+                        at: None,
+                    },
+                })
             })
-        });
-        out.send.extend(parts);
+            .collect();
+        if let Some(req) = parts_request(parts) {
+            out.send.push(req);
+        }
     }
 
     pub(super) fn key_target(
@@ -1009,8 +1014,11 @@ impl super::Editor {
                                 at: None,
                             },
                         }))
-                    });
-                out.send.extend(parts);
+                    })
+                    .collect();
+                if let Some(req) = parts_request(parts) {
+                    out.send.push(req);
+                }
             }
             KeyCmd::DeleteAll => {
                 let held: Vec<&Timed> = clips.iter().filter(|c| speed_key_count(c) > 0).collect();
@@ -1134,8 +1142,11 @@ impl super::Editor {
                     cmd.param = r;
                     cmd.at = Some(TimeSpec::Frames(t.play));
                     Request::Picture(PictureCommand::KeyframesAdd(cmd))
-                });
-                out.send.extend(parts);
+                })
+                .collect();
+                if let Some(req) = parts_request(parts) {
+                    out.send.push(req);
+                }
             }
             KeyCmd::Delete => {
                 let parts = dedup_speed_params(t.rows.iter().copied().filter(|&r| t.keyed_here(r)))
@@ -1149,8 +1160,11 @@ impl super::Editor {
                                 at: Some(OneOrMany::Many(vec![TimeSpec::Frames(t.play)])),
                             },
                         })
-                    });
-                out.send.extend(parts);
+                    })
+                    .collect();
+                if let Some(req) = parts_request(parts) {
+                    out.send.push(req);
+                }
             }
             KeyCmd::DeleteAll => {
                 let rows = dedup_speed_params(t.rows.iter().copied().filter(|&r| t.count(r) > 0));

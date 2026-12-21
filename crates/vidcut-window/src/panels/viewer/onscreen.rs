@@ -258,14 +258,21 @@ pub(crate) struct TitleEnv<'a> {
     pub(crate) title_dialog_text: Option<(ClipId, String)>,
 }
 
-#[derive(Default)]
-pub(crate) struct TitleOut {
+pub(crate) struct TitleBegin {
     pub(crate) send: Vec<Request>,
     pub(crate) title_placed: Option<(ClipId, Title)>,
     pub(crate) show_title: Option<(ClipId, bool)>,
+    shapes: Vec<Shown>,
+    pointer: Option<Pos2>,
+}
+
+pub(crate) type TitlePending = (ClipId, Option<TitlePart>, Laid, [Pos2; 4], Option<String>);
+
+#[derive(Default)]
+pub(crate) struct TitleTyped {
     pub(crate) retype_title: Option<String>,
     pub(crate) commit_title_form: Option<Vec<String>>,
-    pub(crate) preview: Option<Option<(ClipId, Title)>>,
+    pub(crate) pending: Option<TitlePending>,
 }
 
 impl crate::panels::viewer::ViewerUi {
@@ -494,15 +501,17 @@ impl crate::panels::viewer::ViewerUi {
         picture.min + vec2(px as f32 * picture.width(), py as f32 * picture.height())
     }
 
-    pub(crate) fn title_controls(
+    pub(crate) fn title_controls_begin(
         &mut self,
         env: &TitleEnv<'_>,
         sheet_id: &SheetId,
         ui: &egui::Ui,
         resp: &egui::Response,
         picture: Rect,
-    ) -> TitleOut {
-        let mut out = TitleOut::default();
+    ) -> TitleBegin {
+        let mut send = Vec::new();
+        let mut title_placed = None;
+        let mut show_title = None;
         let shapes = self.title_shapes(env, sheet_id, picture);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let (shift, free) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
@@ -552,14 +561,14 @@ impl crate::panels::viewer::ViewerUi {
             && let Some(held) = self.title_grab.held.take()
             && let Some(request) = changed(&held, env.at)
         {
-            out.send.push(request);
+            send.push(request);
             self.title_landing(
                 env.project.map(|p| p.as_ref()),
                 sheet_id,
                 held.clip,
                 &held.now,
             );
-            out.title_placed = Some((held.clip, held.now));
+            title_placed = Some((held.clip, held.now));
         }
         if resp.clicked() {
             let hit = pointer.and_then(|p| shapes.iter().find(|s| s.inside(p)));
@@ -570,14 +579,92 @@ impl crate::panels::viewer::ViewerUi {
             && let Some((id, part)) = self.hit_title_text(env, &shapes, picture, p)
             && Some(id) != typed
         {
-            out.show_title = Some((id, false));
+            show_title = Some((id, false));
             self.title_grab.typed_outline = None;
             self.title_grab.typing = Some(match part {
                 Some(part) => Typing::line(id, part, Some(p)),
                 None => Typing::new(id, Some(p)),
             });
         }
-        let typing = self.title_typing(env, sheet_id, ui, &shapes, picture, &mut out);
+        TitleBegin {
+            send,
+            title_placed,
+            show_title,
+            shapes,
+            pointer,
+        }
+    }
+
+    pub(crate) fn title_controls_type(
+        &mut self,
+        env: &TitleEnv<'_>,
+        ui: &egui::Ui,
+        begin: &TitleBegin,
+        picture: Rect,
+    ) -> TitleTyped {
+        let Some(clip) = self.typed_title() else {
+            return TitleTyped::default();
+        };
+        let part = self.title_grab.typing.as_ref().and_then(Typing::part);
+        let text = env
+            .title_dialog_text
+            .as_ref()
+            .filter(|(c, _)| *c == clip)
+            .map(|(_, t)| t.clone());
+        let s = text
+            .as_deref()
+            .and_then(|t| self.typed_shape(&begin.shapes, clip, t));
+        let (Some(s), Some(text)) = (s, text) else {
+            return TitleTyped {
+                commit_title_form: self.stop_title_text(),
+                ..Default::default()
+            };
+        };
+        let (laid, outline) = self.typed_laid(env, &s, part, picture);
+        let Some(mut typing) = self.title_grab.typing.take() else {
+            return TitleTyped::default();
+        };
+        let (changed, done) = typing.frame(ui, &text, &laid, outline, None);
+        let fresh = changed.clone();
+        if done {
+            self.title_grab.typed_shown = None;
+            self.title_grab.typed_outline = None;
+            return TitleTyped {
+                retype_title: changed,
+                commit_title_form: Some(typing.passed()),
+                pending: None,
+            };
+        }
+        self.title_grab.typing = Some(typing);
+        TitleTyped {
+            retype_title: changed,
+            commit_title_form: None,
+            pending: Some((clip, part, laid, outline, fresh)),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn title_controls_finish(
+        &mut self,
+        env: &TitleEnv<'_>,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: Rect,
+        begin: TitleBegin,
+        pending: Option<TitlePending>,
+    ) -> Option<Option<(ClipId, Title)>> {
+        let typing = match pending {
+            None => None,
+            Some((_, _, laid, outline, None)) => Some((laid, outline, None)),
+            Some((clip, part, _, _, Some(text))) => {
+                let shapes = self.title_shapes(env, sheet_id, picture);
+                self.typed_shape(&shapes, clip, &text).map(|s| {
+                    let (laid, outline) = self.typed_laid(env, &s, part, picture);
+                    (laid, outline, Some(shapes))
+                })
+            }
+        };
         if let Some(h) = &self.title_grab.held
             && matches!(h.hold, Hold::Zoom | Hold::Stretch(_))
         {
@@ -591,7 +678,10 @@ impl crate::panels::viewer::ViewerUi {
             .gap(12.0)
             .show(|ui| ui.add(egui::Label::new(zoom).extend()));
         }
-        out.preview = self.sync_title_preview(env, sheet_id);
+        let preview = self.sync_title_preview(env, sheet_id);
+        let TitleBegin {
+            shapes, pointer, ..
+        } = begin;
         match typing {
             Some((laid, outline, fresh)) => {
                 let shapes = fresh.unwrap_or(shapes);
@@ -602,7 +692,7 @@ impl crate::panels::viewer::ViewerUi {
             }
             None => self.paint_title_controls(ui, picture, &shapes, pointer, None),
         }
-        out
+        preview
     }
 
     fn title_letters_for(
@@ -645,52 +735,6 @@ impl crate::panels::viewer::ViewerUi {
             }
         }
         None
-    }
-
-    fn title_typing(
-        &mut self,
-        env: &TitleEnv<'_>,
-        sheet_id: &SheetId,
-        ui: &egui::Ui,
-        shapes: &[Shown],
-        picture: Rect,
-        out: &mut TitleOut,
-    ) -> Option<(Laid, [Pos2; 4], Option<Vec<Shown>>)> {
-        let clip = self.typed_title()?;
-        let part = self.title_grab.typing.as_ref().and_then(Typing::part);
-        let text = env
-            .title_dialog_text
-            .as_ref()
-            .filter(|(c, _)| *c == clip)
-            .map(|(_, t)| t.clone());
-        let s = text
-            .as_deref()
-            .and_then(|t| self.typed_shape(shapes, clip, t));
-        let (Some(s), Some(text)) = (s, text) else {
-            out.commit_title_form = self.stop_title_text();
-            return None;
-        };
-        let (laid, outline) = self.typed_laid(env, &s, part, picture);
-        let mut typing = self.title_grab.typing.take()?;
-        let (changed, done) = typing.frame(ui, &text, &laid, outline, None);
-        let fresh = changed.clone();
-        if let Some(t) = changed {
-            out.retype_title = Some(t);
-        }
-        if done {
-            self.title_grab.typed_shown = None;
-            self.title_grab.typed_outline = None;
-            out.commit_title_form = Some(typing.passed());
-            return None;
-        }
-        self.title_grab.typing = Some(typing);
-        let Some(text) = fresh else {
-            return Some((laid, outline, None));
-        };
-        let shapes = self.title_shapes(env, sheet_id, picture);
-        let s = self.typed_shape(&shapes, clip, &text)?;
-        let (laid, outline) = self.typed_laid(env, &s, part, picture);
-        Some((laid, outline, Some(shapes)))
     }
 
     fn typed_laid(
@@ -777,31 +821,7 @@ impl crate::panels::viewer::ViewerUi {
         g.typed_outline = None;
         g.typing.take().map(|t| t.passed())
     }
-}
 
-fn changed(held: &Held, at: i64) -> Option<Request> {
-    let (a, b) = (&held.title, &held.now);
-    let mut change = TitlesChange::default();
-    if a.position != b.position {
-        change.position = Some(b.place().to_vec());
-    }
-    if a.zoom != b.zoom {
-        change.zoom = Some(OneOrMany::Many(b.scale().to_vec()));
-    }
-    if a.rotation != b.rotation {
-        change.rotation = Some(b.turn());
-    }
-    if change == TitlesChange::default() {
-        return None;
-    }
-    Some(Request::Picture(PictureCommand::TitlesSet {
-        clip: ClipRef::Id(held.clip),
-        at: Some(TimeSpec::Frames(at)),
-        change: Box::new(change),
-    }))
-}
-
-impl crate::panels::viewer::ViewerUi {
     fn typed_title(&self) -> Option<ClipId> {
         self.title_grab.typing.as_ref().map(|t| t.clip)
     }
@@ -886,6 +906,28 @@ impl crate::panels::viewer::ViewerUi {
             }
         }
     }
+}
+
+fn changed(held: &Held, at: i64) -> Option<Request> {
+    let (a, b) = (&held.title, &held.now);
+    let mut change = TitlesChange::default();
+    if a.position != b.position {
+        change.position = Some(b.place().to_vec());
+    }
+    if a.zoom != b.zoom {
+        change.zoom = Some(OneOrMany::Many(b.scale().to_vec()));
+    }
+    if a.rotation != b.rotation {
+        change.rotation = Some(b.turn());
+    }
+    if change == TitlesChange::default() {
+        return None;
+    }
+    Some(Request::Picture(PictureCommand::TitlesSet {
+        clip: ClipRef::Id(held.clip),
+        at: Some(TimeSpec::Frames(at)),
+        change: Box::new(change),
+    }))
 }
 
 #[cfg(test)]
