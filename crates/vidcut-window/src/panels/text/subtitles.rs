@@ -16,15 +16,13 @@ use vidcut_project::model::{
 use vidcut_project::time::{Rational, TimeSpec};
 use vidcut_settings::looks::{LookKind, Styled, SubtitleLook};
 
-use crate::bridge::{Answer, PlayerId};
+use crate::bridge::Answer;
 use crate::controls::ask::Ask;
 use crate::controls::ask::Picked;
 use crate::controls::dialog;
-use crate::controls::folders::Kind;
 use crate::controls::looks::{Parts, Picker, TextFields, Usual, kept_plain, plain};
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 
 #[derive(Debug)]
@@ -759,10 +757,77 @@ fn style_of(d: &TrackDialog) -> Result<SubtitleStyle, String> {
     lookup::subtitles::checked_style(&style).map_err(|e| e.message)
 }
 
-impl Workspace {
-    fn typed(&self, sheet_id: &SheetId, d: &CueDialog) -> Result<Option<SubtitlesSet>, String> {
-        let cue = self
-            .project()
+pub(crate) struct SubtitlesEnv<'a> {
+    pub(crate) project: Option<&'a std::sync::Arc<Project>>,
+    pub(crate) project_path: Option<&'a std::path::Path>,
+    pub(crate) project_folder: Option<PathBuf>,
+    pub(crate) folders: &'a crate::controls::folders::Folders,
+    pub(crate) pool_bin: &'a str,
+    pub(crate) timeline_pos: i64,
+    pub(crate) dropped: i64,
+    pub(crate) inspector_pinned: bool,
+    pub(crate) inspector_commits: bool,
+    pub(crate) pickers: &'a dyn crate::controls::ask::Dialogs,
+}
+
+#[derive(Default)]
+pub(crate) struct SubtitlesOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) open_inspector: bool,
+    pub(crate) close_title_form: bool,
+    pub(crate) close_forms: bool,
+    pub(crate) inspector_saw_selection: bool,
+    pub(crate) reread_looks: bool,
+    pub(crate) update_word_timings: Option<(SubtitleTrackId, CueId)>,
+    pub(crate) add_subtitle: Option<SubtitleTrackId>,
+    pub(crate) seek: Option<i64>,
+    pub(crate) retime_window: bool,
+    pub(crate) say: Option<String>,
+    pub(crate) remember_media: Option<PathBuf>,
+    pub(crate) remember_exports: Option<PathBuf>,
+    pub(crate) import_warnings: Option<(String, Vec<String>)>,
+}
+
+impl SubtitlesOut {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.send.extend(other.send);
+        self.open_inspector |= other.open_inspector;
+        self.close_title_form |= other.close_title_form;
+        self.close_forms |= other.close_forms;
+        self.inspector_saw_selection |= other.inspector_saw_selection;
+        self.reread_looks |= other.reread_looks;
+        if other.update_word_timings.is_some() {
+            self.update_word_timings = other.update_word_timings;
+        }
+        if other.add_subtitle.is_some() {
+            self.add_subtitle = other.add_subtitle;
+        }
+        if other.seek.is_some() {
+            self.seek = other.seek;
+        }
+        self.retime_window |= other.retime_window;
+        if other.say.is_some() {
+            self.say = other.say;
+        }
+        if other.remember_media.is_some() {
+            self.remember_media = other.remember_media;
+        }
+        if other.remember_exports.is_some() {
+            self.remember_exports = other.remember_exports;
+        }
+        if other.import_warnings.is_some() {
+            self.import_warnings = other.import_warnings;
+        }
+    }
+}
+
+impl super::TextUi {
+    fn typed(
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        d: &CueDialog,
+    ) -> Result<Option<SubtitlesSet>, String> {
+        let cue = project
             .and_then(|p| p.cue(sheet_id, d.cue).cloned())
             .ok_or_else(String::new)?;
         let mut set = SubtitlesSet::new(CueRef::Id(d.cue));
@@ -794,12 +859,17 @@ impl Workspace {
         Ok(changed.then_some(set))
     }
 
-    fn save_cue(&mut self, sheet_id: &SheetId, d: &mut CueDialog) -> Vec<Answer> {
+    fn save_cue(
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        d: &mut CueDialog,
+        send_answered: &dyn Fn(Request) -> Answer,
+    ) -> Vec<Answer> {
         let mut sent = Vec::new();
-        match self.typed(sheet_id, d) {
+        match Self::typed(project, sheet_id, d) {
             Ok(Some(set)) => {
                 d.error.clear();
-                sent.push(self.send_request_answered(Request::Subtitles(
+                sent.push(send_answered(Request::Subtitles(
                     SubtitlesCommand::SubtitlesSet(set),
                 )));
             }
@@ -811,12 +881,11 @@ impl Workspace {
             && let Some(index) = d.word
             && let Ok(style) = d.own_style()
         {
-            let stored = self
-                .project()
+            let stored = project
                 .and_then(|p| p.cue(sheet_id, d.cue))
                 .and_then(|c| c.words.get(index).and_then(|w| w.style.clone()));
             if style != stored {
-                sent.push(self.send_request_answered(Request::Subtitles(
+                sent.push(send_answered(Request::Subtitles(
                     SubtitlesCommand::SubtitlesSetWord {
                         cue: CueRef::Id(d.cue),
                         word: index,
@@ -828,38 +897,50 @@ impl Workspace {
         let Some(person) = d.speaker.clone() else {
             return sent;
         };
-        let stored = self
-            .project()
-            .map(|p| person_name(&p.speakers, Some(&person)));
+        let stored = project.map(|p| person_name(&p.speakers, Some(&person)));
         let name = d.person_name.trim();
         if stored.is_some_and(|s| s != name) {
-            sent.push(
-                self.send_request_answered(Request::Sound(SoundCommand::SpeakersSet {
-                    person,
-                    name: Some(name.to_string()),
-                    color: None,
-                })),
-            );
+            sent.push(send_answered(Request::Sound(SoundCommand::SpeakersSet {
+                person,
+                name: Some(name.to_string()),
+                color: None,
+            })));
         }
         sent
     }
 
-    pub(crate) fn open_cue(&mut self, sheet_id: &SheetId, id: CueId) {
-        self.open_inspector();
-        self.inspect_cue(sheet_id, id, true);
+    pub(crate) fn open_cue(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        id: CueId,
+        pinned: bool,
+        send_answered: &dyn Fn(Request) -> Answer,
+    ) -> SubtitlesOut {
+        let mut out = SubtitlesOut {
+            open_inspector: true,
+            ..Default::default()
+        };
+        out.merge(self.inspect_cue(project, sheet_id, id, true, pinned, send_answered));
+        out
     }
 
-    pub(crate) fn close_cue_form(&mut self, sheet_id: &SheetId) {
-        let Some(mut d) = self.text.cue_dialog.take() else {
+    pub(crate) fn close_cue_form(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        send_answered: &dyn Fn(Request) -> Answer,
+    ) {
+        let Some(mut d) = self.cue_dialog.take() else {
             return;
         };
         if d.dirty {
-            let sent = self.save_cue(sheet_id, &mut d);
+            let sent = Self::save_cue(project, sheet_id, &mut d, send_answered);
             d.pending.sent.extend(sent);
         }
-        let rev = self.project().map_or(0, |p| p.rev);
+        let rev = project.map_or(0, |p| p.rev);
         if d.pending.waiting(rev) {
-            self.text.cue_landings.push(Landing {
+            self.cue_landings.push(Landing {
                 typing: d.typing(),
                 person_name: d.person_name,
                 pending: d.pending,
@@ -867,16 +948,14 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn close_track_form(&mut self) {
-        if let Some(d) = self.text.track_dialog.take().filter(|d| d.dirty)
-            && let Ok(Some(set)) = self.track_set(&d)
-        {
-            self.send_request(Request::Timeline(TimelineCommand::TrackSet(set)));
-        }
+    pub(crate) fn close_track_form(&mut self, project: Option<&Project>) -> Option<Request> {
+        let d = self.track_dialog.take().filter(|d| d.dirty)?;
+        let set = Self::track_set(project, &d).ok()??;
+        Some(Request::Timeline(TimelineCommand::TrackSet(set)))
     }
 
-    fn track_set(&self, d: &TrackDialog) -> Result<Option<TrackSet>, String> {
-        let p = self.project().ok_or_else(String::new)?;
+    fn track_set(project: Option<&Project>, d: &TrackDialog) -> Result<Option<TrackSet>, String> {
+        let p = project.ok_or_else(String::new)?;
         let sheet = p.open_sheet();
         let at = p
             .subtitle_index_of(&sheet, d.track)
@@ -900,28 +979,38 @@ impl Workspace {
         Ok(changed.then_some(set))
     }
 
-    pub(crate) fn inspect_cue(&mut self, sheet_id: &SheetId, id: CueId, focus: bool) {
-        if self.inspector.is_pinned() {
-            return;
+    pub(crate) fn inspect_cue(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        id: CueId,
+        focus: bool,
+        pinned: bool,
+        send_answered: &dyn Fn(Request) -> Answer,
+    ) -> SubtitlesOut {
+        let mut out = SubtitlesOut::default();
+        if pinned {
+            return out;
         }
-        self.close_title_form(sheet_id);
-        self.close_track_form();
-        self.inspector_saw_selection(sheet_id);
-        if let Some(d) = &mut self.text.cue_dialog
+        out.close_title_form = true;
+        if let Some(req) = self.close_track_form(project) {
+            out.send.push(req);
+        }
+        out.inspector_saw_selection = true;
+        if let Some(d) = &mut self.cue_dialog
             && d.cue == id
         {
             d.focus |= focus;
-            return;
+            return out;
         }
-        self.close_cue_form(sheet_id);
+        self.close_cue_form(project, sheet_id, send_answered);
         let landing = self
-            .text
             .cue_landings
             .iter()
             .position(|l| l.typing.cue == id)
-            .map(|i| self.text.cue_landings.remove(i));
+            .map(|i| self.cue_landings.remove(i));
         let mut d = CueDialog::new(id, frame_of(&Settings::default()), focus);
-        if let Some(p) = self.project()
+        if let Some(p) = project
             && let Some((t, c)) = p.find_cue(sheet_id, id)
         {
             d.track = p.subtitles(sheet_id)[t].style.clone();
@@ -931,26 +1020,22 @@ impl Workspace {
         if let Some(l) = landing {
             d.resume(l);
         }
-        self.text.cue_dialog = Some(d);
+        self.cue_dialog = Some(d);
+        out
     }
 
-    pub(crate) fn open_track_dialog(&mut self, sheet_id: &SheetId, at: usize, t: &SubtitleTrack) {
-        if self.inspector.is_pinned() {
-            return;
-        }
-        self.open_inspector();
-        self.close_forms(sheet_id);
-        self.inspector_saw_selection(sheet_id);
-        self.inspector.reread_looks();
+    pub(crate) fn open_track_dialog(
+        &mut self,
+        project: Option<&Project>,
+        at: usize,
+        t: &SubtitleTrack,
+        looks: &[vidcut_settings::looks::Look],
+    ) {
         let styled = Styled::Subtitles(SubtitleLook {
             style: t.style.clone(),
             ..SubtitleLook::default()
         });
-        let picker = Picker::new(
-            LookKind::Subtitles,
-            self.inspector.looks(LookKind::Subtitles),
-            &styled,
-        );
+        let picker = Picker::new(LookKind::Subtitles, looks, &styled);
         let mut d = TrackDialog {
             track: t.id,
             name: t.name.clone().unwrap_or_default(),
@@ -969,7 +1054,7 @@ impl Workspace {
             across: String::new(),
             down: String::new(),
             base: SubtitleStyle::default(),
-            frame: frame_of(self.project().map_or(&Settings::default(), |p| &p.settings)),
+            frame: frame_of(project.map_or(&Settings::default(), |p| &p.settings)),
             dirty: false,
             from: None,
             error: String::new(),
@@ -978,31 +1063,34 @@ impl Workspace {
             picker,
         };
         d.load(&t.style);
-        self.text.track_dialog = Some(d);
+        self.track_dialog = Some(d);
     }
 
-    pub(crate) fn sync_subtitles(&mut self, sheet_id: &SheetId) {
-        let Some(p) = self.project() else {
+    pub(crate) fn sync_subtitles(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        live: &crate::bridge::Bridge,
+    ) {
+        let Some(p) = project else {
             return;
         };
         let shown = p.subtitles(sheet_id).iter().position(|t| t.shown);
         let track = shown.map(|at| &p.subtitles(sheet_id)[at]);
         let shown_id = track.map(|t| t.id);
         let typing: Vec<Typing> = self
-            .text
             .cue_landings
             .iter()
             .map(|l| l.typing.clone())
-            .chain(self.text.cue_dialog.as_ref().map(CueDialog::typing))
+            .chain(self.cue_dialog.as_ref().map(CueDialog::typing))
             .collect();
         let styling = self
-            .text
             .track_dialog
             .as_ref()
             .filter(|d| shown_id == Some(d.track))
             .and_then(|d| d.preview.clone());
         let key = (p.rev, shown_id, typing.clone(), styling.clone());
-        if self.text.subtitles_sent.as_ref() == Some(&key) {
+        if self.subtitles_sent.as_ref() == Some(&key) {
             return;
         }
         let nested = lookup::nested::nested_subtitles(p, sheet_id);
@@ -1050,20 +1138,26 @@ impl Workspace {
             }),
             None => None,
         };
-        self.text.subtitles_sent = Some(key);
-        self.live.preview(crate::bridge::Preview::Subtitles(view));
+        self.subtitles_sent = Some(key);
+        live.preview(crate::bridge::Preview::Subtitles(view));
     }
 
-    pub(crate) fn subtitle_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let rev = self.project().map_or(0, |p| p.rev);
-        self.text
-            .cue_landings
-            .retain_mut(|l| l.pending.waiting(rev));
-        if !self.text.cue_landings.is_empty() {
+    pub(crate) fn subtitle_windows(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        live: &crate::bridge::Bridge,
+        env: &SubtitlesEnv<'_>,
+        send_answered: &dyn Fn(Request) -> Answer,
+    ) -> SubtitlesOut {
+        let mut out = SubtitlesOut::default();
+        let rev = env.project.map_or(0, |p| p.rev);
+        self.cue_landings.retain_mut(|l| l.pending.waiting(rev));
+        if !self.cue_landings.is_empty() {
             ctx.request_repaint();
         }
-        if let Some(result) = self.text.adding.as_ref().and_then(Ask::take) {
-            self.text.adding = None;
+        if let Some(result) = self.adding.as_ref().and_then(Ask::take) {
+            self.adding = None;
             match result {
                 Ok(r) => {
                     let cue = match &r.result {
@@ -1081,26 +1175,41 @@ impl Workspace {
                         _ => None,
                     };
                     if let Some(id) = cue {
-                        self.open_cue(sheet_id, id);
-                        if let Some(d) = &mut self.text.cue_dialog {
+                        out.merge(self.open_cue(
+                            env.project.map(std::sync::Arc::as_ref),
+                            sheet_id,
+                            id,
+                            env.inspector_pinned,
+                            send_answered,
+                        ));
+                        if let Some(d) = &mut self.cue_dialog {
                             d.select = true;
                         }
                     }
                 }
-                Err(e) => self.say(format!("Add Subtitle: {}", e.message)),
+                Err(e) => out.say = Some(format!("Add Subtitle: {}", e.message)),
             }
         }
-        self.subtitle_files(ctx);
-        self.retime_window(sheet_id, ctx);
+        out.merge(self.subtitle_files(ctx, live, env));
+        out.retime_window = true;
+        out
     }
 
-    pub(crate) fn cue_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
-        let Some(mut d) = self.text.cue_dialog.take() else {
-            self.text.cue_listed = None;
-            return false;
+    pub(crate) fn cue_form(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        live: &crate::bridge::Bridge,
+        env: &SubtitlesEnv<'_>,
+        send_answered: &dyn Fn(Request) -> Answer,
+    ) -> (bool, SubtitlesOut) {
+        let mut out = SubtitlesOut::default();
+        let Some(mut d) = self.cue_dialog.take() else {
+            self.cue_listed = None;
+            return (false, out);
         };
-        let Some(p) = self.project_shared() else {
-            return false;
+        let Some(p) = env.project.cloned() else {
+            return (false, out);
         };
         let waiting = d.pending.waiting(p.rev);
         if waiting {
@@ -1122,7 +1231,7 @@ impl Workspace {
                 d.load(&p.speakers, cue);
                 d.dirty = false;
             }
-            None if d.loaded => return false,
+            None if d.loaded => return (false, out),
             _ => {}
         }
         let everyone = people(&p, sheet_id);
@@ -1130,24 +1239,26 @@ impl Workspace {
         let mut step = None;
         ui.label(RichText::new("Subtitle").strong());
         match found {
-            Some((_, cue)) => self.cue_times(ui, &mut d, &p, sheet_id, cue, waiting),
+            Some((_, cue)) => {
+                Self::cue_times(ui, &mut d, &p, sheet_id, cue, waiting, env, send_answered)
+            }
             None => {
                 ui.label(dim("Adding…"));
             }
         }
         let mut before = d.state();
-        let out = egui::TextEdit::multiline(&mut d.text)
+        let edit_out = egui::TextEdit::multiline(&mut d.text)
             .desired_rows(3)
             .desired_width(f32::INFINITY)
             .hint_text("Its text; Enter starts a new line")
             .show(ui);
-        let r = &out.response;
+        let r = &edit_out.response;
         if d.focus {
             r.request_focus();
             d.focus = false;
         }
         if d.select && d.loaded {
-            dialog::select_all(ui.ctx(), out.state, r.id, &d.text);
+            dialog::select_all(ui.ctx(), edit_out.state, r.id, &d.text);
             d.select = false;
         }
         dialog::note(
@@ -1165,13 +1276,13 @@ impl Workspace {
             )
             .clicked()
         {
-            let sent = self.save_cue(sheet_id, &mut d);
+            let sent = Self::save_cue(Some(&p), sheet_id, &mut d, send_answered);
             if d.error.is_empty() {
                 d.pending.sent.extend(sent);
                 d.dirty = false;
                 before = d.state();
                 if let Some((t, _)) = found {
-                    self.update_word_timings(sheet_id, t.id, d.cue);
+                    out.update_word_timings = Some((t.id, d.cue));
                 }
             }
         }
@@ -1210,7 +1321,7 @@ impl Workspace {
                             ui.label(dim(format!("All of {}'s", p.speakers.name(from))));
                             for (key, name) in others {
                                 if ui.selectable_label(false, name).clicked() {
-                                    self.send_request(Request::Sound(SoundCommand::SpeakersJoin {
+                                    out.send.push(Request::Sound(SoundCommand::SpeakersJoin {
                                         person: from.clone(),
                                         into: key.clone(),
                                     }));
@@ -1223,7 +1334,7 @@ impl Workspace {
                         }
                     });
                 if ui.button("Voices…").clicked() {
-                    self.text.voices.open_list(&self.live, ui.ctx());
+                    self.voices.open_list(live, ui.ctx());
                 }
             });
             if let Some(k) = &d.speaker {
@@ -1384,24 +1495,23 @@ impl Workspace {
                 .add_enabled(found.is_some(), egui::Button::new("Delete"))
                 .clicked()
             {
-                self.send_request(Request::Subtitles(SubtitlesCommand::SubtitlesRemove {
-                    cues: OneOrMany::One(CueRef::Id(d.cue)),
-                }));
+                out.send
+                    .push(Request::Subtitles(SubtitlesCommand::SubtitlesRemove {
+                        cues: OneOrMany::One(CueRef::Id(d.cue)),
+                    }));
                 done = true;
             }
             if let Some(k) = d.speaker.clone().filter(|_| found.is_some()) {
                 let label = format!("Apply to All of {}'s", p.speakers.name(&k));
                 if ui.button(label).clicked() {
-                    let sent = self.save_cue(sheet_id, &mut d);
+                    let sent = Self::save_cue(Some(&p), sheet_id, &mut d, send_answered);
                     if d.error.is_empty() {
                         d.pending.sent.extend(sent);
-                        d.pending
-                            .sent
-                            .push(self.send_request_answered(Request::Subtitles(
-                                SubtitlesCommand::SubtitlesMatchSpeaker {
-                                    cue: CueRef::Id(d.cue),
-                                },
-                            )));
+                        d.pending.sent.push(send_answered(Request::Subtitles(
+                            SubtitlesCommand::SubtitlesMatchSpeaker {
+                                cue: CueRef::Id(d.cue),
+                            },
+                        )));
                         d.color.clear();
                     }
                 }
@@ -1410,8 +1520,8 @@ impl Workspace {
         if d.state() != before {
             d.dirty = true;
         }
-        if !done && cue_saves(d.dirty, self.inspector.inspector_commits()) {
-            let sent = self.save_cue(sheet_id, &mut d);
+        if !done && cue_saves(d.dirty, env.inspector_commits) {
+            let sent = Self::save_cue(Some(&p), sheet_id, &mut d, send_answered);
             d.pending.sent.extend(sent);
             if d.error.is_empty() {
                 d.dirty = false;
@@ -1421,9 +1531,9 @@ impl Workspace {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let track = &p.subtitles(sheet_id)[at.0];
-                let free = self.text.adding.is_none();
+                let free = self.adding.is_none();
                 if ui.add_enabled(free, egui::Button::new("Add New")).clicked() {
-                    self.add_subtitle(sheet_id, ui.ctx(), Some(track.id));
+                    out.add_subtitle = Some(track.id);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for (label, by) in [("Next", 1), ("Prev", -1)] {
@@ -1438,42 +1548,61 @@ impl Workspace {
                     ui.label(dim(track.display_name(at.0)));
                 });
             });
-            let follow = self.text.cue_listed != Some(d.cue);
+            let follow = self.cue_listed != Some(d.cue);
             if let Some(to) = self.cue_list(ui, &p, sheet_id, at, &d.text, follow) {
                 step = Some(to);
             }
-            self.text.cue_listed = Some(d.cue);
+            self.cue_listed = Some(d.cue);
         }
         ui.separator();
         if !done {
-            self.text.cue_dialog = Some(d);
+            self.cue_dialog = Some(d);
         }
         if let Some((id, start)) = step {
-            self.step_cue(sheet_id, id, start);
+            out.merge(self.step_cue(
+                Some(&p),
+                sheet_id,
+                id,
+                start,
+                env.inspector_pinned,
+                send_answered,
+            ));
         }
-        true
+        (true, out)
     }
 
-    fn step_cue(&mut self, sheet_id: &SheetId, id: CueId, start: i64) {
-        self.inspect_cue(sheet_id, id, false);
-        self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
-            SelectionSet {
-                cues: Some(OneOrMany::One(CueRef::Id(id))),
-                clips: Some(OneOrMany::Many(Vec::new())),
-                ..SelectionSet::default()
-            },
-        )));
-        self.seek(PlayerId::Timeline, start, false);
+    fn step_cue(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        id: CueId,
+        start: i64,
+        pinned: bool,
+        send_answered: &dyn Fn(Request) -> Answer,
+    ) -> SubtitlesOut {
+        let mut out = self.inspect_cue(project, sheet_id, id, false, pinned, send_answered);
+        out.send
+            .push(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    cues: Some(OneOrMany::One(CueRef::Id(id))),
+                    clips: Some(OneOrMany::Many(Vec::new())),
+                    ..SelectionSet::default()
+                },
+            )));
+        out.seek = Some(start);
+        out
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn cue_times(
-        &self,
         ui: &mut egui::Ui,
         d: &mut CueDialog,
         p: &Project,
         sheet_id: &SheetId,
         cue: &Cue,
         waiting: bool,
+        env: &SubtitlesEnv<'_>,
+        send_answered: &dyn Fn(Request) -> Answer,
     ) {
         if !waiting {
             d.times.held = None;
@@ -1487,7 +1616,7 @@ impl Workspace {
                 .size()
                 .x
         };
-        let width = wide(self.tc(end)) + 16.0;
+        let width = wide(p.timecode(end)) + 16.0;
         let count = shown_text(&d.text).chars().count();
         let counted = match count {
             1 => "1 Character".to_string(),
@@ -1497,28 +1626,41 @@ impl Workspace {
         ui.horizontal_wrapped(|ui| {
             for (edge, label, at) in [(Edge::In, "In", start), (Edge::Out, "Out", end)] {
                 ui.label(dim(label));
-                if let Some(text) =
-                    edge_field(ui, &mut d.times, (edge, (label, d.cue)), self.tc(at), width)
-                {
+                if let Some(text) = edge_field(
+                    ui,
+                    &mut d.times,
+                    (edge, (label, d.cue)),
+                    p.timecode(at),
+                    width,
+                ) {
                     put = Some((edge, text));
                 }
             }
-            let length = format!("Duration {}", self.src_tc(end - start));
+            let length = format!("Duration {}", p.length_timecode(end - start));
             ui.add(egui::Label::new(dim(length)).extend());
             ui.add(egui::Label::new(dim(counted)).extend());
         });
         if let Some((edge, text)) = put {
-            self.put_edge(d, p, sheet_id, (edge, &text), (start, end));
+            Self::put_edge(
+                d,
+                p,
+                sheet_id,
+                (edge, &text),
+                (start, end),
+                env,
+                send_answered,
+            );
         }
     }
 
     fn put_edge(
-        &self,
         d: &mut CueDialog,
         p: &Project,
         sheet_id: &SheetId,
         (edge, text): (Edge, &str),
         was: (i64, i64),
+        env: &SubtitlesEnv<'_>,
+        send_answered: &dyn Fn(Request) -> Answer,
     ) {
         let Some((t, _)) = p.find_cue(sheet_id, d.cue) else {
             return;
@@ -1527,7 +1669,7 @@ impl Workspace {
             Edge::In => was.0,
             Edge::Out => was.1,
         };
-        let context = (self.snap.timeline.position, self.dropped());
+        let context = (env.timeline_pos, env.dropped);
         let Some(at) = typed_frame(p, sheet_id, text, base, context) else {
             return;
         };
@@ -1548,12 +1690,12 @@ impl Workspace {
         let label = bridge::ask().label(&first, p, sheet_id);
         let mut commands = vec![first];
         commands.extend(overwrite_requests(cues, Some(d.cue), was, now));
-        d.pending.sent.push(
-            self.send_request_answered(Request::Project(ProjectCommand::Apply {
+        d.pending
+            .sent
+            .push(send_answered(Request::Project(ProjectCommand::Apply {
                 commands,
                 label: Some(label),
-            })),
-        );
+            })));
         d.times.held = Some(now);
     }
 
@@ -1567,12 +1709,7 @@ impl Workspace {
         follow: bool,
     ) -> Option<(CueId, i64)> {
         let cues = &p.subtitles(sheet_id)[track].cues;
-        let landed: Vec<(CueId, &str)> = self
-            .text
-            .cue_landings
-            .iter()
-            .map(Landing::cue_text)
-            .collect();
+        let landed: Vec<(CueId, &str)> = self.cue_landings.iter().map(Landing::cue_text).collect();
         let font = egui::TextStyle::Body.resolve(ui.style());
         let row = 2.0 * ui.text_style_height(&egui::TextStyle::Body) + PAD;
         let gap = ui.spacing().item_spacing.y;
@@ -1588,7 +1725,7 @@ impl Workspace {
             number: wide(cues.len().to_string()).max(wide("#".into())),
             times: cues
                 .last()
-                .map_or(0.0, |c| wide(self.tc(c.end())))
+                .map_or(0.0, |c| wide(p.timecode(c.end())))
                 .max(wide("Time In/Out".into())),
             cps: wide("000".into()).max(wide("CPS".into())),
         };
@@ -1616,7 +1753,7 @@ impl Workspace {
                     let shown = shown_text(text);
                     let line = ListRow {
                         number: k + 1,
-                        times: [self.tc(c.start), self.tc(c.end())],
+                        times: [p.timecode(c.start), p.timecode(c.end())],
                         text: &shown,
                         cps: per_second(shown.chars().count(), c.duration, fps),
                         on: k == open,
@@ -1635,17 +1772,25 @@ impl Workspace {
         picked
     }
 
-    pub(crate) fn track_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
-        let Some(mut d) = self.text.track_dialog.take() else {
-            return false;
+    pub(crate) fn track_form(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        live: &crate::bridge::Bridge,
+        looks: &mut crate::controls::looks::Looks,
+        env: &SubtitlesEnv<'_>,
+    ) -> (bool, SubtitlesOut) {
+        let mut out = SubtitlesOut::default();
+        let Some(mut d) = self.track_dialog.take() else {
+            return (false, out);
         };
-        let Some((t, frame)) = self.project().and_then(|p| {
+        let Some((t, frame)) = env.project.and_then(|p| {
             Some((
                 p.subtitle_by_id(sheet_id, d.track)?.clone(),
                 frame_of(&p.settings),
             ))
         }) else {
-            return false;
+            return (false, out);
         };
         let now = (t.name.clone(), t.language.clone(), t.style);
         if !d.dirty && (d.from.as_ref() != Some(&now) || d.frame != frame) {
@@ -1687,7 +1832,11 @@ impl Workspace {
                 ..SubtitleLook::default()
             })
         });
-        if let Some(Styled::Subtitles(l)) = self.look_picker(ui, &mut d.picker, current) {
+        let (picked, said) = looks.look_picker(ui, live, &mut d.picker, current);
+        if let Some(msg) = said {
+            out.say = Some(msg);
+        }
+        if let Some(Styled::Subtitles(l)) = picked {
             d.load(&l.style);
             changed = true;
         }
@@ -1816,12 +1965,13 @@ impl Workspace {
             ui.colored_label(ui.visuals().error_fg_color, &d.error);
         }
         d.dirty |= changed;
-        if d.dirty && (enter || self.inspector.inspector_commits()) {
-            match self.track_set(&d) {
+        if d.dirty && (enter || env.inspector_commits) {
+            match Self::track_set(env.project.map(std::sync::Arc::as_ref), &d) {
                 Ok(set) => {
                     match set {
                         Some(set) => {
-                            self.send_request(Request::Timeline(TimelineCommand::TrackSet(set)));
+                            out.send
+                                .push(Request::Timeline(TimelineCommand::TrackSet(set)));
                         }
                         None => d.from = None,
                     }
@@ -1832,21 +1982,19 @@ impl Workspace {
             }
         }
         ui.separator();
-        self.text.track_dialog = Some(d);
-        true
+        self.track_dialog = Some(d);
+        (true, out)
     }
 
-    pub(crate) fn import_subtitle(&mut self, ctx: &egui::Context) {
-        let dialogs = self.desk.pickers.clone();
-        let folder = self
-            .desk
+    pub(crate) fn import_subtitle(&mut self, ctx: &egui::Context, env: &SubtitlesEnv<'_>) {
+        let folder = env
             .folders
-            .get(Kind::Media)
-            .or_else(|| self.project_folder())
+            .get(crate::controls::folders::Kind::Media)
+            .or_else(|| env.project_folder.clone())
             .unwrap_or_else(|| PathBuf::from("."));
-        self.text.files = Some(Files::PickImport(Picked::ask(
+        self.files = Some(Files::PickImport(Picked::ask(
             ctx,
-            dialogs.pick_file(
+            env.pickers.pick_file(
                 "Import Subtitle",
                 &folder,
                 vidcut_project::folder::SUBTITLE_TYPES,
@@ -1859,60 +2007,62 @@ impl Workspace {
         sheet_id: &SheetId,
         ctx: &egui::Context,
         track: Option<SubtitleTrackId>,
-    ) {
-        let Some(p) = self.project() else {
-            return;
-        };
+        env: &SubtitlesEnv<'_>,
+    ) -> Option<String> {
+        let p = env.project?;
         let ti = match track {
             Some(t) => p.subtitle_index_of(sheet_id, t),
             None => lookup::subtitles::shown(p, sheet_id).ok(),
         };
         let Some(ti) = ti else {
-            self.say("Show a subtitle track first, or export from its header's menu");
-            return;
+            return Some("Show a subtitle track first, or export from its header's menu".into());
         };
         let t = &p.subtitles(sheet_id)[ti];
-        let stem = self
-            .snap
-            .project
-            .as_ref()
-            .and_then(|s| s.path.file_stem())
+        let stem = env
+            .project_path
+            .and_then(|s| s.file_stem())
             .map_or("subtitles".into(), |s| s.to_string_lossy().into_owned());
         let file = format!("{stem}_{}.srt", t.display_name(ti));
         let id = t.id;
-        let dialogs = self.desk.pickers.clone();
-        let folder = self
-            .desk
+        let folder = env
             .folders
-            .get(Kind::Exports)
-            .or_else(|| self.project_folder())
+            .get(crate::controls::folders::Kind::Exports)
+            .or_else(|| env.project_folder.clone())
             .unwrap_or_else(|| PathBuf::from("."));
-        self.text.files = Some(Files::PickExport(
+        self.files = Some(Files::PickExport(
             Picked::ask(
                 ctx,
-                dialogs.save_file("Export Subtitle", &folder, &file, &["srt", "vtt"]),
+                env.pickers
+                    .save_file("Export Subtitle", &folder, &file, &["srt", "vtt"]),
             ),
             id,
         ));
+        None
     }
 
-    fn subtitle_files(&mut self, ctx: &egui::Context) {
-        let Some(step) = self.text.files.take() else {
-            return;
+    fn subtitle_files(
+        &mut self,
+        ctx: &egui::Context,
+        live: &crate::bridge::Bridge,
+        env: &SubtitlesEnv<'_>,
+    ) -> SubtitlesOut {
+        let mut out = SubtitlesOut::default();
+        let Some(step) = self.files.take() else {
+            return out;
         };
-        self.text.files = match step {
+        self.files = match step {
             Files::PickImport(picked) => match picked.take() {
                 None => Some(Files::PickImport(picked)),
                 Some(None) => None,
                 Some(Some(path)) => {
-                    self.desk.folders.remember(Kind::Media, &path);
-                    let (bin, _) = self.import_from();
+                    out.remember_media = Some(path.clone());
+                    let bin = (!env.pool_bin.is_empty()).then(|| env.pool_bin.to_string());
                     let request = Request::Media(MediaCommand::MediaAdd(MediaAdd {
                         bin,
                         ..MediaAdd::new(vec![path.clone()])
                     }));
                     Some(Files::Importing(
-                        Ask::send_request(&self.live, ctx, request),
+                        Ask::send_request(live, ctx, request),
                         path,
                     ))
                 }
@@ -1931,25 +2081,25 @@ impl Workspace {
                     }
                 }
                 Some(Err(e)) => {
-                    self.say(format!("Import Subtitle: {}", e.message));
+                    out.say = Some(format!("Import Subtitle: {}", e.message));
                     None
                 }
             },
             Files::Added(id, name) => {
-                let Some(s) = self
-                    .project()
+                let Some(s) = env
+                    .project
                     .and_then(|p| p.media(id))
                     .and_then(|m| m.subtitles.clone())
                 else {
-                    self.text.files = Some(Files::Added(id, name));
-                    return;
+                    self.files = Some(Files::Added(id, name));
+                    return out;
                 };
-                self.say(format!(
+                out.say = Some(format!(
                     "Imported {name}, {} subtitle(s). Drag it onto a subtitle track.",
                     s.cues
                 ));
                 if !s.warnings.is_empty() {
-                    self.export.show_import_warnings(name, s.warnings);
+                    out.import_warnings = Some((name, s.warnings));
                 }
                 None
             }
@@ -1960,9 +2110,9 @@ impl Workspace {
                     if path.extension().is_none() {
                         path.set_extension("srt");
                     }
-                    self.desk.folders.remember(Kind::Exports, &path);
+                    out.remember_exports = Some(path.clone());
                     Some(Files::Exporting(Ask::send_request(
-                        &self.live,
+                        live,
                         ctx,
                         Request::Subtitles(SubtitlesCommand::SubtitlesExport(SubtitlesExport {
                             track: Some(SubtitleTrackRef::Id(track)),
@@ -1983,16 +2133,17 @@ impl Workspace {
                         for w in &a.warnings {
                             said.push_str(&format!("; {w}"));
                         }
-                        self.say(said);
+                        out.say = Some(said);
                     }
                     None
                 }
                 Some(Err(e)) => {
-                    self.say(format!("Export Subtitle: {}", e.message));
+                    out.say = Some(format!("Export Subtitle: {}", e.message));
                     None
                 }
             },
         };
+        out
     }
 }
 

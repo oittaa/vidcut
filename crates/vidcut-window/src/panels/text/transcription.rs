@@ -26,7 +26,6 @@ use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::shortcuts::owner;
 use crate::frame::window::{Separate, Tool};
-use crate::frame::workspace::Workspace;
 
 const PAUSE: f64 = 1.0;
 const FOUND: Color32 = Color32::from_rgba_premultiplied(110, 90, 20, 140);
@@ -767,26 +766,63 @@ fn speaker_name(
     }
 }
 
-impl Workspace {
-    pub(crate) fn transcription_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let mut t = std::mem::take(&mut self.text.transcription);
+pub(crate) struct TranscriptionEnv<'a> {
+    pub(crate) owner: Option<eframe::wgpu::rwh::RawWindowHandle>,
+    pub(crate) project: Option<&'a Arc<Project>>,
+    pub(crate) viewer: ViewerMode,
+    pub(crate) transcribed: &'a Arc<std::collections::HashSet<MediaId>>,
+    pub(crate) source_at: Option<(MediaId, i64)>,
+    pub(crate) source_playing: bool,
+    pub(crate) timeline_pos: i64,
+    pub(crate) timeline_playing: bool,
+    pub(crate) fillers: &'a Arc<Lists>,
+    pub(crate) bindings: &'a Bindings,
+    pub(crate) clipboard: usize,
+    pub(crate) page: Page,
+    pub(crate) pool_bin: &'a str,
+    pub(crate) source_position: &'a dyn Fn(i64) -> i64,
+}
+
+#[derive(Default)]
+pub(crate) struct TranscriptionOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) seek: Option<(PlayerId, i64)>,
+    pub(crate) open_transcribe: Option<Vec<MediaId>>,
+    pub(crate) open_jobs: bool,
+    pub(crate) reread_preferences: bool,
+    pub(crate) edit_from: Option<(&'static str, Vec<crate::controls::edit_source::EditSource>)>,
+}
+
+impl super::TextUi {
+    pub(crate) fn transcription_window(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        live: &crate::bridge::Bridge,
+        env: &TranscriptionEnv<'_>,
+    ) -> TranscriptionOut {
+        let mut out = TranscriptionOut::default();
+        let mut t = std::mem::take(&mut self.transcription);
+        let mut voices = std::mem::take(&mut self.voices);
         if t.open {
-            self.transcription_frame(sheet_id, ctx, &mut t);
+            Self::transcription_frame(sheet_id, ctx, live, env, &mut t, &mut voices, &mut out);
         } else {
             t.over = false;
             t.keys.clear();
             t.editing = None;
             t.window.close();
         }
-        self.text.transcription = t;
+        self.transcription = t;
+        self.voices = voices;
+        out
     }
 
     fn shown_source(
-        &self,
+        env: &TranscriptionEnv<'_>,
         p: &Project,
         sheet_id: &SheetId,
     ) -> (Option<Shown>, Vec<ClipId>, Vec<MediaId>) {
-        if self.snap.viewer == ViewerMode::Timeline {
+        if env.viewer == ViewerMode::Timeline {
             let mut clips: Vec<(i64, ClipId)> = Vec::new();
             let mut missing: Vec<MediaId> = Vec::new();
             for c in p.tracks(sheet_id).low_clips() {
@@ -796,7 +832,7 @@ impl Workspace {
                 if c.audio.is_none() || c.is_block() || p.pooled(media).is_none() {
                     continue;
                 }
-                if self.snap.transcribed.contains(&media) {
+                if env.transcribed.contains(&media) {
                     clips.push((c.start, c.id));
                 } else if !missing.contains(&media) {
                     missing.push(media);
@@ -806,9 +842,9 @@ impl Workspace {
             let clips = clips.into_iter().map(|(_, id)| id).collect();
             return (Some(Shown::Timeline), clips, missing);
         }
-        match self.snap.source_at() {
+        match env.source_at {
             Some((media, _)) => {
-                let missing = match self.snap.transcribed.contains(&media) {
+                let missing = match env.transcribed.contains(&media) {
                     true => Vec::new(),
                     false => vec![media],
                 };
@@ -819,13 +855,16 @@ impl Workspace {
     }
 
     fn transcription_frame(
-        &mut self,
         sheet_id: &SheetId,
         ctx: &egui::Context,
+        live: &crate::bridge::Bridge,
+        env: &TranscriptionEnv<'_>,
         t: &mut TranscriptionUi,
+        voices: &mut super::voices::VoicesUi,
+        out: &mut TranscriptionOut,
     ) {
-        let owner = self.desk.main_window;
-        let Some(p) = self.project_shared() else {
+        let owner = env.owner;
+        let Some(p) = env.project.cloned() else {
             crate::frame::window::separate_window(
                 ctx,
                 &mut t.window,
@@ -836,14 +875,14 @@ impl Workspace {
             );
             return;
         };
-        let (shown, clips, missing) = self.shown_source(&p, sheet_id);
+        let (shown, clips, missing) = Self::shown_source(env, &p, sheet_id);
         let fps = p.fps().as_f64();
         let pause = (fps * PAUSE).round() as i64;
-        let preferred = self.snap.fillers.clone();
+        let preferred = env.fillers.clone();
         let want = shown.clone().map(|shown| Asked {
             shown,
             rev: p.rev,
-            transcribed: Arc::as_ptr(&self.snap.transcribed) as usize,
+            transcribed: Arc::as_ptr(env.transcribed) as usize,
             clips: clips.clone(),
             fillers_in: t.fillers_in.clone(),
             preferred: preferred.clone(),
@@ -881,7 +920,7 @@ impl Workspace {
             t.asking = Some((
                 want.clone(),
                 Ask::send_request(
-                    &self.live,
+                    live,
                     ctx,
                     Request::Media(MediaCommand::AnalyzeWords(params)),
                 ),
@@ -953,22 +992,22 @@ impl Workspace {
             .as_deref()
             .map_or(&[][..], |r| r.differences.as_slice());
         let playhead = match &shown {
-            Some(Shown::Timeline) => Some(self.snap.timeline.position),
-            Some(Shown::Media(_)) => self.snap.source_at().map(|(_, f)| f),
+            Some(Shown::Timeline) => Some(env.timeline_pos),
+            Some(Shown::Media(_)) => env.source_at.map(|(_, f)| f),
             None => None,
         };
         let playing = match &shown {
-            Some(Shown::Timeline) => self.snap.timeline.playing,
-            Some(Shown::Media(_)) => self.snap.source.playing,
+            Some(Shown::Timeline) => env.timeline_playing,
+            Some(Shown::Media(_)) => env.source_playing,
             None => false,
         };
-        let tc = |ws: &Workspace, f: i64| match &shown {
-            Some(Shown::Timeline) => ws.tc(f),
-            Some(Shown::Media(id)) => match ws.project().and_then(|p| Some((p, p.media(*id)?))) {
-                Some((p, m)) => p.clip_timecode(m, f),
-                None => ws.src_tc(f),
+        let tc = |f: i64| match &shown {
+            Some(Shown::Timeline) => p.timecode(f),
+            Some(Shown::Media(id)) => match p.media(*id) {
+                Some(m) => p.clip_timecode(m, f),
+                None => p.length_timecode(f),
             },
-            None => ws.src_tc(f),
+            None => p.length_timecode(f),
         };
         let mut acts: Vec<Act> = Vec::new();
         if let Some(items) = &items {
@@ -1020,7 +1059,7 @@ impl Workspace {
             _ => Arc::default(),
         };
         let mut window = std::mem::take(&mut t.window);
-        let bindings = self.snap.bindings.clone();
+        let bindings = env.bindings.clone();
         crate::frame::window::separate_window(ctx, &mut window, owner, &WINDOW, &mut open, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let separate = ui.ctx().viewport_id() != egui::ViewportId::ROOT;
@@ -1306,7 +1345,7 @@ impl Workspace {
                                             );
                                         }
                                         ui.label(
-                                            RichText::new(tc(self, first.start))
+                                            RichText::new(tc(first.start))
                                                 .small()
                                                 .color(theme::colors().text_dim),
                                         );
@@ -1450,11 +1489,11 @@ impl Workspace {
                     let words = items[a..=b].iter().filter(|i| !i.silence).count();
                     ui.label(format!(
                         "{words} word(s), {} – {} ({})",
-                        tc(self, start),
-                        tc(self, end - 1),
+                        tc(start),
+                        tc(end - 1),
                         match &shown {
-                            Some(Shown::Media(_)) => tc(self, end - start),
-                            _ => self.src_tc(end - start),
+                            Some(Shown::Media(_)) => tc(end - start),
+                            _ => p.length_timecode(end - start),
                         }
                     ));
                 }
@@ -1474,7 +1513,7 @@ impl Workspace {
                         if button(ui, "Cut") {
                             acts.push(Act::Cut);
                         }
-                        let pasted = self.snap.clipboard > 0;
+                        let pasted = env.clipboard > 0;
                         if ui.add_enabled(pasted, egui::Button::new("Paste")).clicked() {
                             acts.push(Act::Paste);
                         }
@@ -1580,8 +1619,16 @@ impl Workspace {
             }
             t.footer = (ui.cursor().top() - footer_top).ceil();
             over = ui.ui_contains_pointer() && !separate;
-            self.filler_words_window(ctx, t, &p.settings.fillers, &preferred);
-            self.subclip_window(ctx, "Create Subclip", false, &mut t.subclip);
+            Self::filler_words_window(ctx, live, t, &p.settings.fillers, &preferred, out);
+            if let Some(req) = crate::controls::subclip::subclip_window(
+                ctx,
+                "Create Subclip",
+                false,
+                env.pool_bin,
+                &mut t.subclip,
+            ) {
+                out.send.push(req);
+            }
         });
         t.window = window;
         if let (Some(to), Some(items)) = (go, &items)
@@ -1613,13 +1660,15 @@ impl Workspace {
         if let Some(read) = &read {
             for act in acts {
                 let m = media.as_ref().map(|m| m.id);
-                self.transcription_act(sheet_id, ctx, act, t, read, m, &left_out);
+                Self::transcription_act(
+                    sheet_id, ctx, live, env, act, t, voices, read, m, &left_out, out,
+                );
             }
         } else {
             for act in acts {
                 match act {
-                    Act::Transcribe(ids) => self.open_transcribe(ids),
-                    Act::OpenVoices => self.text.voices.open_list(&self.live, ctx),
+                    Act::Transcribe(ids) => out.open_transcribe = Some(ids),
+                    Act::OpenVoices => voices.open_list(live, ctx),
                     _ => {}
                 }
             }
@@ -1627,11 +1676,12 @@ impl Workspace {
     }
 
     fn filler_words_window(
-        &mut self,
         ctx: &egui::Context,
+        live: &crate::bridge::Bridge,
         t: &mut TranscriptionUi,
         project: &Lists,
         preferred: &Lists,
+        out: &mut TranscriptionOut,
     ) {
         if let Some((scope, ask)) = &t.saving
             && let Some(answer) = ask.take()
@@ -1640,7 +1690,7 @@ impl Workspace {
                 Ok(_) => {
                     t.edit_error = None;
                     if *scope == Scope::All {
-                        self.reread_preferences(ctx);
+                        out.reread_preferences = true;
                     }
                 }
                 Err(e) => t.edit_error = Some(e.message),
@@ -1663,21 +1713,24 @@ impl Workspace {
         if let Some(change) = change {
             t.saving = Some((
                 change.scope,
-                Ask::send_request(&self.live, ctx, change.to_request()),
+                Ask::send_request(live, ctx, change.to_request()),
             ));
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn transcription_act(
-        &mut self,
         sheet_id: &SheetId,
         ctx: &egui::Context,
+        live: &crate::bridge::Bridge,
+        env: &TranscriptionEnv<'_>,
         act: Act,
         t: &mut TranscriptionUi,
+        voices: &mut super::voices::VoicesUi,
         read: &Read,
         media: Option<MediaId>,
         left_out: &[(i64, i64)],
+        out: &mut TranscriptionOut,
     ) {
         let items = read.items.as_slice();
         let span = |a: i64, b: i64| SpokenWord {
@@ -1687,16 +1740,16 @@ impl Workspace {
         };
         let selected = t.selected(items);
         match act {
-            Act::Transcribe(ids) => self.open_transcribe(ids),
+            Act::Transcribe(ids) => out.open_transcribe = Some(ids),
             Act::Name(person, name) => {
-                self.send_request(Request::Sound(SoundCommand::SpeakersSet {
+                out.send.push(Request::Sound(SoundCommand::SpeakersSet {
                     person,
                     name: Some(name),
                     color: None,
                 }));
             }
             Act::Link(h, speaker, person) => {
-                self.send_request(Request::Sound(SoundCommand::SpeakersLink {
+                out.send.push(Request::Sound(SoundCommand::SpeakersLink {
                     media: h.media,
                     stream: h.stream,
                     speaker,
@@ -1704,7 +1757,7 @@ impl Workspace {
                 }));
             }
             Act::Assign(h, end, person) => {
-                self.send_request(Request::Sound(SoundCommand::SpeakersAssign(
+                out.send.push(Request::Sound(SoundCommand::SpeakersAssign(
                     SpeakersAssign {
                         stream: h.stream,
                         person: Some(person),
@@ -1713,39 +1766,40 @@ impl Workspace {
                 )));
             }
             Act::SaveVoice(person, name) => {
-                let color = self
-                    .project()
+                let color = env
+                    .project
                     .and_then(|p| p.speakers.colors.get(&person).cloned());
-                self.text
-                    .voices
-                    .open_save(&self.live, ctx, person, name, color);
+                voices.open_save(live, ctx, person, name, color);
             }
             Act::MatchSpeakers => {
-                self.send_request(Request::Sound(SoundCommand::SpeakersMatch(SpeakersMatch {
-                    download: true,
-                    ..SpeakersMatch::default()
-                })));
-                self.export.open_jobs();
+                out.send
+                    .push(Request::Sound(SoundCommand::SpeakersMatch(SpeakersMatch {
+                        download: true,
+                        ..SpeakersMatch::default()
+                    })));
+                out.open_jobs = true;
             }
             Act::OpenVoices => {
-                self.text.voices.open_list(&self.live, ctx);
+                voices.open_list(live, ctx);
             }
             Act::Main(key) => {
                 if let Some(m) = read.media {
-                    self.send_request(Request::Media(MediaCommand::MediaTranscriptsMain {
-                        media: m,
-                        stream: read.stream,
-                        transcript: Some(key),
-                    }));
+                    out.send
+                        .push(Request::Media(MediaCommand::MediaTranscriptsMain {
+                            media: m,
+                            stream: read.stream,
+                            transcript: Some(key),
+                        }));
                 }
             }
             Act::Remove(key) => {
                 if let Some(m) = read.media {
-                    self.send_request(Request::Media(MediaCommand::MediaTranscriptsRemove {
-                        media: m,
-                        stream: read.stream,
-                        transcripts: vec![key],
-                    }));
+                    out.send
+                        .push(Request::Media(MediaCommand::MediaTranscriptsRemove {
+                            media: m,
+                            stream: read.stream,
+                            transcripts: vec![key],
+                        }));
                 }
             }
             Act::Pick(n, k) => {
@@ -1753,40 +1807,43 @@ impl Workspace {
                     return;
                 };
                 let Some(pick) = d.picks.get(k) else { return };
-                self.send_request(Request::Media(MediaCommand::MediaWordsSet(MediaWordsSet {
-                    stream: d.stream,
-                    from: Some(pick.from.clone()),
-                    ..MediaWordsSet::new(d.media, d.start, d.end)
-                })));
+                out.send
+                    .push(Request::Media(MediaCommand::MediaWordsSet(MediaWordsSet {
+                        stream: d.stream,
+                        from: Some(pick.from.clone()),
+                        ..MediaWordsSet::new(d.media, d.start, d.end)
+                    })));
                 t.picking = None;
             }
             Act::Retype => {
                 let Some(typing) = t.typing.take() else {
                     return;
                 };
-                self.send_request(Request::Media(MediaCommand::MediaWordsSet(MediaWordsSet {
-                    stream: typing.stream,
-                    text: Some(typing.text.trim().to_string()),
-                    ..MediaWordsSet::new(typing.media, typing.start, typing.end)
-                })));
+                out.send
+                    .push(Request::Media(MediaCommand::MediaWordsSet(MediaWordsSet {
+                        stream: typing.stream,
+                        text: Some(typing.text.trim().to_string()),
+                        ..MediaWordsSet::new(typing.media, typing.start, typing.end)
+                    })));
             }
             Act::Seek(frame) => match media {
                 Some(_) => {
-                    let at = self.snap.source_position(frame);
-                    self.seek(PlayerId::Source, at, false);
+                    let at = (env.source_position)(frame);
+                    out.seek = Some((PlayerId::Source, at));
                 }
-                None => self.seek(PlayerId::Timeline, frame, false),
+                None => out.seek = Some((PlayerId::Timeline, frame)),
             },
             Act::Marks(a, b) => match media {
                 Some(m) => {
-                    self.send_request(Request::Media(MediaCommand::MediaMarksSet(MediaMarksSet {
-                        media: Some(m),
-                        mark_in: Some(TimeSpec::Frames(a)),
-                        out: Some(TimeSpec::Frames(b)),
-                        ..MediaMarksSet::default()
-                    })))
+                    out.send
+                        .push(Request::Media(MediaCommand::MediaMarksSet(MediaMarksSet {
+                            media: Some(m),
+                            mark_in: Some(TimeSpec::Frames(a)),
+                            out: Some(TimeSpec::Frames(b)),
+                            ..MediaMarksSet::default()
+                        })))
                 }
-                None => self.send_request(Request::Timeline(TimelineCommand::MarksSet {
+                None => out.send.push(Request::Timeline(TimelineCommand::MarksSet {
                     part: None,
                     mark_in: Some(TimeSpec::Frames(a)),
                     out: Some(TimeSpec::Frames(b)),
@@ -1807,7 +1864,7 @@ impl Workspace {
                 });
                 match act {
                     Act::Cut => {
-                        self.send_request(Request::Edit(EditCommand::EditCut(EditCut {
+                        out.send.push(Request::Edit(EditCommand::EditCut(EditCut {
                             range,
                             ..EditCut::default()
                         })));
@@ -1815,7 +1872,7 @@ impl Workspace {
                         t.anchor = None;
                     }
                     _ => {
-                        self.send_request(Request::Edit(EditCommand::EditCopy(EditCopy {
+                        out.send.push(Request::Edit(EditCommand::EditCopy(EditCopy {
                             range,
                             ..EditCopy::default()
                         })));
@@ -1826,17 +1883,18 @@ impl Workspace {
                 if media.is_some() {
                     return;
                 }
-                if self.desk.page == Page::Edit {
-                    let at = self.snap.timeline.position;
-                    self.send_request(Request::Edit(EditCommand::EditPaste(EditPaste {
-                        at: Some(TimeSpec::Frames(at)),
-                        clear_marks: true,
-                        ..EditPaste::default()
-                    })));
+                if env.page == Page::Edit {
+                    let at = env.timeline_pos;
+                    out.send
+                        .push(Request::Edit(EditCommand::EditPaste(EditPaste {
+                            at: Some(TimeSpec::Frames(at)),
+                            clear_marks: true,
+                            ..EditPaste::default()
+                        })));
                     return;
                 }
-                let ripple = self.project().is_some_and(|p| p.settings.ripple_on);
-                let at = selected.map_or(self.snap.timeline.position, |(_, _, a, _)| a);
+                let ripple = env.project.is_some_and(|p| p.settings.ripple_on);
+                let at = selected.map_or(env.timeline_pos, |(_, _, a, _)| a);
                 let mut paste = EditPaste {
                     at: Some(TimeSpec::Frames(at)),
                     insert: ripple,
@@ -1846,7 +1904,7 @@ impl Workspace {
                 if let Some((_, _, a, b)) = selected {
                     paste.duration = Some(TimeSpec::Frames(b - a));
                 }
-                self.send_request(Request::Edit(EditCommand::EditPaste(paste)));
+                out.send.push(Request::Edit(EditCommand::EditPaste(paste)));
             }
             Act::Delete | Act::Undelete => {
                 let Some((first, last, a, b)) = selected else {
@@ -1854,29 +1912,30 @@ impl Workspace {
                 };
                 match media {
                     Some(m) => {
-                        self.send_request(Request::Media(MediaCommand::MediaLeaveOut {
+                        out.send.push(Request::Media(MediaCommand::MediaLeaveOut {
                             media: m,
                             words: vec![span(a, b)],
                             back: matches!(act, Act::Undelete),
                         }));
                     }
                     None => {
-                        let marked = self.project().is_some_and(|p| {
+                        let marked = env.project.is_some_and(|p| {
                             p.marks(sheet_id).mark_in == Some(a)
                                 && p.marks(sheet_id).mark_out == Some(b)
                         });
-                        let ripple = self.desk.page == Page::Edit
-                            || self.project().is_some_and(|p| p.settings.ripple_on);
-                        self.send_request(Request::Edit(EditCommand::EditRippleDeleteWords {
-                            words: vec![SpokenWord {
-                                text: text_of(&items[first..=last]),
-                                start: TimeSpec::Frames(a),
-                                end: TimeSpec::Frames(b),
-                            }],
-                            quiet: true,
-                            clear_marks: marked,
-                            lift: !ripple,
-                        }));
+                        let ripple = env.page == Page::Edit
+                            || env.project.is_some_and(|p| p.settings.ripple_on);
+                        out.send
+                            .push(Request::Edit(EditCommand::EditRippleDeleteWords {
+                                words: vec![SpokenWord {
+                                    text: text_of(&items[first..=last]),
+                                    start: TimeSpec::Frames(a),
+                                    end: TimeSpec::Frames(b),
+                                }],
+                                quiet: true,
+                                clear_marks: marked,
+                                lift: !ripple,
+                            }));
                         t.selection = None;
                         t.anchor = None;
                     }
@@ -1897,19 +1956,20 @@ impl Workspace {
                 }
                 match media {
                     Some(m) => {
-                        self.send_request(Request::Media(MediaCommand::MediaLeaveOut {
+                        out.send.push(Request::Media(MediaCommand::MediaLeaveOut {
                             media: m,
                             words,
                             back: false,
                         }));
                     }
                     None => {
-                        self.send_request(Request::Edit(EditCommand::EditRippleDeleteWords {
-                            words,
-                            quiet: true,
-                            clear_marks: false,
-                            lift: false,
-                        }));
+                        out.send
+                            .push(Request::Edit(EditCommand::EditRippleDeleteWords {
+                                words,
+                                quiet: true,
+                                clear_marks: false,
+                                lift: false,
+                            }));
                         t.selection = None;
                         t.anchor = None;
                     }
@@ -1926,7 +1986,8 @@ impl Workspace {
                     add.duration = Some(TimeSpec::Frames(end - start));
                 }
                 add.media = media;
-                self.send_request(Request::Timeline(TimelineCommand::MarkersAdd(add)));
+                out.send
+                    .push(Request::Timeline(TimelineCommand::MarkersAdd(add)));
             }
             Act::Subclip => {
                 let (Some(m), Some((_, _, a, b))) = (media, selected) else {
@@ -1950,7 +2011,7 @@ impl Workspace {
                     keep_marks: method == "edit.append",
                     source_at: None,
                 };
-                self.edit_from(sheet_id, method, vec![source]);
+                out.edit_from = Some((method, vec![source]));
             }
         }
     }

@@ -5056,24 +5056,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn subclip_window(
-        &mut self,
-        ctx: &egui::Context,
-        title: &str,
-        extents: bool,
-        state: &mut Option<crate::panels::pool::subclip::NewSubclip>,
-    ) {
-        if let Some(req) = crate::panels::pool::subclip::subclip_window(
-            ctx,
-            title,
-            extents,
-            &self.snap.pool.bin,
-            state,
-        ) {
-            self.send_request(req);
-        }
-    }
-
     pub(crate) fn open_edit_subclip(&mut self, media: vidcut_project::model::MediaId) {
         if let Some(edit) = self
             .project()
@@ -7993,22 +7975,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn look_picker(
-        &mut self,
-        ui: &mut egui::Ui,
-        picker: &mut crate::panels::inspector::looks::Picker,
-        current: Result<vidcut_settings::looks::Styled, String>,
-    ) -> Option<vidcut_settings::looks::Styled> {
-        let (picked, said) = self
-            .inspector
-            .looks_mut()
-            .look_picker(ui, &self.live, picker, current);
-        if let Some(msg) = said {
-            self.say(msg);
-        }
-        picked
-    }
-
     fn apply_title_out(
         &mut self,
         sheet_id: &SheetId,
@@ -8437,6 +8403,678 @@ impl Workspace {
         for req in self.inspector.ask_request(asks, wanted) {
             self.send_request(req);
         }
+    }
+
+    fn apply_subtitles_out(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        out: crate::panels::text::subtitles::SubtitlesOut,
+    ) {
+        for req in out.send {
+            self.send_request(req);
+        }
+        if out.open_inspector {
+            self.open_inspector();
+        }
+        if out.close_title_form {
+            self.close_title_form(sheet_id);
+        }
+        if out.close_forms {
+            self.close_forms(sheet_id);
+        }
+        if out.inspector_saw_selection {
+            self.inspector_saw_selection(sheet_id);
+        }
+        if out.reread_looks {
+            self.inspector.reread_looks();
+        }
+        if let Some((track, cue)) = out.update_word_timings {
+            self.update_word_timings(sheet_id, track, cue);
+        }
+        if let Some(track) = out.add_subtitle {
+            self.add_subtitle(sheet_id, ctx, Some(track));
+        }
+        if let Some(at) = out.seek {
+            self.seek(PlayerId::Timeline, at, false);
+        }
+        if out.retime_window {
+            self.retime_window(sheet_id, ctx);
+        }
+        if let Some(path) = out.remember_media {
+            self.desk
+                .folders
+                .remember(crate::controls::folders::Kind::Media, &path);
+        }
+        if let Some(path) = out.remember_exports {
+            self.desk
+                .folders
+                .remember(crate::controls::folders::Kind::Exports, &path);
+        }
+        if let Some((name, warnings)) = out.import_warnings {
+            self.export.show_import_warnings(name, warnings);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn open_cue(&mut self, sheet_id: &SheetId, id: vidcut_project::model::CueId) {
+        let project = self.project_shared();
+        let pinned = self.inspector.is_pinned();
+        let linked = self.linked_selection();
+        let layer = self.layering();
+        let live = &self.live;
+        let send_answered = |mut req| {
+            if !linked {
+                alone(&mut req);
+            }
+            if layer {
+                layered(&mut req);
+            }
+            live.send_answered(Envelope::new(req))
+        };
+        let out = self
+            .text
+            .open_cue(project.as_deref(), sheet_id, id, pinned, &send_answered);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if out.open_inspector {
+            self.open_inspector();
+        }
+        if out.close_title_form {
+            self.close_title_form(sheet_id);
+        }
+        if out.inspector_saw_selection {
+            self.inspector_saw_selection(sheet_id);
+        }
+    }
+
+    pub(crate) fn close_cue_form(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let linked = self.linked_selection();
+        let layer = self.layering();
+        let live = &self.live;
+        let send_answered = |mut req| {
+            if !linked {
+                alone(&mut req);
+            }
+            if layer {
+                layered(&mut req);
+            }
+            live.send_answered(Envelope::new(req))
+        };
+        self.text
+            .close_cue_form(project.as_deref(), sheet_id, &send_answered);
+    }
+
+    pub(crate) fn close_track_form(&mut self) {
+        let project = self.project_shared();
+        if let Some(req) = self.text.close_track_form(project.as_deref()) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn inspect_cue(
+        &mut self,
+        sheet_id: &SheetId,
+        id: vidcut_project::model::CueId,
+        focus: bool,
+    ) {
+        let project = self.project_shared();
+        let pinned = self.inspector.is_pinned();
+        let linked = self.linked_selection();
+        let layer = self.layering();
+        let live = &self.live;
+        let send_answered = |mut req| {
+            if !linked {
+                alone(&mut req);
+            }
+            if layer {
+                layered(&mut req);
+            }
+            live.send_answered(Envelope::new(req))
+        };
+        let out = self.text.inspect_cue(
+            project.as_deref(),
+            sheet_id,
+            id,
+            focus,
+            pinned,
+            &send_answered,
+        );
+        for req in out.send {
+            self.send_request(req);
+        }
+        if out.close_title_form {
+            self.close_title_form(sheet_id);
+        }
+        if out.inspector_saw_selection {
+            self.inspector_saw_selection(sheet_id);
+        }
+    }
+
+    pub(crate) fn open_track_dialog(
+        &mut self,
+        sheet_id: &SheetId,
+        at: usize,
+        t: &vidcut_project::model::SubtitleTrack,
+    ) {
+        if self.inspector.is_pinned() {
+            return;
+        }
+        self.open_inspector();
+        self.close_forms(sheet_id);
+        self.inspector_saw_selection(sheet_id);
+        self.inspector.reread_looks();
+        let project = self.project_shared();
+        let looks = self
+            .inspector
+            .looks(vidcut_settings::looks::LookKind::Subtitles)
+            .to_vec();
+        self.text
+            .open_track_dialog(project.as_deref(), at, t, &looks);
+    }
+
+    pub(crate) fn sync_subtitles(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        self.text
+            .sync_subtitles(project.as_deref(), sheet_id, &self.live);
+    }
+
+    pub(crate) fn subtitle_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
+        let project_folder = self.project_folder();
+        let env = crate::panels::text::subtitles::SubtitlesEnv {
+            project: project.as_ref(),
+            project_path,
+            project_folder,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
+            timeline_pos: self.snap.timeline.position,
+            dropped: self.dropped(),
+            inspector_pinned: self.inspector.is_pinned(),
+            inspector_commits: self.inspector.inspector_commits(),
+            pickers: self.desk.pickers.as_ref(),
+        };
+        let linked = self.linked_selection();
+        let layer = self.layering();
+        let live = &self.live;
+        let send_answered = |mut req| {
+            if !linked {
+                alone(&mut req);
+            }
+            if layer {
+                layered(&mut req);
+            }
+            live.send_answered(Envelope::new(req))
+        };
+        let out = self
+            .text
+            .subtitle_windows(sheet_id, ctx, &self.live, &env, &send_answered);
+        self.apply_subtitles_out(sheet_id, ctx, out);
+    }
+
+    pub(crate) fn cue_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
+        let project = self.project_shared();
+        let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
+        let project_folder = self.project_folder();
+        let env = crate::panels::text::subtitles::SubtitlesEnv {
+            project: project.as_ref(),
+            project_path,
+            project_folder,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
+            timeline_pos: self.snap.timeline.position,
+            dropped: self.dropped(),
+            inspector_pinned: self.inspector.is_pinned(),
+            inspector_commits: self.inspector.inspector_commits(),
+            pickers: self.desk.pickers.as_ref(),
+        };
+        let linked = self.linked_selection();
+        let layer = self.layering();
+        let live = &self.live;
+        let send_answered = |mut req| {
+            if !linked {
+                alone(&mut req);
+            }
+            if layer {
+                layered(&mut req);
+            }
+            live.send_answered(Envelope::new(req))
+        };
+        let (shown, out) = self
+            .text
+            .cue_form(sheet_id, ui, &self.live, &env, &send_answered);
+        self.apply_subtitles_out(sheet_id, ui.ctx(), out);
+        shown
+    }
+
+    pub(crate) fn track_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
+        let project = self.project_shared();
+        let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
+        let project_folder = self.project_folder();
+        let env = crate::panels::text::subtitles::SubtitlesEnv {
+            project: project.as_ref(),
+            project_path,
+            project_folder,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
+            timeline_pos: self.snap.timeline.position,
+            dropped: self.dropped(),
+            inspector_pinned: self.inspector.is_pinned(),
+            inspector_commits: self.inspector.inspector_commits(),
+            pickers: self.desk.pickers.as_ref(),
+        };
+        let (shown, out) =
+            self.text
+                .track_form(sheet_id, ui, &self.live, self.inspector.looks_mut(), &env);
+        self.apply_subtitles_out(sheet_id, ui.ctx(), out);
+        shown
+    }
+
+    pub(crate) fn import_subtitle(&mut self, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let env = crate::panels::text::subtitles::SubtitlesEnv {
+            project: project.as_ref(),
+            project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
+            timeline_pos: self.snap.timeline.position,
+            dropped: self.dropped(),
+            inspector_pinned: self.inspector.is_pinned(),
+            inspector_commits: self.inspector.inspector_commits(),
+            pickers: self.desk.pickers.as_ref(),
+        };
+        self.text.import_subtitle(ctx, &env);
+    }
+
+    pub(crate) fn export_subtitle(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        track: Option<vidcut_project::model::SubtitleTrackId>,
+    ) {
+        let project = self.project_shared();
+        let env = crate::panels::text::subtitles::SubtitlesEnv {
+            project: project.as_ref(),
+            project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
+            timeline_pos: self.snap.timeline.position,
+            dropped: self.dropped(),
+            inspector_pinned: self.inspector.is_pinned(),
+            inspector_commits: self.inspector.inspector_commits(),
+            pickers: self.desk.pickers.as_ref(),
+        };
+        if let Some(msg) = self.text.export_subtitle(sheet_id, ctx, track, &env) {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn transcription_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let source_position = |f: i64| self.snap.source_position(f);
+        let env = crate::panels::text::transcription::TranscriptionEnv {
+            owner: self.desk.main_window,
+            project: project.as_ref(),
+            viewer: self.snap.viewer,
+            transcribed: &self.snap.transcribed,
+            source_at: self.snap.source_at(),
+            source_playing: self.snap.source.playing,
+            timeline_pos: self.snap.timeline.position,
+            timeline_playing: self.snap.timeline.playing,
+            fillers: &self.snap.fillers,
+            bindings: &self.snap.bindings,
+            clipboard: self.snap.clipboard,
+            page: self.desk.page,
+            pool_bin: &self.snap.pool.bin,
+            source_position: &source_position,
+        };
+        let out = self
+            .text
+            .transcription_window(sheet_id, ctx, &self.live, &env);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some((player, at)) = out.seek {
+            self.seek(player, at, false);
+        }
+        if let Some(ids) = out.open_transcribe {
+            self.open_transcribe(ids);
+        }
+        if out.open_jobs {
+            self.export.open_jobs();
+        }
+        if out.reread_preferences {
+            self.reread_preferences(ctx);
+        }
+        if let Some((method, sources)) = out.edit_from {
+            self.edit_from(sheet_id, method, sources);
+        }
+    }
+
+    fn key_env<'a>(
+        &'a self,
+        project: Option<&'a std::sync::Arc<Project>>,
+        grade_key_cmd_why: Option<&'static str>,
+    ) -> crate::panels::keyframe_editor::panel::KeyEnv<'a> {
+        crate::panels::keyframe_editor::panel::KeyEnv {
+            project,
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why,
+        }
+    }
+
+    fn apply_key_out(
+        &mut self,
+        sheet_id: &SheetId,
+        out: crate::panels::keyframe_editor::panel::KeyOut,
+    ) {
+        for req in out.send {
+            self.send_request(req);
+        }
+        for req in out.send_drag {
+            self.send_request_drag(req);
+        }
+        for req in out.send_asking {
+            self.send_asking_request(sheet_id, req);
+        }
+        if let Some((t, drag)) = out.seek {
+            self.seek(PlayerId::Timeline, t, drag);
+        }
+        if let Some(mut params) = out.retime_fit {
+            self.retime_fit(&mut params);
+            self.send_asking_request(
+                sheet_id,
+                Request::Edit(vidcut_commands::EditCommand::SpeedSet(params)),
+            );
+        }
+        if out.forget_copied_keys {
+            self.timeline.forget_copied_keys();
+        }
+        if let Some(open) = out.set_key_window {
+            self.pages.key_window(open);
+        }
+        if out.unfocus_pool {
+            self.pool.unfocus();
+        }
+        if let Some(cmd) = out.grade_key_cmd {
+            self.grade_key_cmd(sheet_id, cmd);
+        }
+    }
+
+    pub(crate) fn keys_in_view(&self) -> bool {
+        let project = self.project_shared();
+        let env = self.key_env(project.as_ref(), None);
+        crate::panels::keyframe_editor::Editor::keys_in_view(&env)
+    }
+
+    pub(crate) fn keyframe_tray(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        label: f32,
+        span: (f64, f64),
+    ) {
+        let project = self.project_shared();
+        let env = crate::panels::keyframe_editor::panel::KeyEnv {
+            project: project.as_ref(),
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why: None,
+        };
+        let out = self
+            .keys
+            .keyframe_tray(sheet_id, ui, rect, label, span, &env);
+        self.apply_key_out(sheet_id, out);
+    }
+
+    pub(crate) fn keyframe_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let env = crate::panels::keyframe_editor::panel::KeyEnv {
+            project: project.as_ref(),
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why: None,
+        };
+        let out = self.keys.keyframe_panel(sheet_id, ui, &env);
+        self.apply_key_out(sheet_id, out);
+    }
+
+    pub(crate) fn keyframe_keys(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let env = crate::panels::keyframe_editor::panel::KeyEnv {
+            project: project.as_ref(),
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why: None,
+        };
+        let out = self.keys.keyframe_keys(sheet_id, ctx, &env);
+        self.apply_key_out(sheet_id, out);
+    }
+
+    pub(crate) fn keyframe_actions(
+        &mut self,
+        sheet_id: &SheetId,
+        mine: &[vidcut_settings::shortcuts::Action],
+    ) {
+        let project = self.project_shared();
+        let env = crate::panels::keyframe_editor::panel::KeyEnv {
+            project: project.as_ref(),
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why: None,
+        };
+        let out = self.keys.keyframe_actions(sheet_id, mine, &env);
+        self.apply_key_out(sheet_id, out);
+    }
+
+    pub(crate) fn key_focus(&mut self, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let env = crate::panels::keyframe_editor::panel::KeyEnv {
+            project: project.as_ref(),
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why: None,
+        };
+        self.keys.key_focus(ctx, &env);
+    }
+
+    pub(crate) fn select_editor_keys(&mut self, sheet_id: &SheetId, all: bool) -> bool {
+        let project = self.project_shared();
+        let env = crate::panels::keyframe_editor::panel::KeyEnv {
+            project: project.as_ref(),
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why: None,
+        };
+        self.keys.select_editor_keys(sheet_id, all, &env)
+    }
+
+    pub(crate) fn nudge_keys(
+        &mut self,
+        sheet_id: &SheetId,
+        step: crate::panels::keyframe_editor::Nudge,
+    ) {
+        let project = self.project_shared();
+        let env = crate::panels::keyframe_editor::panel::KeyEnv {
+            project: project.as_ref(),
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why: None,
+        };
+        let out = self.keys.nudge_keys(sheet_id, step, &env);
+        self.apply_key_out(sheet_id, out);
+    }
+
+    pub(crate) fn key_menu_why(&self, sheet_id: &SheetId) -> Option<&'static str> {
+        let project = self.project_shared();
+        let env = self.key_env(project.as_ref(), None);
+        self.keys.key_menu_why(sheet_id, &env)
+    }
+
+    pub(crate) fn audio_key_item(&mut self, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let env = self.key_env(project.as_ref(), None);
+        if let Some(req) = crate::panels::keyframe_editor::Editor::audio_key_item(ui, &env) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn key_cmd_why(
+        &self,
+        sheet_id: &SheetId,
+        cmd: crate::panels::keyframe_editor::KeyCmd,
+    ) -> Option<&'static str> {
+        let grade = (self.desk.page == vidcut_commands::Page::Color)
+            .then(|| self.grade_key_cmd_why(sheet_id, cmd))
+            .flatten();
+        let project = self.project_shared();
+        let env = self.key_env(project.as_ref(), grade);
+        self.keys.key_cmd_why(sheet_id, cmd, &env)
+    }
+
+    pub(crate) fn key_cmd(
+        &mut self,
+        sheet_id: &SheetId,
+        cmd: crate::panels::keyframe_editor::KeyCmd,
+    ) {
+        let grade = (self.desk.page == vidcut_commands::Page::Color)
+            .then(|| self.grade_key_cmd_why(sheet_id, cmd))
+            .flatten();
+        let project = self.project_shared();
+        let env = crate::panels::keyframe_editor::panel::KeyEnv {
+            project: project.as_ref(),
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why: grade,
+        };
+        let out = self.keys.key_cmd(sheet_id, cmd, &env);
+        self.apply_key_out(sheet_id, out);
+    }
+
+    pub(crate) fn delete_all_window(&mut self, ctx: &egui::Context) {
+        let reqs = self.keys.delete_all_window(ctx);
+        self.send_requests(reqs, None);
+    }
+
+    pub(crate) fn key_own_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let env = crate::panels::keyframe_editor::panel::KeyEnv {
+            project: project.as_ref(),
+            selection_order: &self.snap.selection.order,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            timeline_pos: self.snap.timeline.position,
+            page: self.desk.page,
+            left_tab: self.desk.left,
+            edit_keyframes: self.pages.edit().keyframes,
+            key_window: self.pages.edit().key_window,
+            key_tray: self.pages.key_tray(),
+            key_clipboard: self.snap.key_clipboard,
+            bindings: &self.snap.bindings,
+            owner: self.desk.main_window,
+            grade_key_cmd_why: None,
+        };
+        let out = self.keys.key_own_window(sheet_id, ctx, &env);
+        self.apply_key_out(sheet_id, out);
     }
 
     pub(crate) fn motion_prompt(&mut self, ctx: &egui::Context) {
