@@ -97,7 +97,7 @@ impl Workspace {
         Some(p)
     }
 
-    pub(crate) fn trim_sent(&mut self, trimmed: Project) {
+    pub(super) fn trim_sent(&mut self, trimmed: Project) {
         self.trim_sent_shared(Arc::new(trimmed));
     }
 
@@ -118,7 +118,7 @@ impl Workspace {
         matches!(self.desk.page, Page::Audio | Page::Edit)
     }
 
-    pub(crate) fn edit_tool(&self) -> Option<EditTool> {
+    pub(super) fn edit_tool(&self) -> Option<EditTool> {
         (self.desk.page == Page::Edit).then_some(self.timeline.tool)
     }
 

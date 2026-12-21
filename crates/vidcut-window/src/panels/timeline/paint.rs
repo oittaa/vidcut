@@ -92,9 +92,9 @@ impl Assets<'_> {
 }
 
 pub(super) const PULSE: f64 = 1.0;
-pub(crate) const PULSE_STEP: std::time::Duration = std::time::Duration::from_millis(40);
+pub(super) const PULSE_STEP: std::time::Duration = std::time::Duration::from_millis(40);
 
-pub(crate) fn pulse(time: f64) -> f32 {
+pub(super) fn pulse(time: f64) -> f32 {
     (0.66 + 0.06 * (time * std::f64::consts::TAU / PULSE).cos()) as f32
 }
 
@@ -1208,13 +1208,13 @@ pub(super) fn selection_ranges(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TrimPointer {
+pub(super) enum TrimPointer {
     End,
     Start,
     Roll,
 }
 
-pub(crate) fn trim_pointer(painter: &Painter, at: Pos2, kind: TrimPointer) {
+pub(super) fn trim_pointer(painter: &Painter, at: Pos2, kind: TrimPointer) {
     let (h, serif, reach, head) = (9.0, 4.0, 11.0, 4.0);
     let bracket = |x: f32, side: f32| {
         vec![

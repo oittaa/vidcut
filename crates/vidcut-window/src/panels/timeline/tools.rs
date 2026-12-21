@@ -1,41 +1,47 @@
 use std::collections::HashMap;
+use vidcut_project::catalog::listed;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
 use serde_json::Value;
 use vidcut_commands::{
-    ClipPart, ClipRef, EditCommand, EditRippleDeleteSilence, OneOrMany, Request,
+    ClipPart, ClipRef, EditCommand, EditRippleDeleteSilence, OneOrMany, Page, Request,
+    SelectionSet, TimelineCommand, ViewerMode, WindowCommand,
 };
 use vidcut_project::analysis;
-use vidcut_project::model::{ClipId, Project, Timed, TrackId, TrackKind};
+use vidcut_project::model::{ClipId, Project, Timed, TrackId, TrackKind, TrackSlot};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speech::Detect;
-use vidcut_project::time::TimeSpec;
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
+use vidcut_settings::shortcuts::Action;
 
 use super::board::{Item, Of, Spot, Stage};
 use super::{EditSel, Side};
 use crate::bridge;
-use crate::bridge::{Audition, MAX_SPEED};
+use crate::bridge::{Audition, MAX_SPEED, PlayerId};
 use crate::controls::ask::Ask;
-use crate::controls::number::slider;
+use crate::controls::jkl::Jkl;
+use crate::controls::number::{Number, slider};
 use crate::controls::theme::dim;
+use crate::frame::shortcuts::Fired;
+use crate::frame::workspace::Workspace;
 use crate::panels::timeline::geometry::{Bands, Rows, Scale, TrackRect};
 use vidcut_project::lookup::furthest;
 use vidcut_project::model::Edge;
 use vidcut_project::{lookup, model};
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Stripe {
-    pub(crate) clip: ClipId,
-    pub(crate) start: i64,
-    pub(crate) end: i64,
-    pub(crate) keep: bool,
+pub(super) struct Stripe {
+    pub(super) clip: ClipId,
+    pub(super) start: i64,
+    pub(super) end: i64,
+    pub(super) keep: bool,
 }
 
 const SHOTS_KEPT: usize = 100;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Shot {
+struct Shot {
     detect: Detect,
     threshold_db: f64,
     speech_threshold: f64,
@@ -54,34 +60,34 @@ pub(crate) struct Shot {
 
 #[derive(Debug, Default)]
 pub(crate) struct SilenceDialog {
-    pub(crate) clips: Vec<ClipId>,
-    pub(crate) detect: Detect,
-    pub(crate) threshold_db: f64,
-    pub(crate) speech_threshold: f64,
-    pub(crate) min_speech: f64,
-    pub(crate) pre_head: f64,
-    pub(crate) post_tail: f64,
-    pub(crate) min: f64,
-    pub(crate) pre_frames: i64,
-    pub(crate) post_frames: i64,
-    pub(crate) min_frames: i64,
-    pub(crate) stripes: SharedVec<Stripe>,
-    pub(crate) found: SharedVec<Stripe>,
-    pub(crate) error: Option<String>,
-    pub(crate) asked: Option<(EditRippleDeleteSilence, Ask)>,
-    pub(crate) found_for: Option<EditRippleDeleteSilence>,
-    pub(crate) held: Option<(usize, Edge)>,
-    pub(crate) skipped: Option<SharedVec<Stripe>>,
-    pub(crate) undone: Vec<Shot>,
-    pub(crate) redone: Vec<Shot>,
-    pub(crate) download: bool,
-    pub(crate) cross_fade: bool,
-    pub(crate) rev: Option<u64>,
-    pub(crate) reads: Option<Value>,
+    pub(super) clips: Vec<ClipId>,
+    pub(super) detect: Detect,
+    pub(super) threshold_db: f64,
+    pub(super) speech_threshold: f64,
+    pub(super) min_speech: f64,
+    pub(super) pre_head: f64,
+    pub(super) post_tail: f64,
+    pub(super) min: f64,
+    pub(super) pre_frames: i64,
+    pub(super) post_frames: i64,
+    pub(super) min_frames: i64,
+    pub(super) stripes: SharedVec<Stripe>,
+    found: SharedVec<Stripe>,
+    pub(super) error: Option<String>,
+    asked: Option<(EditRippleDeleteSilence, Ask)>,
+    found_for: Option<EditRippleDeleteSilence>,
+    held: Option<(usize, Edge)>,
+    skipped: Option<SharedVec<Stripe>>,
+    undone: Vec<Shot>,
+    redone: Vec<Shot>,
+    download: bool,
+    cross_fade: bool,
+    rev: Option<u64>,
+    reads: Option<Value>,
 }
 
 impl SilenceDialog {
-    pub(crate) fn new(clips: Vec<ClipId>) -> Self {
+    pub(super) fn new(clips: Vec<ClipId>) -> Self {
         Self {
             clips,
             detect: Detect::Level,
@@ -98,7 +104,7 @@ impl SilenceDialog {
         }
     }
 
-    pub(crate) fn forget_found(&mut self) {
+    fn forget_found(&mut self) {
         self.stripes.clear();
         self.found.clear();
         self.asked = None;
@@ -108,7 +114,7 @@ impl SilenceDialog {
         self.redone.clear();
     }
 
-    pub(crate) fn params(&self) -> EditRippleDeleteSilence {
+    pub(super) fn params(&self) -> EditRippleDeleteSilence {
         let clips = OneOrMany::Many(self.clips.iter().copied().map(ClipRef::Id).collect());
         let mut p = EditRippleDeleteSilence {
             detect: self.detect,
@@ -133,11 +139,11 @@ impl SilenceDialog {
         p
     }
 
-    pub(crate) fn current(&self) -> bool {
+    pub(super) fn current(&self) -> bool {
         self.found_for.as_ref() == Some(&self.params())
     }
 
-    pub(crate) fn shot(&self) -> Shot {
+    fn shot(&self) -> Shot {
         Shot {
             detect: self.detect,
             threshold_db: self.threshold_db,
@@ -175,7 +181,7 @@ impl SilenceDialog {
         self.held = None;
     }
 
-    pub(crate) fn keep(&mut self, before: Shot) {
+    fn keep(&mut self, before: Shot) {
         if self.undone.last() != Some(&before) {
             if self.undone.len() >= SHOTS_KEPT {
                 self.undone.remove(0);
@@ -185,7 +191,7 @@ impl SilenceDialog {
         }
     }
 
-    pub(crate) fn mark(&mut self) {
+    fn mark(&mut self) {
         self.keep(self.shot());
     }
 
@@ -219,11 +225,11 @@ impl SilenceDialog {
         }
     }
 
-    pub(crate) fn edited(&self) -> bool {
+    pub(super) fn edited(&self) -> bool {
         self.stripes != self.found
     }
 
-    pub(crate) fn cut(&self) -> impl Iterator<Item = &Stripe> {
+    fn cut(&self) -> impl Iterator<Item = &Stripe> {
         self.stripes.iter().filter(|s| !s.keep)
     }
 
@@ -237,7 +243,7 @@ impl SilenceDialog {
             .collect()
     }
 
-    pub(crate) fn spans(&self) -> Vec<lookup::ClipSpans> {
+    pub(super) fn spans(&self) -> Vec<lookup::ClipSpans> {
         let mut out: Vec<lookup::ClipSpans> = Vec::new();
         for s in self.cut() {
             match out.iter_mut().find(|(c, _)| *c == s.clip) {
@@ -248,20 +254,20 @@ impl SilenceDialog {
         out
     }
 
-    pub(crate) fn remove_params(&self) -> EditRippleDeleteSilence {
+    pub(super) fn remove_params(&self) -> EditRippleDeleteSilence {
         let mut p = self.params();
         p.parts = Some(self.cut_parts());
         p.cross_fade = self.cross_fade;
         p
     }
 
-    pub(crate) fn at(&self, frame: i64) -> Option<usize> {
+    pub(super) fn at(&self, frame: i64) -> Option<usize> {
         self.stripes
             .iter()
             .position(|s| s.start <= frame && frame < s.end)
     }
 
-    pub(crate) fn next(&self, from: i64, dir: i64) -> Option<i64> {
+    pub(super) fn next(&self, from: i64, dir: i64) -> Option<i64> {
         let starts = self.stripes.iter().map(|s| s.start);
         match dir {
             1 => starts.filter(|&s| s > from).min(),
@@ -368,18 +374,18 @@ pub(crate) use vidcut_commands::window_state::DynamicMode;
 
 #[derive(Debug, Default)]
 pub(crate) struct Dynamic {
-    pub(crate) run: Option<(f64, f64, i64)>,
+    run: Option<(f64, f64, i64)>,
     pub(crate) pending: i64,
-    pub(crate) around: Option<Around>,
-    pub(crate) stopped: Option<(DynamicTarget, String)>,
-    pub(crate) end_edge: bool,
+    around: Option<Around>,
+    stopped: Option<(DynamicTarget, String)>,
+    end_edge: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Around {
-    pub(crate) until: i64,
-    pub(crate) back: i64,
-    pub(crate) playing: bool,
+struct Around {
+    until: i64,
+    back: i64,
+    playing: bool,
 }
 
 impl Dynamic {
@@ -419,7 +425,7 @@ pub(crate) fn faster(speed: f64, dir: f64, step: f64) -> f64 {
 
 pub(crate) use crate::controls::edit_sel::first_clip;
 
-pub(crate) fn nearer_end(at: i64, start: i64, end: i64) -> bool {
+pub(super) fn nearer_end(at: i64, start: i64, end: i64) -> bool {
     (end - at).abs() <= (at - start).abs()
 }
 
@@ -615,7 +621,7 @@ pub(crate) fn dynamic_preview(
     }
 }
 
-pub(crate) fn silence_reads(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -> Value {
+fn silence_reads(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -> Value {
     let read: Vec<_> = clips
         .iter()
         .filter_map(|&id| p.clip(sheet_id, id))
@@ -634,7 +640,739 @@ pub(crate) fn silence_reads(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -
     serde_json::to_value((p.fps(), read)).unwrap_or(Value::Null)
 }
 
-pub(crate) fn next_step_in(speed: f64, fps: f64, elapsed: f64) -> Option<f64> {
+impl Workspace {
+    pub(super) fn silence_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let Some(mut d) = self.timeline.silence.take() else {
+            return;
+        };
+        let bindings = self.snap.bindings.clone();
+        let rev = self.project().map(|p| p.rev);
+        if std::mem::replace(&mut d.rev, rev) != rev {
+            let reads = self.project().map(|p| silence_reads(p, sheet_id, &d.clips));
+            if d.reads != reads {
+                d.reads = reads;
+                d.forget_found();
+            }
+        }
+        if let Some((params, ask)) = &d.asked
+            && let Some(result) = ask.take()
+        {
+            match result {
+                Ok(r) => {
+                    d.stripes = match &r.result {
+                        vidcut_commands::Answer::Edit(
+                            vidcut_commands::EditAnswer::EditRippleDeleteSilence(a),
+                        ) => a
+                            .removed
+                            .iter()
+                            .map(|p| Stripe {
+                                clip: p.clip,
+                                start: p.start,
+                                end: p.end,
+                                keep: false,
+                            })
+                            .collect(),
+                        _ => Default::default(),
+                    };
+                    d.error = None;
+                }
+                Err(e) => {
+                    d.stripes.clear();
+                    d.error = Some(e.message);
+                }
+            }
+            d.found = d.stripes.clone();
+            d.held = None;
+            d.found_for = Some(params.clone());
+            d.asked = None;
+        }
+        let params = d.params();
+        let needs = match d.detect == Detect::Speech && !d.download {
+            true => bridge::ask().missing_for_speech(&[]),
+            false => Vec::new(),
+        };
+        if d.asked.is_none() && !d.current() && needs.is_empty() {
+            d.asked = Some((
+                params.clone(),
+                Ask::send_request_dry(
+                    &self.live,
+                    ctx,
+                    Request::Edit(EditCommand::EditRippleDeleteSilence(params.clone())),
+                ),
+            ));
+        }
+        self.silence_skips(&mut d);
+        let mut open = true;
+        let (mut remove, mut select_ranges, mut cancel) = (false, false, false);
+        let fps = self.fps().as_f64().max(1.0);
+        let what = match d.clips.as_slice() {
+            [one] => one.to_string(),
+            many => format!("{} clips", many.len()),
+        };
+        let speech = d.detect == Detect::Speech;
+        let (cut, kept, finding) = match speech {
+            false => ("the silent parts", "audible", "Finding silence…"),
+            true => ("what isn't speech", "spoken", "Finding speech…"),
+        };
+        let edited = d.edited();
+        let others = self.project().is_some_and(|p| {
+            d.cut().any(|s| {
+                let own = p.find_clip(sheet_id, s.clip).map(|(ti, _)| ti);
+                p.tracks(sheet_id).iter().enumerate().any(|(ti, t)| {
+                    Some(ti) != own && !t.locked && t.clips.any_within(s.start, s.end)
+                })
+            })
+        });
+        let settled = d.current();
+        let before = d.shot();
+        use crate::controls::dialog;
+        dialog::window(ctx, "Ripple Delete Silence", &mut open, |ui| {
+            dialog::form(ui, "silence-form", |ui| {
+                dialog::row(ui, "Cuts", |ui| ui.label(format!("{cut} of {what}")));
+                dialog::row(ui, "Detect", |ui| {
+                    dialog::switch(ui, |ui| {
+                        ui.selectable_value(&mut d.detect, Detect::Level, "Sound Level");
+                        ui.selectable_value(&mut d.detect, Detect::Speech, "Speech");
+                    });
+                });
+                dialog::row(ui, "Threshold", |ui| {
+                    if speech {
+                        ui.add(
+                            Number::new(&mut d.speech_threshold)
+                                .update_while_editing(false)
+                                .range(0.0..=1.0)
+                                .speed(0.01)
+                                .fixed_decimals(2),
+                        );
+                        ui.label(dim("speech from this probability"));
+                    } else {
+                        ui.add(
+                            Number::new(&mut d.threshold_db)
+                                .update_while_editing(false)
+                                .range(analysis::SILENCE_LEVELS)
+                                .speed(0.5)
+                                .suffix(" dB"),
+                        );
+                        ui.label(dim("quieter is silence"));
+                    }
+                });
+                if speech {
+                    dialog::row(ui, "Shortest Speech", |ui| {
+                        ui.add(
+                            Number::new(&mut d.min_speech)
+                                .update_while_editing(false)
+                                .range(0.0..=5.0)
+                                .speed(0.01)
+                                .suffix(" s"),
+                        );
+                    });
+                }
+                let seconds = |ui: &mut egui::Ui, v: &mut f64, low: f64, high: f64| {
+                    ui.add(
+                        Number::new(v)
+                            .update_while_editing(false)
+                            .range(low..=high)
+                            .speed(0.01)
+                            .suffix(" s"),
+                    );
+                };
+                let frames = |ui: &mut egui::Ui, v: &mut i64, range| {
+                    ui.add(
+                        Number::new(v)
+                            .update_while_editing(false)
+                            .range(range)
+                            .speed(0.25)
+                            .suffix(" frames"),
+                    );
+                };
+                dialog::row(ui, "Pre Head", |ui| {
+                    match speech {
+                        true => seconds(ui, &mut d.pre_head, 0.0, 5.0),
+                        false => frames(ui, &mut d.pre_frames, analysis::SILENCE_MARGINS),
+                    }
+                    ui.label(dim(format!("kept before each {kept} part")));
+                });
+                dialog::row(ui, "Post Tail", |ui| {
+                    match speech {
+                        true => seconds(ui, &mut d.post_tail, 0.0, 5.0),
+                        false => frames(ui, &mut d.post_frames, analysis::SILENCE_MARGINS),
+                    }
+                    ui.label(dim(format!("kept after each {kept} part")));
+                });
+                dialog::row(ui, "Minimum", |ui| match speech {
+                    true => seconds(ui, &mut d.min, 1.0 / fps, 60.0),
+                    false => frames(ui, &mut d.min_frames, analysis::SILENCE_MINS),
+                });
+                dialog::row(ui, "Cross Fade Audio", |ui| {
+                    ui.checkbox(&mut d.cross_fade, "")
+                });
+            });
+            if edited {
+                dialog::warn(
+                    ui,
+                    match bindings.first(Action::Undo) {
+                        Some(key) => {
+                            format!(
+                                "A changed setting finds stripes again; {key} brings edits back"
+                            )
+                        }
+                        None => "A changed setting finds stripes again".to_string(),
+                    },
+                );
+            }
+            if others {
+                dialog::warn(ui, "Other unlocked tracks lose these parts too");
+            }
+            let all = d.stripes.len();
+            let n = d.cut().count();
+            let frames: i64 = d.cut().map(|s| s.end - s.start).sum();
+            if !needs.is_empty() {
+                dialog::note(
+                    ui,
+                    format!("Speech needs {}, downloaded once.", listed(&needs)),
+                );
+                if ui.button("Download and Find").clicked() {
+                    d.download = true;
+                }
+            } else {
+                match (&d.error, d.current(), d.asked.is_some()) {
+                    (Some(e), _, _) => {
+                        dialog::warn(ui, e.clone());
+                    }
+                    (None, _, true) | (None, false, _) => {
+                        dialog::note(ui, finding);
+                    }
+                    (None, true, false) if all == 0 => {
+                        dialog::note(ui, "Nothing to remove.");
+                    }
+                    (None, true, false) => {
+                        let of = match n == all {
+                            true => String::new(),
+                            false => format!(" of {all}"),
+                        };
+                        ui.label(format!(
+                            "Removes {n}{of} parts, {}: the red stripes.",
+                            self.src_tc(frames),
+                        ));
+                    }
+                }
+            }
+            let ready = d.current() && all > 0;
+            dialog::form(ui, "silence-stripes", |ui| {
+                dialog::row(ui, "Stripes", |ui| {
+                    if ui
+                        .add_enabled(ready, egui::Button::new("Keep All"))
+                        .clicked()
+                    {
+                        d.mark();
+                        d.stripes.iter_mut().for_each(|s| s.keep = true);
+                    }
+                    if ui
+                        .add_enabled(ready, egui::Button::new("Cut All"))
+                        .clicked()
+                    {
+                        d.mark();
+                        d.stripes.iter_mut().for_each(|s| s.keep = false);
+                    }
+                    ui.label(dim(match bindings.first(Action::MarkClip) {
+                        Some(key) => format!("click one to keep it; {key} at the playhead"),
+                        None => "click one to keep it".to_string(),
+                    }));
+                });
+            });
+            dialog::footer(ui, |ui| {
+                remove = dialog::main_button(ui, "Remove", ready && n > 0);
+                select_ranges = ui
+                    .add_enabled(ready && n > 0, egui::Button::new("Select Ranges"))
+                    .clicked();
+                cancel = ui.button("Cancel").clicked();
+                if ready && n == 0 {
+                    dialog::why(ui, "every part is kept");
+                }
+            });
+        });
+        if settled && d.params() != params {
+            d.keep(before);
+        }
+        if remove || select_ranges || cancel || !open {
+            self.live.preview(crate::bridge::Preview::Skip(None));
+        }
+        if remove {
+            self.send_request(Request::Edit(EditCommand::EditRippleDeleteSilence(
+                d.remove_params(),
+            )));
+        } else if select_ranges {
+            let ranges = d
+                .cut()
+                .map(|s| RangeSpec {
+                    start: TimeSpec::Frames(s.start),
+                    end: RangeEnd::At(TimeSpec::Frames(s.end)),
+                })
+                .collect();
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    ranges: Some(ranges),
+                    ..Default::default()
+                },
+            )));
+        } else if open && !cancel {
+            self.timeline.silence = Some(d);
+        }
+    }
+
+    fn silence_skips(&mut self, d: &mut SilenceDialog) {
+        if d.held.is_some() || d.skipped.as_ref() == Some(&d.stripes) {
+            return;
+        }
+        d.skipped = Some(d.stripes.clone());
+        let spans = d.spans();
+        self.live.preview(crate::bridge::Preview::Skip(
+            (!spans.is_empty()).then_some(spans),
+        ));
+    }
+
+    pub(super) fn silence_keys(&mut self, fired: &Fired) {
+        let at = self.drawn_playhead();
+        let Some(d) = &mut self.timeline.silence else {
+            return;
+        };
+        if fired.pressed(Action::MarkClip)
+            && let Some(i) = d.at(at)
+        {
+            d.mark();
+            d.stripes[i].keep ^= true;
+        }
+        let dir = match (
+            fired.pressed(Action::PreviousKeyframe),
+            fired.pressed(Action::NextKeyframe),
+        ) {
+            (true, false) => -1,
+            (false, true) => 1,
+            _ => return,
+        };
+        if let Some(to) = d.next(at, dir) {
+            self.show_timeline();
+            self.seek(PlayerId::Timeline, to, false);
+            let from = self.snap.timeline.position;
+            self.timeline.landing = Some((to, std::time::Instant::now(), from));
+        }
+    }
+
+    pub(crate) fn dynamic_way(&self) -> (DynamicMode, bool, super::edits::Ripple) {
+        (
+            self.timeline.options.dynamic_mode,
+            !self.linked_selection(),
+            self.trim_ripple(),
+        )
+    }
+
+    pub(crate) fn dynamic_target(&self, sheet_id: &SheetId) -> Option<DynamicTarget> {
+        let edits = self.timeline.selected_edits();
+        if !edits.is_empty() {
+            return Some(DynamicTarget::Edits(edits));
+        }
+        let clips = &self.snap.selection.clips;
+        let clips = match self.project() {
+            Some(p) if self.linked_selection() => lookup::linked::leads(p, sheet_id, clips),
+            _ => clips.to_vec(),
+        };
+        (!clips.is_empty()).then_some(DynamicTarget::Clips(clips))
+    }
+
+    pub(super) fn toggle_dynamic(&mut self, sheet_id: &SheetId) {
+        if self.timeline.dynamic.is_some() {
+            self.dynamic_stop(sheet_id);
+            self.timeline.dynamic = None;
+            self.timeline.set_edit(None);
+            return;
+        }
+        if self.dynamic_target(sheet_id).is_none()
+            && let Some(p) = self.project()
+            && p.end(sheet_id) > 0
+        {
+            let sel = if self.desk.page == Page::Edit {
+                super::nearest_edit_on(p, sheet_id, self.snap.timeline.position, true)
+                    .map(|(_, s)| s)
+            } else {
+                let at = lookup::nearest_edit(p, sheet_id, self.snap.timeline.position);
+                p.tracks(sheet_id)
+                    .id_of_slot(TrackSlot::MAIN)
+                    .map(|track| EditSel {
+                        at,
+                        side: Side::Both,
+                        track,
+                    })
+            };
+            self.timeline.set_edit(sel);
+        }
+        self.timeline.dynamic = Some(Dynamic::default());
+        self.show_timeline();
+        self.dynamic_edge(sheet_id);
+        self.dynamic_to_head(sheet_id);
+    }
+
+    fn dynamic_edge(&mut self, sheet_id: &SheetId) {
+        let position = self.snap.timeline.position;
+        let end = match (self.dynamic_target(sheet_id), self.shown_project()) {
+            (Some(DynamicTarget::Clips(ids)), Some(p)) => first_clip(&p, sheet_id, &ids)
+                .is_some_and(|c| nearer_end(position, c.start, c.end())),
+            _ => false,
+        };
+        if let Some(d) = &mut self.timeline.dynamic {
+            d.end_edge = end;
+        }
+    }
+
+    pub(crate) fn dynamic_trim_request(
+        &mut self,
+        sheet_id: &SheetId,
+        r: crate::bridge::DynamicTrim,
+        now: f64,
+    ) {
+        use vidcut_commands::DynamicTrimMode;
+        if let Some(mode) = r.mode {
+            self.timeline.options.dynamic_mode = match mode {
+                DynamicTrimMode::Slip => DynamicMode::Slip,
+                DynamicTrimMode::Slide => DynamicMode::Slide,
+            };
+            super::save_options(&self.timeline.options);
+        }
+        if let Some(on) = r.on
+            && on != self.timeline.dynamic.is_some()
+        {
+            self.toggle_dynamic(sheet_id);
+        }
+        if let Some(side) = r.side
+            && self.timeline.lead_edit().is_some()
+        {
+            let _ = self.set_edit_side(side.into());
+        }
+        if self.timeline.dynamic.is_none() {
+            return;
+        }
+        if let Some(step) = r.step {
+            if let Some(d) = &mut self.timeline.dynamic {
+                d.pending += step;
+            }
+            self.dynamic_stop(sheet_id);
+        }
+        match r.run {
+            Some(0.0) => self.dynamic_stop(sheet_id),
+            Some(speed) => self.dynamic_start(sheet_id, speed, now),
+            None => {}
+        }
+    }
+
+    pub(super) fn trim_drawn(&self, p: &Project, sheet_id: &SheetId) -> Option<(Project, i64)> {
+        self.dynamic_drawn(p, sheet_id)
+            .or_else(|| self.strip_drawn(p, sheet_id))
+    }
+
+    pub(crate) fn strip_drawn(&self, p: &Project, sheet_id: &SheetId) -> Option<(Project, i64)> {
+        let (e, by) = self.timeline.strip_drag?;
+        let selected = self.timeline.edit?;
+        if (selected.at, selected.track) != (e.at, e.track) {
+            return None;
+        }
+        let mut trimmed = p.clone();
+        let mode = self.dynamic_way();
+        let at = dynamic_preview(
+            &mut trimmed,
+            sheet_id,
+            &DynamicTarget::Edits(vec![e]),
+            mode,
+            by,
+        )
+        .ok()?;
+        Some((trimmed, at))
+    }
+
+    pub(super) fn dynamic_drawn(&self, p: &Project, sheet_id: &SheetId) -> Option<(Project, i64)> {
+        let pending = self.timeline.dynamic.as_ref()?.pending;
+        if pending == 0 {
+            return None;
+        }
+        let target = self.dynamic_target(sheet_id)?;
+        let mut trimmed = p.clone();
+        let at =
+            dynamic_preview(&mut trimmed, sheet_id, &target, self.dynamic_way(), pending).ok()?;
+        let at = match &target {
+            DynamicTarget::Clips(ids) if self.timeline.dynamic_end_edge() => {
+                first_clip(&trimmed, sheet_id, ids).map_or(at, |c| c.end())
+            }
+            _ => at,
+        };
+        Some((trimmed, at))
+    }
+
+    pub(crate) fn dynamic_stopped(&self, sheet_id: &SheetId) -> Option<&str> {
+        let d = self.timeline.dynamic.as_ref()?;
+        let (target, why) = d.stopped.as_ref()?;
+        (!d.running() && self.dynamic_target(sheet_id).as_ref() == Some(target))
+            .then_some(why.as_str())
+    }
+
+    fn dynamic_head(&mut self, sheet_id: &SheetId) -> Option<i64> {
+        match self.dynamic_target(sheet_id)? {
+            DynamicTarget::Edits(all) => all.last().map(|e| e.at),
+            DynamicTarget::Clips(ids) => {
+                let end = self.timeline.dynamic_end_edge();
+                let p = self.shown_project()?;
+                first_clip(&p, sheet_id, &ids).map(|c| if end { c.end() } else { c.start })
+            }
+        }
+    }
+
+    fn dynamic_to_head(&mut self, sheet_id: &SheetId) {
+        if let Some(at) = self.dynamic_head(sheet_id)
+            && at != self.snap.timeline.position
+        {
+            self.seek(PlayerId::Timeline, at, false);
+            let from = self.snap.timeline.position;
+            self.timeline.landing = Some((at, std::time::Instant::now(), from));
+        }
+    }
+
+    fn dynamic_start(&mut self, sheet_id: &SheetId, speed: f64, now: f64) {
+        if self.dynamic_target(sheet_id).is_none() {
+            return;
+        }
+        let playing = self.snap.timeline.playing;
+        let fresh = !self.timeline.dynamic.as_ref().is_some_and(Dynamic::running);
+        if fresh {
+            self.dynamic_edge(sheet_id);
+        }
+        let Some(d) = &mut self.timeline.dynamic else {
+            return;
+        };
+        d.around = None;
+        d.stopped = None;
+        d.run = Some((speed, now, d.pending));
+        if playing && fresh {
+            self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+        }
+        self.show_timeline();
+        self.dynamic_to_head(sheet_id);
+        self.dynamic_sound(sheet_id, speed);
+    }
+
+    fn dynamic_sound(&mut self, sheet_id: &SheetId, speed: f64) {
+        let (Some(target), Some(p), Some(d)) = (
+            self.dynamic_target(sheet_id),
+            self.shown_project(),
+            self.timeline.dynamic.as_ref(),
+        ) else {
+            return;
+        };
+        let mode = self.dynamic_way();
+        let a = heard(&p, sheet_id, &target, mode, d.end_edge, d.pending, speed);
+        self.timeline.heard = a.is_some();
+        self.live.preview(crate::bridge::Preview::Audition(a));
+    }
+
+    fn dynamic_hush(&mut self) {
+        if std::mem::take(&mut self.timeline.heard) {
+            self.live.preview(crate::bridge::Preview::Audition(None));
+        }
+    }
+
+    pub(super) fn dynamic_stop(&mut self, sheet_id: &SheetId) {
+        self.dynamic_commit(sheet_id);
+        self.dynamic_to_head(sheet_id);
+    }
+
+    pub(crate) fn dynamic_commit(&mut self, sheet_id: &SheetId) {
+        let playing = self.snap.timeline.playing;
+        if let Some(d) = &mut self.timeline.dynamic
+            && d.around.take().is_some()
+            && playing
+        {
+            self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+        }
+        self.dynamic_hush();
+        let trimmed = self
+            .shown_project()
+            .and_then(|p| self.dynamic_drawn(&p, sheet_id))
+            .map(|(q, _)| q);
+        let Some(d) = &mut self.timeline.dynamic else {
+            return;
+        };
+        d.run = None;
+        let by = std::mem::take(&mut d.pending);
+        if by == 0 {
+            return;
+        }
+        d.stopped = None;
+        if let Some(DynamicTarget::Clips(_)) = self.dynamic_target(sheet_id)
+            && let Some(q) = trimmed
+        {
+            self.trim_sent(q);
+        }
+        match self.dynamic_target(sheet_id) {
+            Some(DynamicTarget::Edits(_)) => self.nudge_edits(sheet_id, by),
+            Some(DynamicTarget::Clips(ids)) => {
+                let by = match self.timeline.options.dynamic_mode {
+                    DynamicMode::Slip => -by,
+                    DynamicMode::Slide => {
+                        let attached = self.desk.page != Page::Edit;
+                        self.send_request(Request::Edit(EditCommand::EditSlide {
+                            clips: OneOrMany::Many(ids.into_iter().map(ClipRef::Id).collect()),
+                            by: TimeSpec::Frames(by),
+                            alone: false,
+                            attached,
+                        }));
+                        return;
+                    }
+                };
+                let commands = ids
+                    .into_iter()
+                    .map(|id| {
+                        Request::Edit(EditCommand::EditSlip {
+                            clip: ClipRef::Id(id),
+                            by: TimeSpec::Frames(by),
+                            alone: false,
+                        })
+                    })
+                    .collect();
+                self.send_requests(commands, Some("Dynamic Trim".into()));
+            }
+            None => {}
+        }
+    }
+
+    pub(crate) fn dynamic_jkl(&mut self, sheet_id: &SheetId, jkl: Jkl, now: f64) {
+        let running = self.timeline.dynamic.as_ref().is_some_and(Dynamic::running);
+        let step = self.snap.shuttle_step;
+        match jkl {
+            Jkl::Play(dir) => {
+                let speed = self.timeline.dynamic.as_ref().map_or(0.0, Dynamic::speed);
+                self.dynamic_start(sheet_id, faster(speed, dir, step), now);
+            }
+            Jkl::Ramp(speed) => self.dynamic_start(sheet_id, speed, now),
+            Jkl::Step(dir) => {
+                if let Some(d) = &mut self.timeline.dynamic {
+                    d.pending += dir as i64;
+                }
+                self.dynamic_stop(sheet_id);
+            }
+            Jkl::Slow(speed) => self.dynamic_start(sheet_id, speed, now),
+            Jkl::Stop if running => self.dynamic_stop(sheet_id),
+            Jkl::Stop => {
+                if self.snap.timeline.playing {
+                    self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn dynamic_keys(&mut self, sheet_id: &SheetId, fired: &Fired) {
+        let running = self.timeline.dynamic.as_ref().is_some_and(Dynamic::running);
+        let playing = self.snap.timeline.playing;
+        if fired.struck(Action::Stop) && self.dynamic_target(sheet_id).is_some() {
+            if running {
+                self.dynamic_stop(sheet_id);
+            } else if playing {
+                self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+            }
+        }
+        if fired.pressed(Action::PlayOrStop) {
+            if running {
+                self.dynamic_stop(sheet_id);
+            } else if playing {
+                self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+            } else {
+                self.play_around();
+            }
+        }
+    }
+
+    fn play_around(&mut self) {
+        let at = self.drawn_playhead();
+        let fps = self.fps().as_f64();
+        let pre = (self.snap.pre_roll_secs * fps).round() as i64;
+        let post = (self.snap.post_roll_secs * fps).round() as i64;
+        self.seek(PlayerId::Timeline, (at - pre).max(0), false);
+        self.send_request(Request::Window(WindowCommand::PlayerPlay {
+            speed: Some(1.0),
+            viewer: Some(ViewerMode::Timeline),
+            smooth: false,
+        }));
+        if let Some(d) = &mut self.timeline.dynamic {
+            d.around = Some(Around {
+                until: at + post,
+                back: at,
+                playing: false,
+            });
+        }
+    }
+
+    pub(super) fn dynamic_tick(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        profiling::function_scope!();
+        if !self.timeline.dynamic.as_ref().is_some_and(Dynamic::running) {
+            self.dynamic_hush();
+        }
+        let fps = self.fps().as_f64();
+        let now = ctx.input(|i| i.time);
+        let playing = self.snap.timeline.playing;
+        let position = self.snap.timeline.position;
+        let mut ended = None;
+        let mode = self.dynamic_way();
+        if let Some((speed, t0, base)) = self.timeline.dynamic.as_ref().and_then(|d| d.run)
+            && let (Some(target), Some(p)) = (self.dynamic_target(sheet_id), self.shown_project())
+            && let Some(d) = &mut self.timeline.dynamic
+        {
+            let tried =
+                |by: i64| dynamic_preview(&mut Project::clone(&p), sheet_id, &target, mode, by);
+            let want = base + (speed * fps * (now - t0)).round() as i64;
+            if want != d.pending
+                && let Err(e) = tried(want)
+            {
+                let step = if want > d.pending { 1 } else { -1 };
+                let mut why = e.message;
+                while d.pending != want {
+                    match tried(d.pending + step) {
+                        Ok(_) => d.pending += step,
+                        Err(e) => {
+                            why = e.message;
+                            break;
+                        }
+                    }
+                }
+                ended = Some(why);
+            } else {
+                d.pending = want;
+                if let Some(wait) = next_step_in(speed, fps, now - t0) {
+                    super::repaint_in(ctx, std::time::Duration::from_secs_f64(wait));
+                }
+            }
+        }
+        if let Some(why) = ended {
+            self.dynamic_stop(sheet_id);
+            let target = self.dynamic_target(sheet_id);
+            if let (Some(d), Some(target)) = (&mut self.timeline.dynamic, target) {
+                d.stopped = Some((target, why));
+            }
+            ctx.request_repaint();
+        }
+        let Some(d) = &mut self.timeline.dynamic else {
+            return;
+        };
+        let Some(a) = &mut d.around else {
+            return;
+        };
+        a.playing |= playing;
+        if a.playing && (!playing || position >= a.until) {
+            let back = a.back;
+            d.around = None;
+            if playing {
+                self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+            }
+            self.seek(PlayerId::Timeline, back, false);
+        }
+    }
+}
+
+fn next_step_in(speed: f64, fps: f64, elapsed: f64) -> Option<f64> {
     let rate = speed.abs() * fps;
     if rate <= 0.0 {
         return None;
@@ -644,7 +1382,7 @@ pub(crate) fn next_step_in(speed: f64, fps: f64, elapsed: f64) -> Option<f64> {
 }
 
 impl crate::panels::timeline::TimelineView {
-    pub(crate) fn open_silence(&mut self, clips: Vec<ClipId>) {
+    pub(super) fn open_silence(&mut self, clips: Vec<ClipId>) {
         if clips.is_empty() {
             return;
         }
@@ -901,7 +1639,7 @@ impl crate::panels::timeline::TimelineView {
         }
     }
 
-    pub(crate) fn dynamic_end_edge(&self) -> bool {
+    fn dynamic_end_edge(&self) -> bool {
         self.dynamic.as_ref().is_some_and(|d| d.end_edge)
     }
 }

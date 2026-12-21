@@ -234,7 +234,7 @@ impl crate::panels::timeline::TimelineView {
 }
 
 impl crate::panels::timeline::TimelineView {
-    pub(crate) fn open_batch_fades(&mut self, clips: Vec<ClipId>) {
+    pub(super) fn open_batch_fades(&mut self, clips: Vec<ClipId>) {
         if clips.is_empty() {
             return;
         }

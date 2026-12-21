@@ -48,7 +48,7 @@ impl TrackHeights {
         }
     }
 
-    pub(crate) fn tracks(&self) -> &HashMap<TrackId, f32> {
+    pub(super) fn tracks(&self) -> &HashMap<TrackId, f32> {
         &self.tracks
     }
 }

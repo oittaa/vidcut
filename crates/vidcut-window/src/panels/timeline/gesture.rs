@@ -255,23 +255,23 @@ pub(crate) struct Preview {
     pub(super) target: Target,
     pub(super) ghost: Option<(i64, i64)>,
     pub(super) snapped: Option<i64>,
-    pub(crate) delta: Option<(i64, Option<i64>)>,
+    pub(super) delta: Option<(i64, Option<i64>)>,
     pub(super) seek: Option<i64>,
     pub(super) marquee: Option<Rect>,
-    pub(crate) blocked: bool,
+    pub(super) blocked: bool,
     pub(super) row: Option<PreviewRow>,
     pub(super) cues: Vec<(i64, i64)>,
     pub(super) marks: Option<Marks>,
     pub(super) source_marks: Option<(MediaId, Marks)>,
     pub(super) marker: Option<(MarkerId, i64)>,
-    pub(crate) gains: Option<Gains>,
+    pub(super) gains: Option<Gains>,
     pub(crate) trims: Vec<Trim>,
     pub(super) edits: Option<Vec<EditSel>>,
     pub(super) alone: bool,
     pub(super) ripple: Ripple,
     pub(super) fades: Option<Fades>,
     pub(super) elastic: Option<Elastic>,
-    pub(crate) note: Option<String>,
+    pub(super) note: Option<String>,
     pub(super) range: Option<(i64, i64)>,
 }
 
@@ -313,12 +313,12 @@ pub(super) struct Fades {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Gains {
-    pub(crate) clips: Vec<(ClipId, f64)>,
-    pub(crate) keys: Vec<(ClipId, Vec<Keyframe>)>,
-    pub(crate) picked: Vec<(ClipId, i64)>,
-    pub(crate) shown: f64,
-    pub(crate) y: Option<f32>,
+pub(super) struct Gains {
+    pub(super) clips: Vec<(ClipId, f64)>,
+    pub(super) keys: Vec<(ClipId, Vec<Keyframe>)>,
+    pub(super) picked: Vec<(ClipId, i64)>,
+    pub(super) shown: f64,
+    pub(super) y: Option<f32>,
 }
 
 impl Preview {
@@ -477,7 +477,7 @@ pub(crate) struct Drag {
 }
 
 impl Drag {
-    pub(crate) fn new(gesture: Gesture, press: Pos2) -> Self {
+    pub(super) fn new(gesture: Gesture, press: Pos2) -> Self {
         Self {
             gesture,
             press,

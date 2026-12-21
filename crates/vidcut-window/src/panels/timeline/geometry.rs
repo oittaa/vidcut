@@ -35,11 +35,11 @@ impl Scale {
         (self.origin + frame * self.ppf) as f32
     }
 
-    pub(crate) fn xf(&self, frame: i64) -> f32 {
+    pub(super) fn xf(&self, frame: i64) -> f32 {
         self.x(frame as f64)
     }
 
-    pub(crate) fn frame(&self, x: f32) -> f64 {
+    pub(super) fn frame(&self, x: f32) -> f64 {
         (f64::from(x) - self.origin) / self.ppf
     }
 
@@ -47,7 +47,7 @@ impl Scale {
         self.frame(x).round() as i64
     }
 
-    pub(crate) fn under(&self, x: f32) -> i64 {
+    pub(super) fn under(&self, x: f32) -> i64 {
         self.frame(x).floor() as i64
     }
 
@@ -60,13 +60,13 @@ impl Scale {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct TrackRect {
-    pub(crate) rect: Rect,
-    pub(crate) audio_top: f32,
+pub(super) struct TrackRect {
+    pub(super) rect: Rect,
+    pub(super) audio_top: f32,
 }
 
 impl TrackRect {
-    pub(crate) fn new(rect: Rect, audio_share: f32) -> Self {
+    pub(super) fn new(rect: Rect, audio_share: f32) -> Self {
         Self {
             rect,
             audio_top: rect.bottom() - (rect.height() * audio_share).round(),
@@ -199,9 +199,9 @@ impl From<RowTrack> for PreviewRow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Row {
-    pub(crate) track: RowTrack,
-    pub(crate) rect: TrackRect,
+pub(super) struct Row {
+    pub(super) track: RowTrack,
+    pub(super) rect: TrackRect,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -221,7 +221,7 @@ pub(super) struct Bands {
 }
 
 impl Bands {
-    pub(crate) fn of(p: &Project, sheet_id: &SheetId) -> Self {
+    pub(super) fn of(p: &Project, sheet_id: &SheetId) -> Self {
         let mut alone: Vec<(TrackId, TrackId)> = Vec::new();
         for i in p.tracks_of(sheet_id, TrackKind::Video) {
             let t = p.tracks(sheet_id).at(i);
@@ -598,7 +598,7 @@ impl Rows {
         self.rows.iter().find(|r| r.track == track)
     }
 
-    pub(crate) fn get_track(&self, id: TrackId) -> Option<&Row> {
+    pub(super) fn get_track(&self, id: TrackId) -> Option<&Row> {
         self.get(RowTrack::Track(id))
     }
 
@@ -606,7 +606,7 @@ impl Rows {
         self.get(RowTrack::Subtitle(id))
     }
 
-    pub(crate) fn at(&self, y: f32) -> Option<&Row> {
+    pub(super) fn at(&self, y: f32) -> Option<&Row> {
         if y < self.area.top() || y > self.area.bottom() {
             return None;
         }
@@ -916,7 +916,7 @@ const SPEED_LABEL: f32 = 52.0;
 pub(super) struct SpeedLabel {
     pub(super) at: i64,
     pub(super) speed: f64,
-    pub(crate) rect: Rect,
+    pub(super) rect: Rect,
 }
 
 pub(super) fn speed_strip(tr: &TrackRect, scale: &Scale, c: Timed<&Clip>) -> Option<Rect> {
@@ -992,7 +992,7 @@ pub(super) fn elastic_target(
     Some((c.id, on))
 }
 
-pub(crate) fn elastic_keys(c: Timed<&Clip>) -> Vec<i64> {
+pub(super) fn elastic_keys(c: Timed<&Clip>) -> Vec<i64> {
     c.speed.as_ref().map_or(Vec::new(), |s| {
         s.keyframes()
             .iter()
@@ -1273,7 +1273,7 @@ pub(super) fn fade_target(
     best.map(|(_, id, on)| (id, on))
 }
 
-pub(crate) fn track_transition<'a>(
+pub(super) fn track_transition<'a>(
     p: &Project,
     track: TrackView<'a>,
     at: i64,
@@ -1570,12 +1570,7 @@ mod tests {
 
     use super::*;
 
-    pub(crate) fn clip(
-        id: ClipId,
-        media: MediaId,
-        start: i64,
-        duration: i64,
-    ) -> vidcut_project::model::Timed {
+    fn clip(id: ClipId, media: MediaId, start: i64, duration: i64) -> vidcut_project::model::Timed {
         vidcut_project::model::Timed {
             start,
             clip: Clip {
@@ -1704,10 +1699,10 @@ mod tests {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct HeaderParts {
-    pub(crate) icons: [Rect; 5],
-    pub(crate) name: Rect,
-    pub(crate) label: Rect,
+pub(super) struct HeaderParts {
+    pub(super) icons: [Rect; 5],
+    pub(super) name: Rect,
+    pub(super) label: Rect,
 }
 
 const HEADER_TOGGLE: f32 = 17.0;
@@ -1731,7 +1726,7 @@ pub(super) const SOURCE_ROW: f32 = HEADER_LINE + 2.0 * HEADER_GAP;
 
 pub(super) const TWO_LINES: f32 = 2.0 * HEADER_LINE + 3.0 * HEADER_GAP;
 
-pub(crate) fn header_parts(header: Rect) -> HeaderParts {
+pub(super) fn header_parts(header: Rect) -> HeaderParts {
     let h = HEADER_LINE.min(header.height() - 2.0).max(1.0);
     let top = (header.center().y - h / 2.0).round();
     let left = header.left().round();
