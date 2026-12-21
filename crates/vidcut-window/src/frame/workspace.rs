@@ -735,11 +735,7 @@ impl Workspace {
     fn headers_env<'a>(
         &'a self,
         project: Option<&'a Project>,
-        sheet_id: &SheetId,
     ) -> crate::panels::timeline::headers::HeadersEnv<'a> {
-        let selected_strip_clips =
-            project.map_or_else(Vec::new, |p| self.selected_strip_clips(p, sheet_id));
-        let current_strip_clip = project.and_then(|p| self.current_strip_clip(p, sheet_id));
         crate::panels::timeline::headers::HeadersEnv {
             project,
             snap: &self.snap,
@@ -749,8 +745,8 @@ impl Workspace {
             key_tray: self.pages.key_tray(),
             open_bin: (self.desk.left == crate::controls::labels::LeftTab::Pool)
                 .then_some(self.snap.pool.bin.as_str()),
-            selected_strip_clips,
-            current_strip_clip,
+            selected_strip_clips: &Vec::new,
+            current_strip_clip: &|| None,
             meter_width: self.viewer_meter_width(),
             subtitle_looks: &Vec::new,
         }
@@ -833,26 +829,39 @@ impl Workspace {
 
     pub(crate) fn timeline_toolbar(&mut self, ui: &mut egui::Ui, p: &Project, sheet_id: &SheetId) {
         let project = self.project_shared();
-        let selected_strip_clips = self.selected_strip_clips(p, sheet_id);
-        let current_strip_clip = self.current_strip_clip(p, sheet_id);
         let key = self
             .project()
             .and_then(crate::panels::timeline::view::shown_key);
         let bg = self.viewer.background();
         let offline_project = self.project_shared();
         let shown_project = self.shown_project();
-        let linked_selection = self.linked_selection();
+        let snap = &self.snap;
+        let selected_strip_clips = || {
+            crate::panels::export::thumbnail_timeline::selected_strip_clips(
+                p,
+                sheet_id,
+                snap.timeline.position,
+                &snap.selection.thumbnails,
+            )
+        };
+        let current_strip_clip = || {
+            crate::panels::export::thumbnail_timeline::current_strip_clip(
+                p,
+                sheet_id,
+                snap.timeline.position,
+            )
+        };
         let env = crate::panels::timeline::headers::HeadersEnv {
             project: Some(p),
-            snap: &self.snap,
+            snap,
             page: self.desk.page,
             clips_hidden: self.export.clips_hidden(),
             bus_assign_open: self.sound.bus_assign_open(),
             key_tray: self.pages.key_tray(),
             open_bin: (self.desk.left == crate::controls::labels::LeftTab::Pool)
                 .then_some(self.snap.pool.bin.as_str()),
-            selected_strip_clips,
-            current_strip_clip,
+            selected_strip_clips: &selected_strip_clips,
+            current_strip_clip: &current_strip_clip,
             meter_width: self.viewer_meter_width(),
             subtitle_looks: &Vec::new,
         };
@@ -869,20 +878,11 @@ impl Workspace {
             owner: self.desk.main_window,
             pickers: self.desk.pickers.as_ref(),
         };
-        let flag_env = crate::panels::timeline::flags::FlagEnv {
-            project: self.snap.project(),
-            sheet_id,
-            viewer: self.snap.viewer,
-            source_media: None,
-            selected_clips: &self.snap.selection.clips,
-        };
-        let _ = linked_selection;
         let mut timeline = std::mem::take(&mut self.timeline);
         let mut offline_out = None;
         let mut export_out = crate::panels::export::ExportOut::default();
         let mut monitor_send = Vec::new();
         let mut rec_send = Vec::new();
-        let _ = (flag_env, linked_selection);
         let out = {
             let mut offline_menu = |ui: &mut egui::Ui| {
                 offline_out = Some(self.viewer.offline_ref_menu(ui, offline_project.as_deref()));
@@ -918,15 +918,7 @@ impl Workspace {
         };
         self.timeline = timeline;
         if let Some(out) = offline_out {
-            if let Some(r) = out.send {
-                self.send_request(r);
-            }
-            if let Some(cmp) = out.compare {
-                self.viewer.compare_offline(cmp);
-            }
-            if let Some((t, fast)) = out.seek {
-                self.seek(PlayerId::Timeline, t, fast);
-            }
+            self.apply_offline_out(out);
         }
         self.apply_export_out(export_out);
         for req in monitor_send.into_iter().chain(rec_send) {
@@ -945,7 +937,7 @@ impl Workspace {
         sheet_id: &SheetId,
     ) {
         let mut timeline = std::mem::take(&mut self.timeline);
-        let env = self.headers_env(Some(p), sheet_id);
+        let env = self.headers_env(Some(p));
         let out = timeline.timeline_boxes(&env, ui, upper, lower, rows, p, sheet_id);
         self.timeline = timeline;
         self.apply_headers_out(sheet_id, Some(ui.ctx()), out);
@@ -976,7 +968,7 @@ impl Workspace {
         speech: bool,
     ) {
         let mut timeline = std::mem::take(&mut self.timeline);
-        let env = self.headers_env(Some(p), sheet_id);
+        let env = self.headers_env(Some(p));
         let out = timeline.timeline_actions_menu(&env, ui, p, sheet_id, speech);
         self.timeline = timeline;
         self.apply_headers_out(sheet_id, Some(ui.ctx()), out);
@@ -1026,8 +1018,8 @@ impl Workspace {
             key_tray: self.pages.key_tray(),
             open_bin: (self.desk.left == crate::controls::labels::LeftTab::Pool)
                 .then_some(self.snap.pool.bin.as_str()),
-            selected_strip_clips: Vec::new(),
-            current_strip_clip: None,
+            selected_strip_clips: &Vec::new,
+            current_strip_clip: &|| None,
             meter_width,
             subtitle_looks: &subtitle_looks,
         };
@@ -1065,8 +1057,8 @@ impl Workspace {
             key_tray: self.pages.key_tray(),
             open_bin: (self.desk.left == crate::controls::labels::LeftTab::Pool)
                 .then_some(self.snap.pool.bin.as_str()),
-            selected_strip_clips: Vec::new(),
-            current_strip_clip: None,
+            selected_strip_clips: &Vec::new,
+            current_strip_clip: &|| None,
             meter_width: self.sound.viewer_meter_width(Some(p)),
             subtitle_looks: &Vec::new,
         };
@@ -1125,9 +1117,12 @@ impl Workspace {
     }
 
     pub(crate) fn delete_track_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        if !self.timeline.has_delete_track() {
+            return;
+        }
         let project = self.project_shared();
         let mut timeline = std::mem::take(&mut self.timeline);
-        let env = self.headers_env(project.as_deref(), sheet_id);
+        let env = self.headers_env(project.as_deref());
         let out = timeline.delete_track_window(&env, sheet_id, ctx);
         self.timeline = timeline;
         self.apply_headers_out(sheet_id, Some(ctx), out);
@@ -1290,6 +1285,7 @@ impl Workspace {
             snap: &self.snap,
             live: &self.live,
             page: self.desk.page,
+            layout_locked: self.pages.locked(),
             keys,
             subtitle_looks: &Vec::new,
             grade_key_times,
@@ -1388,6 +1384,7 @@ impl Workspace {
             snap: &self.snap,
             live: &self.live,
             page,
+            layout_locked: self.pages.locked(),
             keys,
             subtitle_looks: &Vec::new,
             grade_key_times: None,
@@ -1481,6 +1478,7 @@ impl Workspace {
             snap: &self.snap,
             live: &self.live,
             page,
+            layout_locked: self.pages.locked(),
             keys,
             subtitle_looks: &Vec::new,
             grade_key_times: None,
@@ -1584,52 +1582,12 @@ impl Workspace {
             isolation: &mut isolation,
             alpha_mode: &mut alpha_mode,
         };
-        let mut mark_split_send = Vec::new();
-        let bindings = &self.snap.bindings;
+        let mut mark_split_choice = None;
+        let snap_ref = &self.snap;
         let mut mark_split_menu = |ui: &mut egui::Ui, frame: i64| {
-            if !splits_marks {
-                return;
+            if let Some((part, is_in)) = Self::mark_split_submenu(ui, snap_ref, splits_marks) {
+                mark_split_choice = Some((part, is_in, frame));
             }
-            ui.menu_button("Mark Split", |ui| {
-                for (part, is_in, action, label) in [
-                    (
-                        vidcut_project::model::MarkPart::Video,
-                        true,
-                        Action::MarkVideoIn,
-                        "Mark Video In",
-                    ),
-                    (
-                        vidcut_project::model::MarkPart::Video,
-                        false,
-                        Action::MarkVideoOut,
-                        "Mark Video Out",
-                    ),
-                    (
-                        vidcut_project::model::MarkPart::Audio,
-                        true,
-                        Action::MarkAudioIn,
-                        "Mark Audio In",
-                    ),
-                    (
-                        vidcut_project::model::MarkPart::Audio,
-                        false,
-                        Action::MarkAudioOut,
-                        "Mark Audio Out",
-                    ),
-                ] {
-                    if ui.button(bindings.named(label, action)).clicked() {
-                        let spec = Some(TimeSpec::Frames(frame));
-                        let (mark_in, out) = if is_in { (spec, None) } else { (None, spec) };
-                        mark_split_send.push(Request::Timeline(TimelineCommand::MarksSet {
-                            mark_in,
-                            out,
-                            duration: None,
-                            part: Some(part),
-                        }));
-                        ui.close();
-                    }
-                }
-            });
         };
         let viewer = &self.viewer;
         let hit_bin_rename = |_path: &str, _pos: egui::Pos2| None;
@@ -1665,6 +1623,7 @@ impl Workspace {
             snap: &self.snap,
             live: &self.live,
             page,
+            layout_locked: self.pages.locked(),
             keys: Default::default(),
             subtitle_looks: &subtitle_looks,
             grade_key_times: None,
@@ -1677,8 +1636,8 @@ impl Workspace {
         let mut timeline = std::mem::take(&mut self.timeline);
         let out = timeline.clicks(&env, ui, resp, p, sheet_id, upper, layout, &mut slots);
         self.timeline = timeline;
-        for r in mark_split_send {
-            self.send_request(r);
+        if let Some((part, is_in, frame)) = mark_split_choice {
+            self.mark_split_at(part, is_in, None, frame);
         }
         self.apply_drag_out(sheet_id, Some(ui.ctx()), out);
     }
@@ -1838,28 +1797,7 @@ impl Workspace {
             None => self.history_shown(),
             Some(_) => None,
         };
-        let shape_upper_lower = {
-            let one = crate::panels::timeline::TimelineView::one_timeline(self.desk.page);
-            let hbar_h = self.timeline.scrollbar_height(self.desk.page);
-            let hbar_space = if hbar_h > 0.0 { hbar_h + 2.0 } else { 0.0 };
-            let tray_h = self.tray_height(sheet_id, ui.spacing());
-            let (uh, gap) = match one {
-                true => (0.0, 0.0),
-                false => {
-                    let shape = history_shown.as_deref().unwrap_or(p);
-                    (
-                        crate::panels::timeline::widgets::upper_height(
-                            shape,
-                            &shape.open_sheet(),
-                            false,
-                        ) - 6.0,
-                        6.0,
-                    )
-                }
-            };
-            let _ = (hbar_space, gap, uh);
-            tray_h
-        };
+        let tray_height = self.tray_height(sheet_id, ui.spacing());
         let history_swallowed = self
             .dialogs
             .history_swallows(ui, full, history_shown.is_some());
@@ -1899,7 +1837,7 @@ impl Workspace {
                     .as_ref()
                     .filter(|m| m.focus)
                     .and_then(|m| m.lit.range),
-                tray_height: shape_upper_lower,
+                tray_height,
                 tiles: tiles.as_deref(),
                 hovered_media,
                 typing: &typing_refs,
@@ -1929,6 +1867,9 @@ impl Workspace {
         };
         self.timeline = timeline;
         self.desk.tiles = tiles;
+        if let Some(to) = frame.scrollbar_seek {
+            self.seek(PlayerId::Timeline, to, true);
+        }
         let audio_page = self.desk.page == Page::Audio;
         let mut headers = ui.new_child(egui::UiBuilder::new().max_rect(frame.lower_rect));
         headers.set_clip_rect(frame.rows_clip.intersect(ui.clip_rect()));
@@ -1991,7 +1932,7 @@ impl Workspace {
                 history_shown: None,
                 history_swallowed,
                 marks_focus: None,
-                tray_height: shape_upper_lower,
+                tray_height,
                 tiles: None,
                 hovered_media,
                 typing: &[],
@@ -2048,7 +1989,7 @@ impl Workspace {
                 history_shown: None,
                 history_swallowed,
                 marks_focus: None,
-                tray_height: shape_upper_lower,
+                tray_height,
                 tiles: None,
                 hovered_media,
                 typing: &[],
@@ -5543,10 +5484,15 @@ impl Workspace {
         self.mark_split_at(part, is_in, media, frame);
     }
 
-    pub(crate) fn mark_split_menu(&self, ui: &mut egui::Ui, media: Option<MediaId>, frame: i64) {
-        if !self.splits_marks() {
-            return;
+    fn mark_split_submenu(
+        ui: &mut egui::Ui,
+        snap: &Snapshot,
+        splits_marks: bool,
+    ) -> Option<(MarkPart, bool)> {
+        if !splits_marks {
+            return None;
         }
+        let mut picked = None;
         ui.menu_button("Mark Split", |ui| {
             for (part, is_in, action, label) in [
                 (MarkPart::Video, true, Action::MarkVideoIn, "Mark Video In"),
@@ -5564,16 +5510,23 @@ impl Workspace {
                     "Mark Audio Out",
                 ),
             ] {
-                let key = self.snap.bindings.first(action).unwrap_or_default();
+                let key = snap.bindings.first(action).unwrap_or_default();
                 if ui
                     .add(egui::Button::new(label).shortcut_text(key))
                     .clicked()
                 {
-                    self.mark_split_at(part, is_in, media, frame);
+                    picked = Some((part, is_in));
                     ui.close();
                 }
             }
         });
+        picked
+    }
+
+    pub(crate) fn mark_split_menu(&self, ui: &mut egui::Ui, media: Option<MediaId>, frame: i64) {
+        if let Some((part, is_in)) = Self::mark_split_submenu(ui, &self.snap, self.splits_marks()) {
+            self.mark_split_at(part, is_in, media, frame);
+        }
     }
 
     fn mark_split_at(&self, part: MarkPart, is_in: bool, media: Option<MediaId>, frame: i64) {
@@ -7297,27 +7250,6 @@ impl Workspace {
             self.color_clip(),
             self.snap.timeline.position,
             &self.snap.selection.thumbnails,
-        )
-    }
-
-    pub(crate) fn selected_strip_clips(&self, p: &Project, sheet_id: &SheetId) -> Vec<ClipId> {
-        crate::panels::export::thumbnail_timeline::selected_strip_clips(
-            p,
-            sheet_id,
-            self.snap.timeline.position,
-            &self.snap.selection.thumbnails,
-        )
-    }
-
-    pub(crate) fn current_strip_clip<'a>(
-        &self,
-        p: &'a Project,
-        sheet_id: &SheetId,
-    ) -> Option<&'a vidcut_project::model::Clip> {
-        crate::panels::export::thumbnail_timeline::current_strip_clip(
-            p,
-            sheet_id,
-            self.snap.timeline.position,
         )
     }
 
