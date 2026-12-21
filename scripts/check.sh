@@ -906,6 +906,7 @@ panels/sound/track_equalizer.rs cross:timeline
 panels/sound/track_equalizer.rs impl_workspace
 panels/sound/track_equalizer.rs upward
 panels/sound/track_leveler.rs cross:inspector
+panels/sound/track_leveler.rs impl_workspace
 panels/sound/track_leveler.rs upward
 panels/sound/track_pan.rs impl_workspace
 panels/sound/track_pan.rs upward
@@ -1042,6 +1043,7 @@ panels/viewer/placing.rs upward
 panels/viewer/reframe.rs cross:inspector
 panels/viewer/reframe.rs impl_workspace
 panels/viewer/reframe.rs upward
+panels/viewer/shuttle.rs impl_workspace
 panels/viewer/shuttle.rs upward
 panels/viewer/trim_views.rs cross:timeline
 panels/viewer/trim_views.rs impl_workspace
@@ -1051,15 +1053,72 @@ win_layer_err=$(
   py=$(command -v python3 || command -v python); "$py" - "$tmp_check/step26_allow" <<'PY'
 import re, sys
 from pathlib import Path
+
+def strip_cfg_test(s: str) -> str:
+    out = []
+    i, n = 0, len(s)
+    pat = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+    while i < n:
+        m = pat.search(s, i)
+        if not m:
+            out.append(s[i:])
+            break
+        out.append(s[i:m.start()])
+        j = m.end()
+        while j < n:
+            while j < n and s[j].isspace():
+                j += 1
+            if j < n and s[j] == "#":
+                j += 1
+                while j < n and s[j].isspace():
+                    j += 1
+                if j < n and s[j] == "[":
+                    b = 1
+                    j += 1
+                    while j < n and b > 0:
+                        if s[j] == "[":
+                            b += 1
+                        elif s[j] == "]":
+                            b -= 1
+                        j += 1
+                    continue
+            break
+        depth = 0
+        opened = False
+        while j < n:
+            c = s[j]
+            if c == '"':
+                j += 1
+                while j < n and s[j] != '"':
+                    if s[j] == "\\":
+                        j += 1
+                    j += 1
+                j += 1
+                continue
+            if c == "{":
+                depth += 1
+                opened = True
+            elif c == "}":
+                if opened:
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                else:
+                    break
+            elif not opened and c in ";,":
+                j += 1
+                break
+            j += 1
+        i = j
+    return "".join(out)
+
 allow = {l.strip() for l in Path(sys.argv[1]).read_text().splitlines() if l.strip()}
 root = Path("crates/vidcut-window/src")
 found = set()
 for f in sorted(root.rglob("*.rs")):
     rel = f.relative_to(root).as_posix()
-    text = f.read_text(encoding="utf-8")
-    m = re.search(r"(?m)^#\[cfg\(test\)\]", text)
-    if m:
-        text = text[:m.start()]
+    text = strip_cfg_test(f.read_text(encoding="utf-8"))
     parts = rel.split("/")
     layer = parts[0]
     if layer == "controls":
@@ -1072,7 +1131,7 @@ for f in sorted(root.rglob("*.rs")):
         for mm in re.finditer(r"crate::panels::([a-z0-9_]+)", text):
             if mm.group(1) != panel:
                 found.add(f"{rel} cross:{mm.group(1)}")
-        if re.search(r"\bimpl\s+Workspace\b", text):
+        if re.search(r"\bimpl\s+(?:[A-Za-z0-9_]+::)*Workspace\b", text):
             found.add(f"{rel} impl_workspace")
     elif layer == "pages":
         if re.search(r"crate::frame::", text):
