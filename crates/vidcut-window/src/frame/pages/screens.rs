@@ -8,7 +8,7 @@ use vidcut_project::model::SheetId;
 
 use crate::pages::screens::*;
 
-pub(crate) const SECOND: Separate = Separate {
+const SECOND: Separate = Separate {
     title: SECOND_TITLE,
     file: "window-second-screen.json",
     size: [1280.0, 720.0],

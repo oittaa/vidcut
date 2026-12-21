@@ -92,7 +92,7 @@ impl Workspace {
             Item::Mixer if self.desk.page == Page::Audio => {
                 ui.toggle_value(&mut self.pages.audio_mut().mixer, "Mixer")
             }
-            Item::Mixer => ui.toggle_value(&mut self.pages.mixer(), "Mixer"),
+            Item::Mixer => ui.toggle_value(self.pages.mixer_mut(), "Mixer"),
             Item::Meters => ui.toggle_value(&mut self.pages.audio_mut().meters, "Meters"),
             Item::Inspector if self.desk.page == Page::Edit => {
                 ui.toggle_value(&mut self.pages.edit_mut().inspector, "Inspector")
@@ -102,7 +102,7 @@ impl Workspace {
             Item::Palette => {
                 let r = ui
                     .selectable_label(
-                        self.pages.palette_mut().open,
+                        self.pages.palette().open,
                         egui_phosphor::regular::MAGNIFYING_GLASS,
                     )
                     .on_hover_text("Command Palette");
