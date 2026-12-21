@@ -727,6 +727,7 @@ fn run_work(
                         size,
                         finish,
                         decoder.as_ref(),
+                        &vidcut_render::Caches::default(),
                     )
                     .map_err(|e| Error::media(e.to_string()))
                     .map(|(w, h, rgb)| {

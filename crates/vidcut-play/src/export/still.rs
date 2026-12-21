@@ -16,11 +16,12 @@ fn png(
     sizes: Sizes,
     finish: Finish<'_>,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    caches: &vidcut_render::Caches,
 ) -> Result<Vec<u8>> {
     vidcut_media::cancel::stop()?;
     vidcut_media::init();
     let pixel = format::Pixel::RGB24;
-    let mut frames = renderer::frames(fps, sizes, pixel, finish, decoder)?;
+    let mut frames = renderer::frames_cached(fps, sizes, pixel, finish, decoder, caches)?;
     frames.read_piece(piece);
     let frame = frames
         .next_frame()?
@@ -34,12 +35,13 @@ fn float_frame(
     size: (u32, u32),
     finish: Finish<'_>,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    caches: &vidcut_render::Caches,
 ) -> Result<ffmpeg::frame::Video> {
     vidcut_media::cancel::stop()?;
     vidcut_media::init();
     let pixel = format::Pixel::GBRPF32LE;
     let sizes = Sizes::whole(size);
-    let mut frames = renderer::frames(fps, sizes, pixel, finish, decoder)?;
+    let mut frames = renderer::frames_cached(fps, sizes, pixel, finish, decoder, caches)?;
     frames.read_piece(piece);
     frames
         .next_frame()?
@@ -52,8 +54,9 @@ pub fn floats_sized(
     size: (u32, u32),
     finish: Finish<'_>,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    caches: &vidcut_render::Caches,
 ) -> Result<(u32, u32, Vec<[f32; 3]>)> {
-    let frame = float_frame(piece, fps, size, finish, decoder)?;
+    let frame = float_frame(piece, fps, size, finish, decoder, caches)?;
     Ok(floats_of(&frame))
 }
 
@@ -80,8 +83,9 @@ pub fn write_exr(
     finish: Finish<'_>,
     path: &Path,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    caches: &vidcut_render::Caches,
 ) -> Result<()> {
-    let frame = float_frame(piece, fps, size, finish, decoder)?;
+    let frame = float_frame(piece, fps, size, finish, decoder, caches)?;
     let (w, h) = (frame.width(), frame.height());
     let row = w as usize * 4;
     let mut planes = Vec::with_capacity(row * h as usize * 3);
@@ -153,8 +157,9 @@ pub fn write_png(
     finish: Finish<'_>,
     path: &Path,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
+    caches: &vidcut_render::Caches,
 ) -> Result<()> {
-    let bytes = png(piece, fps, sizes, finish, decoder)?;
+    let bytes = png(piece, fps, sizes, finish, decoder, caches)?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
