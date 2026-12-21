@@ -12,14 +12,7 @@ pub(super) const RAMP_RATE: f64 = 1.4;
 pub(super) const RAMP_MIN: f64 = 0.5;
 pub(super) const RAMP_MAX: f64 = 64.0;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Jkl {
-    Play(f64),
-    Ramp(f64),
-    Step(f64),
-    Slow(f64),
-    Stop,
-}
+pub(crate) use crate::controls::jkl::Jkl;
 
 #[derive(Debug, Default)]
 pub(crate) struct Shuttle {

@@ -8083,7 +8083,10 @@ impl Workspace {
         picker: &mut crate::panels::inspector::looks::Picker,
         current: Result<vidcut_settings::looks::Styled, String>,
     ) -> Option<vidcut_settings::looks::Styled> {
-        let (picked, said) = self.inspector.look_picker(ui, &self.live, picker, current);
+        let (picked, said) = self
+            .inspector
+            .looks_mut()
+            .look_picker(ui, &self.live, picker, current);
         if let Some(msg) = said {
             self.say(msg);
         }

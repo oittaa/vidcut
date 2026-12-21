@@ -25,7 +25,7 @@ use crate::controls::theme::dim;
 use crate::frame::shortcuts::Fired;
 use crate::frame::workspace::Workspace;
 use crate::panels::timeline::geometry::{Bands, Rows, Scale, TrackRect};
-use crate::panels::viewer::shuttle::Jkl;
+use crate::controls::jkl::Jkl;
 use vidcut_project::lookup::furthest;
 use vidcut_project::model::Edge;
 use vidcut_project::{lookup, model};

@@ -699,7 +699,6 @@ panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
 panels/pool/sync_clips.rs upward
 panels/pool/timelines.rs upward
-panels/text/subtitles.rs cross:inspector
 panels/text/subtitles.rs impl_workspace
 panels/text/subtitles.rs upward
 panels/text/transcription.rs impl_workspace
@@ -722,7 +721,6 @@ panels/timeline/multicam.rs upward
 panels/timeline/paint.rs upward
 panels/timeline/pane.rs impl_workspace
 panels/timeline/pane.rs upward
-panels/timeline/tools.rs cross:viewer
 panels/timeline/tools.rs impl_workspace
 panels/timeline/tools.rs upward
 panels/timeline/view.rs upward
@@ -734,7 +732,6 @@ panels/viewer/mod.rs impl_workspace
 panels/viewer/mod.rs upward
 panels/viewer/onscreen.rs impl_workspace
 panels/viewer/onscreen.rs upward
-panels/viewer/placing.rs cross:color
 panels/viewer/placing.rs impl_workspace
 panels/viewer/placing.rs upward
 panels/viewer/shuttle.rs upward

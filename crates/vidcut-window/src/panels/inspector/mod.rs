@@ -1,5 +1,5 @@
 mod leveler;
-pub(crate) mod looks;
+pub(crate) use crate::controls::looks;
 mod noise;
 mod path_settings;
 mod reverb;

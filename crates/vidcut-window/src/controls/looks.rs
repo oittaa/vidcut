@@ -35,14 +35,14 @@ impl Looks {
         }
     }
 
-    pub(super) fn reread(&mut self) {
+    pub(crate) fn reread(&mut self) {
         self.subtitles = bridge::ask().looks(LookKind::Subtitles);
         self.titles = bridge::ask().looks(LookKind::Titles);
         self.read = Some(Instant::now());
     }
 }
 
-pub(super) fn same_look(look: &Look, styled: &Styled) -> bool {
+pub(crate) fn same_look(look: &Look, styled: &Styled) -> bool {
     match (&look.styled, styled) {
         (Styled::Subtitles(a), Styled::Subtitles(b)) => a.style == b.style,
         (a, b) => a == b,
@@ -116,7 +116,7 @@ fn built_in(looks: &[Look], name: &str) -> bool {
         .any(|l| l.built_in && l.name.to_lowercase() == name.trim().to_lowercase())
 }
 
-impl crate::panels::inspector::Inspector {
+impl Looks {
     pub(crate) fn look_picker(
         &mut self,
         ui: &mut egui::Ui,
@@ -131,7 +131,7 @@ impl crate::panels::inspector::Inspector {
             match answer {
                 Ok(_) => {
                     said = Some(what.clone());
-                    self.looks.reread();
+                    self.reread();
                     picker.step = Step::Choosing;
                     picker.error.clear();
                 }
@@ -139,7 +139,7 @@ impl crate::panels::inspector::Inspector {
             }
             picker.asking = None;
         }
-        let looks = self.looks.of(picker.kind).to_vec();
+        let looks = self.of(picker.kind).to_vec();
         let shown = current.as_ref().ok().and_then(|c| matching(&looks, c));
         let mut picked = None;
         ui.horizontal(|ui| {
@@ -290,7 +290,7 @@ impl crate::panels::inspector::Inspector {
     }
 }
 
-pub(super) const SHADOW_INK: &str = "#000000";
+pub(crate) const SHADOW_INK: &str = "#000000";
 
 pub(crate) struct Usual<'a> {
     size: &'a str,
@@ -330,7 +330,7 @@ impl<'a> Usual<'a> {
         }
     }
 
-    pub(super) fn title(size: &'a str) -> Self {
+    pub(crate) fn title(size: &'a str) -> Self {
         Self {
             size,
             outline: "#000000",
@@ -352,7 +352,7 @@ pub(crate) struct Parts {
     pub(crate) outline: Option<SubtitleOutline>,
     pub(crate) background: Option<SubtitleBackground>,
     pub(crate) shadow: Option<TitleShadow>,
-    pub(super) frame: Option<[f64; 2]>,
+    pub(crate) frame: Option<[f64; 2]>,
 }
 
 impl Parts {
@@ -368,7 +368,7 @@ impl Parts {
         }
     }
 
-    pub(super) fn of_title(s: &TitleStyle) -> Self {
+    pub(crate) fn of_title(s: &TitleStyle) -> Self {
         Self {
             font: s.font.clone(),
             size: s.size,
@@ -380,7 +380,7 @@ impl Parts {
         }
     }
 
-    pub(super) fn title(self) -> TitleStyle {
+    pub(crate) fn title(self) -> TitleStyle {
         TitleStyle {
             font: self.font,
             size: self.size,
@@ -442,7 +442,7 @@ pub(crate) struct ShapeFields {
 }
 
 impl ShapeFields {
-    pub(super) fn load(s: Option<&TitleShape>, frame: [f64; 2]) -> Self {
+    pub(crate) fn load(s: Option<&TitleShape>, frame: [f64; 2]) -> Self {
         let center = s.and_then(|s| s.center);
         Self {
             width: plain(s.map(|s| s.size[0])),
@@ -455,7 +455,7 @@ impl ShapeFields {
         }
     }
 
-    pub(super) fn shape(
+    pub(crate) fn shape(
         &self,
         stored: Option<&TitleShape>,
         frame: [f64; 2],
@@ -679,12 +679,12 @@ impl TextFields {
         out
     }
 
-    pub(super) fn whole_opacity(&self, stored: Option<f64>) -> Result<Option<f64>, String> {
+    pub(crate) fn whole_opacity(&self, stored: Option<f64>) -> Result<Option<f64>, String> {
         let shown = stored.map(|o| (o * 100.0).round() as u32);
         Ok(kept_whole(&self.opacity, shown, (0, 100), "opacity")?.map(|p| f64::from(p) / 100.0))
     }
 
-    pub(super) fn whole_shadow(
+    pub(crate) fn whole_shadow(
         &self,
         stored: Option<&TitleShadow>,
     ) -> Result<[Option<f64>; 2], String> {

@@ -19,7 +19,7 @@ use vidcut_settings::shortcuts::Action;
 use crate::bridge::{self, Place};
 use crate::controls::kept::landing;
 use crate::frame::workspace::Workspace;
-use crate::panels::color::window_overlay::Framing;
+use crate::controls::framing::Framing;
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::picture::takes_effects;
 

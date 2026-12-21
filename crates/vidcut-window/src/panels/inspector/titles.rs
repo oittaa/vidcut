@@ -898,7 +898,7 @@ impl Inspector {
                     &Styled::Titles(TitleLook::of(s, opacity)),
                 )
             });
-            let (picked_look, said) = self.look_picker(ui, live, &mut picker, current);
+            let (picked_look, said) = self.looks.look_picker(ui, live, &mut picker, current);
             if said.is_some() {
                 title_out.say = said;
             }

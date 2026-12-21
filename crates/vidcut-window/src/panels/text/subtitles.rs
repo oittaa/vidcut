@@ -24,7 +24,7 @@ use crate::controls::folders::Kind;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::panels::inspector::looks::{Parts, Picker, TextFields, Usual, kept_plain, plain};
+use crate::controls::looks::{Parts, Picker, TextFields, Usual, kept_plain, plain};
 use vidcut_project::lookup;
 
 #[derive(Debug)]
@@ -1694,7 +1694,7 @@ impl Workspace {
         let size_hint = format!("{}% of the picture", percent(Some(SubtitleStyle::SIZE)));
         let outline_hint = format!(
             "{} pixel",
-            crate::panels::inspector::looks::plain(Some(SubtitleStyle::STROKE))
+            crate::controls::looks::plain(Some(SubtitleStyle::STROKE))
         );
         let fonts = cached_font_choices(ui.ctx());
         let mut hovered_font = None;
