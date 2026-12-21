@@ -82,6 +82,12 @@ pub(crate) struct InspectorPanelState {
     pub(crate) acts: Vec<Act>,
 }
 
+impl InspectorPanelState {
+    pub(crate) fn needs_plugin_groups(&self, tab: Tab) -> bool {
+        tab == Tab::Audio && !self.sounds.is_empty()
+    }
+}
+
 impl Inspector {
     pub(super) fn generator_section(
         &mut self,
@@ -877,7 +883,7 @@ impl Inspector {
             Act::Direction(to) => {
                 out.merge(self.send_speeds(env, (paced, false), None, |d, _| to.turn(d)))
             }
-            Act::SpeedEase(ease) => out.send.extend(self.ease_sections(paced, ease)),
+            Act::SpeedEase(ease) => out.push_batch(self.ease_sections(paced, ease)),
             Act::Ripple(on) => self.ripple = Some(on),
             Act::Retime(r) => {
                 let ids: Vec<ClipId> = paced.iter().map(|c| c.id).collect();
@@ -1031,10 +1037,10 @@ impl Inspector {
             Act::KeyEase(key, ease) => out
                 .send
                 .extend(self.ease_key(sheet_id, key, ease, chosen, sounds, env)),
-            Act::ResetChannel(field) => out.send.extend(self.reset_channel(field, chosen, env)),
-            Act::ResetCenter(axis) => out
-                .send
-                .extend(self.reset_center(sheet_id, axis, chosen, env)),
+            Act::ResetChannel(field) => out.push_batch(self.reset_channel(field, chosen, env)),
+            Act::ResetCenter(axis) => {
+                out.push_batch(self.reset_center(sheet_id, axis, chosen, env))
+            }
             Act::EffectSet(n, change) => out
                 .send
                 .extend(self.send_effect_set(chosen, n, *change, env)),
@@ -1049,18 +1055,18 @@ impl Inspector {
                     out.seek = Some(t);
                 }
             }
-            Act::GroupKey(tool, ease) => out
-                .send
-                .extend(self.key_group(sheet_id, tool, ease, chosen, env)),
+            Act::GroupKey(tool, ease) => {
+                out.push_batch(self.key_group(sheet_id, tool, ease, chosen, env))
+            }
             Act::AudioGroupStep(dir) => {
                 if let Some(t) = self.step_audio_group(sheet_id, dir, sounds, env) {
                     out.seek = Some(t);
                 }
             }
-            Act::AudioGroupKey(ease) => out
-                .send
-                .extend(self.key_audio_group(sheet_id, ease, sounds, env)),
-            Act::AudioGroupReset => out.send.extend(self.reset_audio_group(sounds)),
+            Act::AudioGroupKey(ease) => {
+                out.push_batch(self.key_audio_group(sheet_id, ease, sounds, env))
+            }
+            Act::AudioGroupReset => out.push_batch(self.reset_audio_group(sounds)),
             Act::EffectReset(n) => {
                 if let Some(c) = chosen.first() {
                     out.send
@@ -1137,9 +1143,10 @@ impl Inspector {
                 } else {
                     set.gain_db = Some(0.0);
                 }
-                out.send
-                    .push(Request::Picture(PictureCommand::KeyframesRemove { target }));
-                out.send.push(Request::Edit(EditCommand::ClipSet(set)));
+                out.push_batch([
+                    Request::Picture(PictureCommand::KeyframesRemove { target }),
+                    Request::Edit(EditCommand::ClipSet(set)),
+                ]);
             }
         }
         out
@@ -1464,7 +1471,7 @@ impl Inspector {
                 .title_dialog
                 .as_ref()
                 .is_some_and(|d| Some(d.clip()) == self.pinned))
-            && (has_first || tab == Tab::Video)
+            && (!has_first || tab == Tab::Video)
     }
 
     pub(crate) fn set_audio_track(&mut self, id: Option<TrackId>) {
@@ -1649,9 +1656,7 @@ impl Inspector {
             }));
         }
     }
-}
 
-impl crate::panels::inspector::Inspector {
     pub(crate) fn inspector_commits(&self) -> bool {
         self.commit
     }
