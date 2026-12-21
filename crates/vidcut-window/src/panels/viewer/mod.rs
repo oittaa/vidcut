@@ -133,7 +133,7 @@ fn save_viewer_background(bg: vidcut_commands::ViewerBackground) {
     crate::bridge::ask().save_viewer_background(bg);
 }
 
-pub(super) const ACTIVE_ANGLE: Color32 = Color32::from_rgb(230, 50, 50);
+pub(crate) use crate::controls::theme::ACTIVE_ANGLE;
 const VIEWER_CHECKER_TILE: f32 = 8.0;
 const TIMECODE_FONT: FontId = FontId::monospace(18.0);
 
@@ -177,37 +177,7 @@ fn paint_viewer_background(
     }
 }
 
-pub(crate) struct GridCell {
-    pub(crate) number: Option<usize>,
-    pub(crate) label: Option<String>,
-    pub(crate) media: Option<MediaId>,
-    pub(crate) frame: Option<f64>,
-    pub(crate) active: bool,
-    pub(crate) outlined: bool,
-}
-
-pub(crate) fn grid_pictures(
-    area: Rect,
-    p: &Project,
-    count: usize,
-    shape: Option<(usize, usize)>,
-) -> Vec<Rect> {
-    let aspect = p.width() as f32 / p.height().max(1) as f32;
-    let (cols, rows) = shape.unwrap_or_else(|| {
-        let cols = (1..=count).find(|c| c * c >= count).unwrap_or(1);
-        (cols, count.div_ceil(cols).max(1))
-    });
-    let size = vec2(area.width() / cols as f32, area.height() / rows as f32);
-    (0..count)
-        .map(|i| {
-            let cell = Rect::from_min_size(
-                area.min + vec2(size.x * (i % cols) as f32, size.y * (i / cols) as f32),
-                size,
-            );
-            fit(cell.shrink(6.0), aspect)
-        })
-        .collect()
-}
+pub(crate) use crate::controls::grid::{GridCell, grid_pictures};
 
 #[derive(Clone)]
 pub(crate) struct TwoUp {
@@ -908,7 +878,7 @@ impl Workspace {
         );
         if self.desk.page == Page::Color && mode == ViewerMode::Timeline {
             if area_resp
-                .dnd_hover_payload::<crate::panels::gallery::Dragged>()
+                .dnd_hover_payload::<crate::controls::drag::DraggedStills>()
                 .is_some()
             {
                 let stroke = Stroke::new(2.0, theme::colors().accent);
@@ -920,7 +890,7 @@ impl Workspace {
                 );
             }
             if let Some(dragged) =
-                area_resp.dnd_release_payload::<crate::panels::gallery::Dragged>()
+                area_resp.dnd_release_payload::<crate::controls::drag::DraggedStills>()
                 && let Some(still) = dragged.0.first()
             {
                 self.apply_still(sheet_id, *still);
@@ -3377,46 +3347,7 @@ fn format_shuttle_speed(speed: f64) -> String {
     }
 }
 
-pub(crate) fn timecode_input(
-    text: &str,
-    shown: &str,
-    dropped: i64,
-    digits: usize,
-) -> Option<String> {
-    let text = text.trim();
-    let relative = text.starts_with(['+', '-']);
-    let t = text.trim_start_matches(['+', '-', '=']);
-    if t.is_empty() {
-        return None;
-    }
-    if t.chars().all(|c| c.is_ascii_digit()) {
-        let width = 6 + digits;
-        let padded = format!("{t:0>width$}");
-        let d = &padded[padded.len() - width..];
-        let kept = shown_places(shown, digits)
-            .filter(|_| !relative)
-            .unwrap_or_else(|| "0".repeat(width));
-        let cut = width.saturating_sub(t.len());
-        let place = |a: usize, b: usize| if b <= cut { &kept[a..b] } else { &d[a..b] };
-        let field = |a: usize, b: usize| place(a, b).parse::<i64>().unwrap_or(0);
-        let (m, s, mut f) = (field(2, 4), field(4, 6), field(6, width));
-        if s == 0 && f < dropped && m % 10 != 0 {
-            f = dropped;
-        }
-        return Some(format!("{}:{m:02}:{s:02}:{f:0digits$}", place(0, 2)));
-    }
-    Some(t.to_string())
-}
-
-fn shown_places(shown: &str, digits: usize) -> Option<String> {
-    let parts: Vec<&str> = shown.trim().split([':', ';']).collect();
-    let fits = parts.len() == 4
-        && parts
-            .iter()
-            .zip([2, 2, 2, digits])
-            .all(|(p, n)| p.len() == n && p.bytes().all(|b| b.is_ascii_digit()));
-    fits.then(|| parts.concat())
-}
+pub(crate) use crate::controls::timecode::timecode_input;
 
 impl ViewerUi {
     pub(crate) fn opened(&self, panel: GuiPanel) -> Option<bool> {

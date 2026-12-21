@@ -13,6 +13,10 @@ pub(crate) fn wake(ctx: &egui::Context) -> bridge::Wake {
     Arc::new(move || ctx.request_repaint())
 }
 
+pub(crate) fn repaint_in(ctx: &egui::Context, wait: std::time::Duration) {
+    ctx.request_repaint_after(wait);
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Picture {
     pub(crate) texture: Option<egui::TextureId>,

@@ -769,6 +769,8 @@ pub(crate) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Opti
     picked
 }
 
+pub(crate) const ACTIVE_ANGLE: Color32 = Color32::from_rgb(230, 50, 50);
+
 pub(crate) fn fit(avail: egui::Rect, aspect: f32) -> egui::Rect {
     let (w, h) = (avail.width(), avail.height());
     let size = if w / h.max(1.0) > aspect {
