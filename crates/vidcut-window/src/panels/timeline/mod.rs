@@ -232,7 +232,7 @@ pub(crate) struct TimelineView {
     automation: crate::panels::timeline::automation::AutomationView,
     index: crate::panels::timeline::edit_index::IndexView,
     vca_tracks: vca_tracks::VcaTracksUi,
-    title_thumbs: crate::panels::library::title_browser::Thumbs,
+    title_thumbs: crate::controls::title_thumbs::Thumbs,
 }
 
 impl Default for TimelineView {

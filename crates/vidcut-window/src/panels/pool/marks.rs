@@ -8,7 +8,7 @@ use vidcut_project::time::TimeSpec;
 
 pub(crate) struct MarkEnv<'a> {
     pub(crate) page: Page,
-    pub(crate) hover: Option<&'a crate::panels::pool::PoolHover>,
+    pub(crate) hover: Option<&'a crate::controls::pool_types::PoolHover>,
     pub(crate) viewer: ViewerMode,
     pub(crate) source_position: i64,
     pub(crate) source_frames: i64,
@@ -61,7 +61,7 @@ pub(crate) fn mark_clip(env: &MarkEnv<'_>) -> MarkOut {
     if env.page == Page::Export {
         return MarkOut::None;
     }
-    if let Some(crate::panels::pool::PoolHover::Timeline(id, f)) = env.hover {
+    if let Some(crate::controls::pool_types::PoolHover::Timeline(id, f)) = env.hover {
         let auto_select = env.page == Page::Edit;
         return send(Request::Timeline(TimelineCommand::MarksClip {
             at: Some(TimeSpec::Frames(*f)),
@@ -138,7 +138,7 @@ pub(crate) fn mark(env: &MarkEnv<'_>, is_in: bool) -> MarkOut {
     if env.page == Page::Export {
         return MarkOut::ExportMark(is_in);
     }
-    if let Some(crate::panels::pool::PoolHover::Timeline(id, f)) = env.hover {
+    if let Some(crate::controls::pool_types::PoolHover::Timeline(id, f)) = env.hover {
         if env.timeline_frames > 0 {
             let value = if is_in { *f } else { f + 1 }.clamp(0, env.timeline_frames);
             let mut set = MediaMarksSet {
@@ -222,8 +222,8 @@ pub(crate) fn mark(env: &MarkEnv<'_>, is_in: bool) -> MarkOut {
 
 pub(crate) fn mark_target(env: &MarkEnv<'_>) -> (Option<MediaId>, i64) {
     match (env.hover, env.source_at) {
-        (Some(crate::panels::pool::PoolHover::Media(m, f)), _) => (Some(*m), *f),
-        (Some(crate::panels::pool::PoolHover::Timeline(_, f)), _) => (None, *f),
+        (Some(crate::controls::pool_types::PoolHover::Media(m, f)), _) => (Some(*m), *f),
+        (Some(crate::controls::pool_types::PoolHover::Timeline(_, f)), _) => (None, *f),
         (None, Some((m, f))) => (Some(m), f),
         (None, None) => (None, env.timeline_position),
     }
@@ -234,7 +234,7 @@ pub(crate) fn clear_marks(env: &MarkEnv<'_>) -> MarkOut {
         return MarkOut::ExportClear;
     }
     match env.hover {
-        Some(crate::panels::pool::PoolHover::Timeline(id, _)) => {
+        Some(crate::controls::pool_types::PoolHover::Timeline(id, _)) => {
             return send(Request::Media(MediaCommand::MediaMarksClear {
                 media: None,
                 compound: None,
@@ -242,7 +242,7 @@ pub(crate) fn clear_marks(env: &MarkEnv<'_>) -> MarkOut {
                 part: None,
             }));
         }
-        Some(crate::panels::pool::PoolHover::Media(id, _)) => {
+        Some(crate::controls::pool_types::PoolHover::Media(id, _)) => {
             return send(Request::Media(MediaCommand::MediaMarksClear {
                 media: Some(*id),
                 compound: None,

@@ -459,7 +459,9 @@ impl Workspace {
         };
         let elastic_view = self.timeline.elastic_clip(drawn);
         let hovered_media = match self.pool.hovered() {
-            (_, Some(id)) | (Some(crate::panels::pool::PoolHover::Media(id, _)), None) => Some(*id),
+            (_, Some(id)) | (Some(crate::controls::pool_types::PoolHover::Media(id, _)), None) => {
+                Some(*id)
+            }
             _ => None,
         };
         let assets = Assets {

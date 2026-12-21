@@ -3,52 +3,12 @@ use vidcut_commands::{
     ClipRef, EditCommand, EditCompound, MediaCommand, MulticamClip, OneOrMany, Request,
     TimelineCommand, TimelineRef,
 };
-use vidcut_project::model::{AngleSync, ClipId, MediaId, MulticamAudio, Settings, TimelineId};
-use vidcut_project::time::{Rational, TimeSpec, format_timecode};
+use vidcut_project::model::{AngleSync, MediaId, MulticamAudio, Settings, TimelineId};
+use vidcut_project::time::{Rational, TimeSpec};
 
 use crate::controls::ask::Ask;
 
-#[derive(Debug)]
-enum Making {
-    Clips(Vec<ClipId>),
-    Marks,
-    Pool,
-}
-
-#[derive(Debug)]
-pub(crate) struct NewCompound {
-    making: Making,
-    name: String,
-    start_tc: String,
-    fps: Rational,
-    drop: bool,
-    focus: bool,
-}
-
-impl NewCompound {
-    fn of(making: Making, fps: Rational, drop: bool) -> Self {
-        Self {
-            making,
-            name: String::new(),
-            start_tc: format_timecode(0, fps, 0, drop),
-            fps,
-            drop,
-            focus: true,
-        }
-    }
-
-    pub(crate) fn new(clips: Vec<ClipId>, fps: Rational, drop: bool) -> Self {
-        Self::of(Making::Clips(clips), fps, drop)
-    }
-
-    pub(crate) fn of_marks(fps: Rational, drop: bool) -> Self {
-        Self::of(Making::Marks, fps, drop)
-    }
-
-    pub(crate) fn in_pool(fps: Rational, drop: bool) -> Self {
-        Self::of(Making::Pool, fps, drop)
-    }
-}
+pub(crate) use crate::controls::new_compound::{Making, NewCompound};
 
 #[derive(Debug)]
 pub(super) struct CompoundClick {

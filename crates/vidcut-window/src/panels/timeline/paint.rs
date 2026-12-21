@@ -26,7 +26,7 @@ use super::gesture::{Preview, Target};
 use crate::bridge::{Picture, Strips, TileKey, Tiled};
 use crate::controls::theme;
 use crate::controls::tiles;
-use crate::panels::library::title_browser::Thumbs;
+use crate::controls::title_thumbs::Thumbs;
 use vidcut_project::lookup;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -24,21 +24,7 @@ use vidcut_project::model::{
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::{Action, Bindings};
 
-pub(crate) struct EditSource {
-    pub(crate) source: SourceParams,
-    pub(crate) keep_marks: bool,
-    pub(crate) source_at: Option<TimeSpec>,
-}
-
-impl From<SourceParams> for EditSource {
-    fn from(source: SourceParams) -> Self {
-        Self {
-            source,
-            keep_marks: false,
-            source_at: None,
-        }
-    }
-}
+pub(crate) use crate::controls::edit_source::EditSource;
 
 pub(crate) fn follow_selection(
     prev: Option<&FollowKey>,

@@ -352,7 +352,7 @@ impl Typing {
         Self::of(Kind::Title, Some(part), clip, press)
     }
 
-    pub(super) fn node(clip: ClipId, node: &str, press: Option<Pos2>) -> Self {
+    pub(crate) fn node(clip: ClipId, node: &str, press: Option<Pos2>) -> Self {
         Self::of(Kind::Node(node.to_string()), None, clip, press)
     }
 
@@ -383,7 +383,7 @@ impl Typing {
         self.undo.iter().map(|s| s.text.clone()).collect()
     }
 
-    pub(super) fn selection(&self) -> Option<(usize, usize)> {
+    pub(crate) fn selection(&self) -> Option<(usize, usize)> {
         let (a, b) = self.range();
         (a < b && b != usize::MAX).then_some((a, b))
     }

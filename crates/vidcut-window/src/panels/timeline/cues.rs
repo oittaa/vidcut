@@ -20,9 +20,9 @@ use super::{header_button, icon, paint};
 use crate::bridge;
 use crate::bridge::Picked;
 use crate::controls::ask::Ask;
+use crate::controls::new_cue::new_cue;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::text::subtitles::new_cue;
 use vidcut_project::model::Edge;
 use vidcut_settings::shortcuts::Action;
 

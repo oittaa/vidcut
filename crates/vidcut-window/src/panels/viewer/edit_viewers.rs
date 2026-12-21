@@ -1,6 +1,6 @@
+use crate::controls::edit_source::EditSource;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::timeline::EditSource;
 use crate::panels::timeline::gesture::Gesture;
 use crate::panels::timeline::gesture::split_whole;
 use eframe::egui;

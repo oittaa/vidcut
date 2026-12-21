@@ -1,9 +1,9 @@
 use super::geometry::{Rows, Scale};
 use super::gesture::{Drag, Gesture, Preview};
 use crate::bridge;
+use crate::controls::new_compound::NewCompound;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::pool::compound::NewCompound;
 use eframe::egui;
 use eframe::egui::{Align2, Color32, FontId, Pos2, Rect, pos2, vec2};
 use std::collections::HashSet;
@@ -538,7 +538,7 @@ impl Workspace {
                             fast: false,
                         }));
                     }
-                    let shown = crate::panels::viewer::placing::Overlay::Tool(tool);
+                    let shown = crate::controls::picture::Overlay::Tool(tool);
                     self.viewer.show_tool(shown);
                     ui.close();
                 }
