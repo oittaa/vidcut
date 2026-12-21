@@ -1,8 +1,8 @@
 use crate::panels::color::grade_windows;
 use egui::{Color32, Sense, Ui, Vec2};
 use vidcut_commands::{
-    ClipRef, GradeClipTarget, GradeGroupTarget, GradeNodeChange, GradeTarget, GradeTargets,
-    GradeTimelineTarget, GradeWindowChange, OneOrMany, PrimariesView,
+    ClipRef, GradeClipTarget, GradeGroupTarget, GradeNodeChange, GradeTarget, GradeWindowChange,
+    PrimariesView,
 };
 use vidcut_project::model::{
     Corrector, Grade, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MatteNode, MorphMode,
@@ -1074,27 +1074,6 @@ pub(crate) fn grade_target(of: &GradeOf) -> GradeTarget {
     }
 }
 
-pub(crate) fn grade_targets(of: &GradeOf) -> GradeTargets {
-    match of {
-        GradeOf::Clip(id, layer) => GradeTargets {
-            clips: Some(OneOrMany::One(ClipRef::Id(*id))),
-            layer: (*layer > 1).then_some(*layer),
-            group: None,
-            timeline: false,
-        },
-        GradeOf::Group(id, side) => GradeTargets {
-            clips: Some(OneOrMany::One(ClipRef::Id(*id))),
-            layer: None,
-            group: Some(*side),
-            timeline: false,
-        },
-        GradeOf::Timeline => GradeTargets {
-            timeline: true,
-            ..Default::default()
-        },
-    }
-}
-
 pub(crate) fn grade_group_target(of: &GradeOf) -> Option<GradeGroupTarget> {
     match of {
         GradeOf::Clip(id, layer) => Some(GradeGroupTarget {
@@ -1108,21 +1087,6 @@ pub(crate) fn grade_group_target(of: &GradeOf) -> Option<GradeGroupTarget> {
             group: Some(*side),
         }),
         GradeOf::Timeline => None,
-    }
-}
-
-pub(crate) fn grade_timeline_target(of: &GradeOf) -> Option<GradeTimelineTarget> {
-    match of {
-        GradeOf::Clip(id, layer) => Some(GradeTimelineTarget {
-            clip: Some(ClipRef::Id(*id)),
-            layer: (*layer > 1).then_some(*layer),
-            timeline: false,
-        }),
-        GradeOf::Group(..) => None,
-        GradeOf::Timeline => Some(GradeTimelineTarget {
-            timeline: true,
-            ..Default::default()
-        }),
     }
 }
 
