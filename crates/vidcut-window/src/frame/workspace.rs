@@ -5979,6 +5979,127 @@ impl Workspace {
             self.nudge_edit(sheet_id, side, by);
         }
     }
+
+    pub(crate) fn equalizer_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        clips: &[ClipId],
+    ) {
+        if let Some(req) = self.sound.equalizer_section(ui, p, sheet_id, clips) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn inserts_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: vidcut_project::model::TrackView<'_>,
+    ) {
+        let out = self.sound.inserts_row(ui, t);
+        if let Some(req) = out.send {
+            self.send_request(req);
+        }
+        if let Some((track, n)) = out.open {
+            let _ = self.open_insert(track, n, None);
+        }
+    }
+
+    pub(crate) fn bus_inserts_row(&mut self, ui: &mut egui::Ui, b: &vidcut_project::model::Bus) {
+        let out = self.sound.bus_inserts_row(ui, b);
+        if let Some(req) = out.send {
+            self.send_request(req);
+        }
+        if let Some((track, n)) = out.open {
+            let _ = self.open_insert(track, n, None);
+        }
+    }
+
+    pub(crate) fn strip_menu(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        t: vidcut_project::model::TrackView<'_>,
+    ) {
+        let project = self.project_shared();
+        let out = self.sound.strip_menu(project.as_deref(), sheet_id, ui, t);
+        if let Some(id) = out.inspect {
+            let _ = self.inspect_audio_track(sheet_id, Some(id), ui.ctx());
+        }
+        if let Some(req) = out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn bus_strip_menu(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        b: &vidcut_project::model::Bus,
+    ) {
+        let project = self.project_shared();
+        if let Some(req) = self
+            .sound
+            .bus_strip_menu(project.as_deref(), sheet_id, ui, b)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn open_insert(
+        &mut self,
+        track: vidcut_project::model::BusOrTrack,
+        n: usize,
+        native: Option<bool>,
+    ) -> Result<(), String> {
+        use vidcut_project::model::{BusOrTrack, Insert};
+        let p = self.project_shared().ok_or("Open a project first")?;
+        let sheet = p.open_sheet();
+        let (list, channels): (Vec<Insert>, usize) = match track {
+            BusOrTrack::Bus(id) => {
+                let b = p.bus(id).ok_or_else(|| format!("no track or bus {id}"))?;
+                (b.inserts, b.format.channels())
+            }
+            BusOrTrack::Track(id) => {
+                let t = p
+                    .tracks(&sheet)
+                    .by_id(id)
+                    .ok_or_else(|| format!("no track or bus {id}"))?;
+                (t.inserts.clone(), t.format.channels())
+            }
+        };
+        let i = n
+            .checked_sub(1)
+            .and_then(|k| list.get(k))
+            .ok_or_else(|| format!("{} has no insert {n}", track.place(p.tracks(&sheet))))?
+            .clone();
+        let applies = crate::controls::inserts::Applies::Insert {
+            track,
+            n,
+            was: list,
+        };
+        let rate = p.flat_settings().sample_rate.max(8_000);
+        let ch = (channels as u16).max(1);
+        match &i {
+            Insert::NoiseReduction(settings) => self.inspector.open_noise_with(applies, *settings),
+            Insert::Reverb(settings) => self.inspector.open_reverb_with(applies, *settings),
+            Insert::Plugin(plug) => {
+                self.sound
+                    .open_insert_plugin(track, n, plug.clone(), rate, ch, native)
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn close_insert(&mut self) {
+        self.inspector.close_inserts();
+        self.sound.close_insert_plugin();
+    }
+
+    pub(crate) fn insert_open(&self) -> bool {
+        self.inspector.insert_open() || self.sound.insert_plugin_open()
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

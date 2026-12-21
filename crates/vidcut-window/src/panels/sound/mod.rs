@@ -55,6 +55,16 @@ impl SoundUi {
         self.clip_equalizer = None;
         self.plugin = None;
     }
+
+    pub(crate) fn close_insert_plugin(&mut self) {
+        if self.plugin.as_ref().is_some_and(|d| d.on_insert()) {
+            self.plugin = None;
+        }
+    }
+
+    pub(crate) fn insert_plugin_open(&self) -> bool {
+        self.plugin.as_ref().is_some_and(|d| d.on_insert())
+    }
 }
 
 impl SoundUi {

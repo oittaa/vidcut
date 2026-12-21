@@ -18,13 +18,12 @@ use vidcut_project::sound_sets::{
 use super::track_leveler::ON;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::inserts::INSERTS_MOST;
 
 const EFFECTS: [InsertEffect; 2] = [InsertEffect::NoiseReduction, InsertEffect::Reverb];
 
-pub(crate) use crate::controls::inserts::{Applies, CopiedEffect};
+pub(crate) use crate::controls::inserts::CopiedEffect;
 
 #[derive(Debug, Clone)]
 pub(super) enum Copied {
@@ -344,16 +343,24 @@ fn dropped(
     moved(&d, strip.id, to, copy)
 }
 
-impl Workspace {
-    pub(super) fn inserts_row(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
-        self.strip_inserts_row(ui, &StripInserts::track(t));
+#[derive(Default)]
+pub(crate) struct InsertsOut {
+    pub(crate) send: Option<Request>,
+    pub(crate) open: Option<(BusOrTrack, usize)>,
+    pub(crate) inspect: Option<vidcut_project::model::TrackId>,
+}
+
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn inserts_row(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) -> InsertsOut {
+        self.strip_inserts_row(ui, &StripInserts::track(t))
     }
 
-    pub(super) fn bus_inserts_row(&mut self, ui: &mut egui::Ui, b: &Bus) {
-        self.strip_inserts_row(ui, &StripInserts::bus(b));
+    pub(crate) fn bus_inserts_row(&mut self, ui: &mut egui::Ui, b: &Bus) -> InsertsOut {
+        self.strip_inserts_row(ui, &StripInserts::bus(b))
     }
 
-    fn strip_inserts_row(&mut self, ui: &mut egui::Ui, s: &StripInserts<'_>) {
+    fn strip_inserts_row(&mut self, ui: &mut egui::Ui, s: &StripInserts<'_>) -> InsertsOut {
+        let mut out = InsertsOut::default();
         let mut asked: Asked = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -377,12 +384,16 @@ impl Workspace {
             }
         });
         for (k, i) in s.inserts.iter().enumerate() {
-            if let Some(a) = self.insert_slot(ui, s, k + 1, i) {
-                asked = Some(a);
+            let (a, open) = self.insert_slot(ui, s, k + 1, i);
+            if a.is_some() {
+                asked = a;
+            }
+            if open.is_some() {
+                out.open = open;
             }
         }
         if s.inserts.len() < INSERTS_MOST {
-            let plugin_groups = self.sound.plugins.enabled_by_category();
+            let plugin_groups = self.plugins.enabled_by_category();
             let r = ui
                 .menu_button(PLUS, |ui| {
                     for e in EFFECTS {
@@ -412,9 +423,8 @@ impl Workspace {
                 asked = Some(a);
             }
         }
-        if let Some(req) = asked {
-            self.send_request(req);
-        }
+        out.send = asked;
+        out
     }
 
     fn insert_slot(
@@ -423,7 +433,8 @@ impl Workspace {
         s: &StripInserts<'_>,
         n: usize,
         i: &Insert,
-    ) -> Asked {
+    ) -> (Asked, Option<(BusOrTrack, usize)>) {
+        let mut open = None;
         let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let drag = ui.interact(rect, egui::Id::unique(("insert", s.id, n)), Sense::drag());
@@ -442,7 +453,7 @@ impl Workspace {
         );
         slot.spacing_mut().item_spacing.x = 2.0;
         let effect = i.effect();
-        let menu = (self.sound.mixer.menu.as_ref()).is_some_and(|(id, k)| *id == s.id && *k == n);
+        let menu = (self.mixer.menu.as_ref()).is_some_and(|(id, k)| *id == s.id && *k == n);
         if carrying || !(menu || slot.rect_contains_pointer(rect)) {
             let text = RichText::new(i.label()).small();
             slot.add(
@@ -453,7 +464,7 @@ impl Workspace {
                 .truncate()
                 .selectable(false),
             );
-            return asked;
+            return (asked, open);
         }
         let on = i.on();
         let dot = RichText::new("●")
@@ -467,9 +478,9 @@ impl Workspace {
             })));
         }
         if slot.small_button("Controls").clicked() {
-            let _ = self.open_insert(s.id, n, None);
+            open = Some((s.id, n));
         }
-        let plugin_groups = self.sound.plugins.enabled_by_category();
+        let plugin_groups = self.plugins.enabled_by_category();
         let r = slot.menu_button(RichText::new(ARROWS_LEFT_RIGHT).small(), |ui| {
             for e in EFFECTS.into_iter().filter(|&e| e != effect) {
                 if ui
@@ -499,8 +510,8 @@ impl Workspace {
         });
         r.response.on_hover_text("Replace");
         match r.inner.is_some() {
-            true => self.sound.mixer.menu = Some((s.id, n)),
-            false if menu => self.sound.mixer.menu = None,
+            true => self.mixer.menu = Some((s.id, n)),
+            false if menu => self.mixer.menu = None,
             false => {}
         }
         if slot
@@ -513,106 +524,59 @@ impl Workspace {
                 insert: n,
             }));
         }
-        asked
+        (asked, open)
     }
 
-    pub(crate) fn open_insert(
+    pub(crate) fn strip_menu(
         &mut self,
-        track: BusOrTrack,
-        n: usize,
-        native: Option<bool>,
-    ) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
-        let sheet = p.open_sheet();
-        let (list, channels): (Vec<Insert>, usize) = match track {
-            BusOrTrack::Bus(id) => {
-                let b = p.bus(id).ok_or_else(|| format!("no track or bus {id}"))?;
-                (b.inserts, b.format.channels())
-            }
-            BusOrTrack::Track(id) => {
-                let t = p
-                    .tracks(&sheet)
-                    .by_id(id)
-                    .ok_or_else(|| format!("no track or bus {id}"))?;
-                (t.inserts.clone(), t.format.channels())
-            }
-        };
-        let i = n
-            .checked_sub(1)
-            .and_then(|k| list.get(k))
-            .ok_or_else(|| format!("{} has no insert {n}", track.place(p.tracks(&sheet))))?
-            .clone();
-        let applies = Applies::Insert {
-            track,
-            n,
-            was: list,
-        };
-        let rate = p.flat_settings().sample_rate.max(8_000);
-        let ch = (channels as u16).max(1);
-        match &i {
-            Insert::NoiseReduction(settings) => self.inspector.open_noise_with(applies, *settings),
-            Insert::Reverb(settings) => self.inspector.open_reverb_with(applies, *settings),
-            Insert::Plugin(plug) => {
-                self.sound
-                    .open_insert_plugin(track, n, plug.clone(), rate, ch, native)
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn close_insert(&mut self) {
-        self.inspector.close_inserts();
-        if self.sound.plugin.as_ref().is_some_and(|d| d.on_insert()) {
-            self.sound.plugin = None;
-        }
-    }
-
-    pub(crate) fn insert_open(&self) -> bool {
-        self.inspector.insert_open() || self.sound.plugin.as_ref().is_some_and(|d| d.on_insert())
-    }
-
-    pub(super) fn strip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, t: TrackView<'_>) {
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        t: TrackView<'_>,
+    ) -> InsertsOut {
+        let mut out = InsertsOut::default();
         if ui.button("Inspect Track").clicked() {
-            let _ = self.inspect_audio_track(sheet_id, Some(t.id), ui.ctx());
+            out.inspect = Some(t.id);
             ui.close();
         }
         ui.separator();
         if ui.button("Copy").clicked() {
-            self.sound.mixer.copied = Some(Copied::of_track(t));
+            self.mixer.copied = Some(Copied::of_track(t));
             ui.close();
         }
-        let project = self.project_shared();
         let pasted = self
-            .sound
             .mixer
             .copied
             .as_ref()
-            .and_then(|c| c.track_request(sheet_id, project.as_deref(), t));
+            .and_then(|c| c.track_request(sheet_id, project, t));
         if ui
             .add_enabled(pasted.is_some(), egui::Button::new("Paste"))
             .clicked()
         {
             if let Some(params) = pasted {
-                self.send_request(Request::Timeline(TimelineCommand::TrackSet(params)));
+                out.send = Some(Request::Timeline(TimelineCommand::TrackSet(params)));
             }
             ui.close();
         }
-        self.paste_to_selected(sheet_id, ui, project.as_deref());
+        if let Some(req) = self.paste_to_selected(sheet_id, ui, project) {
+            out.send = Some(req);
+        }
+        out
     }
 
     fn paste_to_selected(
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
-        project: Option<&vidcut_project::model::Project>,
-    ) {
+        project: Option<&Project>,
+    ) -> Option<Request> {
         let pasted_selected = self
-            .sound
             .mixer
             .copied
             .as_ref()
             .zip(project)
-            .and_then(|(c, p)| c.paste_selected_request(p, sheet_id, &self.sound.mixer.selected));
+            .and_then(|(c, p)| c.paste_selected_request(p, sheet_id, &self.mixer.selected));
+        let mut send = None;
         if ui
             .add_enabled(
                 pasted_selected.is_some(),
@@ -620,45 +584,52 @@ impl Workspace {
             )
             .clicked()
         {
-            if let Some(req) = pasted_selected {
-                self.send_request(req);
-            }
+            send = pasted_selected;
             ui.close();
         }
+        send
     }
 
-    pub(super) fn bus_strip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, b: &Bus) {
+    pub(crate) fn bus_strip_menu(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        b: &Bus,
+    ) -> Option<Request> {
+        let mut send = None;
         if ui.button("Copy").clicked() {
-            self.sound.mixer.copied = Some(Copied::of_bus(b));
+            self.mixer.copied = Some(Copied::of_bus(b));
             ui.close();
         }
-        let project = self.project_shared();
         let pasted = self
-            .sound
             .mixer
             .copied
             .as_ref()
-            .and_then(|c| c.bus_request(sheet_id, project.as_deref(), b));
+            .and_then(|c| c.bus_request(sheet_id, project, b));
         if ui
             .add_enabled(pasted.is_some(), egui::Button::new("Paste"))
             .clicked()
         {
             if let Some(params) = pasted {
-                self.send_request(Request::Sound(SoundCommand::BusSet(params)));
+                send = Some(Request::Sound(SoundCommand::BusSet(params)));
             }
             ui.close();
         }
-        self.paste_to_selected(sheet_id, ui, project.as_deref());
+        if let Some(req) = self.paste_to_selected(sheet_id, ui, project) {
+            send = Some(req);
+        }
         ui.separator();
         ui.menu_button("Change Bus Color", |ui| {
             if let Some(color) = crate::controls::theme::track_color_menu(ui, b.color.as_deref()) {
-                self.send_request(Request::Sound(SoundCommand::BusSet(BusSet {
+                send = Some(Request::Sound(SoundCommand::BusSet(BusSet {
                     color: Some(color),
                     ..BusSet::new(b.id)
                 })));
                 ui.close();
             }
         });
+        send
     }
 }
 
