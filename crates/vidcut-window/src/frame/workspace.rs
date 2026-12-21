@@ -7738,12 +7738,12 @@ impl Workspace {
         if let Some((id, name)) = out.rename_timeline {
             self.pool.rename_timeline(id, name);
         }
-        for req in out.send {
-            self.send_request(req);
-        }
         if let Some((from, want, req)) = out.open_pending {
             let answer = self.send_request_answered(req);
             self.timeline.set_pending_open(from, want, answer);
+        }
+        for req in out.send {
+            self.send_request(req);
         }
         if let Some(to) = out.seek_source {
             self.seek(PlayerId::Source, to, false);
@@ -7759,12 +7759,12 @@ impl Workspace {
         let out = self
             .timeline
             .open_timeline_from_ui(id, stacked_active, p.as_deref());
-        for req in out.send {
-            self.send_request(req);
-        }
         if let Some((from, want, req)) = out.open_pending {
             let answer = self.send_request_answered(req);
             self.timeline.set_pending_open(from, want, answer);
+        }
+        for req in out.send {
+            self.send_request(req);
         }
     }
 
@@ -7854,12 +7854,12 @@ impl Workspace {
             stacked_active,
             &self.snap.playheads,
         );
-        for req in out.send {
-            self.send_request(req);
-        }
         if let Some((from, want, req)) = out.open_pending {
             let answer = self.send_request_answered(req);
             self.timeline.set_pending_open(from, want, answer);
+        }
+        for req in out.send {
+            self.send_request(req);
         }
         used
     }
