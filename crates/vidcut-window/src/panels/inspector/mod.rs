@@ -4,7 +4,7 @@ mod noise;
 mod path_settings;
 mod reverb;
 pub(crate) mod stabilize;
-mod text_plus_text;
+pub(crate) mod text_plus_text;
 pub(crate) mod title_text;
 pub(crate) mod titles;
 pub(crate) mod upscale;
