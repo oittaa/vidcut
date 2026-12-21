@@ -19,8 +19,7 @@ use vidcut_project::model::Project;
 use super::curves::row_pitch;
 use super::lanes::{ParamMenu, filter_lanes, param_menu};
 use super::model::{
-    GROUP_H, Group, Holder, Lane, Plot, Shift, TRACK_H, TRAY_ROWS, active_tray_clip, group_of,
-    groups_of,
+    GROUP_H, Group, Holder, Lane, Shift, TRACK_H, TRAY_ROWS, active_tray_clip, group_of, groups_of,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -189,13 +188,10 @@ pub(super) fn tray_rows(
     ui: &mut egui::Ui,
     (sheet_id, p, tray): (&SheetId, &Arc<Project>, &Tray),
     active: TrayActive<'_>,
-    plot: Plot,
-    mut draw_name: impl FnMut(&mut egui::Ui, &Project, &Holder, Plot),
-    mut draw_keys: impl FnMut(
+    mut draw_clip: impl FnMut(
         &mut egui::Ui,
         &Holder,
         &[Lane],
-        Plot,
         &crate::controls::keyframe::Shape,
         Option<&Shift>,
     ),
@@ -229,15 +225,14 @@ pub(super) fn tray_rows(
                     .max_rect(Rect::from_x_y_ranges(area.x_range(), rows))
                     .layout(Layout::top_down(Align::Min));
                 let ui = &mut ui.new_child(place);
-                draw_name(ui, p, &c, plot);
                 let frame = c.shape(p);
                 if c.id == clip.id {
                     let held = held_clip == Some(&c.id);
                     let shift = shift.filter(|_| held);
-                    draw_keys(ui, &c, lanes, plot, &frame, shift);
+                    draw_clip(ui, &c, lanes, &frame, shift);
                 } else {
                     let lanes = filter_lanes(Some(p), &c, tray.filter, &tray.params);
-                    draw_keys(ui, &c, &lanes, plot, &frame, None);
+                    draw_clip(ui, &c, &lanes, &frame, None);
                 }
             }
         });
