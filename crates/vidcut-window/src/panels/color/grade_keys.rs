@@ -348,10 +348,16 @@ fn curve(ui: &mut Ui, start: u8, end: u8) {
 
 #[derive(Default)]
 pub(crate) struct GradeKeysReply {
-    pub(crate) send: Vec<Request>,
-    pub(crate) label: Option<String>,
+    pub(crate) batches: Vec<(Vec<Request>, Option<String>)>,
     pub(crate) seek: Option<(i64, bool)>,
-    pub(crate) settle: bool,
+}
+
+impl GradeKeysReply {
+    fn push_batch(&mut self, send: Vec<Request>, label: Option<&str>) {
+        if !send.is_empty() {
+            self.batches.push((send, label.map(String::from)));
+        }
+    }
 }
 
 pub(crate) struct GradeKeysView<'a> {
@@ -397,6 +403,31 @@ pub(crate) fn grade_key_cmd_why(view: &GradeKeysView<'_>, cmd: KeyCmd) -> Option
     }
 }
 
+pub(crate) fn static_key_item(
+    ui: &mut Ui,
+    view: &GradeKeysView<'_>,
+    shortcut: Option<String>,
+) -> bool {
+    if view.page != Page::Color {
+        return false;
+    }
+    let why = grade_key_cmd_why(view, KeyCmd::Add);
+    let mut button = egui::Button::new("Make Static Keyframe");
+    if let Some(key) = shortcut {
+        button = button.shortcut_text(key);
+    }
+    let r = ui.add_enabled(why.is_none(), button);
+    let r = match why {
+        Some(why) => r.on_disabled_hover_text(why),
+        None => r,
+    };
+    if r.clicked() {
+        ui.close();
+        return true;
+    }
+    false
+}
+
 pub(crate) fn grade_key_times(view: &GradeKeysView<'_>) -> Option<Vec<i64>> {
     if view.page != Page::Color {
         return None;
@@ -439,8 +470,10 @@ impl GradeKeys {
             KeyCmd::DeleteAll => frames,
         };
         let parts = (of, g, span.sizing());
-        reply.send = key_commands(parts, KeyOp::Remove, None, Some(&chosen));
-        reply.label = Some("Delete Keyframes".into());
+        reply.push_batch(
+            key_commands(parts, KeyOp::Remove, None, Some(&chosen)),
+            Some("Delete Keyframes"),
+        );
         self.forget();
         reply
     }
@@ -457,7 +490,6 @@ impl GradeKeys {
         let Some((of, g)) = &view.shown else {
             return reply;
         };
-        reply.settle = true;
         let Ok(node) = view.key_node else {
             return reply;
         };
@@ -465,35 +497,11 @@ impl GradeKeys {
             return reply;
         };
         let at = view.play;
-        reply.send = key_commands((of, g, span.sizing()), KeyOp::Add { kind, at }, node, None);
-        reply.label = Some("Add Keyframe".into());
+        reply.push_batch(
+            key_commands((of, g, span.sizing()), KeyOp::Add { kind, at }, node, None),
+            Some("Add Keyframe"),
+        );
         reply
-    }
-
-    pub(crate) fn static_key_item(
-        &mut self,
-        ui: &mut Ui,
-        view: &GradeKeysView<'_>,
-        shortcut: Option<String>,
-    ) -> GradeKeysReply {
-        if view.page != Page::Color {
-            return GradeKeysReply::default();
-        }
-        let why = grade_key_cmd_why(view, KeyCmd::Add);
-        let mut button = egui::Button::new("Make Static Keyframe");
-        if let Some(key) = shortcut {
-            button = button.shortcut_text(key);
-        }
-        let r = ui.add_enabled(why.is_none(), button);
-        let r = match why {
-            Some(why) => r.on_disabled_hover_text(why),
-            None => r,
-        };
-        if r.clicked() {
-            ui.close();
-            return self.add_key(view, GradeKeyKind::Static);
-        }
-        GradeKeysReply::default()
     }
 
     pub(crate) fn panel(&mut self, ui: &mut Ui, view: &GradeKeysView<'_>) -> GradeKeysReply {
@@ -502,7 +510,6 @@ impl GradeKeys {
             ui.strong("Keyframes");
             return reply;
         };
-        reply.settle = true;
         if matches!(of, GradeOf::Group(..)) {
             ui.add_enabled_ui(false, |ui| ui.strong("Keyframes"));
             return reply;
@@ -751,8 +758,10 @@ impl GradeKeys {
                     let by = (map.t(p.x) - map.t(from)).round() as i64;
                     if by != 0 {
                         let parts = (of, g, span.sizing());
-                        reply.send = key_commands(parts, KeyOp::Move { by }, d.node, Some(&moving));
-                        reply.label = Some("Move Keyframes".into());
+                        reply.push_batch(
+                            key_commands(parts, KeyOp::Move { by }, d.node, Some(&moving)),
+                            Some("Move Keyframes"),
+                        );
                     }
                 }
             }
@@ -817,8 +826,10 @@ impl GradeKeys {
         let req = match act {
             KeyAct::Add(node, kind) => {
                 let at = view.play;
-                reply.send = key_commands(parts, KeyOp::Add { kind, at }, node, None);
-                reply.label = Some("Add Keyframe".into());
+                reply.push_batch(
+                    key_commands(parts, KeyOp::Add { kind, at }, node, None),
+                    Some("Add Keyframe"),
+                );
                 self.forget();
                 return;
             }
@@ -828,14 +839,18 @@ impl GradeKeys {
                     start: None,
                     end: None,
                 };
-                reply.send = key_commands(parts, op, node, Some(&frames));
-                reply.label = Some("Change Keyframes".into());
+                reply.push_batch(
+                    key_commands(parts, op, node, Some(&frames)),
+                    Some("Change Keyframes"),
+                );
                 self.forget();
                 return;
             }
             KeyAct::Delete(node, frames) => {
-                reply.send = key_commands(parts, KeyOp::Remove, node, Some(&frames));
-                reply.label = Some("Delete Keyframes".into());
+                reply.push_batch(
+                    key_commands(parts, KeyOp::Remove, node, Some(&frames)),
+                    Some("Delete Keyframes"),
+                );
                 self.forget();
                 return;
             }
@@ -867,14 +882,15 @@ impl GradeKeys {
                     Flag::Locked => node_change.locked = Some(on),
                     Flag::AutoKey => node_change.auto_key = Some(on),
                 }
-                reply
-                    .send
-                    .push(Request::Color(ColorCommand::GradeSet(GradeSet {
+                reply.push_batch(
+                    vec![Request::Color(ColorCommand::GradeSet(GradeSet {
                         target: grade_targets(of),
                         node: Some(n),
                         node_change: Box::new(node_change),
                         ..Default::default()
-                    })));
+                    }))],
+                    None,
+                );
                 return;
             }
             KeyAct::Attributes(k) => {
@@ -898,7 +914,7 @@ impl GradeKeys {
             }
         };
         self.forget();
-        reply.send.push(req);
+        reply.push_batch(vec![req], None);
     }
 
     fn dynamics_window(&mut self, ctx: &egui::Context, view: &GradeKeysView<'_>) -> GradeKeysReply {
@@ -933,8 +949,10 @@ impl GradeKeys {
             let span = view.project.and_then(|p| Span::of(p, view.sheet_id, &d.of));
             if let (Some((of, g)), Some(span)) = (shown, span) {
                 let frames = [d.key.frame];
-                reply.send = key_commands((of, g, span.sizing()), op, d.key.node, Some(&frames));
-                reply.label = Some("Change Keyframes".into());
+                reply.push_batch(
+                    key_commands((of, g, span.sizing()), op, d.key.node, Some(&frames)),
+                    Some("Change Keyframes"),
+                );
             }
         } else if open && !cancel {
             self.dynamics = Some(d);
