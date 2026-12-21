@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use vidcut_project::model::ClipId;
-use vidcut_project::playback::{Glide, Levels, LoudnessMeter, StripMeter, SubtitleView};
+use vidcut_project::playback::{Levels, LoudnessMeter, StripMeter, SubtitleView};
 
 use vidcut_plan::render::{RenderPlan, Sound};
 
@@ -132,6 +132,13 @@ pub struct Status {
     pub failed: Option<i64>,
     pub error: Option<String>,
     pub glide: Option<Glide>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glide {
+    pub fraction: f64,
+    pub rate: f64,
+    pub at: Instant,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

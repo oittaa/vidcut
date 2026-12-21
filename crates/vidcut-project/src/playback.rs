@@ -1,7 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use crate::model::{Cue, SubtitleStyle};
 
@@ -28,13 +27,6 @@ impl ShuttleAudio {
             Self::Varispeed => "Varispeed",
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Glide {
-    pub fraction: f64,
-    pub rate: f64,
-    pub at: Instant,
 }
 
 pub type LoudnessMeter = Arc<Mutex<crate::loudness::Meter>>;

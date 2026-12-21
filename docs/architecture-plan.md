@@ -292,7 +292,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 23 | Parts get their settings and do not read them | no | done |
 | | **Picture and sound** | | |
 | 24 | One renderer, and a dedicated part for audio plugins | no | done |
-| 25 | Player, export and analysis are different parts | no | open |
+| 25 | Player, export and analysis are different parts | no | done |
 | | **The window and the edges** | | |
 | 26 | No panel uses a different panel | no | open |
 | 27 | The removal of the last JSON in the app | no | open |
@@ -799,11 +799,11 @@ Checks:
 
 ## Step 25: Player, export and analysis are different parts
 
-- [ ] The player keeps time, plays the sound and shows the pictures.
-- [ ] The export makes videos, sound, stills, proxies and rendered video. It does not know the player.
-- [ ] Masks, tracking, stabilization, loudness, waveforms, transcripts and voices are in the analysis part.
-- [ ] The AI part only runs and downloads models, and uses speech services. The engine, the analysis and the renderer control when it does this.
-- [ ] Each part has a small dedicated interface for the data that it must keep, and the engine connects that interface to storage.
+- [x] The player keeps time, plays the sound and shows the pictures.
+- [x] The export makes videos, sound, stills, proxies and rendered video. It does not know the player.
+- [x] Masks, tracking, stabilization, loudness, waveforms, transcripts and voices are in the analysis part.
+- [x] The AI part only runs and downloads models, and uses speech services. The engine, the analysis and the renderer control when it does this.
+- [x] Each part has a small dedicated interface for the data that it must keep, and the engine connects that interface to storage.
 
 Checks:
 
