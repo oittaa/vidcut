@@ -793,13 +793,17 @@ pub(super) fn listed(ids: &[String]) -> String {
 
 pub(crate) use crate::controls::text::language_label;
 
+#[derive(Default)]
 pub(crate) struct SpeechReply {
     pub(crate) send: Vec<Request>,
     pub(crate) open_jobs: bool,
-    pub(crate) reread_looks: bool,
 }
 
 impl SpeechUi {
+    pub(crate) fn is_open(&self) -> bool {
+        self.dialog.is_some()
+    }
+
     pub(crate) fn open(&mut self, has_project: bool) -> bool {
         self.open_hearing(has_project, Vec::new())
     }
@@ -840,11 +844,7 @@ impl SpeechUi {
         sheet_id: &SheetId,
         target: WordTimes,
     ) -> SpeechReply {
-        let mut reply = SpeechReply {
-            send: Vec::new(),
-            open_jobs: false,
-            reread_looks: false,
-        };
+        let mut reply = SpeechReply::default();
         if bridge::ask()
             .missing_for_speech(&[&PARAKEET_ULTRA_GGUF])
             .is_empty()
@@ -1023,11 +1023,7 @@ impl SpeechUi {
         looks: &[vidcut_settings::looks::Look],
         ctx: &egui::Context,
     ) -> SpeechReply {
-        let mut reply = SpeechReply {
-            send: Vec::new(),
-            open_jobs: false,
-            reread_looks: false,
-        };
+        let mut reply = SpeechReply::default();
         self.word_times_window(project, sheet_id, ctx, &mut reply);
         let Some(mut d) = self.dialog.take() else {
             return reply;
