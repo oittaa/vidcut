@@ -94,18 +94,18 @@ impl crate::panels::inspector::Inspector {
         on: Isolate,
         amount: Option<f64>,
         label: &str,
-    ) -> (bool, Option<Request>) {
-        let mut send = None;
+    ) -> (bool, Vec<Request>) {
+        let mut send = Vec::new();
         let mut checked = amount.is_some();
         let toggled = ui.checkbox(&mut checked, label).clicked();
         if toggled {
-            send = self.isolate(project, sheet_id, on.clone(), Change::Switch(checked));
+            send.extend(self.isolate(project, sheet_id, on.clone(), Change::Switch(checked)));
         }
         if let Some(stored) = amount {
             if !bridge::ask().missing(Model::Isolation).is_empty() {
                 let size = catalog::size(DPDFNET_ONNX.bytes);
                 if ui.button(format!("Download Model ({size})")).clicked() {
-                    send = self.isolate(project, sheet_id, on, Change::Switch(true));
+                    send.extend(self.isolate(project, sheet_id, on, Change::Switch(true)));
                 }
                 return (toggled, send);
             }
@@ -128,7 +128,7 @@ impl crate::panels::inspector::Inspector {
                 && let Some((o, v)) = self.isolation.dragging.take()
                 && v != stored
             {
-                send = self.isolate(project, sheet_id, o, Change::Amount(v));
+                send.extend(self.isolate(project, sheet_id, o, Change::Amount(v)));
             }
         }
         (toggled, send)

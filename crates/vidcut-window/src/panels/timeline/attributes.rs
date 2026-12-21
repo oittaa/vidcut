@@ -331,9 +331,7 @@ impl crate::panels::timeline::TimelineView {
         }
         None
     }
-}
 
-impl crate::panels::timeline::TimelineView {
     pub(crate) fn open_remove_attributes(&mut self, clips: Vec<ClipId>) {
         self.attributes = Some(AttributesDialog {
             clips,
