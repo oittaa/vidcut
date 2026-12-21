@@ -764,8 +764,6 @@ panels/timeline/stacked.rs upward
 panels/timeline/tools.rs cross:viewer
 panels/timeline/tools.rs impl_workspace
 panels/timeline/tools.rs upward
-panels/timeline/vca_tracks.rs impl_workspace
-panels/timeline/vca_tracks.rs upward
 panels/timeline/view.rs impl_workspace
 panels/timeline/view.rs upward
 panels/viewer/edit_viewers.rs cross:timeline

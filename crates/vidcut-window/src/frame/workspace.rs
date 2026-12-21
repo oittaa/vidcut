@@ -6122,20 +6122,6 @@ impl Workspace {
         r
     }
 
-    pub(crate) fn vca_fader_field(
-        &mut self,
-        ui: &mut egui::Ui,
-        at: egui::Rect,
-        v: &vidcut_project::model::Vca,
-        above: f64,
-    ) -> egui::Response {
-        let (r, send) = self.sound.vca_fader_field(ui, at, v, above);
-        if let Some(req) = send {
-            self.send_request(req);
-        }
-        r
-    }
-
     pub(crate) fn meter_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         if let Some(req) = self.sound.meter_row(&self.snap, sheet_id, ui) {
             self.send_request(req);
@@ -6433,14 +6419,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn automation_row(
-        &self,
-        track: &vidcut_project::model::TrackOrVca,
-    ) -> Option<vidcut_project::automation::Param> {
-        self.timeline
-            .automation_row(self.project(), self.desk.page, track)
-    }
-
     pub(crate) fn set_automation(
         &mut self,
         tracks: std::collections::BTreeMap<
@@ -6528,18 +6506,6 @@ impl Workspace {
         hit
     }
 
-    pub(crate) fn lane_pointer(
-        &mut self,
-        ui: &egui::Ui,
-        resp: &egui::Response,
-        p: &Project,
-        lane: &crate::panels::timeline::automation::Lane<'_>,
-    ) {
-        if let Some(req) = self.timeline.lane_pointer(ui, resp, p, lane) {
-            self.send_request(req);
-        }
-    }
-
     pub(crate) fn select_automation(&mut self, sheet_id: &SheetId, all: bool) -> bool {
         let project = self.project_shared();
         self.timeline
@@ -6612,6 +6578,86 @@ impl Workspace {
             self.send_request(req);
         }
         hit
+    }
+
+    pub(crate) fn vca_tracks_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let Some(p) = project.as_deref() else {
+            return;
+        };
+        let playhead = self.landed_playhead();
+        let pass = self.pass_frame();
+        let rec_one = |v: &vidcut_project::model::Vca, param: vidcut_project::automation::Param| {
+            let r = self.recorded(p, v, param)?;
+            Some(crate::panels::timeline::vca_tracks::VcaRec {
+                value: r.value,
+                trim: r.trim,
+                color: r.color(),
+            })
+        };
+        let recs: Vec<_> = p
+            .vcas()
+            .iter()
+            .map(|v| {
+                (
+                    rec_one(v, vidcut_project::automation::Param::Fader),
+                    rec_one(v, vidcut_project::automation::Param::Mute),
+                )
+            })
+            .collect();
+        let rec_pts = |v: &vidcut_project::model::Vca, param: vidcut_project::automation::Param| {
+            self.recording_points(p, v.into(), param)
+        };
+        let rec_points: Vec<_> = p
+            .vcas()
+            .iter()
+            .map(|v| {
+                (
+                    rec_pts(v, vidcut_project::automation::Param::Fader),
+                    rec_pts(v, vidcut_project::automation::Param::Mute),
+                )
+            })
+            .collect();
+        let mut fader_send = Vec::new();
+        let sound = &mut self.sound;
+        let mut fader = |ui: &mut egui::Ui,
+                         rect: egui::Rect,
+                         v: &vidcut_project::model::Vca,
+                         above: f64,
+                         auto: Option<f64>| {
+            if let Some(own) = auto {
+                sound.automated_fader(ui, rect, own, above);
+            } else {
+                let (_, send) = sound.vca_fader_field(ui, rect, v, above);
+                if let Some(req) = send {
+                    fader_send.push(req);
+                }
+            }
+        };
+        let out = {
+            let mut env = crate::panels::timeline::vca_tracks::VcaEnv {
+                project: Some(p),
+                page: self.desk.page,
+                playhead,
+                pass,
+                recs: &recs,
+                rec_points: &rec_points,
+                fader: &mut fader,
+            };
+            self.timeline.vca_tracks_panel(sheet_id, ui, &mut env)
+        };
+        for ((id, track, param), frame, value) in out.record {
+            self.sound.record((id, &track, param), frame, value);
+        }
+        for (track, param, frame, value) in out.record_click {
+            self.sound.record_click(&track, param, frame, value);
+        }
+        for req in fader_send.into_iter().chain(out.send) {
+            self.send_request(req);
+        }
+        if out.open_vca_assign {
+            let _ = self.open_vca_assign();
+        }
     }
 }
 

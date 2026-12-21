@@ -216,10 +216,6 @@ impl<'a> Lane<'a> {
         }
     }
 
-    pub(super) fn param(&self) -> Param {
-        self.param
-    }
-
     fn band(&self) -> Rect {
         let r = self.rect;
         r.shrink2(vec2(0.0, INSET.min(r.height() / 4.0)))
