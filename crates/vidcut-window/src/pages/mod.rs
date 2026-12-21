@@ -1,8 +1,8 @@
-mod audio_page;
-mod bar;
+pub(crate) mod audio_page;
+pub(crate) mod bar;
 pub(crate) mod edit_page;
-mod layouts;
-mod palette;
+pub(crate) mod layouts;
+pub(crate) mod palette;
 pub(crate) mod screens;
 
 use crate::bridge::{GuiChange, GuiState};
@@ -11,8 +11,6 @@ use vidcut_settings::shortcuts::Action;
 
 #[derive(Default)]
 pub(crate) struct PagesUi {
-    second_window: crate::frame::window::Tool,
-    second_drawn: bool,
     primary_display: Option<String>,
     mixer: bool,
     edit: crate::pages::edit_page::EditPage,
@@ -57,12 +55,6 @@ impl PagesUi {
 
     pub(crate) fn has_preset(&self) -> bool {
         self.active_preset.is_some()
-    }
-
-    pub(crate) fn close_unused_second(&mut self) {
-        if !std::mem::take(&mut self.second_drawn) {
-            self.second_window.close();
-        }
     }
 }
 
@@ -209,12 +201,159 @@ impl PagesUi {
         self.palette.capture_error = Some(why);
     }
 
+    pub(crate) fn close_palette(&mut self) {
+        self.palette.open = false;
+        self.palette.picker = None;
+        self.end_capture(None);
+    }
+
+    pub(crate) fn left_button(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        left: edit_page::EditLeft,
+        label: &str,
+    ) -> eframe::egui::Response {
+        let r = ui.selectable_label(self.edit.visible(left), label);
+        if r.clicked() {
+            self.edit.flip(left);
+        }
+        r
+    }
+
     pub(crate) fn end_capture(&mut self, rebind: Option<crate::controls::ask::Ask>) {
         self.palette.capturing = None;
         self.palette.capture_error = None;
         if rebind.is_some() {
             self.palette.rebind_ask = rebind;
         }
+    }
+
+    pub(crate) fn edit_mut(&mut self) -> &mut edit_page::EditPage {
+        &mut self.edit
+    }
+
+    pub(crate) fn audio(&self) -> audio_page::AudioPage {
+        self.audio
+    }
+
+    pub(crate) fn audio_mut(&mut self) -> &mut audio_page::AudioPage {
+        &mut self.audio
+    }
+
+    pub(crate) fn page_clips_mut(&mut self) -> &mut edit_page::PageClips {
+        &mut self.page_clips
+    }
+
+    pub(crate) fn palette(&self) -> &palette::PaletteState {
+        &self.palette
+    }
+
+    pub(crate) fn palette_mut(&mut self) -> &mut palette::PaletteState {
+        &mut self.palette
+    }
+
+    pub(crate) fn mixer(&self) -> bool {
+        self.mixer
+    }
+
+    pub(crate) fn mixer_mut(&mut self) -> &mut bool {
+        &mut self.mixer
+    }
+
+    pub(crate) fn key_tray_mut(&mut self) -> &mut bool {
+        &mut self.key_tray
+    }
+
+    pub(crate) fn primary_display(&self) -> Option<&str> {
+        self.primary_display.as_deref()
+    }
+
+    pub(crate) fn set_primary_display(&mut self, name: Option<String>) {
+        self.primary_display = name;
+    }
+
+    pub(crate) fn active_layout(&self) -> &str {
+        &self.active_layout
+    }
+
+    pub(crate) fn active_layout_mut(&mut self) -> &mut String {
+        &mut self.active_layout
+    }
+
+    pub(crate) fn set_active_layout(&mut self, name: String) {
+        self.active_layout = name;
+    }
+
+    pub(crate) fn active_preset(&self) -> Option<&LayoutPreset> {
+        self.active_preset.as_ref()
+    }
+
+    pub(crate) fn set_active_preset(&mut self, preset: Option<LayoutPreset>) {
+        self.active_preset = preset;
+    }
+
+    pub(crate) fn saved_layouts(&self) -> &[String] {
+        &self.saved_layouts
+    }
+
+    pub(crate) fn set_saved_layouts(&mut self, layouts: Vec<String>) {
+        self.saved_layouts = layouts;
+    }
+
+    pub(crate) fn panel_ratios(&self) -> &std::collections::BTreeMap<String, f32> {
+        &self.panel_ratios
+    }
+
+    pub(crate) fn apply_panel_ratios(&mut self, panels: &std::collections::BTreeMap<String, f32>) {
+        self.panel_ratios = layouts::known_panels(panels);
+        self.pending_panel_sizes.clear();
+        self.pending_panel_reset.clear();
+        for id in layouts::KNOWN_PANELS {
+            if let Some(&ratio) = self.panel_ratios.get(id) {
+                self.pending_panel_sizes.insert(id.to_string(), ratio);
+            } else {
+                self.pending_panel_reset.insert(id.to_string());
+            }
+        }
+    }
+
+    pub(crate) fn reset_all_pending_panels(&mut self) {
+        for id in layouts::KNOWN_PANELS {
+            self.pending_panel_sizes.remove(id);
+            self.pending_panel_reset.insert(id.to_string());
+        }
+    }
+
+    pub(crate) fn layout_save_take(&mut self) -> Option<layouts::LayoutSaveDialog> {
+        self.layout_save.take()
+    }
+
+    pub(crate) fn set_layout_save(&mut self, dialog: Option<layouts::LayoutSaveDialog>) {
+        self.layout_save = dialog;
+    }
+
+    pub(crate) fn sync_prefs(
+        &mut self,
+        snap_rev: u64,
+        snap_locked: bool,
+        snap_active: &str,
+    ) -> layouts::LayoutSync {
+        layouts::sync_layout_prefs_step(
+            &mut self.layout_prefs_rev,
+            &mut self.layout_locked,
+            &mut self.active_layout,
+            snap_rev,
+            snap_locked,
+            snap_active,
+        )
+    }
+
+    pub(crate) fn take_layout_pool_sync(&mut self) -> bool {
+        std::mem::take(&mut self.layout_pool_sync)
+    }
+
+    pub(crate) fn set_layout_pool_sync(&mut self, on: bool) {
+        self.layout_pool_sync = on;
     }
 }
 

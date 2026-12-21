@@ -19,6 +19,8 @@ pub(crate) struct Desk {
     pub(crate) key_window: crate::frame::window::Tool,
     pub(crate) sync_clips_window: crate::frame::window::Tool,
     pub(crate) transcription_window: crate::frame::window::Tool,
+    pub(crate) second_window: crate::frame::window::Tool,
+    pub(crate) second_drawn: bool,
 }
 
 impl Desk {
@@ -44,6 +46,14 @@ impl Desk {
             key_window: Default::default(),
             sync_clips_window: Default::default(),
             transcription_window: Default::default(),
+            second_window: Default::default(),
+            second_drawn: false,
+        }
+    }
+
+    pub(crate) fn close_unused_second(&mut self) {
+        if !std::mem::take(&mut self.second_drawn) {
+            self.second_window.close();
         }
     }
 
