@@ -320,13 +320,13 @@ impl crate::panels::timeline::TimelineView {
         let locked = project
             .and_then(|p| p.tracks(sheet_id).by_id(e.track))
             .is_some_and(|t| t.locked);
+        let mut send = None;
         if ui
             .add_enabled(!locked, egui::Button::new("Change Transition Duration…"))
             .clicked()
         {
             self.open_fade_dialog(project, sheet_id);
             ui.close();
-            return None;
         }
         ui.separator();
         let now = alignment(&x);
@@ -335,12 +335,11 @@ impl crate::panels::timeline::TimelineView {
                 .add_enabled(!locked && now != align, egui::Button::new(label))
                 .clicked()
             {
-                let req = self.realign_transition(project, sheet_id, e.track, e.at, align);
+                send = self.realign_transition(project, sheet_id, e.track, e.at, align);
                 ui.close();
-                return req;
             }
         }
-        None
+        send
     }
 
     pub(crate) fn settle_transition_drafts(
