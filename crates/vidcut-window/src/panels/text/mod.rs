@@ -93,4 +93,57 @@ impl TextUi {
         (self.cue_landings.iter().map(subtitles::Landing::cue_text))
             .chain(typing.map(|d| (d.cue, d.text.as_str())))
     }
+
+    pub(crate) fn voices_window(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        ctx: &egui::Context,
+        has_project: bool,
+    ) -> voices::VoicesReply {
+        self.voices.window(live, ctx, has_project)
+    }
+
+    pub(crate) fn open_speech(&mut self, has_project: bool) -> bool {
+        self.speech.open(has_project)
+    }
+
+    pub(crate) fn open_transcribe(
+        &mut self,
+        has_project: bool,
+        media: Vec<vidcut_project::model::MediaId>,
+    ) -> bool {
+        self.speech.open_transcribe(has_project, media)
+    }
+
+    pub(crate) fn time_words(
+        &mut self,
+        project: Option<&vidcut_project::model::Project>,
+        sheet_id: &vidcut_project::model::SheetId,
+        track: vidcut_project::model::SubtitleTrackId,
+    ) -> speech::SpeechReply {
+        self.speech.time_words(project, sheet_id, track)
+    }
+
+    pub(crate) fn update_word_timings(
+        &mut self,
+        project: Option<&vidcut_project::model::Project>,
+        sheet_id: &vidcut_project::model::SheetId,
+        track: vidcut_project::model::SubtitleTrackId,
+        cue: vidcut_project::model::CueId,
+    ) -> speech::SpeechReply {
+        self.speech
+            .update_word_timings(project, sheet_id, track, cue)
+    }
+
+    pub(crate) fn speech_window(
+        &mut self,
+        project: Option<&vidcut_project::model::Project>,
+        sheet_id: &vidcut_project::model::SheetId,
+        transcribed: &std::collections::HashSet<vidcut_project::model::MediaId>,
+        looks: &[vidcut_settings::looks::Look],
+        ctx: &egui::Context,
+    ) -> speech::SpeechReply {
+        self.speech
+            .window(project, sheet_id, transcribed, looks, ctx)
+    }
 }

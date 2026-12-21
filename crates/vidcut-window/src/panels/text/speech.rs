@@ -14,17 +14,16 @@ use vidcut_project::speech::{
     FindSpeech, GoogleOptions, HearFrom, SpeakerModel, SpeechModel, SpeechParams, XaiOptions,
 };
 use vidcut_project::time::{Keyword, RangeEnd, RangeSpec, TimeSpec};
-use vidcut_settings::looks::{Look, LookKind, Styled};
+use vidcut_settings::looks::{Look, Styled};
 use vidcut_settings::preferences::{PreferencesPatch, ServicesPatch};
 
 use crate::bridge;
 use crate::controls::dialog;
 use crate::controls::dialog::escape_cancels;
+use crate::controls::look_tiles::{Tiles, Took};
 use crate::controls::number::{Number, slider};
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
-use crate::panels::library::look_tiles::{Tiles, Took};
 
 const PLAIN: &str = "Plain";
 
@@ -794,49 +793,80 @@ pub(super) fn listed(ids: &[String]) -> String {
 
 pub(crate) use crate::controls::text::language_label;
 
-impl Workspace {
-    pub(crate) fn open_speech(&mut self) {
-        self.open_hearing(Vec::new());
+pub(crate) struct SpeechReply {
+    pub(crate) send: Vec<Request>,
+    pub(crate) open_jobs: bool,
+    pub(crate) reread_looks: bool,
+}
+
+impl SpeechUi {
+    pub(crate) fn open(&mut self, has_project: bool) -> bool {
+        self.open_hearing(has_project, Vec::new())
     }
 
-    pub(crate) fn time_words(&mut self, sheet_id: &SheetId, track: SubtitleTrackId) {
-        self.request_word_times(sheet_id, WordTimes { track, cue: None });
+    pub(crate) fn open_transcribe(&mut self, has_project: bool, media: Vec<MediaId>) -> bool {
+        !media.is_empty() && self.open_hearing(has_project, media)
     }
 
-    pub(super) fn update_word_timings(
+    pub(crate) fn time_words(
         &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        track: SubtitleTrackId,
+    ) -> SpeechReply {
+        self.request_word_times(project, sheet_id, WordTimes { track, cue: None })
+    }
+
+    pub(crate) fn update_word_timings(
+        &mut self,
+        project: Option<&Project>,
         sheet_id: &SheetId,
         track: SubtitleTrackId,
         cue: CueId,
-    ) {
+    ) -> SpeechReply {
         self.request_word_times(
+            project,
             sheet_id,
             WordTimes {
                 track,
                 cue: Some(cue),
             },
-        );
+        )
     }
 
-    fn request_word_times(&mut self, sheet_id: &SheetId, target: WordTimes) {
+    fn request_word_times(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        target: WordTimes,
+    ) -> SpeechReply {
+        let mut reply = SpeechReply {
+            send: Vec::new(),
+            open_jobs: false,
+            reread_looks: false,
+        };
         if bridge::ask()
             .missing_for_speech(&[&PARAKEET_ULTRA_GGUF])
             .is_empty()
         {
-            if let Some(request) = self
-                .project()
-                .and_then(|p| target.command(p, sheet_id, false))
-            {
-                self.send_request(request);
-                self.export.open_jobs();
+            if let Some(request) = project.and_then(|p| target.command(p, sheet_id, false)) {
+                reply.send.push(request);
+                reply.open_jobs = true;
             }
         } else {
-            self.text.speech.word_times = Some(target);
+            self.word_times = Some(target);
         }
+        reply
     }
 
-    fn word_times_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(target) = self.text.speech.word_times else {
+    fn word_times_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        reply: &mut SpeechReply,
+    ) {
+        let Some(target) = self.word_times else {
             return;
         };
         let needs = bridge::ask().missing_for_speech(&[&PARAKEET_ULTRA_GGUF]);
@@ -846,33 +876,23 @@ impl Workspace {
         };
         match ask_download(ctx, "word-times-download", &needs, go) {
             Some(true) => {
-                if let Some(request) = self
-                    .project()
-                    .and_then(|p| target.command(p, sheet_id, true))
-                {
-                    self.send_request(request);
-                    self.export.open_jobs();
+                if let Some(request) = project.and_then(|p| target.command(p, sheet_id, true)) {
+                    reply.send.push(request);
+                    reply.open_jobs = true;
                 }
-                self.text.speech.word_times = None;
+                self.word_times = None;
             }
-            Some(false) => self.text.speech.word_times = None,
+            Some(false) => self.word_times = None,
             None => {}
         }
     }
 
-    pub(crate) fn open_transcribe(&mut self, media: Vec<MediaId>) {
-        if !media.is_empty() {
-            self.open_hearing(media);
-        }
-    }
-
-    fn open_hearing(&mut self, media: Vec<MediaId>) {
-        if self.project().is_none() {
-            return;
+    fn open_hearing(&mut self, has_project: bool, media: Vec<MediaId>) -> bool {
+        if !has_project {
+            return false;
         }
         let prefs = bridge::ask().preferences().unwrap_or_default();
         let gpu = prefs.gpu.acceleration;
-        self.inspector.reread_looks();
         let model = |i: usize| MODELS[i].0;
         let ready = Ready {
             have: std::array::from_fn(|i| file_of(model(i)).is_none_or(|f| bridge::ask().has(f))),
@@ -887,8 +907,8 @@ impl Workspace {
                 _ => false,
             }),
         };
-        self.text.speech.dialog = Some(Dialog {
-            settings: self.text.speech.last.clone().unwrap_or_default(),
+        self.dialog = Some(Dialog {
+            settings: self.last.clone().unwrap_or_default(),
             ready,
             short: std::array::from_fn(|i| {
                 let f = file_of(model(i))?;
@@ -904,35 +924,43 @@ impl Workspace {
             media,
             described: None,
         });
+        true
     }
 
-    fn transcribe_media(&mut self, s: &Settings, media: &[MediaId], again: bool, go: Go) {
+    fn transcribe_media(
+        &mut self,
+        s: &Settings,
+        media: &[MediaId],
+        again: bool,
+        go: Go,
+        reply: &mut SpeechReply,
+    ) {
         let mut speech = SpeechParams {
             download: go.download,
             ..SpeechParams::default()
         };
         hearing(s, &mut speech, go.send, true);
-        self.send_request(Request::Media(MediaCommand::MediaTranscribe {
-            media: OneOrMany::Many(media.to_vec()),
-            stream: 0,
-            speech: Box::new(speech),
-            again,
-        }));
-        self.export.open_jobs();
-        self.text.speech.last = Some(s.clone());
+        reply
+            .send
+            .push(Request::Media(MediaCommand::MediaTranscribe {
+                media: OneOrMany::Many(media.to_vec()),
+                stream: 0,
+                speech: Box::new(speech),
+                again,
+            }));
+        reply.open_jobs = true;
+        self.last = Some(s.clone());
     }
 
     fn create_subtitles(
         &mut self,
-        sheet_id: &SheetId,
+        (p, sheet_id): (&Project, &SheetId),
         s: &Settings,
         heard: &[TrackId],
         go: Go,
         from_transcript: bool,
+        reply: &mut SpeechReply,
     ) {
-        let Some(p) = self.project() else {
-            return;
-        };
         let range = match s.in_out && marked(p, sheet_id).is_some() {
             true => RangeSpec {
                 start: TimeSpec::Keyword(Keyword::In),
@@ -968,46 +996,59 @@ impl Workspace {
                 SubtitleSlot::new(p.subtitles(sheet_id).len() + 1).map(SubtitleTrackRef::Slot)
             }
         };
-        self.send_request(Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(
-            SubtitlesTranscribe {
-                range: Some(range),
-                tracks: Some(tracks),
-                track,
-                look: (!s.plain()).then(|| s.look.clone()),
-                chars: Some(s.chars),
-                lines: Some(s.lines),
-                gap: s.gap,
-                hear: Some(hear),
-                speech: Box::new(speech),
-            },
-        )));
-        self.export.open_jobs();
-        self.text.speech.last = Some(s.clone());
+        reply
+            .send
+            .push(Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(
+                SubtitlesTranscribe {
+                    range: Some(range),
+                    tracks: Some(tracks),
+                    track,
+                    look: (!s.plain()).then(|| s.look.clone()),
+                    chars: Some(s.chars),
+                    lines: Some(s.lines),
+                    gap: s.gap,
+                    hear: Some(hear),
+                    speech: Box::new(speech),
+                },
+            )));
+        reply.open_jobs = true;
+        self.last = Some(s.clone());
     }
 
-    pub(crate) fn speech_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        self.word_times_window(sheet_id, ctx);
-        let Some(mut d) = self.text.speech.dialog.take() else {
-            return;
+    pub(crate) fn window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        transcribed: &HashSet<MediaId>,
+        looks: &[vidcut_settings::looks::Look],
+        ctx: &egui::Context,
+    ) -> SpeechReply {
+        let mut reply = SpeechReply {
+            send: Vec::new(),
+            open_jobs: false,
+            reread_looks: false,
         };
-        let Some(p) = self.project_shared() else {
-            return;
+        self.word_times_window(project, sheet_id, ctx, &mut reply);
+        let Some(mut d) = self.dialog.take() else {
+            return reply;
         };
-        let looks = self.inspector.looks(LookKind::Subtitles).to_vec();
-        let mut tiles = std::mem::take(&mut self.text.speech.tiles);
-        let range = marked(&p, sheet_id);
+        let Some(p) = project else {
+            return reply;
+        };
+        let mut tiles = std::mem::take(&mut self.tiles);
+        let range = marked(p, sheet_id);
         let span = match range {
             Some(marks) if d.settings.in_out => marks,
             _ => (0, p.end(sheet_id)),
         };
-        let hearing_now = d.hear.heard(&p, sheet_id);
-        let heard_media = heard_files(&p, sheet_id, &hearing_now, span, &HashSet::new());
-        let untold = heard_files(&p, sheet_id, &hearing_now, span, &self.snap.transcribed);
+        let hearing_now = d.hear.heard(p, sheet_id);
+        let heard_media = heard_files(p, sheet_id, &hearing_now, span, &HashSet::new());
+        let untold = heard_files(p, sheet_id, &hearing_now, span, transcribed);
         let told = d.media.is_empty() && untold.len() < heard_media.len();
         let from_transcript = told && d.settings.transcript;
         let instant = from_transcript && untold.is_empty();
         if instant && d.described.as_ref().is_none_or(|(m, _)| *m != heard_media) {
-            d.described = Some((heard_media.clone(), described(&p, &heard_media)));
+            d.described = Some((heard_media.clone(), described(p, &heard_media)));
         }
         let about = d
             .described
@@ -1043,7 +1084,7 @@ impl Workspace {
         let kept = d
             .media
             .iter()
-            .filter(|id| self.snap.transcribed.contains(*id))
+            .filter(|id| transcribed.contains(*id))
             .count();
         let again = transcribing && kept == d.media.len();
         let title = match transcribing {
@@ -1061,11 +1102,11 @@ impl Workspace {
                     ui.add(
                         egui::Label::new(dim(format!(
                             "{what} · {}",
-                            length(duration(&p, &d.media))
+                            length(duration(p, &d.media))
                         )))
                         .truncate(),
                     );
-                } else if let Some(Took::Click(l)) = tiles.show(ui, &looks, &s.look) {
+                } else if let Some(Took::Click(l)) = tiles.show(ui, looks, &s.look) {
                     s.take_look(l);
                 }
                 dialog::form(ui, "speech-form", |ui| {
@@ -1117,13 +1158,13 @@ impl Workspace {
                             Some(marks) if in_out => marks,
                             _ => (0, p.end(sheet_id)),
                         };
-                        ui.label(dim(self.src_tc(b - a)));
+                        ui.label(dim(p.length_timecode(b - a)));
                         if range.is_none() {
                             dialog::why(ui, "no In and Out marked");
                         }
                     });
-                    heard = dialog::row(ui, "Hear", |ui| d.hear.ui(ui, &p, sheet_id));
-                    dialog::row(ui, "Track", |ui| track_choice(ui, s, &p, sheet_id));
+                    heard = dialog::row(ui, "Hear", |ui| d.hear.ui(ui, p, sheet_id));
+                    dialog::row(ui, "Track", |ui| track_choice(ui, s, p, sheet_id));
                     dialog::row(ui, "Lines", |ui| {
                         dialog::switch(ui, |ui| {
                             ui.selectable_value(&mut s.lines, 1, "Single");
@@ -1211,34 +1252,25 @@ impl Workspace {
                             ui,
                             format!(
                                 "Transcribes {what} first ({})",
-                                length(duration(&p, &untold))
+                                length(duration(p, &untold))
                             ),
                         );
                     }
                 } else if s.each_file(range.is_some()) {
-                    let missing = to_transcribe(&p, sheet_id, s, &heard, (0, p.end(sheet_id)));
+                    let missing = to_transcribe(p, sheet_id, s, &heard, (0, p.end(sheet_id)));
                     if !missing.is_empty() {
-                        let total = heard_files(
-                            &p,
-                            sheet_id,
-                            &heard,
-                            (0, p.end(sheet_id)),
-                            &HashSet::new(),
-                        )
-                        .len();
+                        let total =
+                            heard_files(p, sheet_id, &heard, (0, p.end(sheet_id)), &HashSet::new())
+                                .len();
                         let what = match missing.len() {
                             n if n < total => format!("{n} of {total} files"),
                             n => files(n),
                         };
                         let mut text = format!(
                             "Transcribes {what} first ({})",
-                            length(duration(&p, &missing))
+                            length(duration(p, &missing))
                         );
-                        match missing
-                            .iter()
-                            .filter(|m| self.snap.transcribed.contains(*m))
-                            .count()
-                        {
+                        match missing.iter().filter(|m| transcribed.contains(*m)).count() {
                             0 => {}
                             1 => text.push_str(", replacing a transcript"),
                             n => text.push_str(&format!(", replacing {n} transcripts")),
@@ -1260,7 +1292,7 @@ impl Workspace {
                 });
             });
         });
-        self.text.speech.tiles = tiles;
+        self.tiles = tiles;
         let s = d.settings.clone();
         if let Some((secs, mb, what)) = d.paying.clone() {
             let paying = Paying {
@@ -1282,12 +1314,14 @@ impl Workspace {
                                 ..ServicesPatch::default()
                             },
                         };
-                        self.send_request(Request::Project(ProjectCommand::PreferencesSet(
-                            PreferencesPatch {
-                                services: Some(services),
-                                ..PreferencesPatch::default()
-                            },
-                        )));
+                        reply
+                            .send
+                            .push(Request::Project(ProjectCommand::PreferencesSet(
+                                PreferencesPatch {
+                                    services: Some(services),
+                                    ..PreferencesPatch::default()
+                                },
+                            )));
                     }
                     d.paying = None;
                     d.paid = true;
@@ -1299,8 +1333,8 @@ impl Workspace {
         }
         if create && s.model.paid() && !d.paid && !instant {
             let (secs, what) = match from_transcript {
-                true => (duration(&p, &untold), files(untold.len())),
-                false => self.upload_size(&p, sheet_id, &s, &d, &heard),
+                true => (duration(p, &untold), files(untold.len())),
+                false => upload_size(p, sheet_id, &s, &d, &heard),
             };
             let mb = match transcribing {
                 true => d
@@ -1337,10 +1371,17 @@ impl Workspace {
                     send: d.paid,
                 };
                 match transcribing {
-                    true => self.transcribe_media(&s, &d.media, again, go),
-                    false => self.create_subtitles(sheet_id, &s, &heard, go, from_transcript),
+                    true => self.transcribe_media(&s, &d.media, again, go, &mut reply),
+                    false => self.create_subtitles(
+                        (p, sheet_id),
+                        &s,
+                        &heard,
+                        go,
+                        from_transcript,
+                        &mut reply,
+                    ),
                 }
-                return;
+                return reply;
             }
             d.asking = true;
         }
@@ -1357,10 +1398,17 @@ impl Workspace {
                         send: d.paid,
                     };
                     match transcribing {
-                        true => self.transcribe_media(&s, &d.media, again, go),
-                        false => self.create_subtitles(sheet_id, &s, &heard, go, from_transcript),
+                        true => self.transcribe_media(&s, &d.media, again, go, &mut reply),
+                        false => self.create_subtitles(
+                            (p, sheet_id),
+                            &s,
+                            &heard,
+                            go,
+                            from_transcript,
+                            &mut reply,
+                        ),
                     }
-                    return;
+                    return reply;
                 }
                 Some(false) => {
                     d.asking = false;
@@ -1370,34 +1418,34 @@ impl Workspace {
             }
         }
         if open && !cancel {
-            self.text.speech.dialog = Some(d);
+            self.dialog = Some(d);
         } else {
-            self.text.speech.last = Some(d.settings);
+            self.last = Some(d.settings);
         }
+        reply
     }
+}
 
-    fn upload_size(
-        &self,
-        p: &Project,
-        sheet_id: &SheetId,
-        s: &Settings,
-        d: &Dialog,
-        heard: &[TrackId],
-    ) -> (f64, String) {
-        if !d.media.is_empty() {
-            return (duration(p, &d.media), files(d.media.len()));
+fn upload_size(
+    p: &Project,
+    sheet_id: &SheetId,
+    s: &Settings,
+    d: &Dialog,
+    heard: &[TrackId],
+) -> (f64, String) {
+    if !d.media.is_empty() {
+        return (duration(p, &d.media), files(d.media.len()));
+    }
+    let (a, b) = match marked(p, sheet_id) {
+        Some(marks) if s.in_out => marks,
+        _ => (0, p.end(sheet_id)),
+    };
+    match s.each_file(marked(p, sheet_id).is_some()) {
+        true => {
+            let media = to_transcribe(p, sheet_id, s, heard, (a, b));
+            (duration(p, &media), files(media.len()))
         }
-        let (a, b) = match marked(p, sheet_id) {
-            Some(marks) if s.in_out => marks,
-            _ => (0, p.end(sheet_id)),
-        };
-        match s.each_file(marked(p, sheet_id).is_some()) {
-            true => {
-                let media = to_transcribe(p, sheet_id, s, heard, (a, b));
-                (duration(p, &media), files(media.len()))
-            }
-            false => ((b - a) as f64 / p.fps().as_f64(), "The mix".into()),
-        }
+        false => ((b - a) as f64 / p.fps().as_f64(), "The mix".into()),
     }
 }
 

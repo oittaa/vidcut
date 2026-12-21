@@ -6,7 +6,6 @@ use crate::bridge;
 use crate::controls::ask::Ask;
 use crate::controls::dialog;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone)]
 struct VoiceEntry {
@@ -106,9 +105,23 @@ fn color_dot(ui: &mut egui::Ui, hex: Option<&str>) {
     );
 }
 
-impl Workspace {
-    pub(crate) fn voices_window(&mut self, ctx: &egui::Context) {
-        if let Some(ask) = &self.text.voices.loading
+pub(crate) struct VoicesReply {
+    pub(crate) send: Vec<Request>,
+    pub(crate) open_jobs: bool,
+}
+
+impl VoicesUi {
+    pub(crate) fn window(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        ctx: &egui::Context,
+        has_project: bool,
+    ) -> VoicesReply {
+        let mut reply = VoicesReply {
+            send: Vec::new(),
+            open_jobs: false,
+        };
+        if let Some(ask) = &self.loading
             && let Some(answer) = ask.take()
         {
             match answer {
@@ -117,50 +130,56 @@ impl Workspace {
                         vidcut_commands::MediaAnswer::VoicesList(a),
                     ) = &r.result
                     {
-                        self.text.voices.voices = parse_voices(&a.voices);
+                        self.voices = parse_voices(&a.voices);
                     }
-                    self.text.voices.error = None;
+                    self.error = None;
                 }
-                Err(e) => self.text.voices.error = Some(e.message),
+                Err(e) => self.error = Some(e.message),
             }
-            self.text.voices.loading = None;
+            self.loading = None;
         }
-        if let Some(ask) = &self.text.voices.saving
+        if let Some(ask) = &self.saving
             && let Some(answer) = ask.take()
         {
             match answer {
                 Ok(_) => {
-                    if let Some(request) = self.text.voices.after_save.take() {
-                        self.send_request(request);
+                    if let Some(request) = self.after_save.take() {
+                        reply.send.push(request);
                     }
-                    self.text.voices.error = None;
-                    self.text.voices.save = None;
-                    self.text.voices.rename = None;
-                    self.text.voices.need_download = !bridge::ask().has(&WESPEAKER_ONNX);
-                    self.text.voices.refresh(&self.live, ctx);
+                    self.error = None;
+                    self.save = None;
+                    self.rename = None;
+                    self.need_download = !bridge::ask().has(&WESPEAKER_ONNX);
+                    self.refresh(live, ctx);
                 }
                 Err(e) => {
-                    self.text.voices.after_save = None;
-                    self.text.voices.error = Some(e.message);
+                    self.after_save = None;
+                    self.error = Some(e.message);
                 }
             }
-            self.text.voices.saving = None;
+            self.saving = None;
         }
 
-        self.voices_list_window(ctx);
-        self.voices_save_window(ctx);
-        self.voices_rename_window(ctx);
+        self.voices_list_window(live, ctx, has_project, &mut reply);
+        self.voices_save_window(live, ctx);
+        self.voices_rename_window(live, ctx);
+        reply
     }
 
-    fn voices_list_window(&mut self, ctx: &egui::Context) {
-        if !self.text.voices.open {
+    fn voices_list_window(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        ctx: &egui::Context,
+        has_project: bool,
+        reply: &mut VoicesReply,
+    ) {
+        if !self.open {
             return;
         }
-        let mut open = self.text.voices.open;
-        let has_project = self.snap.project.is_some();
-        let busy = self.text.voices.saving.is_some();
-        let need_dl = self.text.voices.need_download;
-        let voices = self.text.voices.voices.clone();
+        let mut open = self.open;
+        let busy = self.saving.is_some();
+        let need_dl = self.need_download;
+        let voices = self.voices.clone();
         let mut remove_id: Option<String> = None;
         let mut start_rename: Option<VoiceEntry> = None;
         let mut do_match = false;
@@ -204,7 +223,7 @@ impl Workspace {
             if need_dl {
                 dialog::note(ui, "Downloads WeSpeaker voice model (29 MB)");
             }
-            if let Some(error) = &self.text.voices.error {
+            if let Some(error) = &self.error {
                 dialog::warn(ui, error.clone());
             }
             dialog::footer(ui, |ui| {
@@ -223,44 +242,48 @@ impl Workspace {
             });
         });
 
-        self.text.voices.open = open;
+        self.open = open;
         if let Some(id) = remove_id {
-            self.text.voices.saving = Some(Ask::send_request(
-                &self.live,
+            self.saving = Some(Ask::send_request(
+                live,
                 ctx,
                 Request::Media(MediaCommand::VoicesRemove { voice: id }),
             ));
         }
         if let Some(v) = start_rename {
-            self.text.voices.rename = Some(RenameDialog {
+            self.rename = Some(RenameDialog {
                 id: v.id,
                 name: v.name,
                 color: v.color.unwrap_or_default(),
             });
         }
         if do_match {
-            self.send_request(Request::Sound(SoundCommand::SpeakersMatch(SpeakersMatch {
-                download: true,
-                ..SpeakersMatch::default()
-            })));
-            self.export.open_jobs();
+            reply
+                .send
+                .push(Request::Sound(SoundCommand::SpeakersMatch(SpeakersMatch {
+                    download: true,
+                    ..SpeakersMatch::default()
+                })));
+            reply.open_jobs = true;
         }
         if do_reset {
-            self.send_request(Request::Sound(SoundCommand::SpeakersReset {}));
+            reply
+                .send
+                .push(Request::Sound(SoundCommand::SpeakersReset {}));
         }
         if do_refresh {
-            self.text.voices.refresh(&self.live, ctx);
+            self.refresh(live, ctx);
         }
     }
 
-    fn voices_save_window(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.text.voices.save.take() else {
+    fn voices_save_window(&mut self, live: &crate::bridge::Bridge, ctx: &egui::Context) {
+        let Some(mut d) = self.save.take() else {
             return;
         };
         let mut open = true;
-        let busy = self.text.voices.saving.is_some();
-        let need_dl = self.text.voices.need_download;
-        let existing = self.text.voices.voices.clone();
+        let busy = self.saving.is_some();
+        let need_dl = self.need_download;
+        let existing = self.voices.clone();
         let mut submit = false;
         let mut cancel = false;
 
@@ -300,7 +323,7 @@ impl Workspace {
             if need_dl {
                 dialog::note(ui, "Downloads WeSpeaker voice model (29 MB)");
             }
-            if let Some(error) = &self.text.voices.error {
+            if let Some(error) = &self.error {
                 dialog::warn(ui, error.clone());
             }
             let ready = !busy && (d.existing.is_some() || !d.name.trim().is_empty());
@@ -322,37 +345,37 @@ impl Workspace {
             };
             if let Some(id) = &d.existing {
                 save.voice = Some(id.clone());
-                self.text.voices.after_save = None;
+                self.after_save = None;
             } else {
                 let trimmed = d.name.trim().to_string();
                 save.name = Some(trimmed.clone());
                 let color = (!d.color.trim().is_empty()).then(|| d.color.trim().to_string());
                 save.color = color.clone();
-                self.text.voices.after_save = Some(Request::Sound(SoundCommand::SpeakersSet {
+                self.after_save = Some(Request::Sound(SoundCommand::SpeakersSet {
                     person: d.person.clone(),
                     name: Some(trimmed),
                     color,
                 }));
             }
-            self.text.voices.saving = Some(Ask::send_request(
-                &self.live,
+            self.saving = Some(Ask::send_request(
+                live,
                 ctx,
                 Request::Media(MediaCommand::VoicesSave(save)),
             ));
-            self.text.voices.save = Some(d);
+            self.save = Some(d);
         } else if open && !cancel {
-            self.text.voices.save = Some(d);
+            self.save = Some(d);
         } else {
-            self.text.voices.error = None;
+            self.error = None;
         }
     }
 
-    fn voices_rename_window(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.text.voices.rename.take() else {
+    fn voices_rename_window(&mut self, live: &crate::bridge::Bridge, ctx: &egui::Context) {
+        let Some(mut d) = self.rename.take() else {
             return;
         };
         let mut open = true;
-        let busy = self.text.voices.saving.is_some();
+        let busy = self.saving.is_some();
         let mut submit = false;
         let mut cancel = false;
 
@@ -375,7 +398,7 @@ impl Workspace {
                     }
                 });
             });
-            if let Some(error) = &self.text.voices.error {
+            if let Some(error) = &self.error {
                 dialog::warn(ui, error.clone());
             }
             let ready = !busy && !d.name.trim().is_empty();
@@ -390,8 +413,8 @@ impl Workspace {
         });
 
         if submit {
-            self.text.voices.saving = Some(Ask::send_request(
-                &self.live,
+            self.saving = Some(Ask::send_request(
+                live,
                 ctx,
                 Request::Media(MediaCommand::VoicesRename {
                     voice: d.id.clone(),
@@ -399,11 +422,11 @@ impl Workspace {
                     color: Some(d.color.trim().to_string()),
                 }),
             ));
-            self.text.voices.rename = Some(d);
+            self.rename = Some(d);
         } else if open && !cancel {
-            self.text.voices.rename = Some(d);
+            self.rename = Some(d);
         } else {
-            self.text.voices.error = None;
+            self.error = None;
         }
     }
 }

@@ -850,9 +850,6 @@ panels/sound/track_pan.rs impl_workspace
 panels/sound/track_pan.rs upward
 panels/sound/vca_assign.rs impl_workspace
 panels/sound/vca_assign.rs upward
-panels/text/speech.rs cross:library
-panels/text/speech.rs impl_workspace
-panels/text/speech.rs upward
 panels/text/subtitles.rs cross:inspector
 panels/text/subtitles.rs impl_workspace
 panels/text/subtitles.rs upward
@@ -860,8 +857,6 @@ panels/text/transcription.rs cross:pool
 panels/text/transcription.rs cross:timeline
 panels/text/transcription.rs impl_workspace
 panels/text/transcription.rs upward
-panels/text/voices.rs impl_workspace
-panels/text/voices.rs upward
 panels/timeline/actions.rs impl_workspace
 panels/timeline/actions.rs upward
 panels/timeline/attributes.rs impl_workspace
