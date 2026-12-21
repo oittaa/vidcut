@@ -193,7 +193,7 @@ impl Shuttle {
     }
 }
 
-pub(crate) fn cancel_ramp_request(prior: f64) -> Request {
+fn cancel_ramp_request(prior: f64) -> Request {
     let cmd = match prior == 0.0 {
         true => WindowCommand::PlayerPause { viewer: None },
         false => WindowCommand::PlayerPlay {
