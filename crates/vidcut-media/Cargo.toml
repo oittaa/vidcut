@@ -26,7 +26,6 @@ serde_json.workspace = true
 libloading.workspace = true
 libc.workspace = true
 exr.workspace = true
-rustfft.workspace = true
 sha2.workspace = true
 wgpu.workspace = true
 pollster.workspace = true

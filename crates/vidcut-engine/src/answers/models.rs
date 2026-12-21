@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use super::Answers;
 use vidcut_ai::{interpolate, isolate, models, salience, subjects, transcribe, upscale, vittrack};
+use vidcut_analysis::mask;
 use vidcut_bridge::{AiModels, Model};
-use vidcut_play::mask;
 use vidcut_project::catalog::{File, Need, WESPEAKER_ONNX};
 use vidcut_project::model::{FindModel, Media, Subject, TimelineSpace, Upscaler};
 

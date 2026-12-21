@@ -268,7 +268,7 @@ impl Single {
         vidcut_media::card::held::small_luma(
             drawing(&self.on),
             picture,
-            vidcut_media::analysis::MEASURE,
+            vidcut_project::analysis::MEASURE,
         )
     }
 }

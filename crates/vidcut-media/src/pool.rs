@@ -70,7 +70,7 @@ pub fn threads() -> usize {
 
 const MOST_FRAME_THREADS: usize = 16;
 
-pub(crate) fn threads_for(reading: Reading) -> usize {
+pub fn threads_for(reading: Reading) -> usize {
     budget(reading, crate::first::yields(), threads())
 }
 

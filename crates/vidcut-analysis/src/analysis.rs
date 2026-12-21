@@ -4,10 +4,11 @@ use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
 use vidcut_project::analysis::{AudioLevels, PictureStats, SoundEnvelope, SoundMatch};
 
-use crate::decode::{Decoder, decode_stream};
-use crate::error::{Context, Error, Result};
-use crate::ffmpeg::{self, codec, format, frame, media, software::scaling};
-use crate::sound::{Resampler, discard_others};
+use vidcut_media::decode::{Decoder, decode_stream};
+use vidcut_media::error::{Context, Error, Result};
+use vidcut_media::ffmpeg::{self, codec, format, frame, media, software::scaling};
+use vidcut_media::sound::{Resampler, discard_others};
+use vidcut_project::analysis::{MEASURE, mafd, scene_score};
 
 #[derive(Clone, Copy)]
 pub enum Level {
@@ -80,9 +81,9 @@ pub fn levels_with<F>(
 where
     F: FnMut(usize, u32, f32) -> f32,
 {
-    crate::cancel::stop()?;
-    crate::init();
-    let mut input = crate::decode::open_file(path)?;
+    vidcut_media::cancel::stop()?;
+    vidcut_media::init();
+    let mut input = vidcut_media::decode::open_file(path)?;
     let stream = input
         .streams()
         .filter(|s| s.parameters().medium() == media::Type::Audio)
@@ -92,9 +93,9 @@ where
     let params = stream.parameters();
     let tick = f64::from(tb);
     discard_others(&input, index);
-    let file_end = crate::decode::container_end(&input, start_pts, tick);
+    let file_end = vidcut_media::decode::container_end(&input, start_pts, tick);
     let id = params.id();
-    let mut decoder = crate::parts::decoder_opened(
+    let mut decoder = vidcut_media::parts::decoder_opened(
         codec::context::Context::from_parameters(params).and_then(|mut c| {
             unsafe { (*c.as_mut_ptr()).pkt_timebase = tb.into() };
             c.decoder().audio()
@@ -126,7 +127,7 @@ where
         let (r, rate, channels) = resampler.as_mut().expect("set");
         let frame_end = t.map(|t| t + f.samples() as f64 / f64::from(*rate));
         if let (Some(t), Some(next)) = (t, std::mem::replace(&mut next_in, frame_end)) {
-            let gap = crate::decode::audio_gap(next, t, file_end);
+            let gap = vidcut_media::decode::audio_gap(next, t, file_end);
             if gap > 0.0 {
                 n += (gap * f64::from(*rate)).round() as u64;
             }
@@ -289,13 +290,10 @@ fn shared_level(x: &[f32], y: &[f32]) -> f32 {
     }
 }
 
-pub const MEASURE: (u32, u32) = (96, 54);
-pub const SEED: i64 = 2;
-
 pub fn picture_stats(
-    source: &crate::decode::Input,
+    source: &vidcut_media::decode::Input,
     pictures: Option<u64>,
-    gpu: Option<&crate::hw::GpuDecoder>,
+    gpu: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<PictureStats> {
     if gpu.is_some()
         && let Ok(Some(stats)) = stats_on(source, pictures, gpu)
@@ -306,11 +304,11 @@ pub fn picture_stats(
 }
 
 fn stats_on(
-    source: &crate::decode::Input,
+    source: &vidcut_media::decode::Input,
     pictures: Option<u64>,
-    gpu: Option<&crate::hw::GpuDecoder>,
+    gpu: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<Option<PictureStats>> {
-    crate::cancel::stop()?;
+    vidcut_media::cancel::stop()?;
     if pictures == Some(0) {
         return Ok(Some(PictureStats::default()));
     }
@@ -328,17 +326,19 @@ fn stats_on(
     unsafe { (*ctx.as_mut_ptr()).pkt_timebase = tb.into() };
     ctx.set_threading(codec::threading::Config {
         kind: codec::threading::Type::Frame,
-        count: crate::pool::threads_for(crate::decode::Reading::Stream),
+        count: vidcut_media::pool::threads_for(vidcut_media::decode::Reading::Stream),
     });
     let id = stream.parameters().id();
-    let gop_cache = crate::decode::OpenGopCache::default();
+    let gop_cache = vidcut_media::decode::OpenGopCache::default();
     let _turn = match gpu {
-        Some(g) if crate::decode::gpu_takes(id, g, || gop_cache.h264_open_gop(source)) => None,
+        Some(g) if vidcut_media::decode::gpu_takes(id, g, || gop_cache.h264_open_gop(source)) => {
+            None
+        }
         Some(_) => return Ok(None),
-        None => Some(crate::turns::cpu_analysis()?),
+        None => Some(vidcut_media::turns::cpu_analysis()?),
     };
     let mut decoder =
-        match crate::decode::open_video(ctx, id, gpu, || gop_cache.h264_open_gop(source)) {
+        match vidcut_media::decode::open_video(ctx, id, gpu, || gop_cache.h264_open_gop(source)) {
             Ok(decoder) => decoder,
             Err(Error::Ffmpeg {
                 source: ffmpeg::Error::DecoderNotFound,
@@ -354,7 +354,7 @@ fn stats_on(
     discard_others(&input, index);
     let (to_measure, inbox) = std::sync::mpsc::sync_channel::<frame::Video>(4);
     let (mut told, mut refused) = (false, false);
-    let job = crate::first::yields();
+    let job = vidcut_media::first::yields();
     let (decoded, stats) = std::thread::scope(|scope| {
         let measuring = std::thread::Builder::new()
             .name("vidcut-scenes".into())
@@ -370,15 +370,15 @@ fn stats_on(
             })?;
         let handle = |decoded: &frame::Video| -> Result<()> {
             if !std::mem::replace(&mut told, true) {
-                let on = crate::decode::decoded_on(decoded, gpu);
+                let on = vidcut_media::decode::decoded_on(decoded, gpu);
                 vidcut_log::debug!("{}: scene analysis on {on}", path.display());
-                if gpu.is_some() && crate::decode::decoder_of(decoded).is_none() {
+                if gpu.is_some() && vidcut_media::decode::decoder_of(decoded).is_none() {
                     refused = true;
                     return Err(Error::Invalid("decoded in memory".into()));
                 }
             }
             to_measure
-                .send(crate::buffers::frame_ref(decoded)?)
+                .send(vidcut_media::buffers::frame_ref(decoded)?)
                 .map_err(|_| Error::Invalid("measuring stopped".into()))
         };
         let decoded = match pictures {
@@ -402,56 +402,6 @@ fn stats_on(
     Ok(Some(stats))
 }
 
-pub fn small_luma(
-    scaler: &mut Option<scaling::Context>,
-    decoded: &frame::Video,
-) -> Result<Vec<u8>> {
-    let (w, h) = MEASURE;
-    let down;
-    let decoded = if crate::hw::on_gpu(decoded) {
-        down = crate::hw::to_read(decoded)?;
-        &down
-    } else {
-        decoded
-    };
-    let scaler = match scaler {
-        Some(s) if s.input().format == decoded.format() => s,
-        _ => scaler.insert(
-            scaling::Context::get(
-                decoded.format(),
-                decoded.width(),
-                decoded.height(),
-                format::Pixel::YUV420P,
-                w,
-                h,
-                scaling::Flags::AREA,
-            )
-            .ctx(|| "creating the measuring scaler".into())?,
-        ),
-    };
-    let mut small = frame::Video::empty();
-    scaler
-        .run(decoded, &mut small)
-        .ctx(|| "scaling a frame to measure".into())?;
-    let stride = small.stride(0);
-    Ok((0..h as usize)
-        .flat_map(|y| small.data(0)[y * stride..y * stride + w as usize].to_vec())
-        .collect())
-}
-
-pub fn mafd(a: &[u8], b: &[u8]) -> f64 {
-    let sad: u64 = a
-        .iter()
-        .zip(b)
-        .map(|(&x, &y)| u64::from(x.abs_diff(y)))
-        .sum();
-    sad as f64 * 100.0 / a.len() as f64 / 256.0
-}
-
-pub fn scene_score(mafd: f64, prev_mafd: f64) -> f32 {
-    mafd.min((mafd - prev_mafd).abs()).clamp(0.0, 100.0) as f32
-}
-
 #[derive(Default)]
 struct Measuring {
     tick: f64,
@@ -473,7 +423,7 @@ impl Measuring {
 
     fn add(&mut self, decoded: &frame::Video) -> Result<()> {
         let count = (MEASURE.0 * MEASURE.1) as usize;
-        let luma = small_luma(&mut self.scaler, decoded)?;
+        let luma = vidcut_media::decode::small_luma(&mut self.scaler, decoded)?;
         let full = decoded.color_range() == ffmpeg::color::Range::JPEG;
         let limit = if full { 25 } else { 16 + 22 };
         let black = luma.iter().filter(|&&y| y <= limit).count() as f32 / count as f32;
@@ -515,7 +465,7 @@ fn decode_pictures(
         if got >= pictures {
             return Ok(());
         }
-        crate::first::wait()?;
+        vidcut_media::first::wait()?;
         match decoder.receive_frame(&mut frame) {
             Ok(()) => {
                 damaged = 0;
@@ -523,7 +473,7 @@ fn decode_pictures(
                 got += 1;
                 continue;
             }
-            Err(ffmpeg::Error::InvalidData) if damaged < crate::decode::DAMAGED_IN_A_ROW => {
+            Err(ffmpeg::Error::InvalidData) if damaged < vidcut_media::decode::DAMAGED_IN_A_ROW => {
                 damaged += 1;
                 continue;
             }
@@ -544,7 +494,7 @@ fn decode_pictures(
         let mut packet = ffmpeg::Packet::empty();
         match packet.read(input) {
             Ok(()) if packet.stream() == index => {
-                crate::decode::send_packet(decoder, &packet)?;
+                vidcut_media::decode::send_packet(decoder, &packet)?;
             }
             Ok(()) => continue,
             Err(ffmpeg::Error::Eof) => {

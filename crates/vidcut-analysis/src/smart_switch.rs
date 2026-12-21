@@ -3,7 +3,7 @@ use std::path::Path;
 
 use vidcut_project::analysis::SoundEnvelope;
 
-use vidcut_media::analysis::{Level, levels_with};
+use crate::analysis::{Level, levels_with};
 use vidcut_media::error::Result;
 
 const BETTER_PER_SECOND: u32 = 100;

@@ -36,6 +36,7 @@ vidcut-ai.workspace = true
 vidcut-render.workspace = true
 vidcut-play.workspace = true
 vidcut-export.workspace = true
+vidcut-analysis.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wgpu.workspace = true

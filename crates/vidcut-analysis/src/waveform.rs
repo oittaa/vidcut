@@ -1,10 +1,10 @@
 use std::f64::consts::PI;
 use std::path::Path;
 
-use crate::decode::decode_stream;
-use crate::error::{Context, Error, Result};
-use crate::ffmpeg::{codec, frame, media};
-use crate::sound::{ChannelMap, Resampler, discard_others, frame_channels};
+use vidcut_media::decode::decode_stream;
+use vidcut_media::error::{Context, Error, Result};
+use vidcut_media::ffmpeg::{codec, frame, media};
+use vidcut_media::sound::{ChannelMap, Resampler, discard_others, frame_channels};
 use vidcut_project::waveform::{Bucket, Waveform};
 
 const LOW_HZ: f64 = 250.0;
@@ -23,8 +23,8 @@ pub fn sources(path: &Path, streams: usize, per_second: u32) -> Vec<Waveform> {
 
 fn build(path: &Path, ordinal: u32, per_second: u32, want: Option<u16>) -> Result<Waveform> {
     let mut held: Option<u16> = want;
-    crate::init();
-    let mut input = crate::decode::open_file(path)?;
+    vidcut_media::init();
+    let mut input = vidcut_media::decode::open_file(path)?;
     let stream = input
         .streams()
         .filter(|s| s.parameters().medium() == media::Type::Audio)
@@ -34,7 +34,7 @@ fn build(path: &Path, ordinal: u32, per_second: u32, want: Option<u16>) -> Resul
     let params = stream.parameters();
     let tick = f64::from(tb);
     discard_others(&input, index);
-    let file_end = crate::decode::container_end(&input, start_pts, tick);
+    let file_end = vidcut_media::decode::container_end(&input, start_pts, tick);
     let mut decoder = codec::context::Context::from_parameters(params)
         .and_then(|mut c| {
             unsafe { (*c.as_mut_ptr()).pkt_timebase = tb.into() };
@@ -80,7 +80,7 @@ fn build(path: &Path, ordinal: u32, per_second: u32, want: Option<u16>) -> Resul
         }
         let frame_end = t.map(|t| t + f.samples() as f64 / f64::from(f.rate().max(1)));
         if let (Some(t), Some(next)) = (t, std::mem::replace(&mut next_in, frame_end)) {
-            let gap = crate::decode::audio_gap(next, t, file_end);
+            let gap = vidcut_media::decode::audio_gap(next, t, file_end);
             if gap > 0.0 {
                 let missing = (gap * f64::from(acc.rate)).round() as u64;
                 acc.skip(missing);
