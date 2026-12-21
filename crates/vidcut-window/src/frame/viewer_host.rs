@@ -1309,6 +1309,42 @@ impl Workspace {
         }
     }
 
+    fn with_viewer_env<R>(
+        &mut self,
+        project: Option<&std::sync::Arc<Project>>,
+        skim_held: bool,
+        preview_mark: Option<(
+            vidcut_project::model::MediaId,
+            vidcut_project::lookup::implied::Implied,
+        )>,
+        f: impl FnOnce(&mut crate::panels::viewer::ViewerUi, &crate::panels::viewer::ViewerEnv<'_>) -> R,
+    ) -> R {
+        let page = self.desk.page;
+        let waveform_style = self.timeline.options().waveform_style;
+        let linked_selection = self.linked_selection();
+        let trim_ripple_across = self.trim_ripple_across();
+        let sync_grid_on = self.sync_grid_on();
+        let asking = self.asking();
+        let crossing_span = self.crossing_span();
+        let viewer_span = self.viewer_span();
+        let env = crate::panels::viewer::ViewerEnv {
+            snap: &self.snap,
+            project,
+            page,
+            waveform_style,
+            linked_selection,
+            trim_ripple_across,
+            sync_grid_on,
+            asking,
+            skim_held,
+            dynamic_stopped: None,
+            preview_mark,
+            crossing_span,
+            viewer_span,
+        };
+        f(&mut self.viewer, &env)
+    }
+
     pub(crate) fn paint_picture(
         &mut self,
         sheet_id: &SheetId,
@@ -1318,16 +1354,9 @@ impl Workspace {
         texture: Option<egui::TextureId>,
     ) -> (bool, bool) {
         let project = self.project_shared();
-        let mut viewer = std::mem::replace(
-            &mut self.viewer,
-            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-        );
-        let res = {
-            let env = self.viewer_env(project.as_ref(), false);
-            viewer.paint_picture(&env, sheet_id, ui, area, picture, texture)
-        };
-        self.viewer = viewer;
-        res
+        self.with_viewer_env(project.as_ref(), false, None, |viewer, env| {
+            viewer.paint_picture(env, sheet_id, ui, area, picture, texture)
+        })
     }
 
     pub(crate) fn source_scroll_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
@@ -1337,16 +1366,9 @@ impl Workspace {
         let preview_mark = project
             .as_deref()
             .and_then(|p| self.preview_mark(p, sheet_id));
-        let mut viewer = std::mem::replace(
-            &mut self.viewer,
-            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-        );
-        let out = {
-            let mut env = self.viewer_env(project.as_ref(), skim_held);
-            env.preview_mark = preview_mark;
-            viewer.source_scroll_row(&env, sheet_id, ui)
-        };
-        self.viewer = viewer;
+        let out = self.with_viewer_env(project.as_ref(), skim_held, preview_mark, |viewer, env| {
+            viewer.source_scroll_row(env, sheet_id, ui)
+        });
         self.apply_viewer_out(sheet_id, out);
     }
 
@@ -1374,15 +1396,9 @@ impl Workspace {
     pub(crate) fn skim(&mut self, ui: &egui::Ui, id: PlayerId, rect: Rect, frames: i64) {
         let skim_held =
             ui.input(|i| crate::frame::shortcuts::held(&self.snap.bindings, i, Action::Skim));
-        let mut viewer = std::mem::replace(
-            &mut self.viewer,
-            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-        );
-        let out = {
-            let env = self.viewer_env(None, skim_held);
-            viewer.skim(&env, ui, id, rect, frames)
-        };
-        self.viewer = viewer;
+        let out = self.with_viewer_env(None, skim_held, None, |viewer, env| {
+            viewer.skim(env, ui, id, rect, frames)
+        });
         if let Some(out) = out {
             for r in out.send {
                 self.send_request(r);
@@ -1412,30 +1428,18 @@ impl Workspace {
         );
         self.kept(ui, name, own, |ws, ui| {
             let project = ws.project_shared();
-            let mut viewer = std::mem::replace(
-                &mut ws.viewer,
-                crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-            );
-            let out = {
-                let env = ws.viewer_env(project.as_ref(), false);
-                viewer.transport_row(&env, sheet_id, ui, id, trim)
-            };
-            ws.viewer = viewer;
+            let out = ws.with_viewer_env(project.as_ref(), false, None, |viewer, env| {
+                viewer.transport_row(env, sheet_id, ui, id, trim)
+            });
             ws.apply_viewer_out(sheet_id, out);
         });
         if let Some(at) = self.viewer.timecode_rect(id).filter(|_| !typing) {
             let builder = egui::UiBuilder::new().max_rect(at).id_salt("timecode");
             let project = self.project_shared();
-            let mut viewer = std::mem::replace(
-                &mut self.viewer,
-                crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-            );
             let mut out = crate::panels::viewer::ViewerOut::default();
-            {
-                let env = self.viewer_env(project.as_ref(), false);
-                viewer.timecode_field(&env, sheet_id, &mut ui.new_child(builder), &mut out);
-            }
-            self.viewer = viewer;
+            self.with_viewer_env(project.as_ref(), false, None, |viewer, env| {
+                viewer.timecode_field(env, sheet_id, &mut ui.new_child(builder), &mut out);
+            });
             self.apply_viewer_out(sheet_id, out);
         }
     }
@@ -1448,15 +1452,9 @@ impl Workspace {
 
     pub(crate) fn duration_field(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let project = self.project_shared();
-        let mut viewer = std::mem::replace(
-            &mut self.viewer,
-            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-        );
-        let out = {
-            let env = self.viewer_env(project.as_ref(), false);
-            viewer.duration_field(&env, sheet_id, ui)
-        };
-        self.viewer = viewer;
+        let out = self.with_viewer_env(project.as_ref(), false, None, |viewer, env| {
+            viewer.duration_field(env, sheet_id, ui)
+        });
         self.apply_viewer_out(sheet_id, out);
     }
 
