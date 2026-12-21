@@ -415,14 +415,14 @@ impl Workspace {
         let Some(p) = self.shown_project() else {
             return;
         };
-        let dragged = self.strip_drawn(&p, sheet_id);
-        let (out, inc) = ends(&p, sheet_id, e);
-        let anchored = self.anchored(e.track, (out, inc));
-        let fast = self.fast_nudge();
         if ui.input(|i| i.key_pressed(Key::Escape)) {
             self.timeline.set_edit(None);
             return;
         }
+        let dragged = self.strip_drawn(&p, sheet_id);
+        let (out, inc) = ends(&p, sheet_id, e);
+        let anchored = self.anchored(e.track, (out, inc));
+        let fast = self.fast_nudge();
         let pictures = crate::panels::viewer::ViewerUi::trim_editor_pictures(area);
         let (drawn, at) = match &dragged {
             Some((q, at)) => (q, *at),
@@ -459,31 +459,6 @@ impl Workspace {
         self.transport(sheet_id, ui, PlayerId::Timeline, None);
     }
 
-    fn apply_viewer_title_out(
-        &mut self,
-        sheet_id: &SheetId,
-        out: crate::panels::viewer::onscreen::TitleOut,
-    ) {
-        for r in out.send {
-            self.send_request(r);
-        }
-        if let Some((clip, title)) = out.title_placed {
-            self.inspector.title_placed(clip, &title);
-        }
-        if let Some((id, focus)) = out.show_title {
-            self.show_title(sheet_id, id, focus);
-        }
-        if let Some(t) = out.retype_title {
-            self.retype_title(sheet_id, t);
-        }
-        if let Some(passed) = out.commit_title_form {
-            self.commit_title_form(sheet_id, passed);
-        }
-        if let Some(wanted) = out.preview {
-            self.live.preview(crate::bridge::Preview::Title(wanted));
-        }
-    }
-
     pub(crate) fn stored_title(
         &self,
         sheet_id: &SheetId,
@@ -504,28 +479,21 @@ impl Workspace {
 
     pub(crate) fn sync_title_preview(&mut self, sheet_id: &SheetId) {
         let project = self.project_shared();
-        let mut viewer = std::mem::replace(
-            &mut self.viewer,
-            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-        );
-        let wanted = {
-            let fonts = || self.fonts();
-            let env = crate::panels::viewer::onscreen::TitleEnv {
-                project: project.as_ref(),
-                at: self.snap.player(PlayerId::Timeline).position,
-                viewer: self.snap.viewer,
-                selected_clips: &self.snap.selection.clips,
-                fonts: &fonts,
-                title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
-                title_dialog_text: self
-                    .inspector
-                    .title_dialog()
-                    .map(|d| (d.clip(), d.text().to_string())),
-            };
-            viewer.sync_title_preview(&env, sheet_id)
+        let fonts_arc = self.fonts();
+        let fonts = || fonts_arc.clone();
+        let env = crate::panels::viewer::onscreen::TitleEnv {
+            project: project.as_ref(),
+            at: self.snap.player(PlayerId::Timeline).position,
+            viewer: self.snap.viewer,
+            selected_clips: &self.snap.selection.clips,
+            fonts: &fonts,
+            title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
+            title_dialog_text: self
+                .inspector
+                .title_dialog()
+                .map(|d| (d.clip(), d.text().to_string())),
         };
-        self.viewer = viewer;
-        if let Some(wanted) = wanted {
+        if let Some(wanted) = self.viewer.sync_title_preview(&env, sheet_id) {
             self.live.preview(crate::bridge::Preview::Title(wanted));
         }
     }
@@ -538,16 +506,15 @@ impl Workspace {
         picture: eframe::egui::Rect,
     ) {
         let project = self.project_shared();
-        let mut viewer = std::mem::replace(
-            &mut self.viewer,
-            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-        );
-        let out = {
-            let fonts = || self.fonts();
+        let fonts_arc = self.fonts();
+        let fonts = || fonts_arc.clone();
+        let at = self.snap.player(PlayerId::Timeline).position;
+        let viewer_mode = self.snap.viewer;
+        let begin = {
             let env = crate::panels::viewer::onscreen::TitleEnv {
                 project: project.as_ref(),
-                at: self.snap.player(PlayerId::Timeline).position,
-                viewer: self.snap.viewer,
+                at,
+                viewer: viewer_mode,
                 selected_clips: &self.snap.selection.clips,
                 fonts: &fonts,
                 title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
@@ -556,20 +523,72 @@ impl Workspace {
                     .title_dialog()
                     .map(|d| (d.clip(), d.text().to_string())),
             };
-            viewer.title_controls(&env, sheet_id, ui, resp, picture)
+            self.viewer
+                .title_controls_begin(&env, sheet_id, ui, resp, picture)
         };
-        self.viewer = viewer;
-        self.apply_viewer_title_out(sheet_id, out);
+        for r in begin.send.iter().cloned() {
+            self.send_request(r);
+        }
+        if let Some((clip, title)) = &begin.title_placed {
+            self.inspector.title_placed(*clip, title);
+        }
+        if let Some((id, focus)) = begin.show_title {
+            self.show_title(sheet_id, id, focus);
+        }
+        let typed = {
+            let env = crate::panels::viewer::onscreen::TitleEnv {
+                project: project.as_ref(),
+                at,
+                viewer: viewer_mode,
+                selected_clips: &self.snap.selection.clips,
+                fonts: &fonts,
+                title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
+                title_dialog_text: self
+                    .inspector
+                    .title_dialog()
+                    .map(|d| (d.clip(), d.text().to_string())),
+            };
+            self.viewer.title_controls_type(&env, ui, &begin, picture)
+        };
+        if let Some(t) = typed.retype_title {
+            self.retype_title(sheet_id, t);
+        }
+        if let Some(passed) = typed.commit_title_form {
+            self.commit_title_form(sheet_id, passed);
+        }
+        let preview = {
+            let env = crate::panels::viewer::onscreen::TitleEnv {
+                project: project.as_ref(),
+                at,
+                viewer: viewer_mode,
+                selected_clips: &self.snap.selection.clips,
+                fonts: &fonts,
+                title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
+                title_dialog_text: self
+                    .inspector
+                    .title_dialog()
+                    .map(|d| (d.clip(), d.text().to_string())),
+            };
+            self.viewer.title_controls_finish(
+                &env,
+                sheet_id,
+                ui,
+                resp,
+                picture,
+                begin,
+                typed.pending,
+            )
+        };
+        if let Some(wanted) = preview {
+            self.live.preview(crate::bridge::Preview::Title(wanted));
+        }
     }
 
     pub(crate) fn type_title_text(&mut self, sheet_id: &SheetId) -> Result<(), String> {
         let project = self.project_shared();
-        let mut viewer = std::mem::replace(
-            &mut self.viewer,
-            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-        );
-        let res = {
-            let fonts = || self.fonts();
+        let fonts_arc = self.fonts();
+        let fonts = || fonts_arc.clone();
+        let id = {
             let env = crate::panels::viewer::onscreen::TitleEnv {
                 project: project.as_ref(),
                 at: self.snap.player(PlayerId::Timeline).position,
@@ -579,10 +598,8 @@ impl Workspace {
                 title_dialog_preview: None,
                 title_dialog_text: None,
             };
-            viewer.type_title_text(&env, sheet_id)
+            self.viewer.type_title_text(&env, sheet_id)?
         };
-        self.viewer = viewer;
-        let id = res?;
         self.show_title(sheet_id, id, false);
         Ok(())
     }
@@ -635,32 +652,72 @@ impl Workspace {
         ) -> R,
     ) -> R {
         let project = self.project_shared();
-        let mut viewer = std::mem::replace(
-            &mut self.viewer,
-            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
-        );
-        let r = {
-            let inspector_wanted = |sid: &SheetId| self.inspector_wanted(sid);
-            let with_group = |sid: &SheetId, w| self.with_group(sid, w);
-            let grade_frame = |sid: &SheetId, of: &vidcut_project::lookup::grade::GradeOf| {
-                self.grade_frame(sid, of)
-            };
-            let env = crate::panels::viewer::placing::PlacingEnv {
+        let dropped = self.dropped();
+        let zoom_tool = self.viewer.zoom_tool();
+        let graded_wanted = self.graded_wanted();
+        let timeline_grade_wanted = self.timeline_grade_wanted();
+        let Workspace {
+            viewer,
+            inspector,
+            snap,
+            desk,
+            ..
+        } = self;
+        let inspector_wanted = |sid: &SheetId| {
+            let env = crate::panels::inspector::actions::ActionsEnv {
                 project: project.as_ref(),
-                at: self.snap.timeline.position,
-                selected_clips: &self.snap.selection.clips,
-                page: self.desk.page,
-                bindings: &self.snap.bindings,
-                inspector_wanted: &inspector_wanted,
-                graded_wanted: self.graded_wanted(),
-                timeline_grade_wanted: self.timeline_grade_wanted(),
-                with_group: &with_group,
-                grade_frame: &grade_frame,
+                page: desk.page,
+                timeline_pos: snap.timeline.position,
+                selected_clips: &snap.selection.clips,
+                selected_cues: &snap.selection.cues,
+                wanted: &[],
+                dropped,
+                zoom_tool,
             };
-            f(&mut viewer, &env)
+            inspector.inspector_wanted(sid, &env)
         };
-        self.viewer = viewer;
-        r
+        let with_group =
+            |sid: &SheetId, (id, mut picture): (ClipId, vidcut_project::model::Picture)| {
+                if let Some((p, g)) = project.as_deref().and_then(|p| {
+                    Some((p, vidcut_project::grade::acting(p, p.clip(sid, id)?.clip)?))
+                }) {
+                    let own = picture.grade.take();
+                    let side = |side| vidcut_project::grade::side_shown(p, g, side, p.fps());
+                    let post = side(vidcut_project::grade::GroupGrade::Post);
+                    picture.grade = vidcut_project::grade::around(
+                        None,
+                        own.as_ref(),
+                        post.as_deref(),
+                        p.frame_size(),
+                    );
+                    picture.pre_clip_grade = side(vidcut_project::grade::GroupGrade::Pre)
+                        .map(std::borrow::Cow::into_owned);
+                }
+                (id, picture)
+            };
+        let grade_frame = |sid: &SheetId, of: &vidcut_project::lookup::grade::GradeOf| {
+            let at = snap.timeline.position;
+            match of.clip() {
+                Some(id) => project
+                    .as_deref()
+                    .and_then(|p| p.clip(sid, id))
+                    .map_or(at, |c| c.content_at(at)),
+                None => at,
+            }
+        };
+        let env = crate::panels::viewer::placing::PlacingEnv {
+            project: project.as_ref(),
+            at: snap.timeline.position,
+            selected_clips: &snap.selection.clips,
+            page: desk.page,
+            bindings: &snap.bindings,
+            inspector_wanted: &inspector_wanted,
+            graded_wanted,
+            timeline_grade_wanted,
+            with_group: &with_group,
+            grade_frame: &grade_frame,
+        };
+        f(viewer, &env)
     }
 
     pub(crate) fn picture_wanted(
