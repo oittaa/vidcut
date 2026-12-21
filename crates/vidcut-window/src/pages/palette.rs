@@ -17,9 +17,12 @@ use vidcut_settings::preferences::{
 use vidcut_settings::shortcuts::{Action, Keys, Panel, SHORTCUTS};
 
 use crate::bridge;
+use crate::controls::ask::Ask;
+use crate::controls::command::vidcut_command;
+use crate::controls::dialog::escape_cancels;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim, escape_cancels, vidcut_command};
-use crate::panels::export::Ask;
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 
 const MRU_CAP: usize = 20;
 

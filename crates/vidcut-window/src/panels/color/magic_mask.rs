@@ -300,7 +300,7 @@ pub(crate) fn ruler(
             true => x((f + step) as f32),
             false => rect.right(),
         };
-        let text = crate::panels::export::thumbnail_timeline::source_timecode(p, clip, f);
+        let text = vidcut_project::lookup::index::source_timecode(p, clip, f);
         let galley = painter.layout_no_wrap(text, font.clone(), RULER_MARK);
         if at + LABEL_GAP + galley.size().x <= room {
             let top = rect.center().y - galley.size().y / 2.0;

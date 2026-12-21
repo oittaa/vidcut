@@ -9,8 +9,8 @@ use vidcut_commands::{
 };
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    AutoColor, Clip, ClipId, CompositeMode, DynamicZoom, Ease, Handle, KeyParam, KeyValue,
-    Keyframe, Picture, PictureTool, Project, Timed, TrackKind, ZoomBox,
+    AutoColor, Clip, ClipId, DynamicZoom, Ease, Handle, KeyParam, KeyValue, Keyframe, Picture,
+    PictureTool, Project, Timed, TrackKind, ZoomBox,
 };
 use vidcut_project::place::{Level, anchored, apply};
 use vidcut_project::time::TimeSpec;
@@ -605,52 +605,7 @@ fn shape_of(
     }
 }
 
-pub(crate) fn ease_label(e: Ease) -> &'static str {
-    match e {
-        Ease::Linear => "Linear",
-        Ease::EaseIn => "Ease In",
-        Ease::EaseOut => "Ease Out",
-        Ease::EaseInOut => "Ease In and Out",
-    }
-}
-
-pub(crate) fn mode_label(m: CompositeMode) -> &'static str {
-    use CompositeMode as M;
-    match m {
-        M::Normal => "Normal",
-        M::Add => "Add",
-        M::Subtract => "Subtract",
-        M::Difference => "Difference",
-        M::Multiply => "Multiply",
-        M::Screen => "Screen",
-        M::Overlay => "Overlay",
-        M::Hardlight => "Hardlight",
-        M::Softlight => "Softlight",
-        M::Darken => "Darken",
-        M::Lighten => "Lighten",
-        M::ColorDodge => "Color Dodge",
-        M::ColorBurn => "Color Burn",
-        M::Exclusion => "Exclusion",
-        M::Hue => "Hue",
-        M::Saturation => "Saturation",
-        M::Color => "Color",
-        M::Luminosity => "Luminosity",
-        M::Divide => "Divide",
-        M::LinearDodge => "Linear Dodge",
-        M::LinearBurn => "Linear Burn",
-        M::LinearLight => "Linear Light",
-        M::VividLight => "Vivid Light",
-        M::PinLight => "Pin Light",
-        M::HardMix => "Hard Mix",
-        M::LighterColor => "Lighter Color",
-        M::DarkerColor => "Darker Color",
-        M::Foreground => "Foreground",
-        M::Alpha => "Alpha",
-        M::InvertedAlpha => "Inverted Alpha",
-        M::Lum => "Lum",
-        M::InvertedLum => "Inverted Lum",
-    }
-}
+pub(crate) use crate::controls::labels::ease_label;
 
 fn rounded(v: f64, places: i32) -> f64 {
     let k = 10f64.powi(places);

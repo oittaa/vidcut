@@ -2,7 +2,8 @@ use crate::bridge;
 use crate::bridge::Model;
 use crate::bridge::PlayerId;
 use crate::controls::dialog;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::inspector::isolation::{Isolate, heard};
 use crate::panels::timeline::SpeedDialog;
 use crate::panels::timeline::tools::landing;
@@ -258,7 +259,7 @@ impl Workspace {
                 }
             });
         });
-        if done.is_none() && crate::frame::workspace::escape_cancels(ctx, &modal) {
+        if done.is_none() && crate::controls::dialog::escape_cancels(ctx, &modal) {
             done = Some(false);
         }
         let Some(stop) = done else {

@@ -5,9 +5,11 @@ use vidcut_commands::{MediaCommand, OneOrMany, Request};
 use vidcut_project::model::MediaId;
 
 use super::import;
+use crate::controls::ask::Ask;
+use crate::controls::ask::Picked;
 use crate::controls::folders::Kind;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::{Ask, Picked};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 
 #[derive(Default)]
 pub(super) struct RelinkUi {

@@ -15,7 +15,8 @@ use super::equalizer::{
 };
 use crate::controls::dialog;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::timeline::tools::landing;
 
 const WIDTH: f32 = 560.0;

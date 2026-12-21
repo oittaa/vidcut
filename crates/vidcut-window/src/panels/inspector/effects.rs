@@ -1,11 +1,12 @@
 use crate::bridge;
 use crate::controls::dialog;
+use crate::controls::labels::ease_label;
+use crate::controls::labels::mode_label;
 use crate::controls::number::Number;
 use crate::controls::theme;
-use crate::frame::workspace::dim;
+use crate::controls::theme::dim;
 use crate::panels::timeline::SpeedDialog;
 use crate::panels::timeline::tools::landing;
-use crate::panels::viewer::placing::{ease_label, mode_label};
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText};
 use egui_phosphor::regular::{ARROW_DOWN, ARROW_UP, CARET_LEFT, CARET_RIGHT, TRASH};

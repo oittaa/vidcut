@@ -20,11 +20,12 @@ use vidcut_settings::shortcuts::{Action, Bindings, Panel};
 
 use super::fillers::{FillerEditor, Lists, Scope};
 use crate::bridge::PlayerId;
+use crate::controls::ask::Ask;
 use crate::controls::theme;
+use crate::controls::theme::dim;
 use crate::frame::shortcuts::owner;
 use crate::frame::window::{Separate, Tool};
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::Ask;
+use crate::frame::workspace::Workspace;
 use crate::panels::pool::subclip::NewSubclip;
 
 const PAUSE: f64 = 1.0;

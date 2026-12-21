@@ -1,8 +1,8 @@
+use crate::controls::labels::ease_label;
 use crate::controls::number::Number;
+use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::frame::workspace::dim;
 use crate::panels::inspector::Shape as Frame;
-use crate::panels::viewer::placing::ease_label;
 use eframe::egui;
 use eframe::egui::Align;
 use eframe::egui::Layout;

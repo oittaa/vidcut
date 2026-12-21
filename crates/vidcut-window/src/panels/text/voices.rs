@@ -3,9 +3,10 @@ use vidcut_commands::{MediaCommand, Request, SoundCommand, SpeakersMatch, Voices
 use vidcut_project::catalog::WESPEAKER_ONNX;
 
 use crate::bridge;
+use crate::controls::ask::Ask;
 use crate::controls::dialog;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::Ask;
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone)]
 struct VoiceEntry {

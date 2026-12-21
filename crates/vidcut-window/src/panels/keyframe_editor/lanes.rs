@@ -489,22 +489,7 @@ pub(super) fn closest<T>(items: &[T], pos: Pos2, at: impl Fn(&T) -> Pos2) -> Opt
         .min_by(|a, b| at(a).distance(pos).total_cmp(&at(b).distance(pos)))
 }
 
-pub(crate) fn diamond(painter: &egui::Painter, at: Pos2, r: f32, color: Color32) {
-    painter.add(Shape::convex_polygon(
-        vec![
-            pos2(at.x, at.y - r),
-            pos2(at.x + r, at.y),
-            pos2(at.x, at.y + r),
-            pos2(at.x - r, at.y),
-        ],
-        color,
-        Stroke::NONE,
-    ));
-}
-
-pub(crate) fn dot(painter: &egui::Painter, at: Pos2, r: f32, color: Color32) {
-    painter.circle_filled(at, r, color);
-}
+pub(crate) use crate::controls::keyframe::{diamond, dot};
 
 pub(super) fn edge_arrows(painter: &egui::Painter, rect: Rect, times: &[f64], map: TimeMap) {
     let y = rect.center().y;

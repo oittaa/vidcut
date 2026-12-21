@@ -17,11 +17,13 @@ use vidcut_project::time::{Rational, TimeSpec};
 use vidcut_settings::looks::{LookKind, Styled, SubtitleLook};
 
 use crate::bridge::{Answer, PlayerId};
+use crate::controls::ask::Ask;
+use crate::controls::ask::Picked;
 use crate::controls::dialog;
 use crate::controls::folders::Kind;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::{Ask, Picked};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::inspector::looks::{Parts, Picker, TextFields, Usual, kept_plain, plain};
 use vidcut_project::lookup;
 
@@ -448,7 +450,7 @@ fn typed_frame(
 ) -> Option<i64> {
     let shown = p.timecode(base);
     let digits = p.fps().frame_digits();
-    let spec = crate::panels::viewer::timecode_input(text, &shown, dropped, digits)?;
+    let spec = crate::controls::timecode::timecode_input(text, &shown, dropped, digits)?;
     let sign = match text.trim().chars().next() {
         Some(c @ ('+' | '-')) => c.to_string(),
         _ => String::new(),
@@ -746,15 +748,6 @@ pub(super) type SubtitlesKey = (
     Vec<Typing>,
     Option<SubtitleStyle>,
 );
-
-pub(crate) fn format_name(f: vidcut_project::model::SubtitleFileFormat) -> &'static str {
-    match f {
-        vidcut_project::model::SubtitleFileFormat::Srt => "SRT",
-        vidcut_project::model::SubtitleFileFormat::Srtx => "SRTX",
-        vidcut_project::model::SubtitleFileFormat::Vtt => "WebVTT",
-        vidcut_project::model::SubtitleFileFormat::Ttml => "TTML",
-    }
-}
 
 pub(super) enum Files {
     PickImport(Picked),

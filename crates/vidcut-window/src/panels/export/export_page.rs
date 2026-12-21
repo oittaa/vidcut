@@ -18,8 +18,10 @@ use super::{
     plan_and_command, subtitle_settings, video_tab,
 };
 use crate::bridge::JobInfo;
+use crate::controls::dialog::escape_cancels;
+use crate::controls::theme::dim;
 use crate::controls::theme::{self, Deco};
-use crate::frame::workspace::{BOTTOM_SHARE, Workspace, dim, escape_cancels};
+use crate::frame::workspace::{BOTTOM_SHARE, Workspace};
 use vidcut_project::lookup;
 
 impl Workspace {

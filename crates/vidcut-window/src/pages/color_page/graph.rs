@@ -483,7 +483,7 @@ pub(super) fn node_menu(
     if let GradeTool::LayerMixer { mode } = &d.tool {
         ui.menu_button("Composite Mode", |ui| {
             for m in BlendMode::ALL {
-                let text = crate::panels::viewer::placing::mode_label(m.into());
+                let text = crate::controls::labels::mode_label(m.into());
                 let item = egui::Button::selectable(m == *mode, text);
                 pick(ui, true, item, NodeAct::Mode(m));
             }

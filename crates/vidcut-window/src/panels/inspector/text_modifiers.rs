@@ -18,8 +18,8 @@ use super::controls::{Act, Inspector, KeyMark, Look, key_acts, label, reset};
 use super::effects::{icon, rows};
 use super::fields::{FIELD_WIDTH, Key, NAME_WIDTH, Part, TEXT_SIZE_SPEED};
 use super::nodes::{Sight, TRANSFORM_ROWS, keyed_row, node_set, node_speed, slot_node};
+use crate::controls::fonts::shown_fonts;
 use crate::controls::number::Number;
-use crate::panels::text::subtitles::shown_fonts;
 
 pub(super) fn modifier_set(slot: usize, m: u32, f: impl FnOnce(&mut NodeChange)) -> Act {
     node_set(slot, |c| {

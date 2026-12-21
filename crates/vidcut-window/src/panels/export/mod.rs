@@ -25,13 +25,15 @@ use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
 use crate::bridge;
 use crate::bridge::{JobId, JobInfo, JobKind, JobState};
+use crate::controls::dialog::escape_cancels;
 use crate::controls::folders::Kind;
 use crate::controls::number::Number;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim, escape_cancels};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::export::export_page::{AddChoice, QueueStep};
 
-pub(crate) use crate::controls::ask::{Ask, Dialogs, Picked, PickedFiles, RfdDialogs};
+pub(crate) use crate::controls::ask::{Ask, Dialogs, Picked, RfdDialogs};
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct PresetInfo {
@@ -300,8 +302,8 @@ fn storage_row(ui: &mut egui::Ui, height: f32, e: &StorageEntry, on: bool) -> eg
     let mid = |g: &egui::Galley| rect.center().y - g.size().y / 2.0;
     let size = ui.painter().layout_no_wrap(size, font.clone(), faint);
     let room = inner.width() - size.size().x - gap;
-    let shown = crate::frame::dialogs::history::one_line(ui, &name, room, font, ink);
-    crate::frame::dialogs::history::full_on_hover(&resp, &shown, &name);
+    let shown = crate::controls::text::one_line(ui, &name, room, font, ink);
+    crate::controls::text::full_on_hover(&resp, &shown, &name);
     let at = egui::pos2(inner.right() - size.size().x, mid(&size));
     ui.painter().galley(at, size, faint);
     let at = egui::pos2(inner.left(), mid(&shown));
@@ -2188,7 +2190,7 @@ impl Workspace {
                 ),
                 egui::StrokeKind::Outside,
             );
-            crate::panels::timeline::repaint_in(ui.ctx(), std::time::Duration::from_millis(33));
+            crate::controls::video::repaint_in(ui.ctx(), std::time::Duration::from_millis(33));
         }
         button
     }
@@ -2939,7 +2941,7 @@ fn job_chips(ui: &mut egui::Ui, j: &JobInfo) {
     if let Some(n) = speech_of(j) {
         chips.push(n.model.clone());
         if let Some(l) = &n.language {
-            chips.push(crate::panels::text::speech::language_label(l));
+            chips.push(crate::controls::text::language_label(l));
         }
         if let Some(by) = n.speakers_by.as_deref().filter(|b| *b != "auto") {
             chips.push(format!("speakers by {}", speakers_name(by)));
@@ -2985,7 +2987,7 @@ fn job_details(ui: &mut egui::Ui, j: &JobInfo, rate: Option<f64>, project: Optio
         if let Some(method) = job_method(j)
             && ui.small_button("Copy as Command").clicked()
         {
-            ui.ctx().copy_text(crate::frame::workspace::vidcut_command(
+            ui.ctx().copy_text(crate::controls::command::vidcut_command(
                 project,
                 method,
                 &command_params(&j.params.params_json()),
@@ -3182,7 +3184,7 @@ fn speech_rows(n: &SpeechNote) -> Vec<(&'static str, String)> {
     let language = n
         .language
         .as_deref()
-        .map_or("Auto".into(), crate::panels::text::speech::language_label);
+        .map_or("Auto".into(), crate::controls::text::language_label);
     rows.push(("Language", language));
     match n.speakers_by.as_deref() {
         Some("auto") => rows.push(("Speakers", "Automatic".into())),

@@ -7,10 +7,11 @@ use vidcut_commands::{
 use vidcut_project::catalog::{PARAKEET_ULTRA_GGUF, listed};
 use vidcut_project::model::{Project, SheetId, SubtitleTrackId, TrackId};
 
+use crate::controls::ask::Ask;
 use crate::controls::dialog;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::Ask;
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::text::speech::Hear;
 
 const LISTED: usize = 200;

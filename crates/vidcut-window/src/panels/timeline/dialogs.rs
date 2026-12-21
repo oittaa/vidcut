@@ -490,7 +490,7 @@ impl Workspace {
                 }
                 self.send_request(Request::Edit(EditCommand::EditChangeDuration(cmd)));
             };
-            let typed = crate::panels::viewer::timecode_input(
+            let typed = crate::controls::timecode::timecode_input(
                 &text,
                 "",
                 self.dropped(),

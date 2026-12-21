@@ -6,7 +6,8 @@ use vidcut_project::model::{ClipId, DialogueLeveler, Project};
 use vidcut_project::sound_sets::DialogueLevelerSet;
 
 use crate::controls::number::Number;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::inspector::{label, reset, switched_group};
 
 const NAME: &str = "Dialogue Leveler";

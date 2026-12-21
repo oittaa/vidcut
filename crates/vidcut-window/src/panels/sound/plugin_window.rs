@@ -17,7 +17,9 @@ use crate::bridge::Answer;
 use crate::bridge::{self, NativeAsk, PluginAsk, PluginNews, PluginTarget};
 use crate::controls::number::slider;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim, wake};
+use crate::controls::theme::dim;
+use crate::controls::video::wake;
+use crate::frame::workspace::Workspace;
 
 const NATIVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
@@ -25,7 +27,7 @@ const NATIVE_DEBOUNCE: Duration = Duration::from_millis(250);
 pub(super) struct PluginsUi {
     pub(super) catalog: Option<PluginCatalog>,
     pub(super) prefs: AudioPluginPrefs,
-    pub(super) scanning: Option<crate::panels::export::Ask>,
+    pub(super) scanning: Option<crate::controls::ask::Ask>,
     prefs_loaded: bool,
 }
 
@@ -40,7 +42,7 @@ impl PluginsUi {
         if let Some(res) = self
             .scanning
             .as_ref()
-            .and_then(crate::panels::export::Ask::take)
+            .and_then(crate::controls::ask::Ask::take)
         {
             self.scanning = None;
             if let Ok(r) = res
@@ -86,7 +88,7 @@ impl PluginsUi {
             return;
         }
         self.reload_prefs();
-        self.scanning = Some(crate::panels::export::Ask::send_request(
+        self.scanning = Some(crate::controls::ask::Ask::send_request(
             live,
             ctx,
             Request::Picture(PictureCommand::PluginsRescan { clear_failed }),

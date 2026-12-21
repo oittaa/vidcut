@@ -10,9 +10,10 @@ use vidcut_project::model::{
 use vidcut_settings::looks::{Look, LookKind, Styled, SubtitleLook};
 
 use crate::bridge;
+use crate::controls::ask::Ask;
 use crate::controls::number::Number;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::Ask;
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::text::subtitles::{
     FontChoices, field, font_list_hover, kept_number, percent, swatch,
 };

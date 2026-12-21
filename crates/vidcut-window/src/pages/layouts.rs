@@ -3,7 +3,8 @@ use vidcut_commands::{GuiPanel, LayoutPreset, MediaCommand, PoolSet, Request, Wi
 use vidcut_project::model::SheetId;
 
 use crate::bridge;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::pages::edit_page::EditLeft;
 use crate::panels::library::title_browser::LeftTab;
 

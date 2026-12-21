@@ -11,13 +11,15 @@ use vidcut_project::model::{MediaId, Project};
 use vidcut_project::time::{Keyword, Rational, TimeSpec, rescale};
 
 use crate::bridge::PlayerId;
+use crate::controls::ask::Ask;
+use crate::controls::grid::GridCell;
 use crate::controls::theme;
+use crate::controls::theme::ACTIVE_ANGLE;
+use crate::controls::theme::dim;
 use crate::controls::tiles;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::Ask;
+use crate::controls::waveform::wave_columns;
+use crate::frame::workspace::Workspace;
 use crate::panels::library::title_browser::LeftTab;
-use crate::panels::timeline::paint::wave_columns;
-use crate::panels::viewer::{ACTIVE_ANGLE, GridCell};
 use vidcut_project::lookup::multicam::SyncRow;
 
 const PX_PER_SECOND: f32 = 90.0;

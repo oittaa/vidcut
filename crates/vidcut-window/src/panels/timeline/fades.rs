@@ -14,9 +14,9 @@ use vidcut_project::transitions;
 use super::{EditSel, geometry};
 use crate::bridge;
 use crate::bridge::PlayerId;
+use crate::controls::keyframe::key_diamond;
 use crate::controls::number::Number;
 use crate::frame::workspace::Workspace;
-use crate::panels::inspector::key_diamond;
 
 #[derive(Debug, Clone)]
 pub(super) struct FadeDialog {
@@ -438,7 +438,7 @@ impl Workspace {
         fps: Rational,
     ) -> bool {
         use crate::controls::dialog;
-        use crate::frame::workspace::dim;
+        use crate::controls::theme::dim;
         let audio = audio_kind(x);
         let length = x.before + x.after;
         let mut frames = match self.timeline.transition_frames {
@@ -515,7 +515,7 @@ impl Workspace {
 
     pub(crate) fn transition_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
         use crate::controls::dialog;
-        use crate::frame::workspace::dim;
+        use crate::controls::theme::dim;
         let selected = self.selected_transition(sheet_id);
         self.settle_transition_drafts(
             sheet_id,

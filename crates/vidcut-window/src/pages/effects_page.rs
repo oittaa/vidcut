@@ -27,9 +27,11 @@ use vidcut_settings::shortcuts::{Action, Panel};
 use crate::bridge::CellLook;
 use crate::bridge::{Answer, PageClock, PageTime, PlayerId};
 use crate::controls::number::Number;
+use crate::controls::theme::dim;
+use crate::controls::theme::fit;
 use crate::controls::theme::{self, Deco};
 use crate::frame::shortcuts::Fired;
-use crate::frame::workspace::{Workspace, dim, fit};
+use crate::frame::workspace::Workspace;
 use crate::pages::color_page::Port;
 use crate::panels::color::{NodeShots, ScopePictures};
 use crate::panels::node_editor::{

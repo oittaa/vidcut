@@ -12,7 +12,8 @@ use crate::bridge::{CellLook, OfflineFrame, WipeSource};
 use crate::bridge::{OfflineRefState, PlayerId};
 use crate::controls::number::{Number, slider};
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, fit};
+use crate::controls::theme::fit;
+use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct OfflineRefUi {

@@ -14,10 +14,12 @@ use vidcut_settings::shortcuts::Action;
 use crate::pages::color_page::{grade_keys_target, grade_targets};
 
 use crate::bridge::PlayerId;
+use crate::controls::keyframe::diamond;
+use crate::controls::keyframe::dot;
 use crate::controls::number::slider;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::keyframe_editor::{KeyCmd, diamond, dot};
+use crate::panels::keyframe_editor::KeyCmd;
 use vidcut_project::lookup::grade::GradeOf;
 
 const LABEL: f32 = 112.0;

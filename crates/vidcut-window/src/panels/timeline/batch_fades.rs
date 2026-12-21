@@ -4,11 +4,11 @@ use vidcut_project::fades::{SHAPES, shaped};
 use vidcut_project::model::ClipId;
 use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind};
 
+use crate::controls::ask::Ask;
 use crate::controls::dialog;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::export::Ask;
 
 const LINEAR: usize = 2;
 

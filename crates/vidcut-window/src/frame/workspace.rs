@@ -3654,7 +3654,7 @@ pub(crate) const BOTTOM_SHARE: f32 = 0.6;
 
 pub(crate) use crate::controls::command::vidcut_command;
 
-pub(crate) use crate::controls::theme::{dim, fit};
+pub(crate) use crate::controls::theme::dim;
 
 pub(crate) struct ViewState {
     folders: crate::controls::folders::Folders,

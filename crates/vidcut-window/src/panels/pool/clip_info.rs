@@ -6,8 +6,9 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::format_timecode;
 
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::Ask;
+use crate::controls::ask::Ask;
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 
 #[derive(Default)]
 pub(super) struct ClipInfo {
@@ -147,10 +148,7 @@ pub(super) fn glance(m: &Media) -> Vec<String> {
     }
     if let Some(s) = &m.subtitles {
         return vec![
-            format!(
-                "{} subtitles",
-                crate::panels::text::subtitles::format_name(s.format)
-            ),
+            format!("{} subtitles", crate::controls::text::format_name(s.format)),
             format!("{} cues", s.cues),
             s.language.clone().unwrap_or_else(|| "no language".into()),
             s.encoding.clone(),

@@ -1931,7 +1931,7 @@ impl Workspace {
                         });
                     }
                     if !any_shown {
-                        ui.label(crate::frame::workspace::dim("No favorite effects yet"));
+                        ui.label(crate::controls::theme::dim("No favorite effects yet"));
                     }
                 });
             if let Some(key) = toggle_fav {

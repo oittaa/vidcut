@@ -1731,8 +1731,8 @@ pub(super) fn media_mismatch_note(
     {
         parts.push(format!(
             "{} vs {} kHz",
-            crate::panels::pool::format_khz(a.sample_rate),
-            crate::panels::pool::format_khz(p.settings.sample_rate),
+            crate::controls::text::format_khz(a.sample_rate),
+            crate::controls::text::format_khz(p.settings.sample_rate),
         ));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))

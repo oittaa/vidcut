@@ -3,10 +3,10 @@ use vidcut_commands::{
     Answer, ClipNormalize, ClipRef, EditAnswer, EditCommand, OneOrMany, Request,
 };
 
+use crate::controls::ask::Ask;
 use crate::controls::dialog;
 use crate::controls::number::Number;
 use crate::frame::workspace::Workspace;
-use crate::panels::export::Ask;
 use vidcut_project::lookup::normalize::{PEAKS, is_peak, rule, targets, unit};
 use vidcut_project::model::{ClipId, NormalizeMode};
 

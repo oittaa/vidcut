@@ -1,8 +1,9 @@
 use crate::bridge;
+use crate::controls::fonts::shown_fonts;
 use crate::controls::number::Number;
 use crate::controls::theme;
-use crate::frame::workspace::dim;
-use crate::panels::text::subtitles::{cached_font_choices, shown_fonts};
+use crate::controls::theme::dim;
+use crate::panels::text::subtitles::cached_font_choices;
 use eframe::egui;
 use eframe::egui::{RichText, vec2};
 use vidcut_commands::{CompKey, ImageChange, NodeChange};
@@ -983,7 +984,7 @@ fn clip_image_rows(
             own.push(node_set(slot, |c| c.image_file = Some(text.into())));
         }
         if ui.button("Browse").clicked() {
-            let picked = crate::panels::export::Picked::file(ui.ctx(), "Choose Image or Clip");
+            let picked = crate::controls::ask::Picked::file(ui.ctx(), "Choose Image or Clip");
             own.push(Act::PickClipImage(s.element, picked));
         }
     });

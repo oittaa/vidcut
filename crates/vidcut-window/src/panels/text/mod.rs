@@ -13,7 +13,7 @@ pub(crate) struct TextUi {
     speech: crate::panels::text::speech::SpeechUi,
     transcription: crate::panels::text::transcription::TranscriptionUi,
     voices: crate::panels::text::voices::VoicesUi,
-    adding: Option<crate::panels::export::Ask>,
+    adding: Option<crate::controls::ask::Ask>,
     cue_dialog: Option<crate::panels::text::subtitles::CueDialog>,
     cue_landings: Vec<crate::panels::text::subtitles::Landing>,
     cue_listed: Option<vidcut_project::model::CueId>,
@@ -78,7 +78,7 @@ impl TextUi {
         self.track_dialog.is_some()
     }
 
-    pub(crate) fn add_after(&mut self, ask: crate::panels::export::Ask) {
+    pub(crate) fn add_after(&mut self, ask: crate::controls::ask::Ask) {
         self.adding = Some(ask);
     }
 

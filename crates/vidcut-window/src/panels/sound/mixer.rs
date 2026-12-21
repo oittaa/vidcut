@@ -22,7 +22,8 @@ use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_m
 use super::vca_assign::can_assign_vca_strip;
 use crate::controls::number::{Number, slider};
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::automation::Strip;
 use vidcut_project::lookup::buses::send_count;
