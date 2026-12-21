@@ -1265,7 +1265,7 @@ pub(crate) fn marks(
     scale: &Scale,
     p: &Project,
     sheet_id: &SheetId,
-    m: &crate::frame::dialogs::history::Marks,
+    m: &crate::controls::marks::Marks,
 ) {
     let accent = theme::colors().accent;
     let fill = accent.gamma_multiply(0.22 * m.strength);
