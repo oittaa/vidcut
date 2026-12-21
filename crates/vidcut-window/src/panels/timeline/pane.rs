@@ -86,6 +86,7 @@ pub(crate) struct PaneFrame {
     pub(crate) lower_resp: egui::Response,
     pub(crate) layout: Layout,
     pub(crate) cache_line: Arc<Vec<Part>>,
+    pub(crate) scrollbar_seek: Option<i64>,
 }
 
 impl crate::panels::timeline::TimelineView {
@@ -846,12 +847,13 @@ impl crate::panels::timeline::TimelineView {
                 self.playhead_color(),
             );
         }
+        let mut scrollbar_seek = None;
         if let Some(strip) = hbar_strip {
             let gutter = Rect::from_min_max(strip.min, pos2(content.left() - 1.0, strip.bottom()));
             ui.painter_at(strip)
                 .rect_filled(gutter, 0.0, theme::colors().panel_dark);
             let hbar = Rect::from_min_max(pos2(content.left(), strip.top()), strip.max);
-            self.horizontal_scrollbar(
+            scrollbar_seek = self.horizontal_scrollbar(
                 env.page,
                 ui,
                 (hbar, content),
@@ -886,6 +888,7 @@ impl crate::panels::timeline::TimelineView {
             lower_resp,
             layout,
             cache_line: cache_line.clone(),
+            scrollbar_seek,
         }
     }
 

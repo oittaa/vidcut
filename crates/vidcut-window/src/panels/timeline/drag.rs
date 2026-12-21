@@ -38,6 +38,7 @@ pub(crate) struct DragEnv<'a> {
     pub(crate) snap: &'a bridge::Snapshot,
     pub(crate) live: &'a bridge::Bridge,
     pub(crate) page: Page,
+    pub(crate) layout_locked: bool,
     pub(crate) keys: DragKeys,
     pub(crate) subtitle_looks: &'a dyn Fn() -> Vec<vidcut_settings::looks::Look>,
     pub(crate) grade_key_times: Option<&'a [i64]>,
@@ -251,7 +252,7 @@ impl crate::panels::timeline::TimelineView {
             rows: if upper { &layout.upper } else { &layout.lower },
             snap: snap.filter(|_| self.snapping()),
             safe_edit: self.options.safe_edit,
-            alone: !self.options.linked_selection || env.page == Page::Cut,
+            alone: !self.linked_selection(env.page),
             edit_page: env.page == Page::Edit,
             ripple: (match (env.page == Page::Edit).then_some(self.tool) {
                 None => edits::Ripple::Setting,
@@ -487,7 +488,7 @@ impl crate::panels::timeline::TimelineView {
                             p,
                             sheet_id,
                             &clips,
-                            !self.options.linked_selection || env.page == Page::Cut,
+                            !self.linked_selection(env.page),
                         ),
                         clip,
                         clips,
@@ -524,7 +525,7 @@ impl crate::panels::timeline::TimelineView {
                         .map(|c| c.duration)
                         .sum();
                     let gap = env.page == Page::Edit;
-                    let least = match self.options.linked_selection || env.page == Page::Cut {
+                    let least = match self.linked_selection(env.page) {
                         true => LeastStart::of(p, sheet_id, &clips, start, gap),
                         false => LeastStart::default(),
                     };
@@ -707,7 +708,7 @@ impl crate::panels::timeline::TimelineView {
             self.set_edit(None);
             return None;
         };
-        let alone = !self.options.linked_selection || env.page == Page::Cut;
+        let alone = !self.linked_selection(env.page);
         let plan = edits::Plan::new(p, sheet_id, &edits, lead, alone);
         let clips = plan.map_or_else(|_| Vec::new(), |x| x.clips(p, sheet_id));
         let each = command && (env.page == Page::Edit).then_some(self.tool) == Some(EditTool::Trim);
@@ -1060,7 +1061,7 @@ impl crate::panels::timeline::TimelineView {
                 sheet_id,
                 layout,
                 env.page == Page::Edit,
-                false,
+                env.layout_locked,
             )
         {
             return None;
