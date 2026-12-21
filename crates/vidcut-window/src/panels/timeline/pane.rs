@@ -97,10 +97,6 @@ impl Workspace {
         Some(p)
     }
 
-    pub(crate) fn trim_sent(&mut self, trimmed: Project) {
-        self.trim_sent_shared(Arc::new(trimmed));
-    }
-
     pub(super) fn trim_sent_shared(&mut self, project: Arc<Project>) {
         let rev = self.project().map_or(0, |p| p.rev);
         let until = match &self.timeline.sent_trim {

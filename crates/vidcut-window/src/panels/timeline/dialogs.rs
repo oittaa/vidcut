@@ -56,6 +56,7 @@ pub(crate) struct DialogsEnv<'a> {
     pub(crate) project: Option<&'a Project>,
     pub(crate) shown: Option<&'a Project>,
     pub(crate) snap: &'a bridge::Snapshot,
+    pub(crate) live: &'a bridge::Bridge,
     pub(crate) page: Page,
     pub(crate) dropped: i64,
     pub(crate) frame_digits: usize,
@@ -71,11 +72,10 @@ pub(crate) type TrackToggle = (Vec<(TrackId, bool)>, bool, String);
 pub(crate) struct DialogsOut {
     pub(crate) send: Vec<Request>,
     pub(crate) send_asking: Vec<Request>,
+    pub(crate) seek: Vec<(i64, bool)>,
     pub(crate) show_timeline: bool,
-    pub(crate) step_keys: Option<i64>,
+    pub(crate) step_keys: Vec<i64>,
     pub(crate) set_tracks: Vec<TrackToggle>,
-    pub(crate) trim_sent: Option<Project>,
-    pub(crate) dynamic_stop: bool,
     pub(crate) toggle_dynamic: bool,
     pub(crate) silence_keys: Option<tools::SilenceKeys>,
     pub(crate) compare_offline: Option<vidcut_commands::OfflineCompare>,
@@ -83,6 +83,43 @@ pub(crate) struct DialogsOut {
 }
 
 impl super::TimelineView {
+    pub(super) fn record_trim_sent(&mut self, rev: u64, trimmed: Project) {
+        let until = match &self.sent_trim {
+            Some(s) if rev < s.until => s.until + 1,
+            _ => rev + 1,
+        };
+        self.sent_trim = Some(super::edit_points::SentTrim {
+            until,
+            project: std::sync::Arc::new(trimmed),
+            since: std::time::Instant::now(),
+        });
+    }
+
+    pub(super) fn latest_shown(
+        &self,
+        raw: Option<&Project>,
+        fallback: Option<&std::sync::Arc<Project>>,
+    ) -> Option<std::sync::Arc<Project>> {
+        if let (Some(p), Some(s)) = (raw, &self.sent_trim)
+            && p.rev < s.until
+            && s.since.elapsed() < Duration::from_secs(1)
+            && s.project.open_sheet() == p.open_sheet()
+        {
+            return Some(s.project.clone());
+        }
+        fallback.cloned()
+    }
+
+    fn latest_shown_arc(&self, raw: Option<&Project>) -> Option<std::sync::Arc<Project>> {
+        if let (Some(p), Some(s)) = (raw, &self.sent_trim)
+            && p.rev < s.until
+            && s.since.elapsed() < Duration::from_secs(1)
+            && s.project.open_sheet() == p.open_sheet()
+        {
+            return Some(s.project.clone());
+        }
+        None
+    }
     fn edit_tool_on(&self, page: Page) -> Option<EditTool> {
         (page == Page::Edit).then_some(self.tool)
     }
@@ -169,10 +206,38 @@ impl super::TimelineView {
         .unwrap_or(0);
         if nudge != 0 && self.lead_edit().is_some() {
             if self.dynamic.as_ref().is_some_and(tools::Dynamic::running) {
-                out.dynamic_stop = true;
+                let tools_env = tools::ToolsEnv {
+                    project: env.project,
+                    shown: env.shown.map(|s| std::sync::Arc::new(s.clone())),
+                    snap: env.snap,
+                    live: env.live,
+                    page: env.page,
+                    fps: p.fps(),
+                    linked: self.linked_on(env.page),
+                    ripple: self.trim_ripple_on(env.page),
+                    drawn_playhead: self.drawn_playhead(env.snap.timeline.position),
+                };
+                let mut tools_out = tools::ToolsOut::default();
+                self.dynamic_stop(&tools_env, sheet_id, &mut tools_out);
+                for (reqs, label) in tools_out.send {
+                    if reqs.len() == 1 && label.is_none() {
+                        out.send.extend(reqs);
+                    } else if !reqs.is_empty() {
+                        out.send.push(Request::Project(ProjectCommand::Apply {
+                            commands: reqs,
+                            label,
+                        }));
+                    }
+                }
+                out.seek.extend(tools_out.seek);
+                out.show_timeline |= tools_out.show_timeline;
             }
             let all = self.selected_edits();
-            self.trim_edits(env, sheet_id, &all, nudge, &mut out);
+            let shown_arc = self.latest_shown_arc(env.project);
+            let shown = shown_arc.as_deref().or(env.shown);
+            if let Some(r) = self.trim_edits_sync(shown, p.rev, env.page, sheet_id, &all, nudge) {
+                out.send.push(r);
+            }
         } else if nudge != 0 {
             let (hit, send) = self.nudge_automation(env.project, env.page, sheet_id, nudge);
             if let Some(req) = send {
@@ -209,10 +274,10 @@ impl super::TimelineView {
         }
         if self.silence.is_none() {
             if keys.prev_key {
-                out.step_keys = Some(-1);
+                out.step_keys.push(-1);
             }
             if keys.next_key {
-                out.step_keys = Some(1);
+                out.step_keys.push(1);
             }
         }
         self.track_shortcut_keys(env, keys, p, sheet_id, &mut out);
@@ -334,7 +399,7 @@ impl super::TimelineView {
             return;
         };
         let moved = edits::moved(&trims, &q, sheet_id);
-        out.trim_sent = Some(q);
+        self.record_trim_sent(env.project.map_or(0, |r| r.rev), q);
         let place = |x: &EditSel| {
             moved
                 .iter()
@@ -417,64 +482,57 @@ impl super::TimelineView {
     ) -> DialogsOut {
         let mut out = DialogsOut::default();
         if let Some(e) = self.edit {
-            self.trim_edits(env, sheet_id, &[EditSel { side, ..e }], by, &mut out);
+            let rev = env.project.map_or(0, |p| p.rev);
+            let shown_arc = self.latest_shown_arc(env.project);
+            let shown = shown_arc.as_deref().or(env.shown);
+            if let Some(r) =
+                self.trim_edits_sync(shown, rev, env.page, sheet_id, &[EditSel { side, ..e }], by)
+            {
+                out.send.push(r);
+            }
         }
         out
     }
 
-    pub(crate) fn nudge_edits(
+    pub(super) fn trim_edits_sync(
         &mut self,
-        env: &DialogsEnv<'_>,
-        sheet_id: &SheetId,
-        by: i64,
-    ) -> DialogsOut {
-        let mut out = DialogsOut::default();
-        let all = self.selected_edits();
-        self.trim_edits(env, sheet_id, &all, by, &mut out);
-        out
-    }
-
-    fn trim_edits(
-        &mut self,
-        env: &DialogsEnv<'_>,
+        shown: Option<&Project>,
+        rev: u64,
+        page: Page,
         sheet_id: &SheetId,
         all: &[EditSel],
         by: i64,
-        out: &mut DialogsOut,
-    ) {
-        let (Some(&lead), Some(p)) = (all.last(), env.shown) else {
-            return;
+    ) -> Option<Request> {
+        let (Some(&lead), Some(p)) = (all.last(), shown) else {
+            return None;
         };
-        let ripple = self.trim_ripple_on(env.page);
-        let alone = !self.linked_on(env.page);
+        let ripple = self.trim_ripple_on(page);
+        let alone = !self.linked_on(page);
         let Ok(plan) = edits::Plan::new(p, sheet_id, all, lead, alone) else {
-            return;
+            return None;
         };
         let trims = plan.each(by);
-        let Some(r) = edits::request(&trims, ripple) else {
-            return;
-        };
+        let r = edits::request(&trims, ripple)?;
         let tried = edits::applied(p, &trims, alone, ripple);
-        out.send.push(r);
-        let Ok(q) = tried else {
-            return;
-        };
-        let moved = edits::moved(&trims, &q, sheet_id);
-        out.trim_sent = Some(q);
-        let place = |x: &EditSel| {
-            moved
-                .iter()
-                .find(|(old, _)| old.same(x))
-                .map_or(*x, |(_, new)| *new)
-        };
-        let carried = self
-            .edit
-            .filter(|m| self.transition == Some((m.track, m.at)));
-        self.edit = self.edit.map(|x| place(&x));
-        self.edits = self.edits.iter().map(place).collect();
-        if let (Some(_), Some(m)) = (carried, self.edit) {
-            self.transition = Some((m.track, m.at));
+        if let Ok(q) = tried {
+            let moved = edits::moved(&trims, &q, sheet_id);
+            self.record_trim_sent(rev, q);
+            let place = |x: &EditSel| {
+                moved
+                    .iter()
+                    .find(|(old, _)| old.same(x))
+                    .map_or(*x, |(_, new)| *new)
+            };
+            let carried = self
+                .edit
+                .filter(|m| self.transition == Some((m.track, m.at)));
+            self.edit = self.edit.map(|x| place(&x));
+            self.edits = self.edits.iter().map(place).collect();
+            if let (Some(_), Some(m)) = (carried, self.edit) {
+                self.transition = Some((m.track, m.at));
+            }
         }
+        Some(r)
     }
 
     pub(crate) fn marker_window(&mut self, ctx: &egui::Context) -> DialogsOut {
@@ -1196,8 +1254,13 @@ impl super::TimelineView {
                 track,
             }));
             if self.set_edit_side(env, side.into()).is_ok() {
-                self.trim_edits(
-                    env,
+                let rev = env.project.map_or(0, |p| p.rev);
+                let shown_arc = self.latest_shown_arc(env.project);
+                let shown = shown_arc.as_deref().or(env.shown);
+                if let Some(r) = self.trim_edits_sync(
+                    shown,
+                    rev,
+                    env.page,
                     sheet_id,
                     &[EditSel {
                         at: edit,
@@ -1205,8 +1268,9 @@ impl super::TimelineView {
                         track,
                     }],
                     by,
-                    &mut out,
-                );
+                ) {
+                    out.send.push(r);
+                }
             }
         }
         out
@@ -1246,10 +1310,20 @@ impl super::TimelineView {
     }
 
     pub(crate) fn set_edit_side(&mut self, env: &DialogsEnv<'_>, side: Side) -> Result<(), String> {
+        let shown_arc = self.latest_shown_arc(env.project);
+        let shown = shown_arc.as_deref().or(env.shown);
+        self.set_edit_side_on(shown, side)
+    }
+
+    pub(super) fn set_edit_side_on(
+        &mut self,
+        shown: Option<&Project>,
+        side: Side,
+    ) -> Result<(), String> {
         if self.lead_edit().is_none() {
             return Err("No edit is selected".into());
         }
-        let p = env.shown.ok_or("No project is open")?;
+        let p = shown.ok_or("No project is open")?;
         let sheet = p.open_sheet();
         let sided = |e: &EditSel| -> Result<EditSel, String> {
             let t = p

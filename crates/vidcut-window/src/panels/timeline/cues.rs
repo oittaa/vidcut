@@ -301,7 +301,7 @@ pub(crate) struct CuesEnv<'a> {
     pub(crate) project: Option<&'a Project>,
     pub(crate) snap: &'a crate::bridge::Snapshot,
     pub(crate) drawn_playhead: i64,
-    pub(crate) subtitle_looks: &'a [Look],
+    pub(crate) subtitle_looks: &'a mut dyn FnMut() -> Vec<Look>,
 }
 
 #[derive(Default)]
@@ -521,9 +521,13 @@ impl crate::panels::timeline::TimelineView {
         (true, out)
     }
 
+    pub(crate) fn has_cue_menu(&self, upper: bool) -> bool {
+        self.cue_menu.as_ref().is_some_and(|m| m.upper == upper)
+    }
+
     pub(crate) fn cue_menus(
         &mut self,
-        env: &CuesEnv<'_>,
+        env: &mut CuesEnv<'_>,
         resp: &egui::Response,
         p: &Project,
         sheet_id: &SheetId,
@@ -649,7 +653,7 @@ impl crate::panels::timeline::TimelineView {
 
     fn cue_menu_ui(
         &mut self,
-        env: &CuesEnv<'_>,
+        env: &mut CuesEnv<'_>,
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
@@ -743,7 +747,7 @@ impl crate::panels::timeline::TimelineView {
 
     fn subtitle_track_items(
         &mut self,
-        env: &CuesEnv<'_>,
+        env: &mut CuesEnv<'_>,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         track: SubtitleTrackId,
@@ -769,7 +773,7 @@ impl crate::panels::timeline::TimelineView {
             .project
             .and_then(|p| p.subtitle_by_id(sheet_id, track))
             .map(|t| t.style.clone());
-        let looks = env.subtitle_looks;
+        let looks = (env.subtitle_looks)();
         ui.menu_button("Apply Look", |ui| {
             for (i, l) in looks.iter().enumerate() {
                 let Styled::Subtitles(s) = &l.styled else {
@@ -905,7 +909,7 @@ impl crate::panels::timeline::TimelineView {
 
     fn track_name_button(
         &mut self,
-        env: &CuesEnv<'_>,
+        env: &mut CuesEnv<'_>,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         (ti, t): (usize, &SubtitleTrack),
@@ -952,7 +956,7 @@ impl crate::panels::timeline::TimelineView {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn subtitle_header(
         &mut self,
-        env: &CuesEnv<'_>,
+        env: &mut CuesEnv<'_>,
         ui: &mut egui::Ui,
         rect: Rect,
         ti: usize,
