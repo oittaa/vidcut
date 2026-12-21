@@ -86,3 +86,20 @@ pub(crate) fn column_bounds(rect: Rect, centered: bool, (lo, hi): (f32, f32)) ->
         }
     }
 }
+
+pub(crate) fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Color32) {
+    theme::playhead_glow(painter, [pos2(x, ruler.top()), pos2(x, bottom)], color);
+    painter.line_segment(
+        [pos2(x, ruler.top()), pos2(x, bottom)],
+        Stroke::new(1.5, color),
+    );
+    painter.add(eframe::egui::Shape::convex_polygon(
+        vec![
+            pos2(x - 5.0, ruler.top()),
+            pos2(x + 5.0, ruler.top()),
+            pos2(x, ruler.top() + 7.0),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+}

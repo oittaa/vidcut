@@ -397,6 +397,29 @@ impl EffectsPage {
                 .ok_or("Select a corrector or a key mixer"),
         }
     }
+
+    pub(crate) fn set_path_pick(
+        &mut self,
+        pick: Option<crate::panels::color::tracker_paths::PathPick>,
+    ) {
+        if self.path_pick != pick {
+            self.path_points.clear();
+        }
+        self.path_pick = pick;
+    }
+
+    pub(crate) fn path_state(&mut self) -> crate::panels::color::tracker_paths::PathState<'_> {
+        let box_held = self.box_held();
+        crate::panels::color::tracker_paths::PathState {
+            pick: &mut self.path_pick,
+            points: &mut self.path_points,
+            points_on: &mut self.path_points_on,
+            tool: &mut self.path_tool,
+            bending: &mut self.bending,
+            nodes: &self.nodes,
+            box_held,
+        }
+    }
 }
 
 struct Alone {
