@@ -117,7 +117,7 @@ pub(crate) struct TimelinesOut {
     pub(crate) open_timeline: Option<TimelineId>,
     pub(crate) open_timeline_source: Option<TimelineId>,
     pub(crate) unhighlight: bool,
-    pub(crate) drag_compound: Option<(TimelineId, String, i64, Pos2)>,
+    pub(crate) drag_compound: Option<((TimelineId, bool), String, i64, Pos2)>,
 }
 
 impl crate::panels::pool::PoolUi {
@@ -393,7 +393,7 @@ impl crate::panels::pool::PoolUi {
                 {
                     let len = lookup::nested::placeable(p, id)
                         .unwrap_or_else(|_| length_frames(p, id).max(1));
-                    out.drag_compound = Some((id, name.clone(), len, press));
+                    out.drag_compound = Some(((id, true), name.clone(), len, press));
                 }
                 r.context_menu(|ui| {
                     let menu_out = self.timeline_menu(sheet_id, ui, id, env, offline_menu);
@@ -527,7 +527,7 @@ impl crate::panels::pool::PoolUi {
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
             let len = lookup::nested::placeable(p, id).unwrap_or_else(|_| frames.max(1));
-            out.drag_compound = Some((id, name.to_string(), len, press));
+            out.drag_compound = Some(((id, true), name.to_string(), len, press));
         }
         resp.context_menu(|ui| {
             let menu_out = self.timeline_menu(sheet_id, ui, id, env, offline_menu);

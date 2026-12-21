@@ -754,7 +754,7 @@ pub(crate) struct PoolOut {
     pub(crate) open_timeline: Option<TimelineId>,
     pub(crate) open_timeline_source: Option<TimelineId>,
     pub(crate) unhighlight: bool,
-    pub(crate) drag_compound: Option<(TimelineId, String, i64, Pos2)>,
+    pub(crate) drag_compound: Option<((TimelineId, bool), String, i64, Pos2)>,
     pub(crate) drag_bin: Option<(String, Pos2)>,
     pub(crate) drag_media: Option<DragMedia>,
     pub(crate) drag_stream: Option<DragStream>,
@@ -1161,7 +1161,7 @@ impl PoolUi {
                     self.compound_click = None;
                     let (a, b) =
                         lookup::compound::host_span(p, k, lookup::compound::marked(p, sheet_id, k));
-                    out.drag_compound = Some((k.id, k.name.clone(), b - a, press));
+                    out.drag_compound = Some(((k.id, false), k.name.clone(), b - a, press));
                 }
                 r.context_menu(|ui| {
                     if ui.button("Open in Viewer").clicked() {

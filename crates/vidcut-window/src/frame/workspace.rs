@@ -6980,9 +6980,9 @@ impl Workspace {
         if let Some(id) = out.open_timeline_source {
             self.open_timeline_with_source_viewer(id);
         }
-        if let Some((id, name, len, press)) = out.drag_compound {
+        if let Some((compound, name, len, press)) = out.drag_compound {
             self.timeline
-                .start_compound_drag((id, true), &name, len, press);
+                .start_compound_drag(compound, &name, len, press);
         }
         if let Some((path, press)) = out.drag_bin {
             self.timeline.start_bin_drag(&path, press);
@@ -7291,8 +7291,8 @@ impl Workspace {
                     dialogs.save_file("Export Markers Report", &folder, &file, &["pdf"]),
                 ));
         }
-        if !out.send.is_empty() {
-            self.send_requests(out.send, None);
+        for batch in out.batches {
+            self.send_requests(batch, None);
         }
         if let Some(at) = out.seek {
             self.seek(PlayerId::Timeline, at, false);
@@ -7408,16 +7408,14 @@ impl Workspace {
         p: &Project,
         sheet_id: &SheetId,
     ) {
-        let Some(all) = self.project_shared() else {
+        let Some(all) = self.snap.project() else {
             return;
         };
-        let key = self
-            .project()
-            .and_then(crate::panels::timeline::view::shown_key);
+        let key = crate::panels::timeline::view::shown_key(all);
         let edit_rows = self.desk.page == Page::Edit;
         let locked = self.pages.locked();
         self.timeline
-            .track_dividers(ui, header, rows, p, &all, key, sheet_id, edit_rows, locked);
+            .track_dividers(ui, header, rows, p, all, key, sheet_id, edit_rows, locked);
     }
 
     pub(crate) fn height_wheel(
@@ -7628,10 +7626,10 @@ impl Workspace {
     }
 
     pub(crate) fn edit_multicam_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let p = self.project_shared();
+        let two_viewers = self.two_viewers();
         let player = self.snap.player(PlayerId::Timeline);
         let env = crate::panels::timeline::multicam::MulticamEnv {
-            project: p.as_deref(),
+            project: self.snap.project(),
             has_project: self.snap.project.is_some(),
             selected_clips: &self.snap.selection.clips,
             timeline_pos: player.position,
@@ -7640,7 +7638,7 @@ impl Workspace {
             angle_tracks: self.snap.angle_tracks,
             multicam: self.snap.multicam,
             viewer_mode: self.snap.viewer,
-            two_viewers: self.two_viewers(),
+            two_viewers,
             multicam_grid: self.snap.multicam_grid,
             multicam_page: self.snap.multicam_page,
             pool_syncing: self.pool.syncing(),
@@ -7658,10 +7656,10 @@ impl Workspace {
         ui: &mut egui::Ui,
         c: &vidcut_project::model::Clip,
     ) {
-        let p = self.project_shared();
+        let two_viewers = self.two_viewers();
         let player = self.snap.player(PlayerId::Timeline);
         let env = crate::panels::timeline::multicam::MulticamEnv {
-            project: p.as_deref(),
+            project: self.snap.project(),
             has_project: self.snap.project.is_some(),
             selected_clips: &self.snap.selection.clips,
             timeline_pos: player.position,
@@ -7670,7 +7668,7 @@ impl Workspace {
             angle_tracks: self.snap.angle_tracks,
             multicam: self.snap.multicam,
             viewer_mode: self.snap.viewer,
-            two_viewers: self.two_viewers(),
+            two_viewers,
             multicam_grid: self.snap.multicam_grid,
             multicam_page: self.snap.multicam_page,
             pool_syncing: self.pool.syncing(),
@@ -7996,9 +7994,8 @@ impl Workspace {
 
     pub(crate) fn sync_selection_follow(&mut self, sheet_id: &SheetId) {
         let active_empty = self.active_tab_empty();
-        let project = self.project_shared();
         if let Some(req) = self.timeline.sync_selection_follow(
-            project.as_deref(),
+            self.snap.project(),
             sheet_id,
             self.desk.page == Page::Edit,
             active_empty,

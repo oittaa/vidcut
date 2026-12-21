@@ -671,10 +671,23 @@ pub(crate) struct IndexEnv<'a> {
 pub(crate) struct IndexOut {
     pub(crate) unfocus_pool: bool,
     pub(crate) set_index_tab: Option<IndexTab>,
-    pub(crate) send: Vec<Request>,
+    pub(crate) batches: Vec<Vec<Request>>,
     pub(crate) seek: Option<i64>,
     pub(crate) export_csv: bool,
     pub(crate) export_pdf: bool,
+}
+
+impl IndexOut {
+    fn push_one(&mut self, req: Request) {
+        self.batches.push(vec![req]);
+    }
+
+    fn push_batch(&mut self, reqs: impl IntoIterator<Item = Request>) {
+        let reqs: Vec<Request> = reqs.into_iter().collect();
+        if !reqs.is_empty() {
+            self.batches.push(reqs);
+        }
+    }
 }
 
 impl TimelineView {
@@ -789,17 +802,15 @@ impl TimelineView {
                 } else if let Some(l) = name.as_deref().and_then(|n| layouts.get(n)).cloned() {
                     self.index.edit_cols.apply_edit_layout(&l);
                 }
-                out.send
-                    .push(Request::Timeline(TimelineCommand::IndexLayoutsUse { name }));
+                out.push_one(Request::Timeline(TimelineCommand::IndexLayoutsUse { name }));
             }
             LayoutAction::Create => {
                 self.index.creating_layout = Some((String::new(), true));
             }
             LayoutAction::Delete(name) => {
-                out.send
-                    .push(Request::Timeline(TimelineCommand::IndexLayoutsDelete {
-                        name,
-                    }));
+                out.push_one(Request::Timeline(TimelineCommand::IndexLayoutsDelete {
+                    name,
+                }));
             }
         }
     }
@@ -821,13 +832,12 @@ impl TimelineView {
                 let columns: Vec<IndexColumn> =
                     shown.iter().map(|&c| IndexColumn::ALL[c]).collect();
                 let widths: Vec<f32> = shown.iter().map(|&c| cols.widths[c]).collect();
-                out.send
-                    .push(Request::Timeline(TimelineCommand::IndexLayoutsSave {
-                        name: name.trim().to_owned(),
-                        columns,
-                        widths,
-                        overwrite: true,
-                    }));
+                out.push_one(Request::Timeline(TimelineCommand::IndexLayoutsSave {
+                    name: name.trim().to_owned(),
+                    columns,
+                    widths,
+                    overwrite: true,
+                }));
             }
             Some(false) => {}
             None => self.index.creating_layout = Some((name, focus)),
@@ -934,17 +944,16 @@ impl TimelineView {
             .into_iter()
             .map(TrackRef::Id)
             .collect();
-        out.send
-            .push(Request::Timeline(TimelineCommand::TimelineIndex(
-                TimelineIndex {
-                    filter: self.index.filter.clone(),
-                    tracks,
-                    out: Some(path),
-                    columns,
-                    layout: None,
-                    overwrite: true,
-                },
-            )));
+        out.push_one(Request::Timeline(TimelineCommand::TimelineIndex(
+            TimelineIndex {
+                filter: self.index.filter.clone(),
+                tracks,
+                out: Some(path),
+                columns,
+                layout: None,
+                overwrite: true,
+            },
+        )));
     }
 
     fn marker_pdf_done(&mut self, out: &mut IndexOut) {
@@ -958,14 +967,13 @@ impl TimelineView {
         let Some(path) = path else {
             return;
         };
-        out.send
-            .push(Request::Timeline(TimelineCommand::MarkersExport(
-                MarkersExport {
-                    color: self.index.marker_color.clone(),
-                    overwrite: true,
-                    ..MarkersExport::new(path)
-                },
-            )));
+        out.push_one(Request::Timeline(TimelineCommand::MarkersExport(
+            MarkersExport {
+                color: self.index.marker_color.clone(),
+                overwrite: true,
+                ..MarkersExport::new(path)
+            },
+        )));
     }
 
     fn track_index(
@@ -1212,21 +1220,19 @@ impl TimelineView {
             });
         }
         sets.extend(menu_sets);
-        index_out.send.extend(
+        index_out.push_batch(
             sets.into_iter()
                 .map(|s| Request::Timeline(TimelineCommand::TrackSet(s))),
         );
         if let Some((from, to)) = moved {
-            index_out
-                .send
-                .push(Request::Timeline(TimelineCommand::TrackMove {
-                    track: row_track_ref(from),
-                    to: row_track_ref(to),
-                }));
+            index_out.push_one(Request::Timeline(TimelineCommand::TrackMove {
+                track: row_track_ref(from),
+                to: row_track_ref(to),
+            }));
         }
         if let Some(ids) = removed {
             self.index.picked_tracks.clear();
-            index_out.send.extend(ids.into_iter().map(|t| {
+            index_out.push_batch(ids.into_iter().map(|t| {
                 Request::Timeline(TimelineCommand::TrackRemove {
                     track: row_track_ref(t),
                     force: true,
@@ -1359,7 +1365,7 @@ impl TimelineView {
             *picked_marker = Some(marker_key(&rows[r]));
         }
         let seek = out.doubled.map(|r| rows[r].at);
-        index_out.send.extend(
+        index_out.push_batch(
             sets.into_iter()
                 .map(|s| Request::Timeline(TimelineCommand::MarkersSet(s))),
         );
@@ -1490,9 +1496,7 @@ impl TimelineView {
             index_out.seek = Some(at);
         }
     }
-}
 
-impl TimelineView {
     fn edit_index_menu(
         &mut self,
         ui: &mut egui::Ui,
