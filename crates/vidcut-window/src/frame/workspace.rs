@@ -5056,24 +5056,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn subclip_window(
-        &mut self,
-        ctx: &egui::Context,
-        title: &str,
-        extents: bool,
-        state: &mut Option<crate::panels::pool::subclip::NewSubclip>,
-    ) {
-        if let Some(req) = crate::panels::pool::subclip::subclip_window(
-            ctx,
-            title,
-            extents,
-            &self.snap.pool.bin,
-            state,
-        ) {
-            self.send_request(req);
-        }
-    }
-
     pub(crate) fn open_edit_subclip(&mut self, media: vidcut_project::model::MediaId) {
         if let Some(edit) = self
             .project()
@@ -7991,22 +7973,6 @@ impl Workspace {
         if trigger {
             self.trigger_change_speed(sheet_id);
         }
-    }
-
-    pub(crate) fn look_picker(
-        &mut self,
-        ui: &mut egui::Ui,
-        picker: &mut crate::panels::inspector::looks::Picker,
-        current: Result<vidcut_settings::looks::Styled, String>,
-    ) -> Option<vidcut_settings::looks::Styled> {
-        let (picked, said) = self
-            .inspector
-            .looks_mut()
-            .look_picker(ui, &self.live, picker, current);
-        if let Some(msg) = said {
-            self.say(msg);
-        }
-        picked
     }
 
     fn apply_title_out(
