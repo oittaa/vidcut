@@ -6,6 +6,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+dev-tools = [
+    "vidcut-media/dev-tools",
+    "vidcut-ai/dev-tools",
+    "vidcut-render/dev-tools",
+    "vidcut-export/dev-tools",
+]
+
+[[example]]
+name = "hdr_models"
+required-features = ["dev-tools"]
+
 [dependencies]
 vidcut-base.workspace = true
 vidcut-system.workspace = true
@@ -23,6 +35,7 @@ vidcut-plugins.workspace = true
 vidcut-ai.workspace = true
 vidcut-render.workspace = true
 vidcut-play.workspace = true
+vidcut-export.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wgpu.workspace = true

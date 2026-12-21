@@ -297,7 +297,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - It exports a stretch at a bitrate (`qN`: constant quality), with `video.*` settings (`passes=2`).
   - It prints the bitrate that it reached, the time and the luma PSNR.
 
-**The AI models and HDR:** `cargo run --release -p vidcut-play --features dev-tools --example hdr_models` (`hdr_check`).
+**The AI models and HDR:** `cargo run --release -p vidcut-engine --features dev-tools --example hdr_models` (`hdr_check`).
 
 - It runs each AI model through two pipes: PQ or HLG, and SDR. Each model uses 32-bit float RGB.
 - Upscale makes 1920×1080 from 480×270. It compares the result with the real frame, and with Classic.

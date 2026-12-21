@@ -852,7 +852,7 @@ pub(super) fn run_projectless(
                 let detected = crate::export::detected(*refresh);
                 crate::export::encoders_list_answer(
                     &detected,
-                    &vidcut_play::export::encode::in_use(&detected),
+                    &vidcut_export::export::encode::in_use(&detected),
                     prefs.gpu.acceleration,
                 )
             });

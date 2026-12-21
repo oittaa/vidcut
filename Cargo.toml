@@ -27,6 +27,7 @@ vidcut-ai = { path = "crates/vidcut-ai" }
 vidcut-draw = { path = "crates/vidcut-draw" }
 vidcut-render = { path = "crates/vidcut-render" }
 vidcut-play = { path = "crates/vidcut-play" }
+vidcut-export = { path = "crates/vidcut-export" }
 vidcut-engine = { path = "crates/vidcut-engine" }
 vidcut-window = { path = "crates/vidcut-window" }
 vidcut-log = { path = "crates/vidcut-log" }

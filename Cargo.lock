@@ -5527,6 +5527,7 @@ dependencies = [
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-edit",
+ "vidcut-export",
  "vidcut-interop",
  "vidcut-log",
  "vidcut-media",
@@ -5542,6 +5543,27 @@ dependencies = [
  "windows",
  "windows-sys 0.101.0",
  "zbus",
+]
+
+[[package]]
+name = "vidcut-export"
+version = "0.1.0"
+dependencies = [
+ "exr",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vidcut-ai",
+ "vidcut-base",
+ "vidcut-log",
+ "vidcut-media",
+ "vidcut-plan",
+ "vidcut-play",
+ "vidcut-project",
+ "vidcut-render",
+ "vidcut-settings",
+ "vidcut-system",
 ]
 
 [[package]]
@@ -5629,8 +5651,6 @@ name = "vidcut-play"
 version = "0.1.0"
 dependencies = [
  "cpal",
- "exr",
- "flate2",
  "libc",
  "serde",
  "serde_json",

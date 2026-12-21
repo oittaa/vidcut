@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use vidcut_export::export;
 use vidcut_media::decode::VideoReader;
 use vidcut_media::ffmpeg::format::Pixel;
 use vidcut_media::ffmpeg::frame;
 use vidcut_plan::render::{RenderPlan, VideoPiece};
-use vidcut_play::export;
 use vidcut_project::export::{ExportOverride, ExportSettings, apply_overrides};
 use vidcut_project::time::Rational;
 use vidcut_render::video::{Sizes, VideoFrames};
@@ -118,7 +118,7 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("vidcut-passes-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("out.mkv");
-    let available = vidcut_play::export::encode::detect(true);
+    let available = vidcut_export::export::encode::detect(true);
     let clock = Instant::now();
     let report = export::run(
         &plan,

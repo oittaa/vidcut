@@ -818,7 +818,7 @@ pub(super) fn describe(p: &Preferences) -> vidcut_commands::PreferencesAnswer {
     let decoding = p.gpu.acceleration && p.gpu.decoding;
     let played = crate::export::plays(decoding);
     let proxy_codecs = std::iter::once(ProxyCodec::Auto)
-        .chain(vidcut_play::proxy::AUTOMATIC)
+        .chain(vidcut_export::proxy::AUTOMATIC)
         .map(|c| {
             let encoders = crate::env::proxy_encoders(c, p.gpu.acceleration, decoding);
             let first = encoders.first();

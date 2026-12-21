@@ -80,7 +80,7 @@ pub fn write(
     encoders: &[(ProxyEncoder, Option<CacheCodec>)],
     (decoder, kept): (
         Option<&vidcut_media::hw::GpuDecoder>,
-        Option<&crate::player::Kept>,
+        Option<&vidcut_play::player::Kept>,
     ),
     dir: &Path,
     caches: &vidcut_render::Caches,

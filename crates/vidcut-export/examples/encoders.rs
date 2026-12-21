@@ -1,6 +1,6 @@
 fn main() {
     let started = std::time::Instant::now();
-    let a = vidcut_play::export::encode::detect(true);
+    let a = vidcut_export::export::encode::detect(true);
     for e in &a.encoders {
         println!(
             "{:<16} {:<6} {:<11} {:<19} {}",

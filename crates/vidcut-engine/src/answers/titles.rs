@@ -74,6 +74,6 @@ impl Titles for Answers {
     }
 
     fn still_picture(&self, path: &std::path::Path, height: u32) -> Option<Image> {
-        vidcut_play::export::still::exr_rgba(path, height).ok()
+        vidcut_export::export::still::exr_rgba(path, height).ok()
     }
 }

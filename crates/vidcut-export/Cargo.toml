@@ -1,0 +1,32 @@
+[package]
+name = "vidcut-export"
+description = "vidcut exports videos, sound, stills, proxies and rendered video"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+dev-tools = []
+
+[dependencies]
+vidcut-base.workspace = true
+vidcut-system.workspace = true
+vidcut-log.workspace = true
+vidcut-project.workspace = true
+vidcut-plan.workspace = true
+vidcut-media.workspace = true
+vidcut-ai.workspace = true
+vidcut-render.workspace = true
+vidcut-play.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+exr.workspace = true
+
+[dev-dependencies]
+vidcut-settings.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

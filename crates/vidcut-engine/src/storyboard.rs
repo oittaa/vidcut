@@ -158,7 +158,7 @@ pub(crate) fn render(
             height: h,
         });
     }
-    vidcut_play::export::still::write_rgba_png(out, cw as u32, ch as u32, &canvas)
+    vidcut_export::export::still::write_rgba_png(out, cw as u32, ch as u32, &canvas)
         .map_err(|e| crate::export::av_error(&e, ErrorCode::Export, String::new()))?;
     Ok((
         StoryboardRenderAnswer {

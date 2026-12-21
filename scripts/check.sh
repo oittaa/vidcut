@@ -216,9 +216,11 @@ dep_err=$(
       may["vidcut-draw"] = "base|log|system|project|plan|media"
       may["vidcut-render"] = "base|log|system|project|plan|media|plugins|ai|draw"
       may["vidcut-play"] = "base|log|system|project|plan|media|ai|render" # ai: step 25
+      may["vidcut-export"] = "base|log|system|project|plan|media|ai|render|play" # ai, play: step 25
       may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: step 26
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play"
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play|export"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
+      no["vidcut-export"] = "eframe|egui|clap|toml|cpal"
       no["vidcut-plugins"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
       no["vidcut-render"] = "eframe|egui|clap|toml|cpal|ffmpeg-next"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"
@@ -454,7 +456,7 @@ thread_err=$(
     /^#\[cfg\(test\)\]/ { tests = 1 }
     tests { next }
     FILENAME ~ /\/examples\// { next }
-    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|plugins|render|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
+    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|export|plugins|render|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
       if ($0 ~ /thread::(spawn|Builder::new)([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
       }
@@ -1294,16 +1296,14 @@ fi
 
 step "only owning parts create, write, move or delete files"
 # Allowlisted owners and remaining exceptions:
-#   vidcut-play/src/{export/,proxy.rs,render_cache.rs}: step 25
 #   developer .npy dumps: vidcut-media/src/npy.rs (whole file), plus line-scoped
 #     std::fs::create_dir_all dump lines in vidcut-ai/src/{interpolate,subjects,upscale/flashvsr}.rs
 #     and vidcut-play/src/mask.rs
 file_writes=$(
   grep -E '^crates/.*\.rs$' "$tmp_check/rs_files" \
     | grep -v -E '/(examples|tests|benches)/|/(build|tests|[a-z0-9_]+_tests)\.rs$' \
-    | grep -v -E '^crates/(vidcut-storage|vidcut-interop|vidcut-log|vidcut-system)/' \
+    | grep -v -E '^crates/(vidcut-storage|vidcut-interop|vidcut-export|vidcut-log|vidcut-system)/' \
     | grep -v -E '^crates/vidcut-engine/src/ipc/' \
-    | grep -v -E '^crates/vidcut-play/src/(export/|proxy\.rs$|render_cache\.rs$)' \
     | grep -v -E '^crates/vidcut-media/src/decode/braw\.rs$' \
     | grep -v -E '^crates/vidcut-media/src/npy\.rs$' \
     | LC_ALL=C xargs awk '
@@ -2234,7 +2234,7 @@ case "$mode" in
     step "unit tests"
     cargo test --workspace --lib --examples --benches ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
     step "dev-tools"
-    dev_tools=(-p vidcut-media -p vidcut-ai -p vidcut-play --features vidcut-media/dev-tools,vidcut-play/dev-tools)
+    dev_tools=(-p vidcut-media -p vidcut-ai -p vidcut-export -p vidcut-engine --features vidcut-media/dev-tools,vidcut-engine/dev-tools)
     cargo clippy "${dev_tools[@]}" --all-targets ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
     cargo clippy -p vidcut --example gui_speed --features profile ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
     cargo test "${dev_tools[@]}" --lib --examples ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"

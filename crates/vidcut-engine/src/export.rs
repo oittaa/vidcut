@@ -15,10 +15,10 @@ use vidcut_commands::{
 };
 use vidcut_edit::editor::{media_context, source_context};
 use vidcut_edit::ops::grade_versions;
+use vidcut_export::export::encode::Availability;
+use vidcut_export::export::{self as engine, Report};
 use vidcut_interop::otio::{self, Locations};
 use vidcut_plan::render::{self, RenderPlan};
-use vidcut_play::export::encode::Availability;
-use vidcut_play::export::{self as engine, Report};
 use vidcut_project::Project;
 use vidcut_project::conform::Rates;
 use vidcut_project::export::color::{self, ColorChoice, PictureKind, PictureShare};
@@ -1464,7 +1464,7 @@ pub(crate) fn more_refused(per_clip: bool, settings: &ExportSettings) -> Option<
         None => v.bitrate.is_some(),
     };
     let runs_twice =
-        v.encoder == EncoderChoice::Cpu && vidcut_play::export::encode::cpu_runs_twice(v.codec);
+        v.encoder == EncoderChoice::Cpu && vidcut_export::export::encode::cpu_runs_twice(v.codec);
     (two && runs_twice).then_some(MoreRefused::TwoRuns)
 }
 
@@ -1671,7 +1671,7 @@ pub(crate) fn prepare(
             let all = u16::try_from(buses[k].format.channels()).unwrap_or(u16::MAX);
             let channels = t.channels.unwrap_or(all);
             let rate = p.settings.sample_rate;
-            let enc = vidcut_play::export::encode::resolve_audio(audio, rate, channels)
+            let enc = vidcut_export::export::encode::resolve_audio(audio, rate, channels)
                 .map_err(|e| av_error(&e, ErrorCode::Export, String::new()))?;
             first.get_or_insert((k, enc));
         }
@@ -2299,7 +2299,7 @@ fn choose_output(
     todo: &mut Vec<Span>,
 ) -> Chosen {
     let mut settings = asked.clone();
-    let color = vidcut_play::export::choose_color(plan, &settings, available, |piece| {
+    let color = vidcut_export::export::choose_color(plan, &settings, available, |piece| {
         choose_piece_kind(p, probed.kinds, piece)
     });
     if let (Some(c), Some(v)) = (&color, settings.video.as_mut()) {
@@ -2307,7 +2307,7 @@ fn choose_output(
     }
     let fps = plan.fps;
     let colored = settings.video.clone();
-    let metadata = vidcut_play::export::choose_metadata(plan, &settings, |piece| {
+    let metadata = vidcut_export::export::choose_metadata(plan, &settings, |piece| {
         let mut m = choose_piece_meta(p, filled, probed.files, piece);
         if let Some(v) = &colored {
             m.measured = engine::measured_light(lights, piece, fps, v, &m, false, None, None);
@@ -2331,13 +2331,13 @@ fn choose_output(
     }
 }
 
-fn planned_passes(p: vidcut_play::export::encode::Passes) -> PlannedPasses {
+fn planned_passes(p: vidcut_export::export::encode::Passes) -> PlannedPasses {
     match p {
-        vidcut_play::export::encode::Passes::One => PlannedPasses::One,
-        vidcut_play::export::encode::Passes::TwoRuns { fast_first } => {
+        vidcut_export::export::encode::Passes::One => PlannedPasses::One,
+        vidcut_export::export::encode::Passes::TwoRuns { fast_first } => {
             PlannedPasses::TwoRuns { fast_first }
         }
-        vidcut_play::export::encode::Passes::TwoInside => PlannedPasses::TwoInside,
+        vidcut_export::export::encode::Passes::TwoInside => PlannedPasses::TwoInside,
     }
 }
 
@@ -2395,7 +2395,7 @@ pub(crate) fn auto_picks(
         c.settings
             .video
             .as_ref()
-            .and_then(|v| vidcut_play::export::encode::resolve_video(v, available).ok())
+            .and_then(|v| vidcut_export::export::encode::resolve_video(v, available).ok())
     };
     Some(AutoPicks {
         encoder: pick(&|v| v.encoder = EncoderChoice::Auto, &|c| {
@@ -2618,7 +2618,7 @@ fn hdr_notes(prepared: &Prepared, available: &Availability) -> Vec<ExportNote> {
         share.add(&c.picture);
     }
     let (set, hdr) = color::keep_hdr_settings(v, share.transfer());
-    let set = if vidcut_play::export::encode::abilities(&hdr, available).ten_bit {
+    let set = if vidcut_export::export::encode::abilities(&hdr, available).ten_bit {
         set
     } else {
         Vec::new()
@@ -2652,14 +2652,14 @@ fn hdr_notes(prepared: &Prepared, available: &Availability) -> Vec<ExportNote> {
 }
 
 fn video_encoder(v: &VideoSettings, available: &Availability) -> PlannedEncoder {
-    match vidcut_play::export::encode::resolve_video(v, available) {
+    match vidcut_export::export::encode::resolve_video(v, available) {
         Ok(e) => PlannedEncoder::Ready {
             name: e.name,
             kind: serde_json::to_value(e.kind)
                 .ok()
                 .and_then(|v| v.as_str().map(String::from))
                 .unwrap_or_default(),
-            pixel: vidcut_play::export::encode::pixel_name(e.pixel).to_string(),
+            pixel: vidcut_export::export::encode::pixel_name(e.pixel).to_string(),
             device: e.device,
             options: e.options,
             passes: planned_passes(e.passes),
@@ -2943,7 +2943,7 @@ pub(crate) fn describe(
 }
 
 pub(crate) fn availability(refresh: bool) -> Availability {
-    vidcut_play::export::encode::in_use(&detected(refresh))
+    vidcut_export::export::encode::in_use(&detected(refresh))
 }
 
 fn tested_with() -> String {
@@ -2960,7 +2960,7 @@ pub(crate) fn detected(refresh: bool) -> Availability {
     if !refresh
         && let Some((cached_key, a)) = vidcut_storage::cache_db::CacheDb::load_encoder_tests()
         && cached_key == key
-        && vidcut_play::export::encode::covers(&a, &vidcut_play::export::encode::probes())
+        && vidcut_export::export::encode::covers(&a, &vidcut_export::export::encode::probes())
     {
         return a;
     }
@@ -2971,7 +2971,7 @@ pub(crate) fn detected(refresh: bool) -> Availability {
     {
         vidcut_log::warn!("recording encoder probe: {e}");
     }
-    let a = vidcut_play::export::encode::detect(!crashed);
+    let a = vidcut_export::export::encode::detect(!crashed);
     if let Err(e) = vidcut_storage::cache_db::CacheDb::write_encoder_tests(&key, &a) {
         vidcut_log::warn!("saving encoder tests: {e}");
         if let Err(pe) = vidcut_storage::cache_db::CacheDb::write_encoder_probing(None) {
@@ -3050,7 +3050,7 @@ pub(crate) fn unavailable(
         .as_ref()
         .and_then(|v| video_unavailable(v, available, gpu));
     let audio = settings.audio.as_ref().and_then(|a| {
-        vidcut_play::export::encode::resolve_audio(a, 48_000, 2)
+        vidcut_export::export::encode::resolve_audio(a, 48_000, 2)
             .err()
             .map(|e| e.to_string())
     });
@@ -3066,7 +3066,7 @@ fn video_unavailable(
     if !gpu {
         v.encoder = EncoderChoice::Cpu;
     }
-    vidcut_play::export::encode::resolve_video(&v, available)
+    vidcut_export::export::encode::resolve_video(&v, available)
         .err()
         .map(|e| e.to_string())
 }
@@ -3105,7 +3105,7 @@ pub(crate) fn encoders_list_answer(
                 tracks: Vec::new(),
                 loudness: None,
             };
-            let why = vidcut_play::export::encode::resolve_audio(&a, 48_000, 2)
+            let why = vidcut_export::export::encode::resolve_audio(&a, 48_000, 2)
                 .err()
                 .map(|e| e.to_string());
             (key(json!(codec)), why)
@@ -3177,7 +3177,8 @@ pub(crate) fn run(
     for (i, o) in prepared.outputs.iter().enumerate() {
         let paths =
             std::iter::once(o.path.as_path()).chain(o.more.iter().map(|m| m.path.as_path()));
-        vidcut_play::export::ensure_parent_dirs(paths).map_err(|e| Error::usage(e.to_string()))?;
+        vidcut_export::export::ensure_parent_dirs(paths)
+            .map_err(|e| Error::usage(e.to_string()))?;
         let more: Vec<engine::More> = o
             .more
             .iter()
@@ -3237,7 +3238,7 @@ fn check(prepared: &Prepared, available: &Availability) -> Result<()> {
         let more = o.more.iter().map(|m| (&m.settings, &m.path));
         for (settings, path) in std::iter::once((&o.settings, &o.path)).chain(more) {
             if let Some(v) = &settings.video {
-                vidcut_play::export::encode::resolve_video(v, available).map_err(|e| {
+                vidcut_export::export::encode::resolve_video(v, available).map_err(|e| {
                     av_error(&e, ErrorCode::Export, format!("{}: ", path.display()))
                 })?;
             }
@@ -3372,7 +3373,7 @@ pub(crate) fn frame(
         drawn: size,
         timeline: frame_size,
     };
-    vidcut_play::export::still::write_png(
+    vidcut_export::export::still::write_png(
         &piece,
         fps,
         sizes,
@@ -3410,7 +3411,7 @@ pub(crate) fn still(
         ..Finish::ungraded_cached(plan, caches)
     };
     let size = (plan.width, plan.height);
-    vidcut_play::export::still::write_exr(
+    vidcut_export::export::still::write_exr(
         piece,
         plan.fps,
         size,
