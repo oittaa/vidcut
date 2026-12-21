@@ -1446,7 +1446,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn step_keys(&mut self, sheet_id: &SheetId, dir: i64) {
+    pub(crate) fn step_keys(&mut self, sheet_id: &SheetId, dir: i64) {
         let Some(p) = self.shown_project() else {
             return;
         };
@@ -1518,7 +1518,7 @@ impl crate::panels::timeline::TimelineView {
         (p.open_id() == Some(timeline)).then_some(clip)
     }
 
-    pub(super) fn view_elastic(&mut self, p: &Project, clip: Option<ClipId>) {
+    pub(crate) fn view_elastic(&mut self, p: &Project, clip: Option<ClipId>) {
         self.elastic_view = p.open_id().zip(clip);
     }
 

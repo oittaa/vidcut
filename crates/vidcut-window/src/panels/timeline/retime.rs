@@ -57,7 +57,7 @@ impl Retime {
         }))
     }
 
-    fn current(&self) -> Option<&SubtitlesRetimeAnswer> {
+    pub(crate) fn current(&self) -> Option<&SubtitlesRetimeAnswer> {
         let key = self.key();
         self.found
             .as_ref()
@@ -319,7 +319,7 @@ impl crate::panels::timeline::TimelineView {
         }
     }
 
-    pub(super) fn open_retime(&mut self, track: SubtitleTrackId) {
+    pub(crate) fn open_retime(&mut self, track: SubtitleTrackId) {
         self.retime = Some(Retime {
             track,
             words: false,

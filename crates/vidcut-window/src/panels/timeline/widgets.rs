@@ -14,7 +14,7 @@ use super::{
 use vidcut_project::lookup;
 use vidcut_project::lookup::implied::Implied;
 
-pub(super) mod icon {
+pub(crate) mod icon {
     pub(crate) use egui_phosphor::regular::{
         ARROW_SQUARE_IN as INSERT_CLIP, ARROWS_IN_LINE_HORIZONTAL as DYNAMIC_TRIM,
         ARROWS_IN_LINE_VERTICAL as SHRINK, ARROWS_LEFT_RIGHT as RIPPLE,
@@ -31,29 +31,29 @@ pub(super) mod icon {
     };
 }
 
-pub(super) fn upper_others(p: &Project, sheet_id: &SheetId) -> f32 {
+pub(crate) fn upper_others(p: &Project, sheet_id: &SheetId) -> f32 {
     (p.tracks(sheet_id).len().saturating_sub(1) + p.subtitles(sheet_id).len()).min(6) as f32
 }
 
-pub(super) fn upper_height(p: &Project, sheet_id: &SheetId, one: bool) -> f32 {
+pub(crate) fn upper_height(p: &Project, sheet_id: &SheetId, one: bool) -> f32 {
     match one {
         true => 0.0,
         false => UPPER_RULER + UPPER_TRACK + UPPER_OTHER * upper_others(p, sheet_id) + 6.0,
     }
 }
 
-pub(super) fn tracks_least(p: &Project, sheet_id: &SheetId, one: bool) -> f32 {
+pub(crate) fn tracks_least(p: &Project, sheet_id: &SheetId, one: bool) -> f32 {
     upper_height(p, sheet_id, one) + LOWER_RULER + 2.0 + LOWER_ROWS[0]
 }
 
-pub(super) fn icon_toggle(ui: &mut egui::Ui, icon: &str, name: &str, on: bool) -> egui::Response {
+pub(crate) fn icon_toggle(ui: &mut egui::Ui, icon: &str, name: &str, on: bool) -> egui::Response {
     let size = (ui.max_rect().width() - 4.0).clamp(11.0, 15.0);
     let r = ui.add(egui::Button::selectable(on, RichText::new(icon).size(size)));
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
     r
 }
 
-pub(super) fn spread(area: Rect, n: usize) -> Vec<Rect> {
+pub(crate) fn spread(area: Rect, n: usize) -> Vec<Rect> {
     let w = area.width() / n as f32;
     (0..n)
         .map(|i| {
@@ -63,7 +63,7 @@ pub(super) fn spread(area: Rect, n: usize) -> Vec<Rect> {
         .collect()
 }
 
-pub(super) fn slot(ui: &mut egui::Ui, cell: Rect) -> egui::Ui {
+pub(crate) fn slot(ui: &mut egui::Ui, cell: Rect) -> egui::Ui {
     let row = Rect::from_center_size(cell.center(), vec2(cell.width(), BOX_CONTROL + 4.0));
     ui.new_child(
         egui::UiBuilder::new()
@@ -72,7 +72,7 @@ pub(super) fn slot(ui: &mut egui::Ui, cell: Rect) -> egui::Ui {
     )
 }
 
-pub(super) fn label_line(ui: &egui::Ui, label: Rect) {
+pub(crate) fn label_line(ui: &egui::Ui, label: Rect) {
     let x = label.left().round() - 0.5;
     ui.painter().vline(
         x,
@@ -81,7 +81,7 @@ pub(super) fn label_line(ui: &egui::Ui, label: Rect) {
     );
 }
 
-pub(super) fn format_label(ui: &egui::Ui, at: Rect, t: TrackView<'_>) {
+pub(crate) fn format_label(ui: &egui::Ui, at: Rect, t: TrackView<'_>) {
     ui.painter()
         .with_clip_rect(at.intersect(ui.clip_rect()))
         .text(
@@ -93,7 +93,7 @@ pub(super) fn format_label(ui: &egui::Ui, at: Rect, t: TrackView<'_>) {
         );
 }
 
-pub(super) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+pub(crate) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
     let mut picked = None;
     if ui
         .add(egui::Button::selectable(current.is_none(), "Default Color"))
@@ -119,14 +119,14 @@ pub(super) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Opti
     picked
 }
 
-pub(super) fn track_title(t: TrackView<'_>) -> String {
+pub(crate) fn track_title(t: TrackView<'_>) -> String {
     t.name.clone().unwrap_or_else(|| match t.kind {
         TrackKind::Video => format!("Video {}", t.number()),
         TrackKind::Audio => format!("Audio {}", t.number()),
     })
 }
 
-pub(super) fn every_track(
+pub(crate) fn every_track(
     p: &Project,
     sheet_id: &SheetId,
     kind: Option<TrackKind>,
@@ -152,14 +152,14 @@ pub(super) fn every_track(
     }
 }
 
-pub(super) fn kind_title(kind: TrackKind) -> &'static str {
+pub(crate) fn kind_title(kind: TrackKind) -> &'static str {
     match kind {
         TrackKind::Video => "All Video Tracks",
         TrackKind::Audio => "All Audio Tracks",
     }
 }
 
-pub(super) fn header_button(
+pub(crate) fn header_button(
     ui: &mut egui::Ui,
     at: Rect,
     icon: &str,
@@ -174,7 +174,7 @@ pub(super) fn header_button(
     r
 }
 
-pub(super) fn colored_header_button(
+pub(crate) fn colored_header_button(
     ui: &mut egui::Ui,
     at: Rect,
     icon: &str,
@@ -190,19 +190,19 @@ pub(super) fn colored_header_button(
     r
 }
 
-pub(super) fn held_header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: &str, lit: bool) {
+pub(crate) fn held_header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: &str, lit: bool) {
     let text = RichText::new(icon).size(13.0).color(theme::AUTOMATION);
     let mut held = ui.new_child(egui::UiBuilder::new().max_rect(at).disabled());
     let r = held.put(at, egui::Button::selectable(lit, text));
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, false, lit, name));
 }
 
-pub(super) fn marker_field() -> f32 {
+pub(crate) fn marker_field() -> f32 {
     let n = lookup::MARKER_COLORS.len() as f32;
     n * SWATCH + (n - 1.0) * SWATCH_GAP
 }
 
-pub(super) fn marker_colors(ui: &mut egui::Ui, color: &mut String) {
+pub(crate) fn marker_colors(ui: &mut egui::Ui, color: &mut String) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = SWATCH_GAP;
         for name in lookup::MARKER_COLORS {
@@ -213,7 +213,7 @@ pub(super) fn marker_colors(ui: &mut egui::Ui, color: &mut String) {
     });
 }
 
-pub(super) fn color_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
+pub(crate) fn color_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(SWATCH), Sense::click());
     let title = theme::color_title(name);
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, &title));
@@ -237,7 +237,7 @@ pub(super) fn color_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Res
     }
     r.on_hover_text(title)
 }
-pub(super) fn on_badge(c: &Clip, r: &geometry::TrackRect, pos: Pos2, x0: f32) -> bool {
+pub(crate) fn on_badge(c: &Clip, r: &geometry::TrackRect, pos: Pos2, x0: f32) -> bool {
     let dy = match c.video && r.audio_top - r.rect.top() > 3.0 {
         true => r.audio_top - pos.y,
         false => pos.y - r.rect.top(),
@@ -245,7 +245,7 @@ pub(super) fn on_badge(c: &Clip, r: &geometry::TrackRect, pos: Pos2, x0: f32) ->
     (0.0..BADGE).contains(&dy) && pos.x - x0.max(r.rect.left()) < BADGE
 }
 
-pub(super) fn mark_grab(
+pub(crate) fn mark_grab(
     p: &Project,
     sheet_id: &SheetId,
     ruler: Rect,
@@ -289,7 +289,7 @@ pub(super) fn mark_grab(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Toolbar {
+pub(crate) enum Toolbar {
     ViewOptions,
     Title,
     Insert,

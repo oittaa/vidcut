@@ -13,11 +13,11 @@ pub(crate) mod vca_tracks;
 
 pub(crate) mod automation;
 pub(crate) mod board;
-mod cues;
+pub(crate) mod cues;
 mod details;
-mod dialogs;
+pub(crate) mod dialogs;
 mod drag;
-mod edit_points;
+pub(crate) mod edit_points;
 pub(crate) mod edits;
 pub(crate) mod fades;
 pub(crate) mod geometry;
@@ -33,16 +33,18 @@ mod takes;
 mod tests;
 pub(crate) mod tools;
 pub(crate) mod view;
-mod widgets;
+pub(crate) mod widgets;
 
 use edit_points::{BORING_SECS, JUMP_FRAMES, SentTrim, ZOOM};
 pub(crate) use edit_points::{EditSel, Side};
 pub(crate) use edit_points::{audio_at_cut, edit_at_on, edit_points_on, repaint_in};
-use edit_points::{audio_edge, audio_edit_at, edit_exists, gap_at, nearest_edit_on, ripples};
+pub(crate) use edit_points::{
+    audio_edge, audio_edit_at, edit_exists, gap_at, nearest_edit_on, ripples,
+};
 use geometry::{NEW_TRACK_STRIP, Rows, Snap};
 use vidcut_project::model::SheetId;
-use widgets::{header_button, icon};
-use widgets::{label_line, track_color_menu};
+pub(crate) use widgets::{header_button, icon};
+pub(crate) use widgets::{label_line, track_color_menu};
 
 use crate::frame::window::SETTLE;
 pub(crate) use board::Board;
@@ -106,7 +108,7 @@ pub(crate) struct ActiveDrag {
 }
 
 impl ActiveDrag {
-    fn new(drag: Drag, upper: bool) -> Self {
+    pub(crate) fn new(drag: Drag, upper: bool) -> Self {
         let snap = match &drag.gesture {
             Gesture::Move { clips, .. } => Snap::besides(clips),
             Gesture::CueMove { cues, .. } => Snap::besides_cues(cues),
@@ -375,7 +377,7 @@ impl TimelineView {
         self.edits.clear();
     }
 
-    fn toggle_edit(&mut self, e: EditSel) {
+    pub(crate) fn toggle_edit(&mut self, e: EditSel) {
         if let Some(main) = self.edit.filter(|x| x.same(&e)) {
             self.edit = (main.side != e.side).then_some(e);
             return;
@@ -390,7 +392,7 @@ impl TimelineView {
         self.edit = Some(e);
     }
 
-    fn selected_edits(&self) -> Vec<EditSel> {
+    pub(crate) fn selected_edits(&self) -> Vec<EditSel> {
         self.edits.iter().copied().chain(self.edit).collect()
     }
 
@@ -410,20 +412,20 @@ impl TimelineView {
 pub(crate) use crate::controls::speed::SpeedDialog;
 
 #[derive(Debug, Clone, PartialEq)]
-struct SectionSpeed {
-    clip: ClipId,
-    at: i64,
-    percent: f64,
-    anchor: Rect,
+pub(crate) struct SectionSpeed {
+    pub(crate) clip: ClipId,
+    pub(crate) at: i64,
+    pub(crate) percent: f64,
+    pub(crate) anchor: Rect,
 }
 
 #[derive(Debug, Clone)]
-struct MarkerDialog {
-    id: vidcut_project::model::MarkerId,
-    name: String,
-    note: String,
-    keywords: String,
-    color: String,
+pub(crate) struct MarkerDialog {
+    pub(crate) id: vidcut_project::model::MarkerId,
+    pub(crate) name: String,
+    pub(crate) note: String,
+    pub(crate) keywords: String,
+    pub(crate) color: String,
 }
 
 #[derive(Debug, Clone)]
@@ -452,9 +454,9 @@ const HEADER: f32 = 200.0;
 const BOX_CONTROL: f32 = 18.0;
 const SWATCH: f32 = 20.0;
 const SWATCH_GAP: f32 = 4.0;
-const RING: f32 = 3.0;
+pub(crate) const RING: f32 = 3.0;
 const BADGE: f32 = 24.0;
-const EDGE_GLOW: f32 = 0.68;
+pub(crate) const EDGE_GLOW: f32 = 0.68;
 
 fn shown_flags(options: &Options) -> u16 {
     (lookup::MARKER_COLORS.iter().enumerate())
@@ -466,6 +468,144 @@ pub(crate) fn load_options() -> Options {
     crate::bridge::ask().window_state().timeline
 }
 
-pub(super) fn save_options(options: &Options) {
+pub(crate) fn save_options(options: &Options) {
     crate::bridge::ask().save_timeline_options(options);
+}
+
+impl TimelineView {
+    pub(crate) fn host_clear_timing_mut(&mut self) -> &mut Option<Vec<ClipId>> {
+        &mut self.clear_timing
+    }
+    pub(crate) fn host_clip_menu_mut(&mut self) -> &mut Option<(bool, ClipId)> {
+        &mut self.clip_menu
+    }
+    pub(crate) fn host_cue_menu(&self) -> &Option<cues::CueMenu> {
+        &self.cue_menu
+    }
+    pub(crate) fn host_cue_menu_mut(&mut self) -> &mut Option<cues::CueMenu> {
+        &mut self.cue_menu
+    }
+    pub(crate) fn host_drag(&self) -> &Option<ActiveDrag> {
+        &self.drag
+    }
+    pub(crate) fn host_drag_mut(&mut self) -> &mut Option<ActiveDrag> {
+        &mut self.drag
+    }
+    pub(crate) fn host_duration_dialog_mut(&mut self) -> &mut Option<String> {
+        &mut self.duration_dialog
+    }
+    pub(crate) fn host_dynamic(&self) -> &Option<tools::Dynamic> {
+        &self.dynamic
+    }
+    pub(crate) fn host_dynamic_mut(&mut self) -> &mut Option<tools::Dynamic> {
+        &mut self.dynamic
+    }
+    pub(crate) fn host_edit(&self) -> &Option<EditSel> {
+        &self.edit
+    }
+    pub(crate) fn host_edit_mut(&mut self) -> &mut Option<EditSel> {
+        &mut self.edit
+    }
+    pub(crate) fn host_edits(&self) -> &Vec<EditSel> {
+        &self.edits
+    }
+    pub(crate) fn host_edits_mut(&mut self) -> &mut Vec<EditSel> {
+        &mut self.edits
+    }
+    pub(crate) fn cycle_edit_sides(&mut self) {
+        for e in self.edits.iter_mut().chain(self.edit.as_mut()) {
+            e.side = match e.side {
+                Side::Both => Side::In,
+                Side::In => Side::Out,
+                Side::Out => Side::Both,
+                Side::Audio => Side::Audio,
+            };
+        }
+    }
+    pub(crate) fn host_elastic_key(&self) -> &Option<(ClipId, i64)> {
+        &self.elastic_key
+    }
+    pub(crate) fn host_elastic_view_mut(
+        &mut self,
+    ) -> &mut Option<(vidcut_project::model::TimelineId, ClipId)> {
+        &mut self.elastic_view
+    }
+    pub(crate) fn host_follow_key_mut(&mut self) -> &mut Option<FollowKey> {
+        &mut self.follow_key
+    }
+    pub(crate) fn host_gap(&self) -> &Option<(TrackId, i64, i64)> {
+        &self.gap
+    }
+    pub(crate) fn host_gap_mut(&mut self) -> &mut Option<(TrackId, i64, i64)> {
+        &mut self.gap
+    }
+    pub(crate) fn host_heard_mut(&mut self) -> &mut bool {
+        &mut self.heard
+    }
+    pub(crate) fn host_landing(&self) -> &Option<(i64, Instant, i64)> {
+        &self.landing
+    }
+    pub(crate) fn host_landing_mut(&mut self) -> &mut Option<(i64, Instant, i64)> {
+        &mut self.landing
+    }
+    pub(crate) fn host_marker_dialog_mut(&mut self) -> &mut Option<MarkerDialog> {
+        &mut self.marker_dialog
+    }
+    pub(crate) fn host_options(&self) -> &Options {
+        &self.options
+    }
+    pub(crate) fn host_options_mut(&mut self) -> &mut Options {
+        &mut self.options
+    }
+    pub(crate) fn host_section_dialog_mut(&mut self) -> &mut Option<SectionSpeed> {
+        &mut self.section_dialog
+    }
+    pub(crate) fn host_section_list(&self) -> &Option<SectionSpeed> {
+        &self.section_list
+    }
+    pub(crate) fn host_section_list_mut(&mut self) -> &mut Option<SectionSpeed> {
+        &mut self.section_list
+    }
+    pub(crate) fn host_silence(&self) -> &Option<tools::SilenceDialog> {
+        &self.silence
+    }
+    pub(crate) fn host_silence_mut(&mut self) -> &mut Option<tools::SilenceDialog> {
+        &mut self.silence
+    }
+    pub(crate) fn host_snap_flipped_mut(&mut self) -> &mut bool {
+        &mut self.snap_flipped
+    }
+    pub(crate) fn host_speed_dialog_mut(&mut self) -> &mut Option<SpeedDialog> {
+        &mut self.speed_dialog
+    }
+    pub(crate) fn host_speed_ripple(&self) -> &bool {
+        &self.speed_ripple
+    }
+    pub(crate) fn host_speed_ripple_mut(&mut self) -> &mut bool {
+        &mut self.speed_ripple
+    }
+    pub(crate) fn host_strip_drag(&self) -> &Option<(EditSel, i64)> {
+        &self.strip_drag
+    }
+    pub(crate) fn host_track_naming(&self) -> &Option<(RowTrack, String)> {
+        &self.track_naming
+    }
+    pub(crate) fn host_track_naming_mut(&mut self) -> &mut Option<(RowTrack, String)> {
+        &mut self.track_naming
+    }
+    pub(crate) fn host_transition(&self) -> &Option<(TrackId, i64)> {
+        &self.transition
+    }
+    pub(crate) fn host_transition_mut(&mut self) -> &mut Option<(TrackId, i64)> {
+        &mut self.transition
+    }
+    pub(crate) fn host_transition_menu_mut(&mut self) -> &mut Option<bool> {
+        &mut self.transition_menu
+    }
+    pub(crate) fn host_trim_open(&self) -> &bool {
+        &self.trim_open
+    }
+    pub(crate) fn host_trim_open_mut(&mut self) -> &mut bool {
+        &mut self.trim_open
+    }
 }

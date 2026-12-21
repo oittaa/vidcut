@@ -49,7 +49,7 @@ pub(crate) enum Cut {
 }
 
 impl Cut {
-    pub(super) fn of(p: &Project, sheet_id: &SheetId, e: &EditSel) -> Option<Self> {
+    pub(crate) fn of(p: &Project, sheet_id: &SheetId, e: &EditSel) -> Option<Self> {
         let t = p.tracks(sheet_id).by_id(e.track)?;
         if e.side == Side::Audio {
             return audio_edit_at(p, sheet_id, t, e.at).map(|(id, edge)| match edge {
@@ -69,7 +69,7 @@ impl Cut {
         })
     }
 
-    pub(super) fn clip(&self) -> ClipId {
+    pub(crate) fn clip(&self) -> ClipId {
         match *self {
             Self::Roll(id)
             | Self::Audio(id)
@@ -81,7 +81,7 @@ impl Cut {
         }
     }
 
-    pub(super) fn rolls(&self) -> bool {
+    pub(crate) fn rolls(&self) -> bool {
         !matches!(self, Self::Tail(_) | Self::Head(_))
     }
 
@@ -150,7 +150,7 @@ impl Cut {
         })
     }
 
-    pub(super) fn at(&self, p: &Project, sheet_id: &SheetId) -> Option<i64> {
+    pub(crate) fn at(&self, p: &Project, sheet_id: &SheetId) -> Option<i64> {
         let c = p.clip(sheet_id, self.clip())?;
         Some(match self {
             Self::Audio(id) => audio_edge(p, sheet_id, *id, Edge::Tail)?,
@@ -168,15 +168,15 @@ impl Cut {
     }
 }
 
-pub(super) type Trim = (EditSel, Cut, i64);
+pub(crate) type Trim = (EditSel, Cut, i64);
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Plan {
+pub(crate) struct Plan {
     cuts: Vec<(EditSel, Cut, i64)>,
 }
 
 impl Plan {
-    pub(super) fn new(
+    pub(crate) fn new(
         p: &Project,
         sheet_id: &SheetId,
         edits: &[EditSel],
@@ -220,7 +220,7 @@ impl Plan {
         Ok(Self { cuts })
     }
 
-    pub(super) fn each(&self, by: i64) -> Vec<Trim> {
+    pub(crate) fn each(&self, by: i64) -> Vec<Trim> {
         self.cuts
             .iter()
             .map(|(e, c, sign)| (*e, c.clone(), sign * by))
@@ -290,7 +290,7 @@ impl Plan {
     }
 }
 
-pub(super) fn applied(
+pub(crate) fn applied(
     p: &Project,
     trims: &[Trim],
     alone: bool,
@@ -368,7 +368,7 @@ fn commands(trims: &[Trim], ripple: Ripple) -> Vec<Request> {
     }
 }
 
-pub(super) fn request(trims: &[Trim], ripple: Ripple) -> Option<Request> {
+pub(crate) fn request(trims: &[Trim], ripple: Ripple) -> Option<Request> {
     let commands = commands(trims, ripple);
     let edits = trims.iter().filter(|(.., by)| *by != 0).count();
     match commands.len() {

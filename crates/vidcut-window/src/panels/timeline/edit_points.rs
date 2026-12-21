@@ -54,7 +54,7 @@ pub(crate) fn edit_at_on(
         })
 }
 
-pub(super) fn nearest_edit_on(
+pub(crate) fn nearest_edit_on(
     p: &Project,
     sheet_id: &SheetId,
     now: i64,
@@ -80,7 +80,7 @@ pub(super) fn nearest_edit_on(
         .min_by_key(|&(at, _)| ((at - now).abs(), at))
 }
 
-pub(super) fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
+pub(crate) fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
     lookup::gap_at(t, f)
 }
 
@@ -109,7 +109,7 @@ pub(super) fn gap_grab(
     })
 }
 
-pub(super) fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
+pub(crate) fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
     p.find_clip(sheet_id, clip).is_some_and(|(ti, ci)| {
         let tracks = p.tracks(sheet_id);
         let start = tracks.at(ti).clips.at(ci).start;
@@ -138,7 +138,7 @@ pub(super) fn blade_at(
         .map(|_| at)
 }
 
-pub(super) fn linked_edits(p: &Project, sheet_id: &SheetId, found: Vec<EditSel>) -> Vec<EditSel> {
+pub(crate) fn linked_edits(p: &Project, sheet_id: &SheetId, found: Vec<EditSel>) -> Vec<EditSel> {
     let mut out = found.clone();
     for e in &found {
         let Some(t) = p.tracks(sheet_id).by_id(e.track) else {
@@ -182,7 +182,7 @@ pub(super) fn hit_edit(p: &Project, sheet_id: &SheetId, what: &Hit) -> Option<Ed
 
 pub(crate) use crate::controls::video::repaint_in;
 
-pub(super) fn audio_edge(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge) -> Option<i64> {
+pub(crate) fn audio_edge(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge) -> Option<i64> {
     let c = p.clip(sheet_id, id)?;
     let s = if geometry::sounds(&c) {
         c
@@ -192,7 +192,7 @@ pub(super) fn audio_edge(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge
     Some(if edge == Edge::Tail { s.end() } else { s.start })
 }
 
-pub(super) fn audio_edit_at(
+pub(crate) fn audio_edit_at(
     p: &Project,
     sheet_id: &SheetId,
     t: TrackView<'_>,
@@ -224,7 +224,7 @@ pub(super) struct SentTrim {
     pub(super) since: std::time::Instant,
 }
 
-pub(super) fn edit_exists(p: &Project, sheet_id: &SheetId, e: &EditSel) -> bool {
+pub(crate) fn edit_exists(p: &Project, sheet_id: &SheetId, e: &EditSel) -> bool {
     let Some(t) = p.tracks(sheet_id).by_id(e.track) else {
         return false;
     };
@@ -241,7 +241,7 @@ pub(crate) fn audio_at_cut(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, pi
         .map_or(picture, |(_, at)| at)
 }
 
-pub(super) fn audio_points(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Vec<(i64, i64)> {
+pub(crate) fn audio_points(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Vec<(i64, i64)> {
     if t.kind == TrackKind::Video {
         return geometry::band(p, sheet_id, t, geometry::ALL)
             .iter()
@@ -263,7 +263,7 @@ pub(super) fn audio_edits(t: TrackView<'_>) -> impl Iterator<Item = (i64, i64)> 
         .flat_map(|c| [(c.start, c.start), (c.end(), c.end())])
 }
 
-pub(super) fn nearest_edit(t: TrackView<'_>, near: i64, side: Side) -> Option<i64> {
+pub(crate) fn nearest_edit(t: TrackView<'_>, near: i64, side: Side) -> Option<i64> {
     let points: Vec<(i64, i64)> = match side {
         Side::Out => t.clips.iter().map(|c| (c.end(), c.end())).collect(),
         Side::In => t.clips.iter().map(|c| (c.start, c.start)).collect(),
@@ -273,17 +273,17 @@ pub(super) fn nearest_edit(t: TrackView<'_>, near: i64, side: Side) -> Option<i6
     closest_cut(points, near)
 }
 
-pub(super) fn closest_cut(points: Vec<(i64, i64)>, near: i64) -> Option<i64> {
+pub(crate) fn closest_cut(points: Vec<(i64, i64)>, near: i64) -> Option<i64> {
     points
         .into_iter()
         .min_by_key(|&(cut, _)| ((cut - near).abs(), cut))
         .map(|(_, at)| at)
 }
 
-pub(super) const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
+pub(crate) const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
 pub(super) const WHEEL_ZOOM_POINTS: f32 = 200.0;
-pub(super) const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
-pub(super) const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
+pub(crate) const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
+pub(crate) const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
 
 impl From<vidcut_commands::TrimSide> for Side {
     fn from(s: vidcut_commands::TrimSide) -> Self {

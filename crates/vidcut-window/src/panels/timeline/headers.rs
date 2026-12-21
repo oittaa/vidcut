@@ -1009,7 +1009,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn track_label(
+    pub(crate) fn track_label(
         &mut self,
         ui: &mut egui::Ui,
         at: Rect,
@@ -1133,7 +1133,7 @@ impl Workspace {
         self.set_tracks(&change, |s, on| s.auto_select = Some(on), label);
     }
 
-    pub(super) fn set_tracks(
+    pub(crate) fn set_tracks(
         &mut self,
         change: &[(TrackId, bool)],
         field: fn(&mut TrackSet, bool),
@@ -1762,7 +1762,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn audio_channel_menu(&mut self, ui: &mut egui::Ui, c: &Clip) {
+    pub(crate) fn audio_channel_menu(&mut self, ui: &mut egui::Ui, c: &Clip) {
         let Some(p) = self.project_shared() else {
             return;
         };
