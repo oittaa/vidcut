@@ -6,7 +6,6 @@ use vidcut_project::model::{OpenCompound, Project, TimelineId, TrackOrVca};
 use vidcut_project::time::TimeSpec;
 
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 use vidcut_project::lookup::automation::Strip;
 use vidcut_project::lookup::recording::Pass;
@@ -106,56 +105,61 @@ impl Recorder {
     }
 }
 
-impl Workspace {
-    pub(crate) fn pass_frame(&self) -> Option<i64> {
-        let t = &self.snap.timeline;
-        (t.playing && t.speed > 0.0).then_some(t.position)
-    }
+pub(crate) struct PassEnv<'a> {
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) owner: Option<Owner>,
+    pub(crate) sheet_id: &'a SheetId,
+    pub(crate) playing: bool,
+    pub(crate) speed: f64,
+    pub(crate) position: i64,
+    pub(crate) glide_ms: u32,
+}
 
-    fn pass(&self, p: &Project) -> Pass {
-        Pass::of(p, self.snap.automation_glide_ms)
-    }
+pub(crate) fn pass_frame(playing: bool, speed: f64, position: i64) -> Option<i64> {
+    (playing && speed > 0.0).then_some(position)
+}
 
-    fn pass_owner(&self) -> Option<Owner> {
-        let s = self.snap.project.as_ref()?;
-        let p = &s.project;
-        let timeline = p.timeline().map(|t| t.id);
-        Some((s.path.clone(), timeline, p.compound_path.clone()))
-    }
-
-    pub(crate) fn follow_pass(&mut self, sheet_id: &SheetId) {
-        let owner = self.pass_owner();
-        if self.sound.recording.moves.is_empty() {
-            self.sound.recording.owner = owner;
-        } else if self.sound.recording.owner != owner {
-            self.sound.recording = super::recording::Recorder {
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn follow_pass(&mut self, env: &PassEnv<'_>) -> Vec<Request> {
+        let mut out = Vec::new();
+        let owner = env.owner.clone();
+        if self.recording.moves.is_empty() {
+            self.recording.owner = owner;
+        } else if self.recording.owner != owner {
+            self.recording = Recorder {
                 owner,
                 ..Default::default()
             };
         }
-        let now = self.pass_frame();
-        match (now, self.sound.recording.last) {
-            (Some(now), Some(last)) if now < last => self.end_pass(sheet_id, last),
-            (None, Some(last)) => self.end_pass(sheet_id, self.snap.timeline.position.max(last)),
+        let now = pass_frame(env.playing, env.speed, env.position);
+        match (now, self.recording.last) {
+            (Some(now), Some(last)) if now < last => {
+                out.extend(self.end_pass(env, last));
+            }
+            (None, Some(last)) => {
+                out.extend(self.end_pass(env, env.position.max(last)));
+            }
             _ => {}
         }
-        self.sound.recording.last = now;
+        self.recording.last = now;
         if let Some(now) = now {
-            self.hear_pass(sheet_id, now);
+            out.extend(self.hear_pass(env, now));
         }
+        out
     }
 
-    fn end_pass(&mut self, sheet_id: &SheetId, stop: i64) {
-        self.sound.recording.holding.clear();
-        let moves = std::mem::take(&mut self.sound.recording.moves);
-        let heard = std::mem::take(&mut self.sound.recording.heard);
-        let Some(p) = self.project_shared() else {
-            return;
+    fn end_pass(&mut self, env: &PassEnv<'_>, stop: i64) -> Vec<Request> {
+        let mut out = Vec::new();
+        self.recording.holding.clear();
+        let moves = std::mem::take(&mut self.recording.moves);
+        let heard = std::mem::take(&mut self.recording.heard);
+        let Some(p) = env.project else {
+            return out;
         };
         let moves: Vec<Move<TrackOrVcaRef>> = (moves.into_iter())
             .filter(|m| {
-                Strip::of(&p, sheet_id, m.track)
-                    .is_some_and(|s| lookup::recording::latched(&p, s, m.param).is_ok())
+                Strip::of(p, env.sheet_id, m.track)
+                    .is_some_and(|s| lookup::recording::latched(p, s, m.param).is_ok())
             })
             .map(|m| Move {
                 track: match m.track {
@@ -168,18 +172,18 @@ impl Workspace {
             })
             .collect();
         if !moves.is_empty() {
-            self.send_request(Request::Sound(SoundCommand::AutomationRecord {
+            out.push(Request::Sound(SoundCommand::AutomationRecord {
                 stop: Some(TimeSpec::Frames(stop)),
                 moves,
             }));
-            return;
+            return out;
         }
         for (track, _) in heard {
             match track {
                 TrackOrVca::Track(id) => {
-                    if let Some(t) = p.tracks(sheet_id).by_id(id) {
+                    if let Some(t) = p.tracks(env.sheet_id).by_id(id) {
                         let level = p.fader_db(t);
-                        self.send_request(Request::Sound(SoundCommand::MixerPreview {
+                        out.push(Request::Sound(SoundCommand::MixerPreview {
                             strip: id.into(),
                             volume_db: level,
                         }));
@@ -187,13 +191,13 @@ impl Workspace {
                 }
                 TrackOrVca::Vca(id) => {
                     if let Some(v) = p.vca(id) {
-                        let at = self.snap.timeline.position as f64;
+                        let at = env.position as f64;
                         let own = p
                             .followed_vca(v)
                             .at(Param::Fader, at)
                             .unwrap_or(v.volume_db);
                         let above = p.vca_level_at(v.vca, at).volume_db;
-                        self.send_request(Request::Sound(SoundCommand::MixerPreview {
+                        out.push(Request::Sound(SoundCommand::MixerPreview {
                             strip: id.into(),
                             volume_db: own + above,
                         }));
@@ -201,39 +205,41 @@ impl Workspace {
                 }
             }
         }
+        out
     }
 
     fn written_line(
         &self,
         p: &Project,
+        glide_ms: u32,
         strip: Strip<'_>,
         param: Param,
         now: i64,
     ) -> Option<Vec<Point>> {
-        let moves = self.sound.recording.of(&strip.id(), param);
+        let moves = self.recording.of(&strip.id(), param);
         if moves.is_empty() {
             return None;
         }
         let latch = lookup::recording::latched(p, strip, param).ok()?;
-        let pass = self.pass(p);
+        let pass = Pass::of(p, glide_ms);
         let (points, _) =
             lookup::recording::written(strip, param, &moves, &pass, latch, now).ok()?;
         Some(points)
     }
 
-    fn hear_pass(&mut self, sheet_id: &SheetId, now: i64) {
-        let Some(p) = self.project_shared() else {
-            return;
+    fn hear_pass(&mut self, env: &PassEnv<'_>, now: i64) -> Vec<Request> {
+        let mut out = Vec::new();
+        let Some(p) = env.project else {
+            return out;
         };
-        let mut tracks: Vec<TrackOrVca> =
-            self.sound.recording.moves.iter().map(|m| m.track).collect();
+        let mut tracks: Vec<TrackOrVca> = self.recording.moves.iter().map(|m| m.track).collect();
         tracks.sort();
         tracks.dedup();
         let at = now as f64;
         let mut levels = Vec::new();
         for track in tracks {
             let silent = *vidcut_project::fader::FADER.start();
-            let Some(strip) = Strip::of(&p, sheet_id, track) else {
+            let Some(strip) = Strip::of(p, env.sheet_id, track) else {
                 continue;
             };
             let (fader, above) = match strip {
@@ -248,7 +254,7 @@ impl Workspace {
                 }
             };
             let written = |param: Param| {
-                let points = self.written_line(&p, strip, param, now)?;
+                let points = self.written_line(p, env.glide_ms, strip, param, now)?;
                 line_at(&points, param.ramp(), at)
             };
             let line = written(Param::Fader).unwrap_or(fader);
@@ -260,35 +266,36 @@ impl Workspace {
             levels.push((track, level));
         }
         for (track, level) in levels {
-            if (self.sound.recording.heard.iter()).any(|(t, l)| *t == track && *l == level) {
+            if (self.recording.heard.iter()).any(|(t, l)| *t == track && *l == level) {
                 continue;
             }
-            self.sound.recording.heard.retain(|(t, _)| *t != track);
-            self.sound.recording.heard.push((track, level));
+            self.recording.heard.retain(|(t, _)| *t != track);
+            self.recording.heard.push((track, level));
             let strip = match track {
                 TrackOrVca::Track(id) => id.into(),
                 TrackOrVca::Vca(id) => id.into(),
             };
-            self.send_request(Request::Sound(SoundCommand::MixerPreview {
+            out.push(Request::Sound(SoundCommand::MixerPreview {
                 strip,
                 volume_db: level,
             }));
         }
+        out
     }
 
     pub(crate) fn recorded<'a>(
         &self,
         p: &Project,
+        (glide_ms, now): (u32, i64),
         strip: impl Into<Strip<'a>>,
         param: Param,
     ) -> Option<Recorded> {
         let strip = strip.into();
         let latch = lookup::recording::latched(p, strip, param).ok()?;
-        let pass = self.pass(p);
+        let pass = Pass::of(p, glide_ms);
         let trim = pass.trims(param);
         let id = strip.id();
-        let moves = self.sound.recording.of(&id, param);
-        let now = self.snap.timeline.position;
+        let moves = self.recording.of(&id, param);
         if moves.is_empty() {
             return Some(Recorded {
                 value: trim.then_some(0.0),
@@ -313,77 +320,78 @@ impl Workspace {
     pub(crate) fn recording_points(
         &self,
         p: &Project,
+        (playing, speed, position, glide_ms): (bool, f64, i64, u32),
         strip: Strip<'_>,
         param: Param,
     ) -> Option<Vec<Point>> {
-        self.pass_frame()?;
-        self.written_line(p, strip, param, self.snap.timeline.position)
+        pass_frame(playing, speed, position)?;
+        self.written_line(p, glide_ms, strip, param, position)
     }
+}
 
-    pub(crate) fn recording_menu(&mut self, ui: &mut egui::Ui, p: &Project) -> egui::Response {
-        let s = &p.settings;
-        let mut set: Option<ProjectSet> = None;
-        let r = ui.menu_button("Recording", |ui| {
-            for (m, name) in [(RecordMode::Write, "Write"), (RecordMode::Trim, "Trim")] {
-                if ui.radio(s.automation_mode == m, name).clicked() {
-                    set = Some(ProjectSet {
-                        automation_mode: Some(m),
-                        ..ProjectSet::default()
-                    });
-                }
+pub(crate) fn recording_menu(ui: &mut egui::Ui, p: &Project) -> (egui::Response, Option<Request>) {
+    let s = &p.settings;
+    let mut set: Option<ProjectSet> = None;
+    let r = ui.menu_button("Recording", |ui| {
+        for (m, name) in [(RecordMode::Write, "Write"), (RecordMode::Trim, "Trim")] {
+            if ui.radio(s.automation_mode == m, name).clicked() {
+                set = Some(ProjectSet {
+                    automation_mode: Some(m),
+                    ..ProjectSet::default()
+                });
             }
-            ui.separator();
-            ui.label(crate::controls::theme::dim("Touch"));
-            for (m, name) in [
-                (Touch::Off, "Off"),
-                (Touch::Latch, "Latch"),
-                (Touch::Snap, "Snap"),
-                (Touch::SnapLatch, "Snap Latch"),
-            ] {
-                if ui.radio(s.automation_touch == m, name).clicked() {
-                    set = Some(ProjectSet {
-                        automation_touch: Some(m),
-                        ..ProjectSet::default()
-                    });
-                }
-            }
-            ui.separator();
-            ui.label(crate::controls::theme::dim("On Stop"));
-            for (m, name) in [
-                (OnStop::Event, "Event"),
-                (OnStop::Hold, "Hold"),
-                (OnStop::Return, "Return"),
-            ] {
-                if ui.radio(s.automation_on_stop == m, name).clicked() {
-                    set = Some(ProjectSet {
-                        automation_on_stop: Some(m),
-                        ..ProjectSet::default()
-                    });
-                }
-            }
-            ui.separator();
-            ui.label(crate::controls::theme::dim("Enables"));
-            for param in Param::ALL {
-                let mut on = s.automation_enables.contains(&param);
-                if ui.checkbox(&mut on, param.title()).clicked() {
-                    let list: Vec<Param> = (Param::ALL.into_iter())
-                        .filter(|x| match *x == param {
-                            true => on,
-                            false => s.automation_enables.contains(x),
-                        })
-                        .collect();
-                    set = Some(ProjectSet {
-                        automation_enables: Some(list),
-                        ..ProjectSet::default()
-                    });
-                }
-            }
-        });
-        if let Some(v) = set {
-            self.send_request(Request::Project(ProjectCommand::ProjectSet(v)));
         }
-        r.response
-    }
+        ui.separator();
+        ui.label(theme::dim("Touch"));
+        for (m, name) in [
+            (Touch::Off, "Off"),
+            (Touch::Latch, "Latch"),
+            (Touch::Snap, "Snap"),
+            (Touch::SnapLatch, "Snap Latch"),
+        ] {
+            if ui.radio(s.automation_touch == m, name).clicked() {
+                set = Some(ProjectSet {
+                    automation_touch: Some(m),
+                    ..ProjectSet::default()
+                });
+            }
+        }
+        ui.separator();
+        ui.label(theme::dim("On Stop"));
+        for (m, name) in [
+            (OnStop::Event, "Event"),
+            (OnStop::Hold, "Hold"),
+            (OnStop::Return, "Return"),
+        ] {
+            if ui.radio(s.automation_on_stop == m, name).clicked() {
+                set = Some(ProjectSet {
+                    automation_on_stop: Some(m),
+                    ..ProjectSet::default()
+                });
+            }
+        }
+        ui.separator();
+        ui.label(theme::dim("Enables"));
+        for param in Param::ALL {
+            let mut on = s.automation_enables.contains(&param);
+            if ui.checkbox(&mut on, param.title()).clicked() {
+                let list: Vec<Param> = (Param::ALL.into_iter())
+                    .filter(|x| match *x == param {
+                        true => on,
+                        false => s.automation_enables.contains(x),
+                    })
+                    .collect();
+                set = Some(ProjectSet {
+                    automation_enables: Some(list),
+                    ..ProjectSet::default()
+                });
+            }
+        }
+    });
+    (
+        r.response,
+        set.map(|v| Request::Project(ProjectCommand::ProjectSet(v))),
+    )
 }
 
 #[cfg(test)]

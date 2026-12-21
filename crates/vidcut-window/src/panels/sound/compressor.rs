@@ -11,7 +11,6 @@ use vidcut_project::sound_sets::CompressorSet;
 
 use super::equalizer::number;
 use crate::controls::dialog;
-use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone)]
 pub(super) struct CompressorDialog {
@@ -79,20 +78,23 @@ pub(super) fn compressor_rows(ui: &mut egui::Ui, free: bool, c: &mut Compressor)
     held
 }
 
-impl Workspace {
-    pub(crate) fn open_compressor(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
-        let stored = self.project_shared().and_then(|p| {
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn open_compressor(
+        &mut self,
+        project: Option<&vidcut_project::model::Project>,
+        sheet_id: &SheetId,
+        clips: Vec<ClipId>,
+    ) {
+        let stored = project.and_then(|p| {
             let clip = p.clip(sheet_id, *clips.first()?)?;
             clip.audio.as_ref()?.compressor
         });
         let compressor = stored.unwrap_or_else(compressor::first);
-        self.sound.compressor = Some(CompressorDialog { clips, compressor });
+        self.compressor = Some(CompressorDialog { clips, compressor });
     }
 
-    pub(crate) fn compressor_window(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.sound.compressor.take() else {
-            return;
-        };
+    pub(crate) fn compressor_window(&mut self, ctx: &egui::Context) -> Option<Request> {
+        let mut d = self.compressor.take()?;
         let (mut open, mut done, mut apply) = (true, false, false);
         dialog::window(ctx, "Compressor", &mut open, |ui| {
             let c = &mut d.compressor;
@@ -107,10 +109,11 @@ impl Workspace {
             });
         });
         if apply {
-            self.send_request(d.request());
+            return Some(d.request());
         }
-        if open && !done && !apply {
-            self.sound.compressor = Some(d);
+        if open && !done {
+            self.compressor = Some(d);
         }
+        None
     }
 }

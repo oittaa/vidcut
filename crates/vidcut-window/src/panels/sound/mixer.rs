@@ -905,7 +905,11 @@ impl Workspace {
                 match stage {
                     StripStage::Fx => self.inserts_row(ui, t),
                     StripStage::Dy => self.dynamics_controls(ui, t),
-                    StripStage::Eq => self.equalizer_controls(ui, p, t),
+                    StripStage::Eq => {
+                        if let Some(req) = self.sound.equalizer_controls(ui, p, t) {
+                            self.send_request(req);
+                        }
+                    }
                 }
             }
             let mut pan = super::track_pan::PanOf::track(t).at(pan_auto);

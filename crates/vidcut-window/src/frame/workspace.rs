@@ -5100,6 +5100,125 @@ impl Workspace {
             self.pool.set_edit_subclip(edit);
         }
     }
+
+    pub(crate) fn open_compressor(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
+        let project = self.project_shared();
+        self.sound
+            .open_compressor(project.as_deref(), sheet_id, clips);
+    }
+
+    pub(crate) fn compressor_window(&mut self, ctx: &egui::Context) {
+        if let Some(req) = self.sound.compressor_window(ctx) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn loudness_meter(&mut self, ui: &mut egui::Ui, height: f32) {
+        let reading = (self.snap.loudness.lock())
+            .unwrap_or_else(|e| e.into_inner())
+            .reading();
+        let (target, scale) = self.project().map_or(
+            (
+                vidcut_project::loudness::TARGET,
+                vidcut_project::model::LoudnessScale::Ebu9,
+            ),
+            |p| (p.settings.target_loudness, p.settings.loudness_scale),
+        );
+        if let Some(req) = crate::panels::sound::loudness::loudness_meter(
+            ui,
+            height,
+            &reading,
+            (target, scale, self.snap.loudness_absolute),
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn pass_frame(&self) -> Option<i64> {
+        let t = &self.snap.timeline;
+        crate::panels::sound::recording::pass_frame(t.playing, t.speed, t.position)
+    }
+
+    pub(crate) fn follow_pass(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let owner = self.snap.project.as_ref().map(|s| {
+            let p = &s.project;
+            let timeline = p.timeline().map(|t| t.id);
+            (s.path.clone(), timeline, p.compound_path.clone())
+        });
+        let env = crate::panels::sound::recording::PassEnv {
+            project: project.as_deref(),
+            owner,
+            sheet_id,
+            playing: self.snap.timeline.playing,
+            speed: self.snap.timeline.speed,
+            position: self.snap.timeline.position,
+            glide_ms: self.snap.automation_glide_ms,
+        };
+        for req in self.sound.follow_pass(&env) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn recorded<'a>(
+        &self,
+        p: &Project,
+        strip: impl Into<vidcut_project::lookup::automation::Strip<'a>>,
+        param: vidcut_project::automation::Param,
+    ) -> Option<crate::panels::sound::recording::Recorded> {
+        self.sound.recorded(
+            p,
+            (self.snap.automation_glide_ms, self.snap.timeline.position),
+            strip,
+            param,
+        )
+    }
+
+    pub(crate) fn recording_points(
+        &self,
+        p: &Project,
+        strip: vidcut_project::lookup::automation::Strip<'_>,
+        param: vidcut_project::automation::Param,
+    ) -> Option<Vec<vidcut_project::automation::Point>> {
+        let t = &self.snap.timeline;
+        self.sound.recording_points(
+            p,
+            (
+                t.playing,
+                t.speed,
+                t.position,
+                self.snap.automation_glide_ms,
+            ),
+            strip,
+            param,
+        )
+    }
+
+    pub(crate) fn recording_menu(&mut self, ui: &mut egui::Ui, p: &Project) -> egui::Response {
+        let (resp, req) = crate::panels::sound::recording::recording_menu(ui, p);
+        if let Some(req) = req {
+            self.send_request(req);
+        }
+        resp
+    }
+
+    pub(crate) fn open_track_equalizer(
+        &mut self,
+        id: vidcut_project::model::TrackId,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        self.sound.open_track_equalizer(project.as_deref(), id)
+    }
+
+    pub(crate) fn track_equalizer_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        if let Some(req) = self
+            .sound
+            .track_equalizer_window(project.as_deref(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

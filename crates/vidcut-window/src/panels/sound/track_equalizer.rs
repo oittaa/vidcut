@@ -17,7 +17,6 @@ use crate::controls::dialog;
 use crate::controls::kept::landing;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 
 const WIDTH: f32 = 560.0;
 const GRAPH_DB: f64 = 20.0;
@@ -97,9 +96,13 @@ fn stored(p: &Project, sheet_id: &SheetId, id: TrackId) -> Option<TrackEqualizer
         .map(|t| t.equalizer.clone().unwrap_or_else(track::usual))
 }
 
-impl Workspace {
-    pub(crate) fn open_track_equalizer(&mut self, id: TrackId) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
+impl crate::panels::sound::SoundUi {
+    pub(crate) fn open_track_equalizer(
+        &mut self,
+        project: Option<&Project>,
+        id: TrackId,
+    ) -> Result<(), String> {
+        let p = project.ok_or("Open a project first")?;
         let t = p
             .tracks(&p.open_sheet())
             .by_id(id)
@@ -107,14 +110,20 @@ impl Workspace {
         if !t.has_sound() {
             return Err(format!("{} has no sound", t.place()));
         }
-        self.sound.track_equalizer = TrackEqualizerUi {
+        self.track_equalizer = TrackEqualizerUi {
             open: Some(id),
             draft: None,
         };
         Ok(())
     }
 
-    pub(super) fn equalizer_controls(&mut self, ui: &mut egui::Ui, p: &Project, t: TrackView<'_>) {
+    pub(super) fn equalizer_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        t: TrackView<'_>,
+    ) -> Option<Request> {
+        let mut send = None;
         let eq = t.equalizer.clone().unwrap_or_else(track::usual);
         ui.horizontal(|ui| {
             ui.label("EQ");
@@ -132,7 +141,7 @@ impl Workspace {
             let points = curve(&bands, p.settings.sample_rate, rect.shrink(1.0), GRAPH_DB);
             painter.add(Shape::line(points, Stroke::new(1.0, color)));
             let r = r.on_hover_text("Click To Bypass, Double-Click To Open");
-            let has_copy = self.sound.copied_equalizer.is_some();
+            let has_copy = self.copied_equalizer.is_some();
             let (mut menu_copy, mut menu_paste) = (false, false);
             r.context_menu(|ui| {
                 if ui.button("Copy").clicked() {
@@ -148,22 +157,18 @@ impl Workspace {
                 }
             });
             if menu_copy {
-                self.sound.copied_equalizer = Some(CopiedEqualizer::Track(eq));
+                self.copied_equalizer = Some(CopiedEqualizer::Track(eq));
             } else if menu_paste
-                && let Some(target) = self
-                    .sound
-                    .copied_equalizer
-                    .as_ref()
-                    .map(|c| c.for_track(&eq))
+                && let Some(target) = self.copied_equalizer.as_ref().map(|c| c.for_track(&eq))
             {
-                self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                send = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                     equalizer: Some(Some(full_track(&target))),
                     ..TrackSet::new(t.id.into())
                 })));
             } else if r.double_clicked() {
-                let _ = self.open_track_equalizer(t.id);
+                let _ = self.open_track_equalizer(Some(p), t.id);
             } else if r.clicked() {
-                self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                send = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                     equalizer: Some(Some(TrackEqualizerSet {
                         on: Some(!eq.on),
                         ..TrackEqualizerSet::default()
@@ -172,21 +177,23 @@ impl Workspace {
                 })));
             }
         });
+        send
     }
 
-    pub(crate) fn track_equalizer_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.sound.track_equalizer.open else {
-            return;
-        };
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        let (Some(stored), Some(t)) = (stored(&p, sheet_id, id), p.tracks(sheet_id).by_id(id))
+    pub(crate) fn track_equalizer_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let id = self.track_equalizer.open?;
+        let p = project?;
+        let (Some(stored), Some(t)) = (stored(p, sheet_id, id), p.tracks(sheet_id).by_id(id))
         else {
-            self.sound.track_equalizer = TrackEqualizerUi::default();
-            return;
+            self.track_equalizer = TrackEqualizerUi::default();
+            return None;
         };
-        let draft = self.sound.track_equalizer.draft.take().filter(|d| {
+        let draft = self.track_equalizer.draft.take().filter(|d| {
             d.owners == [id]
                 && d.since
                     .is_none_or(|s| landing(&d.to, s.elapsed(), &d.from, &stored).is_some())
@@ -200,7 +207,7 @@ impl Workspace {
         let mut open = true;
         let (mut held, mut reset, mut close, mut copy, mut paste) =
             (false, false, false, false, false);
-        let has_copy = self.sound.copied_equalizer.is_some();
+        let has_copy = self.copied_equalizer.is_some();
         let title = format!("Equalizer - {name}");
         dialog::window_of(ctx, &title, &mut open, WIDTH, |ui| {
             dialog::form(ui, "track-equalizer-form", |ui| {
@@ -277,23 +284,20 @@ impl Workspace {
             to,
             since,
         };
-        self.sound.track_equalizer.draft = if copy {
-            self.sound.copied_equalizer = Some(CopiedEqualizer::Track(shown));
+        let mut send = None;
+        self.track_equalizer.draft = if copy {
+            self.copied_equalizer = Some(CopiedEqualizer::Track(shown));
             draft
         } else if paste
-            && let Some(target) = self
-                .sound
-                .copied_equalizer
-                .as_ref()
-                .map(|c| c.for_track(&shown))
+            && let Some(target) = self.copied_equalizer.as_ref().map(|c| c.for_track(&shown))
         {
-            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+            send = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                 equalizer: Some(Some(full_track(&target))),
                 ..TrackSet::new(id.into())
             })));
             Some(draft_of(stored, target, now))
         } else if reset {
-            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+            send = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                 equalizer: Some(None),
                 ..TrackSet::new(id.into())
             })));
@@ -303,7 +307,7 @@ impl Workspace {
         } else if eq != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {
             match change(&stored, &eq) {
                 Some(set) => {
-                    self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    send = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                         equalizer: Some(Some(set)),
                         ..TrackSet::new(id.into())
                     })));
@@ -315,8 +319,9 @@ impl Workspace {
             draft
         };
         if !open || close {
-            self.sound.track_equalizer = TrackEqualizerUi::default();
+            self.track_equalizer = TrackEqualizerUi::default();
         }
+        send
     }
 }
 
