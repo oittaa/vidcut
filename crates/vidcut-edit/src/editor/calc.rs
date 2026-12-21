@@ -886,8 +886,34 @@ type KnownTimelineColors = (
     TimelineSpace,
 );
 
+pub type MaskHasFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub type MaskGetFn = Arc<dyn Fn(&str) -> Option<Arc<[f32]>> + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct MaskLookup {
+    pub has: Option<MaskHasFn>,
+    pub get: Option<MaskGetFn>,
+}
+
+impl std::fmt::Debug for MaskLookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MaskLookup").finish_non_exhaustive()
+    }
+}
+
+impl MaskLookup {
+    pub fn has(&self, name: &str) -> bool {
+        self.has.as_ref().is_some_and(|f| f(name))
+    }
+
+    pub fn get(&self, name: &str) -> Option<Arc<[f32]>> {
+        self.get.as_ref()?(name)
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct KnownValues {
+    pub masks: MaskLookup,
     pub transcripts: Vec<KnownTranscript>,
     pub file_transcripts: Vec<KnownFileTranscripts>,
     pub heard_speech: Vec<KnownHeardSpeech>,

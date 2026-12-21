@@ -1,16 +1,19 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_plan::render::RenderPlan;
-use vidcut_plan::render_cache::{FILE, Key, name_of};
+use vidcut_plan::render_cache::{FILE, Index, Key, name_of};
 use vidcut_project::render_cache::{CacheCodec, MadeRecord};
 
 use crate::proxy::{Failed, Origins, ProxyEncoder, encode_plan};
 use vidcut_media::decode::Input;
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg;
+
+pub type ListedMeta = (Vec<(String, Vec<Key>)>, Vec<Key>);
 
 pub trait RenderTarget {
     fn dest(&self) -> &Path;
@@ -24,12 +27,133 @@ pub trait VideoMetaStore: Send + Sync {
         dir: &Path,
         file_name: &str,
     ) -> std::result::Result<Box<dyn RenderTarget>, String>;
+    fn list(&self, dir: &Path, names: &[String]) -> std::result::Result<ListedMeta, String>;
+    fn remove_video(&self, name: &str);
+    fn add_drop(&self, dir: &Path, mark: Key);
+    fn clear_dir(&self, dir: &Path, names: &[String]);
+    fn touch_video(&self, file: &Path);
+    fn scan_videos(&self, dir: &Path) -> Vec<(PathBuf, String)>;
+    fn remove_video_file(&self, file: &Path);
+    fn clear_dir_files(&self, dir: &Path) -> Vec<String>;
+    fn file_bytes(&self, file: &Path) -> Option<u64>;
 }
 
 static META_STORE: OnceLock<&'static dyn VideoMetaStore> = OnceLock::new();
 
 pub fn set_meta_store(store: &'static dyn VideoMetaStore) {
     let _ = META_STORE.set(store);
+}
+
+fn file_name(file: &Path) -> Option<&str> {
+    file.file_name().and_then(|s| s.to_str())
+}
+
+pub fn scan(dir: &Path) -> Index {
+    let Some(store) = META_STORE.get().copied() else {
+        return Index::meta_failed(dir);
+    };
+    let disk = store.scan_videos(dir);
+    let names: Vec<String> = disk.iter().map(|(_, n)| n.clone()).collect();
+    let Ok((videos, drops)) = store.list(dir, &names) else {
+        return Index::meta_failed(dir);
+    };
+    Index::from_listed(dir, disk, videos, drops)
+}
+
+pub fn read(dir: &Path) -> Index {
+    scan(dir)
+}
+
+pub fn remove(index: &mut Index, file: &Path) {
+    index.forget(file);
+    if let Some(s) = META_STORE.get() {
+        s.remove_video_file(file);
+        if let Some(name) = file_name(file) {
+            s.remove_video(name);
+        }
+    }
+}
+
+pub fn clear(index: &mut Index) {
+    let files = index.file_paths();
+    for f in files {
+        remove(index, &f);
+    }
+    let mut cleared_names = Vec::new();
+    for f in index.take_orphans() {
+        if let Some(s) = META_STORE.get() {
+            s.remove_video_file(&f);
+        }
+        if let Some(name) = file_name(&f) {
+            cleared_names.push(name.to_string());
+        }
+    }
+    if let (Some(s), Some(dir)) = (META_STORE.get(), index.folder()) {
+        cleared_names.extend(s.clear_dir_files(dir));
+    }
+    index.clear_marks();
+    if let (Some(s), Some(dir)) = (META_STORE.get(), index.folder()) {
+        s.clear_dir(dir, &cleared_names);
+    }
+}
+
+pub fn keep_only(index: &mut Index, keep: &HashSet<Key>) -> usize {
+    let unused = index.take_unused(keep);
+    for f in &unused {
+        if let Some(s) = META_STORE.get() {
+            s.remove_video_file(f);
+            if let Some(name) = file_name(f) {
+                s.remove_video(name);
+            }
+        }
+    }
+    let orphans = index.take_orphans();
+    let orphan_count = orphans.len();
+    for f in orphans {
+        if let Some(s) = META_STORE.get() {
+            s.remove_video_file(&f);
+        }
+    }
+    unused.len() + orphan_count
+}
+
+pub fn drop_with(index: &mut Index, gone: &HashSet<Key>) -> usize {
+    let hit = index.take_with(gone);
+    for f in &hit {
+        if let Some(s) = META_STORE.get() {
+            s.remove_video_file(f);
+            if let Some(name) = file_name(f) {
+                s.remove_video(name);
+            }
+        }
+    }
+    hit.len()
+}
+
+pub fn flush_drops(index: &mut Index) {
+    let pending = index.take_pending_marks();
+    if let (Some(s), Some(dir)) = (META_STORE.get(), index.folder()) {
+        for mark in pending {
+            s.add_drop(dir, mark);
+        }
+    }
+}
+
+pub fn touch_video(file: &Path) {
+    if let Some(s) = META_STORE.get() {
+        s.touch_video(file);
+    }
+}
+
+pub fn bytes(index: &Index) -> u64 {
+    let Some(s) = META_STORE.get() else {
+        return 0;
+    };
+    index
+        .file_paths()
+        .iter()
+        .filter_map(|f| s.file_bytes(f))
+        .sum()
 }
 
 const LONG_GOP: [&str; 8] = [

@@ -43,7 +43,12 @@ pub(in crate::live) fn mask_retrack_work(
     };
     let sheet_id = &live.sheet();
     let p = live.project.project()?;
-    let (_, looks) = vidcut_edit::editor::mask_retrack_looks(p, sheet_id, *download);
+    let (_, looks) = vidcut_edit::editor::mask_retrack_looks(
+        p,
+        sheet_id,
+        *download,
+        &vidcut_render::has_stored_mask,
+    );
     if looks.is_empty() {
         return None;
     }
@@ -80,7 +85,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 now_ms: vidcut_system::time::now_ms(),
                 project: Some(tag),
                 playhead: Some(playhead),
-                known: vidcut_edit::editor::KnownValues::default(),
+                known: crate::env::known_values(),
                 fetched_steps: std::collections::HashSet::new(),
                 handed: None,
                 heard_only: false,

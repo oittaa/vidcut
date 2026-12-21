@@ -2,13 +2,13 @@ use std::path::{Path, PathBuf};
 
 use vidcut_ai::models::{DownloadWriter, ModelStore, UploadGuard};
 use vidcut_ai::speech_api::ReplyCache;
-use vidcut_export::render_cache::{RenderTarget, VideoMetaStore};
+use vidcut_export::render_cache::{ListedMeta, RenderTarget, VideoMetaStore};
 use vidcut_media::hw::DecoderTestStore;
-use vidcut_plan::render_cache::{Key, ListedMeta, MetaStore, is_cache_video};
+use vidcut_plan::render_cache::{Key, is_cache_video};
 use vidcut_plugins::CatalogStore;
-use vidcut_project::masks::MaskCache;
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::render_cache::MadeRecord;
+use vidcut_render::MaskStore;
 use vidcut_render::light::LightCache;
 use vidcut_storage::cache;
 use vidcut_storage::cache_db::CacheDb;
@@ -50,7 +50,34 @@ impl ReplyCache for DbReplyCache {
 
 struct DbRenderMeta;
 
-impl MetaStore for DbRenderMeta {
+struct StorageRenderTarget(cache::PreparedVideo);
+
+impl RenderTarget for StorageRenderTarget {
+    fn dest(&self) -> &Path {
+        self.0.dest()
+    }
+
+    fn part(&self) -> &Path {
+        self.0.part()
+    }
+
+    fn commit(self: Box<Self>, keys: &[Key], made: &MadeRecord) -> Result<(), String> {
+        self.0.commit(keys, made)
+    }
+}
+
+impl vidcut_render::MadeStore for DbRenderMeta {
+    fn get_made(&self, name: &str) -> Option<MadeRecord> {
+        CacheDb::render_cache_made(name)
+    }
+}
+
+impl VideoMetaStore for DbRenderMeta {
+    fn prepare_video(&self, dir: &Path, file_name: &str) -> Result<Box<dyn RenderTarget>, String> {
+        cache::prepare_render_video(dir, file_name)
+            .map(|t| Box::new(StorageRenderTarget(t)) as Box<dyn RenderTarget>)
+    }
+
     fn list(&self, dir: &Path, names: &[String]) -> Result<ListedMeta, String> {
         CacheDb::render_cache_entries(dir, names).map_err(|e| {
             vidcut_log::warn!("reading render cache metadata for {}: {e}", dir.display());
@@ -97,35 +124,6 @@ impl MetaStore for DbRenderMeta {
     }
 }
 
-struct StorageRenderTarget(cache::PreparedVideo);
-
-impl RenderTarget for StorageRenderTarget {
-    fn dest(&self) -> &Path {
-        self.0.dest()
-    }
-
-    fn part(&self) -> &Path {
-        self.0.part()
-    }
-
-    fn commit(self: Box<Self>, keys: &[Key], made: &MadeRecord) -> Result<(), String> {
-        self.0.commit(keys, made)
-    }
-}
-
-impl vidcut_render::MadeStore for DbRenderMeta {
-    fn get_made(&self, name: &str) -> Option<MadeRecord> {
-        CacheDb::render_cache_made(name)
-    }
-}
-
-impl VideoMetaStore for DbRenderMeta {
-    fn prepare_video(&self, dir: &Path, file_name: &str) -> Result<Box<dyn RenderTarget>, String> {
-        cache::prepare_render_video(dir, file_name)
-            .map(|t| Box::new(StorageRenderTarget(t)) as Box<dyn RenderTarget>)
-    }
-}
-
 struct DiskLightCache;
 
 impl LightCache for DiskLightCache {
@@ -140,7 +138,7 @@ impl LightCache for DiskLightCache {
 
 struct DiskMaskCache;
 
-impl MaskCache for DiskMaskCache {
+impl MaskStore for DiskMaskCache {
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         cache::masks::read(name)
     }
@@ -268,11 +266,10 @@ pub(crate) static DECODER_TESTS: DiskDecoderTests = DiskDecoderTests;
 pub(crate) fn ready() {
     vidcut_plugins::set_store(&PLUGIN_STORE);
     vidcut_ai::speech_api::set_reply_cache(&REPLY_CACHE);
-    vidcut_plan::render_cache::set_meta_store(&RENDER_META);
     vidcut_export::render_cache::set_meta_store(&RENDER_META);
     vidcut_render::set_made_store(&RENDER_META);
-    vidcut_play::player::register_title_store();
+    vidcut_render::set_title_store(vidcut_play::player::title_store());
     vidcut_render::light::set_cache(&LIGHT_CACHE);
-    vidcut_project::masks::set_cache(&MASK_CACHE);
+    vidcut_render::set_mask_store(&MASK_CACHE);
     vidcut_ai::models::set_store(&MODEL_STORE);
 }

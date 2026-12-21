@@ -380,14 +380,13 @@ pub(super) fn stale_mask(
     None
 }
 
-pub fn masks_made_only(p: &mut Project) {
+pub fn masks_made_only(p: &mut Project, has_mask: &dyn Fn(&str) -> bool) {
     let unmade = |d: &vidcut_project::model::GradeNode, _| {
-        (d.magic_mask.as_ref())
-            .is_some_and(|m| m.maps.iter().any(|v| !vidcut_project::masks::has(&v.name)))
+        (d.magic_mask.as_ref()).is_some_and(|m| m.maps.iter().any(|v| !has_mask(&v.name)))
     };
     let unmake = |d: &mut vidcut_project::model::GradeNode, _| {
         let maps = d.magic_mask.iter_mut().flat_map(|m| m.maps.iter_mut());
-        for v in maps.filter(|v| !vidcut_project::masks::has(&v.name)) {
+        for v in maps.filter(|v| !has_mask(&v.name)) {
             v.name = vidcut_project::masks::UNMADE.to_string();
         }
     };
@@ -441,6 +440,8 @@ pub(super) fn mask_edit(
     sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
+    has_mask: &dyn Fn(&str) -> bool,
+    get_mask: &dyn Fn(&str) -> Option<std::sync::Arc<[f32]>>,
 ) -> Result<MaskEdit> {
     use ops::grade_masks::{ClickChange, click_changed, click_removed, clicked, mask_of};
     let opened = |target: &vidcut_commands::GradeMaskTarget| {
@@ -463,7 +464,7 @@ pub(super) fn mask_edit(
                 Error::usage("grade.mask.click needs `at` (--at): there is no playhead")
             })?;
             let frame = ops::grade::frame_of(p, sheet_id, &of, t)?;
-            let (s, click) = clicked(&mut mask, frame, (*place, *negative), *subject)?;
+            let (s, click) = clicked(&mut mask, frame, (*place, *negative), *subject, get_mask)?;
             let out = ColorAnswer::GradeMaskClick { subject: s, click };
             (of, n, mask, vec![(frame, s)], out, *download)
         }
@@ -639,7 +640,15 @@ pub(super) fn mask_edit(
         }
         _ => return Err(Error::invalid("not a Magic Mask request")),
     };
-    let needs = mask_maps(p, sheet_id, (&of, n), &mut mask, &touched, download)?;
+    let needs = mask_maps(
+        p,
+        sheet_id,
+        (&of, n),
+        &mut mask,
+        &touched,
+        download,
+        has_mask,
+    )?;
     Ok(MaskEdit {
         of,
         n,
@@ -656,6 +665,7 @@ pub(super) fn mask_maps(
     mask: &mut vidcut_project::model::MagicMask,
     touched: &[(i64, u32)],
     download: bool,
+    has_mask: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<MaskNeed>> {
     for &(f, _) in touched {
         mask.current = ops::grade_masks::outdated(mask.current, mask.reference, f);
@@ -663,7 +673,7 @@ pub(super) fn mask_maps(
     let current = mask.current;
     mask.maps
         .retain(|m| m.from.is_none() || current.is_some_and(|[a, b]| (a..=b).contains(&m.frame)));
-    click_maps(p, sheet_id, (of, n), mask, touched, download)
+    click_maps(p, sheet_id, (of, n), mask, touched, download, has_mask)
 }
 
 pub(super) fn click_maps(
@@ -673,6 +683,7 @@ pub(super) fn click_maps(
     mask: &mut vidcut_project::model::MagicMask,
     touched: &[(i64, u32)],
     download: bool,
+    has_mask: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<MaskNeed>> {
     let size = vidcut_project::masks::Size::of(mask.quality);
     let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
@@ -697,7 +708,7 @@ pub(super) fn click_maps(
                 continue;
             }
             let name = vidcut_project::masks::name(size.model().id, &seen, &points);
-            if !vidcut_project::masks::has(&name) && !subjects.iter().any(|(v, _)| *v == name) {
+            if !has_mask(&name) && !subjects.iter().any(|(v, _)| *v == name) {
                 subjects.push((name.clone(), points));
             }
             mask.maps.push(vidcut_project::model::MaskMap {
@@ -750,6 +761,7 @@ pub(super) fn mask_track(
     sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
+    has_mask: &dyn Fn(&str) -> bool,
 ) -> Result<TrackEdit> {
     let Request::Color(ColorCommand::GradeMaskTrack {
         target,
@@ -821,7 +833,7 @@ pub(super) fn mask_track(
         .collect();
     bare.sort_unstable();
     bare.dedup();
-    let needs = click_maps(p, sheet_id, (&of, n), &mut mask, &bare, *download)?;
+    let needs = click_maps(p, sheet_id, (&of, n), &mut mask, &bare, *download, has_mask)?;
     let mut names = Vec::new();
     let mut made = Vec::new();
     let mut later = Vec::new();
@@ -897,6 +909,7 @@ pub(super) fn mask_retrack(
     p: &mut Project,
     sheet_id: &SheetId,
     download: bool,
+    has_mask: &dyn Fn(&str) -> bool,
 ) -> Result<(usize, Vec<TrackNeed>)> {
     let mut found = Vec::new();
     for c in p.tracks(sheet_id).every_clip().filter(|c| c.enabled) {
@@ -947,7 +960,7 @@ pub(super) fn mask_retrack(
                 length: Some(length),
                 download,
             });
-            let Ok(edit) = mask_track(p, sheet_id, &request, None) else {
+            let Ok(edit) = mask_track(p, sheet_id, &request, None, has_mask) else {
                 continue;
             };
             needs.extend(edit.need);
@@ -964,8 +977,9 @@ pub fn mask_retrack_looks(
     p: &Project,
     sheet_id: &SheetId,
     download: bool,
+    has_mask: &dyn Fn(&str) -> bool,
 ) -> (usize, Vec<TrackNeed>) {
-    mask_retrack(&mut p.clone(), sheet_id, download).unwrap_or_default()
+    mask_retrack(&mut p.clone(), sheet_id, download, has_mask).unwrap_or_default()
 }
 
 pub fn prepared_for_plan<'a>(
@@ -1003,7 +1017,7 @@ pub(crate) fn mask_tracked_calc(p: &Project, calc: &mut CalcCtx<'_>, need: &Trac
     if need
         .names
         .iter()
-        .all(|(_, _, name)| vidcut_project::masks::has(name))
+        .all(|(_, _, name)| calc.known.masks.has(name))
     {
         return Ok(());
     }
@@ -1017,8 +1031,9 @@ pub fn mask_track_looks(
     sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
+    has_mask: &dyn Fn(&str) -> bool,
 ) -> Vec<TrackNeed> {
-    mask_track(p, sheet_id, request, playhead)
+    mask_track(p, sheet_id, request, playhead, has_mask)
         .ok()
         .and_then(|e| e.need)
         .into_iter()
@@ -1055,12 +1070,14 @@ pub fn mask_remakes(
     p: &Project,
     sheet_id: &SheetId,
     download: bool,
+    has_mask: &dyn Fn(&str) -> bool,
 ) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
-    let mut needs = sheet_remakes(p, sheet_id, download);
+    let mut needs = sheet_remakes(p, sheet_id, download, has_mask);
     for id in played_compounds(p, sheet_id) {
         let mut inside = p.clone();
         if ops::compound::open_alone(&mut inside, id).is_ok() {
-            let (clicks, tracks) = sheet_remakes(&inside, &SheetId::Compound(id), download);
+            let (clicks, tracks) =
+                sheet_remakes(&inside, &SheetId::Compound(id), download, has_mask);
             needs.0.extend(clicks);
             needs.1.extend(tracks);
         }
@@ -1074,6 +1091,7 @@ pub(super) fn track_remake(
     (of, n): (&lookup::grade::GradeOf, u32),
     mask: &vidcut_project::model::MagicMask,
     (from, download): (i64, bool),
+    has_mask: &dyn Fn(&str) -> bool,
 ) -> Option<TrackNeed> {
     let lookup::grade::GradeOf::Clip(id, _) = of else {
         return None;
@@ -1081,7 +1099,7 @@ pub(super) fn track_remake(
     let ours: Vec<&vidcut_project::model::MaskMap> =
         (mask.maps.iter().filter(|m| m.from == Some(from))).collect();
     let missing: Vec<&vidcut_project::model::MaskMap> = (ours.iter().copied())
-        .filter(|m| !vidcut_project::masks::has(&m.name))
+        .filter(|m| !has_mask(&m.name))
         .collect();
     if !(missing.iter()).any(|m| lookup::grade_masks::time_at(p, sheet_id, of, m.frame).is_ok()) {
         return None;
@@ -1148,6 +1166,7 @@ pub(super) fn sheet_remakes(
     p: &Project,
     sheet_id: &SheetId,
     download: bool,
+    has_mask: &dyn Fn(&str) -> bool,
 ) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
     let mut needs = Vec::new();
     let mut tracks = Vec::new();
@@ -1172,17 +1191,17 @@ pub(super) fn sheet_remakes(
                     .collect();
                 let mask = &mask;
                 let mut froms: Vec<i64> = (mask.maps.iter())
-                    .filter(|m| !vidcut_project::masks::has(&m.name))
+                    .filter(|m| !has_mask(&m.name))
                     .filter_map(|m| m.from)
                     .collect();
                 froms.sort_unstable();
                 froms.dedup();
                 let remade = froms
                     .into_iter()
-                    .filter_map(|f| track_remake(p, sheet_id, on, mask, (f, download)));
+                    .filter_map(|f| track_remake(p, sheet_id, on, mask, (f, download), has_mask));
                 tracks.extend(remade);
                 let missing: Vec<&vidcut_project::model::MaskMap> = (mask.maps.iter())
-                    .filter(|m| m.from.is_none() && !vidcut_project::masks::has(&m.name))
+                    .filter(|m| m.from.is_none() && !has_mask(&m.name))
                     .collect();
                 let mut frames: Vec<i64> = missing.iter().map(|m| m.frame).collect();
                 frames.sort_unstable();
@@ -1221,8 +1240,11 @@ pub fn mask_looks(
     sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
+    has_mask: &dyn Fn(&str) -> bool,
+    get_mask: &dyn Fn(&str) -> Option<std::sync::Arc<[f32]>>,
 ) -> Vec<MaskNeed> {
-    mask_edit(p, sheet_id, request, playhead).map_or_else(|_| Vec::new(), |e| e.needs)
+    mask_edit(p, sheet_id, request, playhead, has_mask, get_mask)
+        .map_or_else(|_| Vec::new(), |e| e.needs)
 }
 
 pub fn track_looks(

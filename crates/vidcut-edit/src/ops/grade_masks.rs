@@ -121,10 +121,15 @@ pub fn track_start(mask: &MagicMask, reference: i64, frame: i64, subject: u32) -
         .unwrap_or(reference)
 }
 
-fn subject_at(mask: &MagicMask, frame: i64, at: [f64; 2]) -> Option<u32> {
+fn subject_at(
+    mask: &MagicMask,
+    frame: i64,
+    at: [f64; 2],
+    get_mask: &dyn Fn(&str) -> Option<std::sync::Arc<[f32]>>,
+) -> Option<u32> {
     let mut found = None;
     for m in mask.maps.iter().filter(|m| m.frame == frame) {
-        if masks::get(&m.name).is_some_and(|map| masks::value(&map, at) > 0.0) {
+        if get_mask(&m.name).is_some_and(|map| masks::value(&map, at) > 0.0) {
             found = Some(m.subject);
         }
     }
@@ -156,6 +161,7 @@ pub fn clicked(
     frame: i64,
     (at, negative): ([f64; 2], bool),
     subject: Option<u32>,
+    get_mask: &dyn Fn(&str) -> Option<std::sync::Arc<[f32]>>,
 ) -> Result<(u32, usize)> {
     let at = placed(at)?;
     let fresh = next_subject(mask);
@@ -167,7 +173,7 @@ pub fn clicked(
             )));
         }
         Some(s) => s,
-        None => match (subject_at(mask, frame, at), negative) {
+        None => match (subject_at(mask, frame, at, get_mask), negative) {
             (Some(s), true) => s,
             (Some(s), false) if masks::RULES.joins => s,
             (_, false) => fresh,

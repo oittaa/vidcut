@@ -138,8 +138,8 @@ pub(crate) fn global() -> &'static Store {
     store
 }
 
-pub fn register_title_store() {
-    let _ = global();
+pub fn title_store() -> &'static dyn TitleStore {
+    &*GLOBAL
 }
 
 pub(crate) struct Share {
