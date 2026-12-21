@@ -9,7 +9,6 @@ pub(crate) mod shuttle;
 mod trim_views;
 
 use crate::bridge;
-pub(crate) use onscreen::line_outline;
 use std::collections::HashSet;
 use vidcut_commands::{GuiPanel, ViewerBackground};
 use vidcut_project::model::PictureTool;

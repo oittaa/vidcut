@@ -8,8 +8,8 @@ use vidcut_project::model::{Clip, ClipId, Composition, TextPlus, Timed, Tool};
 use vidcut_project::rich;
 
 use super::title_text::{Laid, Typing};
+use crate::controls::text::line_outline;
 use crate::frame::workspace::Workspace;
-use crate::panels::viewer::line_outline;
 
 #[derive(Debug)]
 struct Typed {

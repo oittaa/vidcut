@@ -1,7 +1,9 @@
 pub(crate) mod ask;
+pub(crate) mod clip_filter;
 pub(crate) mod command;
 pub(crate) mod dialog;
 pub(crate) mod drag;
+pub(crate) mod equalizer;
 pub(crate) mod folders;
 pub(crate) mod fonts;
 pub(crate) mod grade_target;

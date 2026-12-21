@@ -1179,15 +1179,7 @@ pub(super) fn preview(
     }
 }
 
-pub(crate) fn marquee(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(20));
-    painter.rect_stroke(
-        rect,
-        CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::from_white_alpha(120)),
-        StrokeKind::Inside,
-    );
-}
+pub(crate) use crate::controls::theme::marquee;
 
 pub(super) fn selection_ranges(
     painter: &Painter,
