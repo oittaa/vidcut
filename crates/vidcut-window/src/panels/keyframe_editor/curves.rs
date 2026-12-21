@@ -3,7 +3,6 @@ use crate::controls::labels::ease_label;
 use crate::controls::number::slider;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{
     Align, Color32, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, pos2, vec2,
@@ -1212,22 +1211,22 @@ pub(super) fn listed(names: &[&str]) -> String {
     }
 }
 
-pub(super) fn send_eases(ws: &Workspace, mut parts: Vec<Request>) {
-    if ws.keys.flat_off {
+pub(super) fn eases_request(flat_off: bool, mut parts: Vec<Request>) -> Option<Request> {
+    if flat_off {
         for req in &mut parts {
             if let Request::Picture(PictureCommand::KeyframesSet(cmd)) = req {
                 cmd.flat = Some(false);
             }
         }
     }
-    send_parts(ws, parts);
+    parts_request(parts)
 }
 
-pub(super) fn send_parts(ws: &Workspace, mut parts: Vec<Request>) {
+pub(super) fn parts_request(mut parts: Vec<Request>) -> Option<Request> {
     match parts.len() {
-        0 => {}
-        1 => ws.send_request_drag(parts.remove(0)),
-        _ => ws.send_request_drag(Request::Project(ProjectCommand::Apply {
+        0 => None,
+        1 => Some(parts.remove(0)),
+        _ => Some(Request::Project(ProjectCommand::Apply {
             commands: parts,
             label: None,
         })),

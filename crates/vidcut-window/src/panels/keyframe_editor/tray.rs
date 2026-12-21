@@ -1,7 +1,6 @@
 use crate::bridge::Picked;
 use vidcut_project::model::SheetId;
 
-use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::Align;
 use eframe::egui::Layout;
@@ -84,21 +83,28 @@ impl Tray {
     }
 }
 
-impl Workspace {
-    pub(super) fn tray_clip(&self, sheet_id: &SheetId, p: &Arc<Project>) -> Option<Holder> {
-        let order = &self.snap.selection.order;
-        active_tray_clip(order, self.keys.clip.as_ref()).find_map(|id| Holder::of(sheet_id, p, id))
+impl super::model::Editor {
+    pub(super) fn tray_clip(
+        &self,
+        order: &Picked<KeyHolder>,
+        sheet_id: &SheetId,
+        p: &Arc<Project>,
+    ) -> Option<Holder> {
+        active_tray_clip(order, self.clip.as_ref()).find_map(|id| Holder::of(sheet_id, p, id))
     }
 
-    pub(super) fn tray(&mut self, sheet_id: &SheetId, p: &Arc<Project>) -> Rc<Tray> {
-        let order = &self.snap.selection.order;
-        let e = &mut self.keys;
-        let kept = e.laid.as_ref().filter(|t| {
+    pub(super) fn tray(
+        &mut self,
+        order: &Picked<KeyHolder>,
+        sheet_id: &SheetId,
+        p: &Arc<Project>,
+    ) -> Rc<Tray> {
+        let kept = self.laid.as_ref().filter(|t| {
             std::ptr::eq(t.project.as_ptr(), Arc::as_ptr(p))
                 && t.sheet == *sheet_id
-                && t.filter == e.tray_filter
-                && t.params == e.picked_params
-                && t.closed == e.closed
+                && t.filter == self.tray_filter
+                && t.params == self.picked_params
+                && t.closed == self.closed
                 && t.order == *order
         });
         if let Some(kept) = kept {
@@ -106,7 +112,7 @@ impl Workspace {
         }
         let count = |clip: &Holder| {
             let mut groups: Vec<(Group, usize)> = Vec::new();
-            for lane in filter_lanes(Some(p), clip, e.tray_filter, &e.picked_params) {
+            for lane in filter_lanes(Some(p), clip, self.tray_filter, &self.picked_params) {
                 let group = group_of(lane.param);
                 match groups.iter_mut().find(|(g, _)| *g == group) {
                     Some((_, n)) => *n += 1,
@@ -126,7 +132,7 @@ impl Workspace {
             rows += 1 + groups.len();
             for (group, n) in groups {
                 rows += n;
-                if !e.closed.contains(&group) {
+                if !self.closed.contains(&group) {
                     at.tracks += n;
                 }
             }
@@ -137,81 +143,102 @@ impl Workspace {
             project: Arc::downgrade(p),
             sheet: *sheet_id,
             order: order.clone(),
-            filter: e.tray_filter,
-            params: e.picked_params.clone(),
-            closed: e.closed.clone(),
+            filter: self.tray_filter,
+            params: self.picked_params.clone(),
+            closed: self.closed.clone(),
             clips,
             before,
             rows,
             menu: OnceCell::new(),
         });
-        e.laid = Some(tray.clone());
+        self.laid = Some(tray.clone());
         tray
     }
 
     pub(crate) fn tray_height(
         &mut self,
+        open: bool,
+        project: Option<&Arc<Project>>,
+        order: &Picked<KeyHolder>,
         sheet_id: &SheetId,
         spacing: &egui::style::Spacing,
     ) -> f32 {
-        if !self.pages.key_tray() {
+        if !open {
             return 0.0;
         }
-        let rows = if self.keys.tray_graph {
+        let rows = if self.tray_graph {
             TRAY_ROWS
         } else {
-            let rows = self
-                .project_shared()
-                .map_or(0, |p| self.tray(sheet_id, &p).rows);
+            let rows = project.map_or(0, |p| self.tray(order, sheet_id, p).rows);
             (rows + 1).clamp(2, TRAY_ROWS)
         };
         let gap = spacing.item_spacing.y;
         rows as f32 * (TRACK_H + gap) + gap
     }
+}
 
-    pub(super) fn tray_rows(
-        &mut self,
-        sheet_id: &SheetId,
-        ui: &mut egui::Ui,
-        p: &Arc<Project>,
-        tray: &Tray,
-        active: (&Holder, &[Lane], Option<&Shift>),
-        plot: Plot,
-    ) {
-        egui::ScrollArea::vertical()
-            .id_salt("keyframe-tray")
-            .auto_shrink([false, false])
-            .show_viewport(ui, |ui, view| {
-                let spacing = ui.spacing().clone();
-                let top = |i: usize| tray.before[i].height(&spacing);
-                ui.set_height((top(tray.clips.len()) - spacing.item_spacing.y).max(0.0));
-                let area = ui.max_rect();
-                let shown = tray.within(view.y_range(), &spacing);
-                let boxed = (self.keys.boxing.as_ref())
-                    .and_then(|b| tray.clips.iter().position(|id| *id == b.clip))
-                    .filter(|i| !shown.contains(i));
-                for i in shown.chain(boxed) {
-                    let Some(c) = Holder::of(sheet_id, p, &tray.clips[i]) else {
-                        continue;
-                    };
-                    let rows = Rangef::new(area.top() + top(i), area.top() + top(i + 1));
-                    let place = egui::UiBuilder::new()
-                        .id_salt(c.id)
-                        .max_rect(Rect::from_x_y_ranges(area.x_range(), rows))
-                        .layout(Layout::top_down(Align::Min));
-                    let ui = &mut ui.new_child(place);
-                    self.name_row(ui, p, &c, plot);
-                    let (clip, lanes, shift) = active;
-                    let frame = c.shape(p);
-                    if c.id == clip.id {
-                        let held = self.keys.clip.as_ref() == Some(&c.id);
-                        let shift = shift.filter(|_| held);
-                        self.key_rows(ui, &c, lanes, plot, &frame, shift);
-                    } else {
-                        let lanes = filter_lanes(Some(p), &c, tray.filter, &tray.params);
-                        self.key_rows(ui, &c, &lanes, plot, &frame, None);
-                    }
+pub(super) struct TrayActive<'a> {
+    pub(super) clip: &'a Holder,
+    pub(super) lanes: &'a [Lane],
+    pub(super) shift: Option<&'a Shift>,
+    pub(super) boxing_clip: Option<KeyHolder>,
+    pub(super) held_clip: Option<&'a KeyHolder>,
+}
+
+pub(super) fn tray_rows(
+    ui: &mut egui::Ui,
+    (sheet_id, p, tray): (&SheetId, &Arc<Project>, &Tray),
+    active: TrayActive<'_>,
+    plot: Plot,
+    mut draw_name: impl FnMut(&mut egui::Ui, &Project, &Holder, Plot),
+    mut draw_keys: impl FnMut(
+        &mut egui::Ui,
+        &Holder,
+        &[Lane],
+        Plot,
+        &crate::controls::keyframe::Shape,
+        Option<&Shift>,
+    ),
+) {
+    let TrayActive {
+        clip,
+        lanes,
+        shift,
+        boxing_clip,
+        held_clip,
+    } = active;
+    egui::ScrollArea::vertical()
+        .id_salt("keyframe-tray")
+        .auto_shrink([false, false])
+        .show_viewport(ui, |ui, view| {
+            let spacing = ui.spacing().clone();
+            let top = |i: usize| tray.before[i].height(&spacing);
+            ui.set_height((top(tray.clips.len()) - spacing.item_spacing.y).max(0.0));
+            let area = ui.max_rect();
+            let shown = tray.within(view.y_range(), &spacing);
+            let boxed = boxing_clip
+                .and_then(|id| tray.clips.iter().position(|c| *c == id))
+                .filter(|i| !shown.contains(i));
+            for i in shown.chain(boxed) {
+                let Some(c) = Holder::of(sheet_id, p, &tray.clips[i]) else {
+                    continue;
+                };
+                let rows = Rangef::new(area.top() + top(i), area.top() + top(i + 1));
+                let place = egui::UiBuilder::new()
+                    .id_salt(c.id)
+                    .max_rect(Rect::from_x_y_ranges(area.x_range(), rows))
+                    .layout(Layout::top_down(Align::Min));
+                let ui = &mut ui.new_child(place);
+                draw_name(ui, p, &c, plot);
+                let frame = c.shape(p);
+                if c.id == clip.id {
+                    let held = held_clip == Some(&c.id);
+                    let shift = shift.filter(|_| held);
+                    draw_keys(ui, &c, lanes, plot, &frame, shift);
+                } else {
+                    let lanes = filter_lanes(Some(p), &c, tray.filter, &tray.params);
+                    draw_keys(ui, &c, &lanes, plot, &frame, None);
                 }
-            });
-    }
+            }
+        });
 }

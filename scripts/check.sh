@@ -732,16 +732,11 @@ panels/inspector/titles.rs impl_workspace
 panels/inspector/titles.rs upward
 panels/inspector/upscale.rs impl_workspace
 panels/inspector/upscale.rs upward
-panels/keyframe_editor/bar.rs impl_workspace
-panels/keyframe_editor/bar.rs upward
-panels/keyframe_editor/curves.rs upward
 panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward
 panels/keyframe_editor/rows.rs impl_workspace
 panels/keyframe_editor/rows.rs upward
-panels/keyframe_editor/tray.rs impl_workspace
-panels/keyframe_editor/tray.rs upward
 panels/pool/clip_filter.rs cross:timeline
 panels/pool/clip_info.rs impl_workspace
 panels/pool/clip_info.rs upward

@@ -4864,6 +4864,22 @@ impl Workspace {
             .unwrap_or_default();
         self.color.gallery.split_screen_menu(ui, &key);
     }
+
+    pub(crate) fn tray_height(
+        &mut self,
+        sheet_id: &SheetId,
+        spacing: &egui::style::Spacing,
+    ) -> f32 {
+        let open = self.pages.key_tray();
+        let project = self.project_shared();
+        self.keys.tray_height(
+            open,
+            project.as_ref(),
+            &self.snap.selection.order,
+            sheet_id,
+            spacing,
+        )
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
