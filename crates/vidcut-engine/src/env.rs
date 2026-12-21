@@ -371,7 +371,7 @@ impl AvEnv {
             }
             None => None,
         };
-        vidcut_play::export::still::export_still_image(src_exr, format, lut.as_ref(), out)
+        vidcut_export::export::still::export_still_image(src_exr, format, lut.as_ref(), out)
             .map_err(av_error)
     }
 
@@ -390,8 +390,13 @@ impl AvEnv {
             }
             None => None,
         };
-        vidcut_play::export::still::import_still_image_if(src_image, lut.as_ref(), dest_dir, write)
-            .map_err(av_error)
+        vidcut_export::export::still::import_still_image_if(
+            src_image,
+            lut.as_ref(),
+            dest_dir,
+            write,
+        )
+        .map_err(av_error)
     }
 
     pub(crate) fn write_still_sidecar(&self, path: &Path, sidecar: &StillSidecar) -> Result<()> {
@@ -1028,7 +1033,7 @@ fn ungraded_picture(
     let decoder = decoding.own_decoder();
     let size = (plan.width, plan.height);
     let finish = Finish::ungraded_cached(plan, caches);
-    vidcut_play::export::still::floats_sized(
+    vidcut_export::export::still::floats_sized(
         piece,
         plan.fps,
         size,
@@ -1336,7 +1341,7 @@ impl AvEnv {
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = self.gpu_decoding().own_decoder();
         let finish = Finish::ungraded_cached(plan, &self.caches.render);
-        let (w, h, pixels) = vidcut_play::export::still::floats_sized(
+        let (w, h, pixels) = vidcut_export::export::still::floats_sized(
             piece,
             plan.fps,
             (plan.width, plan.height),
@@ -1442,8 +1447,9 @@ impl AvEnv {
             return Ok(*l);
         }
         let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
-        let l = vidcut_play::export::loudness::loudness_cached(plan, &plugins, &self.caches.render)
-            .map_err(av_error)?;
+        let l =
+            vidcut_export::export::loudness::loudness_cached(plan, &plugins, &self.caches.render)
+                .map_err(av_error)?;
         lock().insert(key, l);
         Ok(l)
     }
@@ -1808,7 +1814,7 @@ impl AvEnv {
         let mut copies = None;
         if !dry_run
             && path.is_file()
-            && vidcut_play::proxy::origin(&path).as_deref() == Some(&*origin.text)
+            && vidcut_export::proxy::origin(&path).as_deref() == Some(&*origin.text)
         {
             (made_with, copies) = made().remove(&path).map(|(_, made)| made).unzip();
             cache::reuse_proxy(&path);
@@ -1821,7 +1827,7 @@ impl AvEnv {
             path = prepared;
             let total = Some((v.duration * v.fps.as_f64()).round().max(0.0) as u64);
             let decoder = self.gpu_decoding().own_decoder();
-            let written = vidcut_play::proxy::write(
+            let written = vidcut_export::proxy::write(
                 &vidcut_media::decode::Input::of_media(media),
                 w,
                 h,
@@ -3566,7 +3572,7 @@ pub(crate) fn proxy_encoders(
     codec: vidcut_settings::preferences::ProxyCodec,
     gpu: bool,
     decoding: bool,
-) -> Vec<vidcut_play::proxy::ProxyEncoder> {
+) -> Vec<vidcut_export::proxy::ProxyEncoder> {
     let available = if gpu {
         crate::export::availability(false)
     } else {
@@ -3583,11 +3589,11 @@ pub(crate) fn proxy_encoders(
             Some((codec.as_str(), vidcut_media::hw::Kind::with_label(decoder)?))
         })
         .collect();
-    vidcut_play::proxy::encoders(codec, &available, &plays)
+    vidcut_export::proxy::encoders(codec, &available, &plays)
 }
 
 type CacheEncoders = Vec<(
-    vidcut_play::proxy::ProxyEncoder,
+    vidcut_export::proxy::ProxyEncoder,
     Option<vidcut_settings::preferences::CacheCodec>,
 )>;
 
@@ -3614,7 +3620,7 @@ pub(crate) fn cache_encoders(
         .collect();
     codecs
         .iter()
-        .map(|&c| vidcut_play::proxy::cache_encoders(c, &available, &plays))
+        .map(|&c| vidcut_export::proxy::cache_encoders(c, &available, &plays))
         .collect()
 }
 

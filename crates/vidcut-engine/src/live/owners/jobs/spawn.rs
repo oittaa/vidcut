@@ -469,7 +469,7 @@ fn run_work(
             let result = image.and_then(|image| {
                 pieces
                     .record("export", || {
-                        vidcut_play::export::still::write_rgba_png(
+                        vidcut_export::export::still::write_rgba_png(
                             &out,
                             image.width,
                             image.height,
@@ -721,7 +721,7 @@ fn run_work(
                         filter,
                         ..Default::default()
                     };
-                    vidcut_play::export::still::floats_sized(
+                    vidcut_export::export::still::floats_sized(
                         &piece,
                         fps,
                         size,

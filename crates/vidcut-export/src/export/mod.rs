@@ -2,6 +2,8 @@ pub(crate) mod bypass;
 pub mod encode;
 pub mod loudness;
 pub(crate) mod openexr;
+#[cfg(feature = "dev-tools")]
+pub use openexr::round_trip_still;
 pub mod still;
 pub mod subtitles;
 mod tiff;

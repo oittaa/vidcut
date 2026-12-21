@@ -99,7 +99,7 @@ pub(in crate::live) fn find_slow(
             continue;
         };
         if !decodes.contains_key(&m.path) {
-            let slow = vidcut_play::render_cache::slow_cached(gpu, &m.path, &v.codec, caches);
+            let slow = vidcut_export::render_cache::slow_cached(gpu, &m.path, &v.codec, caches);
             decodes.insert(m.path.clone(), slow);
             found = true;
         }
@@ -237,7 +237,7 @@ pub(in crate::live) fn run_cache(
             };
         };
         full(&work.dir)?;
-        let written = vidcut_play::render_cache::write(
+        let written = vidcut_export::render_cache::write(
             (&job.plan, job.start, job.layer, job.alpha),
             &job.keys,
             &encoders,

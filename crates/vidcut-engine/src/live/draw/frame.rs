@@ -122,7 +122,7 @@ impl Frame {
 }
 
 fn write_png(out: &Path, image: &vidcut_project::image::Image) -> Result<()> {
-    vidcut_play::export::still::write_rgba_png(out, image.width, image.height, &image.rgba)
+    vidcut_export::export::still::write_rgba_png(out, image.width, image.height, &image.rgba)
         .map_err(|e| failed(&e.to_string()))
 }
 

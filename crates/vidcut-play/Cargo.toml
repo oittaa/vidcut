@@ -1,17 +1,10 @@
 [package]
 name = "vidcut-play"
-description = "vidcut plays, exports and renders, with masks, tracking and sound plugins"
+description = "vidcut plays video and sound, with masks, tracking and stabilization"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-
-[features]
-dev-tools = ["vidcut-media/dev-tools", "vidcut-ai/dev-tools", "vidcut-render/dev-tools"]
-
-[[example]]
-name = "hdr_models"
-required-features = ["dev-tools"]
 
 [dependencies]
 vidcut-base.workspace = true
@@ -26,8 +19,6 @@ serde.workspace = true
 serde_json.workspace = true
 cpal.workspace = true
 libc.workspace = true
-flate2.workspace = true
-exr.workspace = true
 wgpu.workspace = true
 
 [target.'cfg(windows)'.dependencies]

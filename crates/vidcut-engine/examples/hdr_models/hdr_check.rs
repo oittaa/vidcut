@@ -749,7 +749,7 @@ fn round_trip_exr(
     }
     let fps =
         vidcut_project::time::Rational::new(24, 1).map_err(|e| Error::Invalid(e.to_string()))?;
-    let exr_px = crate::export::openexr::round_trip_still(name, size, fps, &planes)?;
+    let exr_px = vidcut_export::export::round_trip_still(name, size, fps, &planes)?;
     let mut exr_bands = [0.0_f32; 4];
     for b in 0..4 {
         exr_bands[b] = region_stats(

@@ -10,8 +10,8 @@ use vidcut_commands::{
     ExportTimelineResult, RenderStartAnswer, Request, Response,
 };
 use vidcut_edit::Editor;
+use vidcut_export::export::Ran;
 use vidcut_media::control::RenderControl;
-use vidcut_play::export::Ran;
 use vidcut_project::Project;
 use vidcut_project::export::notes::{Note, Progress};
 use vidcut_project::model::{ClipId, Format};
@@ -386,7 +386,7 @@ pub(crate) fn export_media(
 struct Ready {
     prepared: export::Prepared,
     subtitles: Vec<vidcut_interop::subtitles::Beside>,
-    available: vidcut_play::export::encode::Availability,
+    available: vidcut_export::export::encode::Availability,
     plan: JobPlan,
     rev: u64,
 }
@@ -475,7 +475,7 @@ impl Ready {
                     o.more.is_empty()
                         && !o.settings.container.image_sequence()
                         && o.settings.video.as_ref().is_some_and(|v| {
-                            vidcut_play::export::encode::resolve_video(v, &available)
+                            vidcut_export::export::encode::resolve_video(v, &available)
                                 .is_ok_and(|enc| enc.passes.runs() == 1)
                         })
                 }),

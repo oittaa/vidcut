@@ -330,7 +330,7 @@ impl Kept {
         t
     }
 
-    pub(crate) fn fits(&self, job: &RenderPlan, layer: Option<usize>) -> bool {
+    pub fn fits(&self, job: &RenderPlan, layer: Option<usize>) -> bool {
         let timeline = self.0.head();
         match layer {
             Some(_) => job.video.iter().all(|p| p.placed().is_empty()),
@@ -338,12 +338,7 @@ impl Kept {
         }
     }
 
-    pub(crate) fn at(
-        &self,
-        t: i64,
-        layer: Option<usize>,
-        size: (u32, u32),
-    ) -> Option<Arc<Picture>> {
+    pub fn at(&self, t: i64, layer: Option<usize>, size: (u32, u32)) -> Option<Arc<Picture>> {
         let picture = self.ids(t).find_map(|id| store::global().peek(&id))?;
         let Some(i) = layer else {
             return Some(picture);

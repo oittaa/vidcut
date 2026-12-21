@@ -273,7 +273,7 @@ pub(crate) fn halves(planes: &[u8], (width, height): (usize, usize)) -> Result<V
 }
 
 #[cfg(feature = "dev-tools")]
-pub(crate) fn round_trip_still(
+pub fn round_trip_still(
     name: &str,
     size: (u32, u32),
     fps: Rational,

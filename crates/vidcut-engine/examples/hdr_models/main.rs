@@ -1,4 +1,6 @@
-use vidcut_play::hdr_check::{Clip, Model, Row, coding_name, pictures, run, speed};
+mod hdr_check;
+
+use hdr_check::{Clip, Model, Row, coding_name, pictures, run, speed};
 use vidcut_project::model::{Hdr, Retime, Upscaler};
 
 fn clips() -> Vec<Clip> {
@@ -281,7 +283,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "share") {
-        if let Err(e) = vidcut_play::hdr_check::check_sharing(&mut std::io::stdout()) {
+        if let Err(e) = hdr_check::check_sharing(&mut std::io::stdout()) {
             println!("FAIL: {e}");
             std::process::exit(1);
         }
@@ -289,16 +291,14 @@ fn main() {
     }
     if args.get(1).is_some_and(|a| a == "macos") {
         let dir = vidcut_storage::models::dir();
-        if let Err(e) =
-            vidcut_play::hdr_check::check_macos(&mut std::io::stdout(), &dir, &clips()[0])
-        {
+        if let Err(e) = hdr_check::check_macos(&mut std::io::stdout(), &dir, &clips()[0]) {
             println!("FAIL: {e}");
             std::process::exit(1);
         }
         return;
     }
     if args.get(1).is_some_and(|a| a == "float") {
-        vidcut_play::hdr_check::check_float(&mut std::io::stdout(), &vidcut_storage::models::dir())
+        hdr_check::check_float(&mut std::io::stdout(), &vidcut_storage::models::dir())
             .expect("float check");
         return;
     }
