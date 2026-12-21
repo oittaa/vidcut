@@ -9077,6 +9077,416 @@ impl Workspace {
         self.apply_key_out(sheet_id, out);
     }
 
+    fn export_env<'a>(
+        &'a self,
+        project: Option<&'a vidcut_project::model::Project>,
+    ) -> crate::panels::export::ExportEnv<'a> {
+        crate::panels::export::ExportEnv {
+            project,
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        }
+    }
+
+    fn apply_export_out(&mut self, out: crate::panels::export::ExportOut) {
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some(ctx) = out.refresh_presets {
+            self.export.refresh_presets(&ctx, &self.live);
+        }
+        if let Some(path) = out.remember_exports {
+            self.desk
+                .folders
+                .remember(crate::controls::folders::Kind::Exports, &path);
+        }
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn export_folder(&self) -> PathBuf {
+        self.desk
+            .folders
+            .get(crate::controls::folders::Kind::Exports)
+            .or_else(|| self.project_folder())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    pub(crate) fn open_quick_export(&mut self, ctx: &egui::Context) {
+        self.export.open_quick_export(ctx, &self.live);
+    }
+
+    pub(crate) fn export_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        let out = self.export.export_windows(sheet_id, ctx, &self.live, &env);
+        self.apply_export_out(out);
+    }
+
+    pub(crate) fn reveal_queue_job(
+        &mut self,
+        job: vidcut_project::model::RenderJobId,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        self.export.reveal_queue_job(job, &env)
+    }
+
+    pub(crate) fn watch_jobs(&mut self, now: f64) {
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        self.export.watch_jobs(now, &env);
+    }
+
+    pub(crate) fn jobs_button(&mut self, ui: &mut egui::Ui) -> egui::Response {
+        self.export.jobs_button(ui, &self.snap.jobs)
+    }
+
+    pub(crate) fn import_timeline(&mut self, ctx: &egui::Context, flatten: bool) {
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        self.export.import_timeline(ctx, flatten, &env);
+    }
+
+    pub(crate) fn export_timeline(&mut self, ctx: &egui::Context, bundle: bool) {
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        self.export.export_timeline(ctx, bundle, &env);
+    }
+
+    pub(crate) fn hold_timeline_viewer(&mut self) {
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        if let Some(req) = self.export.hold_timeline_viewer(&env) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn free_viewer(&mut self) {
+        if let Some(req) = self.export.free_viewer() {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn render_mode(&self) -> vidcut_project::model::RenderRange {
+        let project = self.project_shared();
+        let env = self.export_env(project.as_deref());
+        crate::panels::export::ExportUi::render_mode(&env)
+    }
+
+    pub(crate) fn export_mark(&self, is_in: bool) {
+        let project = self.project_shared();
+        let env = self.export_env(project.as_deref());
+        self.send_requests(self.export.export_mark(is_in, &env), None);
+    }
+
+    pub(crate) fn mark_in_out_frame(&self, is_in: bool, value: i64) {
+        let project = self.project_shared();
+        let env = self.export_env(project.as_deref());
+        self.send_requests(
+            crate::panels::export::ExportUi::mark_in_out_frame(is_in, value, &env),
+            None,
+        );
+    }
+
+    pub(crate) fn set_marks_request(&self, marks: vidcut_commands::TimelineCommand) {
+        let project = self.project_shared();
+        let env = self.export_env(project.as_deref());
+        self.send_requests(
+            crate::panels::export::ExportUi::set_marks_request(&env, marks),
+            None,
+        );
+    }
+
+    pub(crate) fn export_clear_marks(&self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let env = self.export_env(project.as_deref());
+        if let Some(req) = crate::panels::export::ExportUi::export_clear_marks(sheet_id, &env) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn render_range_menu(&mut self, ui: &mut egui::Ui) -> egui::Response {
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        let mut out = crate::panels::export::ExportOut::default();
+        let resp = self.export.render_range_menu(ui, &env, &mut out);
+        self.apply_export_out(out);
+        resp
+    }
+
+    pub(crate) fn render_range_row(&self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let env = self.export_env(project.as_deref());
+        crate::panels::export::ExportUi::render_range_row(sheet_id, ui, &env);
+    }
+
+    pub(crate) fn select_queue_jobs(
+        &mut self,
+        jobs: Vec<vidcut_project::model::RenderJobId>,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        self.export.select_queue_jobs(jobs, &env)
+    }
+
+    pub(crate) fn set_edit_job(
+        &mut self,
+        job: Option<vidcut_project::model::RenderJobId>,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        let mut out = crate::panels::export::ExportOut::default();
+        let res = self.export.set_edit_job(job, &env, &mut out);
+        self.apply_export_out(out);
+        res
+    }
+
+    pub(crate) fn export_page_ui(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        use crate::controls::theme::{self, Deco};
+        let ctx = ui.ctx().clone();
+        let project = self.project_shared();
+        let env = crate::panels::export::ExportEnv {
+            project: project.as_deref(),
+            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+            project_folder: self.project_folder(),
+            folders: &self.desk.folders,
+            jobs: &self.snap.jobs,
+            viewer: self.snap.viewer,
+            timeline_pos: self.snap.timeline.position,
+            pool_bin: &self.snap.pool.bin,
+            owner: self.desk.main_window,
+            pickers: self.desk.pickers.as_ref(),
+        };
+        let mut out = crate::panels::export::ExportOut::default();
+        self.export
+            .export_page_prepare(&ctx, &self.live, &env, &mut out);
+        self.apply_export_out(out);
+        let panel = theme::colors().panel;
+        let rs_panel = self
+            .pages
+            .panel_prep(
+                ui,
+                egui::Panel::left("render-settings"),
+                "render-settings",
+                false,
+                420.0,
+            )
+            .min_size(320.0)
+            .frame(theme::card(panel));
+        let rs_rect = rs_panel
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Card, |ui| {
+                    let project = self.project_shared();
+                    let env = crate::panels::export::ExportEnv {
+                        project: project.as_deref(),
+                        project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+                        project_folder: self.project_folder(),
+                        folders: &self.desk.folders,
+                        jobs: &self.snap.jobs,
+                        viewer: self.snap.viewer,
+                        timeline_pos: self.snap.timeline.position,
+                        pool_bin: &self.snap.pool.bin,
+                        owner: self.desk.main_window,
+                        pickers: self.desk.pickers.as_ref(),
+                    };
+                    let out = self
+                        .export
+                        .render_settings_panel(sheet_id, ui, &self.live, &env);
+                    self.apply_export_out(out);
+                })
+            })
+            .response
+            .rect;
+        self.pages.panel_note(ui, "render-settings", false, rs_rect);
+        let frame = theme::card(panel);
+        let spacing = ctx.global_style().spacing.clone();
+        let chrome =
+            frame.total_margin().sum().y + spacing.interact_size.y + spacing.item_spacing.y;
+        let wanted = self.timeline_wanted().unwrap_or(300.0) + chrome;
+        let least = self
+            .timeline_least(sheet_id, &spacing)
+            .map_or(140.0, |h| h + chrome);
+        let room = ui.available_rect_before_wrap().height();
+        let bottom = (ctx.content_rect().height() * BOTTOM_SHARE).min(room);
+        let tl_panel = self
+            .pages
+            .panel_prep(
+                ui,
+                egui::Panel::bottom("export-timeline"),
+                "export-timeline",
+                true,
+                wanted.min(bottom).max(least),
+            )
+            .min_size(least)
+            .frame(frame);
+        let tl_rect = tl_panel
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(sheet_id, ui))
+            })
+            .response
+            .rect;
+        self.pages.panel_note(ui, "export-timeline", true, tl_rect);
+        if !self.export.clips_hidden() {
+            egui::Panel::bottom("export-clips")
+                .resizable(false)
+                .exact_size(crate::panels::export::thumbnail_timeline::CLIPS_HEIGHT)
+                .frame(theme::card(panel))
+                .show(ui, |ui| {
+                    theme::decorated(ui, Deco::Card, |ui| self.thumbnail_timeline(sheet_id, ui))
+                });
+        }
+        let rq_panel = self
+            .pages
+            .panel_prep(
+                ui,
+                egui::Panel::right("render-queue"),
+                "render-queue",
+                false,
+                320.0,
+            )
+            .min_size(240.0)
+            .frame(theme::card(panel));
+        let rq_rect = rq_panel
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Card, |ui| {
+                    let project = self.project_shared();
+                    let env = crate::panels::export::ExportEnv {
+                        project: project.as_deref(),
+                        project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
+                        project_folder: self.project_folder(),
+                        folders: &self.desk.folders,
+                        jobs: &self.snap.jobs,
+                        viewer: self.snap.viewer,
+                        timeline_pos: self.snap.timeline.position,
+                        pool_bin: &self.snap.pool.bin,
+                        owner: self.desk.main_window,
+                        pickers: self.desk.pickers.as_ref(),
+                    };
+                    let out = self
+                        .export
+                        .render_queue_panel(sheet_id, ui, &self.live, &env);
+                    self.apply_export_out(out);
+                })
+            })
+            .response
+            .rect;
+        self.pages.panel_note(ui, "render-queue", false, rq_rect);
+        egui::CentralPanel::default()
+            .frame(theme::card(theme::colors().panel_dark))
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Viewer, |ui| self.viewer_panel(sheet_id, ui))
+            });
+        self.settle_picture_wheel(sheet_id, &ctx);
+    }
+
     pub(crate) fn motion_prompt(&mut self, ctx: &egui::Context) {
         for req in self.inspector.motion_prompt(ctx) {
             self.send_request(req);

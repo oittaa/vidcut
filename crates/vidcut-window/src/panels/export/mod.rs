@@ -26,11 +26,9 @@ use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 use crate::bridge;
 use crate::bridge::{JobId, JobInfo, JobKind, JobState};
 use crate::controls::dialog::escape_cancels;
-use crate::controls::folders::Kind;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use crate::panels::export::export_page::{AddChoice, QueueStep};
 
 pub(crate) use crate::controls::ask::{Ask, Dialogs, Picked, RfdDialogs};
@@ -1047,55 +1045,93 @@ fn size_of(p: &PresetInfo) -> String {
         .unwrap_or_else(|| "timeline size".into())
 }
 
-impl Workspace {
-    pub(crate) fn open_quick_export(&mut self, ctx: &egui::Context) {
-        self.refresh_presets(ctx);
-        self.export.quick = Some(Quick {
+pub(crate) struct ExportEnv<'a> {
+    pub(crate) project: Option<&'a vidcut_project::model::Project>,
+    pub(crate) project_path: Option<&'a Path>,
+    pub(crate) project_folder: Option<PathBuf>,
+    pub(crate) folders: &'a crate::controls::folders::Folders,
+    pub(crate) jobs: &'a [JobInfo],
+    pub(crate) viewer: vidcut_commands::ViewerMode,
+    pub(crate) timeline_pos: i64,
+    pub(crate) pool_bin: &'a str,
+    pub(crate) owner: Option<eframe::wgpu::rwh::RawWindowHandle>,
+    pub(crate) pickers: &'a dyn Dialogs,
+}
+
+impl ExportEnv<'_> {
+    pub(super) fn exports_folder(&self) -> PathBuf {
+        self.folders
+            .get(crate::controls::folders::Kind::Exports)
+            .or_else(|| self.project_folder.clone())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ExportOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) say: Option<String>,
+    pub(crate) remember_exports: Option<PathBuf>,
+    pub(crate) refresh_presets: Option<egui::Context>,
+}
+
+impl ExportOut {
+    pub(crate) fn push_batch(&mut self, commands: Vec<Request>) {
+        let mut iter = commands.into_iter();
+        let Some(first) = iter.next() else {
+            return;
+        };
+        if iter.len() == 0 {
+            self.send.push(first);
+        } else {
+            let commands = std::iter::once(first).chain(iter).collect();
+            self.send.push(Request::Project(ProjectCommand::Apply {
+                commands,
+                label: None,
+            }));
+        }
+    }
+}
+
+impl ExportUi {
+    pub(crate) fn open_quick_export(&mut self, ctx: &egui::Context, live: &bridge::Bridge) {
+        self.refresh_presets(ctx, live);
+        self.quick = Some(Quick {
             selected: None,
             error: None,
         });
     }
 
-    fn want_render_settings(&mut self, ctx: &egui::Context) {
-        if self.export.presets.is_empty() && self.export.presets_ask.is_none() {
-            self.refresh_presets(ctx);
+    pub(super) fn want_render_settings(&mut self, ctx: &egui::Context, live: &bridge::Bridge) {
+        if self.presets.is_empty() && self.presets_ask.is_none() {
+            self.refresh_presets(ctx, live);
         }
-        if self.export.render.is_none() {
-            self.export.render_wanted = true;
+        if self.render.is_none() {
+            self.render_wanted = true;
         }
     }
 
-    fn refresh_presets(&mut self, ctx: &egui::Context) {
-        self.export.presets_ask = Some(Ask::send_request(
-            &self.live,
+    pub(crate) fn refresh_presets(&mut self, ctx: &egui::Context, live: &bridge::Bridge) {
+        self.presets_ask = Some(Ask::send_request(
+            live,
             ctx,
             Request::Project(ProjectCommand::PresetsList {}),
         ));
-        self.export.encodable_ask = Some(Ask::send_request(
-            &self.live,
+        self.encodable_ask = Some(Ask::send_request(
+            live,
             ctx,
             Request::Project(ProjectCommand::EncodersList { refresh: false }),
         ));
     }
 
-    pub(crate) fn export_folder(&self) -> PathBuf {
-        self.desk
-            .folders
-            .get(Kind::Exports)
-            .or_else(|| self.project_folder())
-            .unwrap_or_else(|| PathBuf::from("."))
-    }
-
-    fn project_stem(&self) -> String {
-        self.snap
-            .project
-            .as_ref()
-            .and_then(|p| p.path.file_stem())
+    pub(super) fn project_stem(env: &ExportEnv<'_>) -> String {
+        env.project_path
+            .and_then(|p| p.file_stem())
             .map_or("export".into(), |s| s.to_string_lossy().into_owned())
     }
 
-    fn animated_track(&self) -> Option<(SubtitleTrackRef, String)> {
-        let p = self.project()?;
+    fn animated_track(env: &ExportEnv<'_>) -> Option<(SubtitleTrackRef, String)> {
+        let p = env.project?;
         let tracks = p.subtitles(&p.open_sheet());
         let at = tracks.iter().position(|t| t.shown)?;
         let t = &tracks[at];
@@ -1103,17 +1139,24 @@ impl Workspace {
         words.then(|| (SubtitleTrackRef::Id(t.id), t.display_name(at)))
     }
 
-    pub(crate) fn export_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        if let Some(ask) = &self.export.presets_ask
+    pub(crate) fn export_windows(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+    ) -> ExportOut {
+        let mut out = ExportOut::default();
+        if let Some(ask) = &self.presets_ask
             && let Some(r) = ask.take()
         {
-            self.export.presets_ask = None;
+            self.presets_ask = None;
             match r {
                 Ok(r) => match &r.result {
                     vidcut_commands::Answer::Project(
                         vidcut_commands::ProjectAnswer::PresetsList(list),
                     ) => {
-                        self.export.presets = list
+                        self.presets = list
                             .iter()
                             .map(|p| PresetInfo {
                                 name: p.name.clone(),
@@ -1128,55 +1171,54 @@ impl Workspace {
                             })
                             .collect();
                     }
-                    _ => self.export.presets = Vec::new(),
+                    _ => self.presets = Vec::new(),
                 },
-                Err(e) => self.say(format!("presets: {}", e.message)),
+                Err(e) => out.say = Some(format!("presets: {}", e.message)),
             }
         }
-        if let Some(ask) = &self.export.encodable_ask
+        if let Some(ask) = &self.encodable_ask
             && let Some(r) = ask.take()
         {
-            self.export.encodable_ask = None;
+            self.encodable_ask = None;
             match r {
-                Ok(r) => self.export.encodable = r.result.to_public_json(&r.track_names),
-                Err(e) => self.say(format!("encoders: {}", e.message)),
+                Ok(r) => self.encodable = r.result.to_public_json(&r.track_names),
+                Err(e) => out.say = Some(format!("encoders: {}", e.message)),
             }
         }
-        if self.export.render_wanted && !self.export.presets.is_empty() {
-            self.export.render_wanted = false;
+        if self.render_wanted && !self.presets.is_empty() {
+            self.render_wanted = false;
             let preset = self
-                .export
                 .presets
                 .iter()
                 .find(|p| p.name == "h265-master")
-                .unwrap_or(&self.export.presets[0])
+                .unwrap_or(&self.presets[0])
                 .clone();
-            let folder = self.export_folder().display().to_string();
-            let size = self
-                .project()
+            let folder = env.exports_folder().display().to_string();
+            let size = env
+                .project
                 .map_or((1920, 1080), |p| (p.width(), p.height()));
-            let mut render = Render::new(&preset.on(size), self.project_stem(), folder);
-            if let Some((track, _)) = self.animated_track() {
+            let mut render = Render::new(&preset.on(size), Self::project_stem(env), folder);
+            if let Some((track, _)) = Self::animated_track(env) {
                 render.subtitles = Some(SubtitlesAs::Burn);
                 render.subtitle_tracks = vec![track];
             }
-            self.export.render = Some(Box::new(render));
+            self.render = Some(Box::new(render));
         }
-        if let Some(ask) = &self.export.other_queues_ask
+        if let Some(ask) = &self.other_queues_ask
             && let Some(r) = ask.take()
         {
-            self.export.other_queues_ask = None;
+            self.other_queues_ask = None;
             match r {
                 Ok(r) => match &r.result {
                     vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::RenderList(
                         list,
                     )) => {
-                        let current = self.snap.project.as_ref().map(|p| {
+                        let current = env.project_path.map(|p| {
                             bridge::ask()
-                                .canonical(&p.path)
-                                .unwrap_or_else(|_| p.path.clone())
+                                .canonical(p)
+                                .unwrap_or_else(|_| p.to_path_buf())
                         });
-                        self.export.other_queues = list
+                        self.other_queues = list
                             .projects
                             .clone()
                             .unwrap_or_default()
@@ -1184,62 +1226,70 @@ impl Workspace {
                             .filter(|q| Some(&q.project) != current.as_ref())
                             .collect();
                     }
-                    _ => self.export.other_queues.clear(),
+                    _ => self.other_queues.clear(),
                 },
-                Err(e) => self.say(format!("render queue: {}", e.message)),
+                Err(e) => out.say = Some(format!("render queue: {}", e.message)),
             }
         }
-        if std::mem::take(&mut self.export.refresh_wanted) {
-            self.refresh_render_queue(ctx);
+        if std::mem::take(&mut self.refresh_wanted) {
+            self.refresh_render_queue(ctx, live, env);
         }
-        self.quick_window(sheet_id, ctx);
-        self.starting(sheet_id, ctx);
-        self.jobs_window(ctx);
-        self.review_window(ctx);
-        self.media_storage_window(ctx);
-        self.otio_windows(sheet_id, ctx);
-        self.quit_window(ctx);
+        self.quick_window(ctx, env);
+        self.starting(sheet_id, ctx, live, env, &mut out);
+        self.jobs_window(ctx, live, env, &mut out);
+        self.review_window(ctx, live, env);
+        self.media_storage_window(ctx, live, env, &mut out);
+        self.otio_windows(sheet_id, ctx, live, env, &mut out);
+        self.quit_window(ctx, env);
+        out
     }
 
-    fn refresh_render_queue(&mut self, ctx: &egui::Context) {
-        if self.export.show_all_projects && self.project().is_some() {
-            self.export.other_queues_ask = Some(Ask::send_request(
-                &self.live,
+    pub(super) fn refresh_render_queue(
+        &mut self,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+    ) {
+        if self.show_all_projects && env.project.is_some() {
+            self.other_queues_ask = Some(Ask::send_request(
+                live,
                 ctx,
                 Request::Export(ExportCommand::RenderList { all_projects: true }),
             ));
         } else {
-            self.export.other_queues.clear();
-            self.export.other_queues_ask = None;
+            self.other_queues.clear();
+            self.other_queues_ask = None;
         }
-        if let Some(d) = &mut self.export.render {
+        if let Some(d) = &mut self.render {
             d.planned = None;
         }
-        if let Some(ms) = &mut self.export.media_storage {
+        if let Some(ms) = &mut self.media_storage {
             ms.reload();
         }
     }
 
-    fn reveal_target(&mut self, path: &Path, is_dir: bool) {
+    pub(super) fn reveal_target(&mut self, path: &Path, is_dir: bool, env: &ExportEnv<'_>) {
         let (folder, selected) = if is_dir || path.is_dir() {
             (path.to_path_buf(), None)
         } else {
             let dir = path
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty())
-                .map_or_else(|| self.export_folder(), Path::to_path_buf);
+                .map_or_else(|| env.exports_folder(), Path::to_path_buf);
             (dir, Some(path.to_path_buf()))
         };
-        self.export.open_media_storage(folder, selected);
+        self.open_media_storage(folder, selected);
     }
 
-    fn reveal_path(&mut self, path: &Path) {
-        self.reveal_target(path, path.is_dir());
+    fn reveal_path(&mut self, path: &Path, env: &ExportEnv<'_>) {
+        self.reveal_target(path, path.is_dir(), env);
     }
 
-    fn queue_job_target(&self, j: &vidcut_project::model::RenderJob) -> (PathBuf, bool) {
-        let recorded: Option<Vec<PathBuf>> = self
-            .snap
+    pub(super) fn queue_job_target(
+        j: &vidcut_project::model::RenderJob,
+        env: &ExportEnv<'_>,
+    ) -> (PathBuf, bool) {
+        let recorded: Option<Vec<PathBuf>> = env
             .jobs
             .iter()
             .rev()
@@ -1247,35 +1297,39 @@ impl Workspace {
             .map(|info| info.outputs.iter().map(|o| o.path.clone()).collect());
         let mut params = j.export.clone();
         if params.output.is_relative()
-            && let Some(dir) = self.project_folder()
+            && let Some(dir) = env.project_folder.clone()
         {
             params.output = dir.join(&params.output);
         }
         bridge::ask().job_target(
             &params,
             (j.timeline, None),
-            self.project(),
+            env.project,
             recorded.as_deref(),
         )
     }
 
-    pub(crate) fn reveal_queue_job(&mut self, job: RenderJobId) -> std::result::Result<(), String> {
-        let Some(p) = self.project() else {
+    pub(crate) fn reveal_queue_job(
+        &mut self,
+        job: RenderJobId,
+        env: &ExportEnv<'_>,
+    ) -> std::result::Result<(), String> {
+        let Some(p) = env.project else {
             return Err("Open a project first".into());
         };
         let Some(j) = p.queue.iter().find(|j| j.id == job).cloned() else {
             return Err(format!("no render job {job}"));
         };
-        let (path, is_dir) = self.queue_job_target(&j);
-        self.reveal_target(&path, is_dir);
+        let (path, is_dir) = Self::queue_job_target(&j, env);
+        self.reveal_target(&path, is_dir, env);
         Ok(())
     }
 
-    fn review_window(&mut self, ctx: &egui::Context) {
-        if self.export.pending_review.is_empty() {
+    fn review_window(&mut self, ctx: &egui::Context, live: &bridge::Bridge, env: &ExportEnv<'_>) {
+        if self.pending_review.is_empty() {
             return;
         }
-        let items = self.export.pending_review.clone();
+        let items = self.pending_review.clone();
         let mut open = true;
         let mut close = false;
         let mut approve: Vec<RenderJobId> = Vec::new();
@@ -1297,7 +1351,7 @@ impl Workspace {
                             ui.horizontal(|ui| {
                                 if let Some(first) = item.outputs.first() {
                                     if ui.small_button("Open Output").clicked() {
-                                        self.live.open_file(first.clone());
+                                        live.open_file(first.clone());
                                     }
                                     if ui.small_button("Reveal in Media Storage").clicked() {
                                         reveal = Some(first.clone());
@@ -1318,19 +1372,23 @@ impl Workspace {
             });
         });
         if let Some(path) = reveal {
-            self.reveal_path(&path);
+            self.reveal_path(&path, env);
         }
         if approve_all || !open || close {
-            self.export.pending_review.clear();
+            self.pending_review.clear();
         } else if !approve.is_empty() {
-            self.export
-                .pending_review
-                .retain(|r| !approve.contains(&r.job));
+            self.pending_review.retain(|r| !approve.contains(&r.job));
         }
     }
 
-    fn media_storage_window(&mut self, ctx: &egui::Context) {
-        let Some(mut ms) = self.export.media_storage.take() else {
+    fn media_storage_window(
+        &mut self,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+        out: &mut ExportOut,
+    ) {
+        let Some(mut ms) = self.media_storage.take() else {
             return;
         };
         let mut open = true;
@@ -1358,7 +1416,7 @@ impl Workspace {
                     }
                     if ui.button("Open File Location").clicked() {
                         let target = ms.selected.as_deref().unwrap_or(ms.folder.as_path());
-                        self.live.reveal_file(target.to_path_buf());
+                        live.reveal_file(target.to_path_buf());
                     }
                     ui.add(egui::Label::new(dim(ms.folder.display().to_string())).truncate());
                 });
@@ -1390,7 +1448,7 @@ impl Workspace {
                                     }
                                 }
                                 if resp.double_clicked() && !e.is_dir {
-                                    self.live.open_file(e.path.clone());
+                                    live.open_file(e.path.clone());
                                 }
                             }
                         });
@@ -1404,7 +1462,7 @@ impl Workspace {
                     }
                 }
                 let file_ready = ms.selected.is_some() && ms.ready;
-                let has_project = self.project().is_some();
+                let has_project = env.project.is_some();
                 crate::controls::dialog::footer(ui, |ui| {
                     if crate::controls::dialog::main_button(
                         ui,
@@ -1418,7 +1476,7 @@ impl Workspace {
                         .clicked()
                         && let Some(p) = &ms.selected
                     {
-                        self.live.open_file(p.clone());
+                        live.open_file(p.clone());
                     }
                     if ui.button("Close").clicked() {
                         close = true;
@@ -1427,21 +1485,22 @@ impl Workspace {
             },
         );
         if let Some(path) = add_path {
-            self.send_request(Request::Media(MediaCommand::MediaAdd(MediaAdd::new(vec![
-                path,
-            ]))));
+            out.send
+                .push(Request::Media(MediaCommand::MediaAdd(MediaAdd::new(vec![
+                    path,
+                ]))));
         }
         if open && !close {
-            self.export.media_storage = Some(ms);
+            self.media_storage = Some(ms);
         }
     }
 
-    fn quick_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut q) = self.export.quick.take() else {
+    fn quick_window(&mut self, ctx: &egui::Context, env: &ExportEnv<'_>) {
+        let Some(mut q) = self.quick.take() else {
             return;
         };
-        let animated = self.animated_track();
-        let all = self.export.presets.clone();
+        let animated = Self::animated_track(env);
+        let all = self.presets.clone();
         let mut presets: Vec<PresetInfo> = Vec::new();
         for p in all.iter().filter(|p| p.quick_export) {
             if p.family.is_none() || presets.iter().all(|k| k.family != p.family) {
@@ -1454,20 +1513,25 @@ impl Workspace {
                 .find(|p| p.unavailable.is_none())
                 .map(|p| p.name.clone());
         }
-        let range = match self
-            .project()
-            .map(|p| (p.marks(sheet_id).clone(), p.end(sheet_id)))
+        let range = match env
+            .project
+            .map(|p| (p.marks(&p.open_sheet()).clone(), p.end(&p.open_sheet())))
         {
             Some((m, _)) if m.mark_in.is_some() && m.mark_out.is_some() => {
                 let (a, b) = (m.mark_in.unwrap_or(0), m.mark_out.unwrap_or(0));
                 format!(
                     "In–Out: {} – {} ({})",
-                    self.tc(a),
-                    self.tc(b),
-                    self.src_tc(b - a)
+                    env.project.map_or_else(String::new, |p| p.timecode(a)),
+                    env.project.map_or_else(String::new, |p| p.timecode(b)),
+                    env.project
+                        .map_or_else(String::new, |p| p.length_timecode(b - a))
                 )
             }
-            Some((_, end)) => format!("Whole timeline ({})", self.src_tc(end)),
+            Some((_, end)) => format!(
+                "Whole timeline ({})",
+                env.project
+                    .map_or_else(String::new, |p| p.length_timecode(end))
+            ),
             None => String::new(),
         };
         let mut open = true;
@@ -1541,7 +1605,7 @@ impl Workspace {
             if let Some(e) = &q.error {
                 crate::controls::dialog::warn(ui, e.clone());
             }
-            let busy = self.export.starting.is_some();
+            let busy = self.starting.is_some();
             let usable = picked.is_some_and(|p| p.unavailable.is_none());
             crate::controls::dialog::footer(ui, |ui| {
                 export = crate::controls::dialog::main_button(ui, "Export…", !busy && usable);
@@ -1564,8 +1628,8 @@ impl Workspace {
                 .iter()
                 .find(|p| p.name == name)
                 .map_or("mp4", |p| p.settings.container.extension());
-            let file = format!("{}.{ext}", self.project_stem());
-            let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
+            let file = format!("{}.{ext}", Self::project_stem(env));
+            let (dialogs, folder) = (env.pickers, env.exports_folder());
             let picking = Picked::ask(
                 ctx,
                 dialogs.save_file("Quick Export", &folder, &file, &[ext]),
@@ -1578,7 +1642,7 @@ impl Workspace {
                 subtitles_as: animated.as_ref().map(|_| SubtitlesAs::Burn),
                 ..Default::default()
             };
-            self.export.starting = Some(Starting {
+            self.starting = Some(Starting {
                 params,
                 from: From::Quick,
                 update: None,
@@ -1592,12 +1656,19 @@ impl Workspace {
             });
         }
         if open {
-            self.export.quick = Some(q);
+            self.quick = Some(q);
         }
     }
 
-    fn starting(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut s) = self.export.starting.take() else {
+    fn starting(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+        out: &mut ExportOut,
+    ) {
+        let Some(mut s) = self.starting.take() else {
             return;
         };
         if let Some(p) = &s.picking
@@ -1607,9 +1678,9 @@ impl Workspace {
             match choice {
                 None => return,
                 Some(path) => {
-                    self.desk.folders.remember(Kind::Exports, &path);
+                    out.remember_exports = Some(path.clone());
                     s.params.output = path;
-                    self.send_start(sheet_id, ctx, &mut s);
+                    self.send_start(sheet_id, ctx, live, env, &mut s);
                 }
             }
         }
@@ -1617,7 +1688,7 @@ impl Workspace {
             match ask_offline(ctx, &s.offline) {
                 Some(true) => {
                     s.offline.clear();
-                    self.send_checked(sheet_id, ctx, &mut s);
+                    self.send_checked(sheet_id, ctx, live, env, &mut s);
                 }
                 Some(false) => return,
                 None => {}
@@ -1644,11 +1715,11 @@ impl Workspace {
                         _ => Vec::new(),
                     };
                     if s.existing.is_empty() {
-                        self.send_now(sheet_id, ctx, &mut s);
+                        self.send_now(sheet_id, ctx, live, env, &mut s);
                     }
                 }
                 Err(e) => {
-                    if let Some(d) = &mut self.export.render {
+                    if let Some(d) = &mut self.render {
                         d.error = Some(e.message);
                     }
                     return;
@@ -1661,7 +1732,7 @@ impl Workspace {
                 Some(AddChoice::Replace) => {
                     s.existing.clear();
                     s.params.overwrite = true;
-                    self.send_now(sheet_id, ctx, &mut s);
+                    self.send_now(sheet_id, ctx, live, env, &mut s);
                 }
                 Some(AddChoice::Rename) => {
                     s.existing.clear();
@@ -1670,7 +1741,7 @@ impl Workspace {
                     let file = output.file_name().map(|f| f.to_string_lossy().to_string());
                     let ext = output.extension().map(|e| e.to_string_lossy().to_string());
                     let (file, ext) = (file.unwrap_or_default(), ext.unwrap_or_default());
-                    let dialogs = self.desk.pickers.clone();
+                    let dialogs = env.pickers;
                     s.rename = Some(Picked::ask(
                         ctx,
                         dialogs.save_file("Rename", &folder, &file, &[ext.as_str()]),
@@ -1689,7 +1760,7 @@ impl Workspace {
             };
             s.params.overwrite = path.exists();
             s.params.output = path.clone();
-            if let Some(d) = &mut self.export.render {
+            if let Some(d) = &mut self.render {
                 if let Some(stem) = path.file_stem() {
                     d.name = stem.to_string_lossy().to_string();
                 }
@@ -1697,10 +1768,10 @@ impl Workspace {
                     d.folder = folder.to_string_lossy().to_string();
                 }
             }
-            self.send_now(sheet_id, ctx, &mut s);
+            self.send_now(sheet_id, ctx, live, env, &mut s);
         }
         if s.weights {
-            let (retimes, upscalers) = self.ai_models(sheet_id);
+            let (retimes, upscalers) = Self::ai_models(sheet_id, env);
             let needs = crate::controls::upscale::needed(&retimes, &upscalers);
             let answer = if needs.is_empty() {
                 Some(false)
@@ -1712,7 +1783,7 @@ impl Workspace {
                 if download {
                     s.params.download = true;
                 }
-                s.ask = Some(Ask::send_request(&self.live, ctx, s.request()));
+                s.ask = Some(Ask::send_request(live, ctx, s.request()));
             }
         }
         if let Some(ask) = &s.ask
@@ -1720,7 +1791,7 @@ impl Workspace {
         {
             match r {
                 Ok(r) => match s.from {
-                    From::Quick => self.export.quick = None,
+                    From::Quick => self.quick = None,
                     From::Page => {
                         if let vidcut_commands::Answer::Export(
                             vidcut_commands::ExportAnswer::RenderAdd(
@@ -1728,15 +1799,15 @@ impl Workspace {
                             ),
                         ) = &r.result
                         {
-                            self.export.selected = vec![*id];
+                            self.selected = vec![*id];
                         }
-                        if let Some(d) = &mut self.export.render {
+                        if let Some(d) = &mut self.render {
                             d.output_tab = 0;
                         }
-                        self.export.editing = None;
+                        self.editing = None;
                         if let Some(job) = s.update.and_then(|u| u.next)
-                            && let Err(e) = self.edit_job(job)
-                            && let Some(d) = &mut self.export.render
+                            && let Err(e) = self.edit_job(job, env, out)
+                            && let Some(d) = &mut self.render
                         {
                             d.error = Some(e);
                         }
@@ -1744,12 +1815,12 @@ impl Workspace {
                 },
                 Err(e) => match s.from {
                     From::Quick => {
-                        if let Some(q) = &mut self.export.quick {
+                        if let Some(q) = &mut self.quick {
                             q.error = Some(e.message);
                         }
                     }
                     From::Page => {
-                        if let Some(d) = &mut self.export.render {
+                        if let Some(d) = &mut self.render {
                             d.error = Some(e.message);
                         }
                     }
@@ -1757,52 +1828,77 @@ impl Workspace {
             }
             return;
         }
-        self.export.starting = Some(s);
+        self.starting = Some(s);
     }
 
-    fn ai_models(&self, sheet_id: &SheetId) -> bridge::Models {
-        self.project()
+    fn ai_models(sheet_id: &SheetId, env: &ExportEnv<'_>) -> bridge::Models {
+        env.project
             .map(|p| bridge::ask().models_used(p, sheet_id))
             .unwrap_or_default()
     }
 
-    fn send_start(&self, sheet_id: &SheetId, ctx: &egui::Context, s: &mut Starting) {
-        s.offline = self.project().map_or_else(Vec::new, |p| {
+    fn send_start(
+        &self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+        s: &mut Starting,
+    ) {
+        s.offline = env.project.map_or_else(Vec::new, |p| {
             let clips = (p.tracks(sheet_id).iter().flat_map(TrackView::playing)).map(|c| c.clip);
             p.offline_in(clips).iter().map(|m| m.name.clone()).collect()
         });
         if s.offline.is_empty() {
-            self.send_checked(sheet_id, ctx, s);
+            self.send_checked(sheet_id, ctx, live, env, s);
         }
     }
 
-    fn send_checked(&self, sheet_id: &SheetId, ctx: &egui::Context, s: &mut Starting) {
+    fn send_checked(
+        &self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+        s: &mut Starting,
+    ) {
         if s.from == From::Page && !s.params.overwrite {
-            s.check = Some(Ask::send_request_dry(&self.live, ctx, s.request()));
+            s.check = Some(Ask::send_request_dry(live, ctx, s.request()));
             return;
         }
-        self.send_now(sheet_id, ctx, s);
+        self.send_now(sheet_id, ctx, live, env, s);
     }
 
-    fn send_now(&self, sheet_id: &SheetId, ctx: &egui::Context, s: &mut Starting) {
-        let (retimes, upscalers) = self.ai_models(sheet_id);
+    fn send_now(
+        &self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+        s: &mut Starting,
+    ) {
+        let (retimes, upscalers) = Self::ai_models(sheet_id, env);
         if !crate::controls::upscale::needed(&retimes, &upscalers).is_empty() {
             s.weights = true;
         } else {
-            s.ask = Some(Ask::send_request(&self.live, ctx, s.request()));
+            s.ask = Some(Ask::send_request(live, ctx, s.request()));
         }
     }
 
-    fn start_render(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn start_render(
         &mut self,
         sheet_id: &SheetId,
         ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
         d: &mut Render,
         update: Option<Update>,
+        out: &mut ExportOut,
     ) {
         let sub = (!d.per_clip && !d.subfolder.trim().is_empty()).then_some(d.subfolder.trim());
         if vidcut_project::export::written_twice_in(&d.output(), sub, &d.more).is_some() {
-            self.export.duplicate_paths = true;
+            self.duplicate_paths = true;
             return;
         }
         let params = match d.try_params() {
@@ -1813,7 +1909,7 @@ impl Workspace {
             }
         };
         d.error = None;
-        self.desk.folders.remember(Kind::Exports, &d.output());
+        out.remember_exports = Some(d.output());
         let mut s = Starting {
             ask: None,
             params,
@@ -1826,11 +1922,16 @@ impl Workspace {
             existing: Vec::new(),
             rename: None,
         };
-        self.send_start(sheet_id, ctx, &mut s);
-        self.export.starting = Some(s);
+        self.send_start(sheet_id, ctx, live, env, &mut s);
+        self.starting = Some(s);
     }
 
-    fn refresh_plan(&mut self, ctx: &egui::Context, d: &mut Render) {
+    pub(super) fn refresh_plan(
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+        d: &mut Render,
+    ) {
         if let Some(ask) = &d.plan
             && let Some(r) = ask.take()
         {
@@ -1841,7 +1942,7 @@ impl Workspace {
             return;
         }
         let params = d.try_params();
-        let rev = self.project().map_or(0, |p| p.rev);
+        let rev = env.project.map_or(0, |p| p.rev);
         if d.planned.as_ref() == Some(&(params.clone(), rev)) {
             return;
         }
@@ -1869,7 +1970,7 @@ impl Workspace {
             Ok(()) => {
                 d.plan_result = None;
                 d.plan = Some(Ask::send_request(
-                    &self.live,
+                    live,
                     ctx,
                     Request::Export(ExportCommand::ExportPlan(export_params)),
                 ));
@@ -1877,16 +1978,22 @@ impl Workspace {
         }
     }
 
-    fn plan_fresh(&self, d: &Render) -> bool {
+    pub(super) fn plan_fresh(d: &Render, env: &ExportEnv<'_>) -> bool {
         d.plan.is_none()
-            && d.planned.as_ref() == Some(&(d.try_params(), self.project().map_or(0, |p| p.rev)))
+            && d.planned.as_ref() == Some(&(d.try_params(), env.project.map_or(0, |p| p.rev)))
     }
 
-    fn plan_ready(&self, d: &Render) -> bool {
-        self.plan_fresh(d) && matches!(d.plan_result, Some(Ok(_))) && self.export.starting.is_none()
+    pub(super) fn plan_ready(&self, d: &Render, env: &ExportEnv<'_>) -> bool {
+        Self::plan_fresh(d, env) && matches!(d.plan_result, Some(Ok(_))) && self.starting.is_none()
     }
 
-    fn save_preset_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, d: &mut Render) {
+    pub(super) fn save_preset_form(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        d: &mut Render,
+    ) {
         let Some(mut s) = d.save.take() else {
             return;
         };
@@ -1904,7 +2011,7 @@ impl Workspace {
                         d.preset = a.preset.name.clone();
                         d.base = d.settings.clone();
                     }
-                    self.refresh_presets(ctx);
+                    self.refresh_presets(ctx, live);
                     keep = false;
                 }
                 Err(e) => s.error = Some(e.message),
@@ -1952,7 +2059,7 @@ impl Workspace {
                     save.overwrite = s.overwrite;
                     s.error = None;
                     s.ask = Some(Ask::send_request(
-                        &self.live,
+                        live,
                         ctx,
                         Request::Project(ProjectCommand::PresetsSave(save)),
                     ));
@@ -1970,7 +2077,14 @@ impl Workspace {
         }
     }
 
-    fn preset_transfer(&mut self, ctx: &egui::Context, d: &mut Render, size: (u32, u32)) {
+    pub(super) fn preset_transfer(
+        &mut self,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        d: &mut Render,
+        size: (u32, u32),
+        out: &mut ExportOut,
+    ) {
         let Some(state) = d.preset_io.take() else {
             return;
         };
@@ -1980,7 +2094,7 @@ impl Workspace {
                 Some(None) => None,
                 Some(Some(path)) => Some(PresetTransfer::Importing {
                     ask: Ask::send_request(
-                        &self.live,
+                        live,
                         ctx,
                         Request::Project(ProjectCommand::PresetsImport {
                             path: path.clone(),
@@ -1998,7 +2112,7 @@ impl Workspace {
                         vidcut_commands::ProjectAnswer::PresetsImport(a),
                     ) = &r.result
                     {
-                        self.say(format!("Imported preset {}", a.preset.title));
+                        out.say = Some(format!("Imported preset {}", a.preset.title));
                         let settings = a.preset.settings_for(size);
                         d.use_preset(&PresetInfo {
                             name: a.preset.name.clone(),
@@ -2013,7 +2127,7 @@ impl Workspace {
                         });
                         d.error = None;
                     }
-                    self.refresh_presets(ctx);
+                    self.refresh_presets(ctx, live);
                     None
                 }
                 Some(Err(e)) if e.code == vidcut_base::ErrorCode::InvalidEdit => {
@@ -2051,7 +2165,7 @@ impl Workspace {
                     Some(false) => None,
                     Some(true) => Some(PresetTransfer::Importing {
                         ask: Ask::send_request(
-                            &self.live,
+                            live,
                             ctx,
                             Request::Project(ProjectCommand::PresetsImport {
                                 path: path.clone(),
@@ -2071,7 +2185,7 @@ impl Workspace {
                         path.set_extension("toml");
                     }
                     Some(PresetTransfer::Exporting(Ask::send_request(
-                        &self.live,
+                        live,
                         ctx,
                         Request::Project(ProjectCommand::PresetsExport {
                             name,
@@ -2090,7 +2204,7 @@ impl Workspace {
                         ) => a.path.to_string_lossy().into_owned(),
                         _ => String::new(),
                     };
-                    self.say(format!("Exported preset to {path}"));
+                    out.say = Some(format!("Exported preset to {path}"));
                     d.error = None;
                     None
                 }
@@ -2104,8 +2218,8 @@ impl Workspace {
                 Some(Ok(_)) => {
                     d.base = d.settings.clone();
                     d.error = None;
-                    self.say(format!("Updated preset {}", d.preset));
-                    self.refresh_presets(ctx);
+                    out.say = Some(format!("Updated preset {}", d.preset));
+                    self.refresh_presets(ctx, live);
                     None
                 }
                 Some(Err(e)) => {
@@ -2116,22 +2230,22 @@ impl Workspace {
         };
     }
 
-    pub(crate) fn watch_jobs(&mut self, now: f64) {
+    pub(crate) fn watch_jobs(&mut self, now: f64, env: &ExportEnv<'_>) {
         let mut changed = false;
         let mut failed = false;
-        for j in self.snap.jobs.iter() {
-            let was = self.export.jobs_seen.insert(j.id, j.state);
+        for j in env.jobs.iter() {
+            let was = self.jobs_seen.insert(j.id, j.state);
             if was != Some(j.state) && (was.is_none() || !j.unfinished()) {
                 changed = true;
                 failed |= j.state == JobState::Failed;
                 if was.is_some_and(|w| {
                     matches!(w, JobState::Queued | JobState::Running | JobState::Paused)
                 }) && j.state == JobState::Done
-                    && self.own_render_job(j)
-                    && self.export.review_before_upload
+                    && Self::own_render_job(j, env)
+                    && self.review_before_upload
                 {
                     let id = j.render.expect("a render queue job");
-                    if !self.export.pending_review.iter().any(|r| r.job == id) {
+                    if !self.pending_review.iter().any(|r| r.job == id) {
                         let outputs = j
                             .outputs
                             .iter()
@@ -2139,7 +2253,7 @@ impl Workspace {
                                 std::iter::once(o.path.clone()).chain(o.more.iter().cloned())
                             })
                             .collect();
-                        self.export.pending_review.push(ReviewJob {
+                        self.pending_review.push(ReviewJob {
                             job: id,
                             title: j.title.clone(),
                             outputs,
@@ -2148,31 +2262,30 @@ impl Workspace {
                 }
             }
         }
-        let jobs = self.snap.jobs.clone();
-        self.export
-            .jobs_seen
+        let jobs = env.jobs;
+        self.jobs_seen
             .retain(|id, _| jobs.iter().any(|j| &j.id == id));
         if changed {
-            self.export.jobs_glow_until = now + JOBS_GLOW;
+            self.jobs_glow_until = now + JOBS_GLOW;
         }
-        if failed && !self.export.show_jobs {
-            self.export.jobs_failed_unseen = true;
+        if failed && !self.show_jobs {
+            self.jobs_failed_unseen = true;
         }
     }
 
-    pub(crate) fn jobs_button(&mut self, ui: &mut egui::Ui) -> egui::Response {
+    pub(crate) fn jobs_button(&mut self, ui: &mut egui::Ui, jobs: &[JobInfo]) -> egui::Response {
         let now = ui.input(|i| i.time);
-        let running = self.snap.jobs.iter().filter(|j| j.unfinished()).count();
+        let running = jobs.iter().filter(|j| j.unfinished()).count();
         let label = match running {
             0 => "Jobs".to_string(),
             n => format!("Jobs ({n})"),
         };
-        let label = match self.export.jobs_failed_unseen {
+        let label = match self.jobs_failed_unseen {
             true => RichText::new(label).color(theme::colors().error),
             false => RichText::new(label),
         };
-        let button = ui.toggle_value(&mut self.export.show_jobs, label);
-        let left = self.export.jobs_glow_until - now;
+        let button = ui.toggle_value(&mut self.show_jobs, label);
+        let left = self.jobs_glow_until - now;
         if left > 0.0 {
             ui.painter().rect_stroke(
                 button.rect.expand(2.0),
@@ -2190,18 +2303,24 @@ impl Workspace {
         button
     }
 
-    fn jobs_window(&mut self, ctx: &egui::Context) {
-        if !self.export.show_jobs {
-            self.export.jobs_window.close();
+    fn jobs_window(
+        &mut self,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+        out: &mut ExportOut,
+    ) {
+        if !self.show_jobs {
+            self.jobs_window.close();
             return;
         }
-        self.export.jobs_failed_unseen = false;
-        let jobs = self.snap.jobs.clone();
-        let rate = self.project().map(|p| p.fps().as_f64());
-        let project = self.snap.project.as_ref().map(|p| p.path.clone());
+        self.jobs_failed_unseen = false;
+        let jobs = env.jobs;
+        let rate = env.project.map(|p| p.fps().as_f64());
+        let project = env.project_path.map(Path::to_path_buf);
         let mut open = true;
-        let owner = self.desk.main_window;
-        let mut window = std::mem::take(&mut self.export.jobs_window);
+        let owner = env.owner;
+        let mut window = std::mem::take(&mut self.jobs_window);
         crate::frame::window::separate_window(ctx, &mut window, owner, &JOBS, &mut open, |ui| {
             if jobs.is_empty() {
                 ui.label(dim("No jobs yet. Jobs from the CLI show here too."));
@@ -2231,10 +2350,12 @@ impl Workspace {
                         for n in job_notes(j) {
                             ui.add(egui::Label::new(dim(n)).wrap());
                         }
-                        let can_rewind = self.can_rewind_job(j);
-                        job_view(ui, j, can_rewind, &self.live, |request| {
-                            self.send_request(request)
+                        let can_rewind = Self::can_rewind_job(j, env);
+                        let mut job_send = Vec::new();
+                        job_view(ui, j, can_rewind, live, |request| {
+                            job_send.push(request);
                         });
+                        out.send.extend(job_send);
                         egui::CollapsingHeader::new("Details")
                             .id_salt(("job-details", &j.id))
                             .show(ui, |ui| job_details(ui, j, rate, project.as_deref()));
@@ -2242,28 +2363,38 @@ impl Workspace {
                 }
             });
         });
-        self.export.jobs_window = window;
-        self.export.show_jobs = open;
+        self.jobs_window = window;
+        self.show_jobs = open;
     }
 
-    pub(crate) fn import_timeline(&mut self, ctx: &egui::Context, flatten: bool) {
-        self.export.flatten = flatten;
-        let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
-        self.export.otio = Some(Otio::PickImport(Picked::ask(
+    pub(crate) fn import_timeline(
+        &mut self,
+        ctx: &egui::Context,
+        flatten: bool,
+        env: &ExportEnv<'_>,
+    ) {
+        self.flatten = flatten;
+        let (dialogs, folder) = (env.pickers, env.exports_folder());
+        self.otio = Some(Otio::PickImport(Picked::ask(
             ctx,
             dialogs.pick_file("Import Timeline", &folder, &["otio", "otioz"]),
         )));
     }
 
-    pub(crate) fn export_timeline(&mut self, ctx: &egui::Context, bundle: bool) {
-        let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
+    pub(crate) fn export_timeline(
+        &mut self,
+        ctx: &egui::Context,
+        bundle: bool,
+        env: &ExportEnv<'_>,
+    ) {
+        let (dialogs, folder) = (env.pickers, env.exports_folder());
         let ext = if bundle { "otioz" } else { "otio" };
-        let stem = if let Some(c) = self.project().and_then(|p| p.open_compound()) {
+        let stem = if let Some(c) = env.project.and_then(|p| p.open_compound()) {
             c.name.replace(['/', '\\'], "-")
         } else {
-            match self.project().and_then(|p| p.timeline()) {
+            match env.project.and_then(|p| p.timeline()) {
                 Some(t) => t.name.replace(['/', '\\'], "-"),
-                None => self.project_stem(),
+                None => Self::project_stem(env),
             }
         };
         let file = format!("{stem}.{ext}");
@@ -2272,14 +2403,21 @@ impl Workspace {
         } else {
             "Export Timeline"
         };
-        self.export.otio = Some(Otio::PickExport(
+        self.otio = Some(Otio::PickExport(
             Picked::ask(ctx, dialogs.save_file(title, &folder, &file, &[ext])),
             ext,
         ));
     }
 
-    fn otio_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        if let Some((name, warnings)) = self.export.warnings.clone() {
+    fn otio_windows(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        live: &bridge::Bridge,
+        env: &ExportEnv<'_>,
+        out: &mut ExportOut,
+    ) {
+        if let Some((name, warnings)) = self.warnings.clone() {
             let mut open = true;
             let mut close = false;
             crate::controls::dialog::window(ctx, "Imported With Warnings", &mut open, |ui| {
@@ -2292,15 +2430,19 @@ impl Workspace {
                 });
             });
             if !open || close {
-                self.export.warnings = None;
+                self.warnings = None;
             }
         }
-        let Some(state) = self.export.otio.take() else {
+        let Some(state) = self.otio.take() else {
             return;
         };
-        let import = |ws: &mut Self, path: PathBuf, mode: ImportMode, search: Option<PathBuf>| {
+        let import = |this: &mut Self,
+                      out: &mut ExportOut,
+                      path: PathBuf,
+                      mode: ImportMode,
+                      search: Option<PathBuf>| {
             if vidcut_project::lookup::timelines::is_otioz(&path) {
-                ws.say(format!(
+                out.say = Some(format!(
                     "Unpacking the media of {}…",
                     path.file_name()
                         .map_or(String::new(), |n| n.to_string_lossy().into_owned())
@@ -2310,16 +2452,16 @@ impl Workspace {
                 path: Some(path.clone()),
                 mode,
                 search: search.into_iter().collect(),
-                flatten: ws.export.flatten,
+                flatten: this.flatten,
                 ..Default::default()
             };
             if mode == ImportMode::New {
-                params.name = Some(ws.export.import_name.trim().to_string());
-                params.bin = Some(ws.snap.pool.bin.clone());
+                params.name = Some(this.import_name.trim().to_string());
+                params.bin = Some(env.pool_bin.to_string());
             }
             Otio::Importing {
                 ask: Ask::send_request(
-                    &ws.live,
+                    live,
                     ctx,
                     Request::Timeline(TimelineCommand::TimelineImport(params)),
                 ),
@@ -2327,7 +2469,7 @@ impl Workspace {
                 mode,
             }
         };
-        self.export.otio = match state {
+        self.otio = match state {
             Otio::PickImport(p) => match p.take() {
                 None => Some(Otio::PickImport(p)),
                 Some(None) => None,
@@ -2337,10 +2479,8 @@ impl Workspace {
                 }
             },
             Otio::Choose(path, mut name) => {
-                let empty = self
-                    .project()
-                    .is_none_or(|p| !p.tracks(sheet_id).has_clips());
-                let flatten = self.export.flatten;
+                let empty = env.project.is_none_or(|p| !p.tracks(sheet_id).has_clips());
+                let flatten = self.flatten;
                 let mut choice = None;
                 let modal =
                     egui::Modal::new(egui::Id::unique("otio-import-choice")).show(ctx, |ui| {
@@ -2385,8 +2525,8 @@ impl Workspace {
                     None => Some(Otio::Choose(path, name)),
                     Some(None) => None,
                     Some(Some(mode)) => {
-                        self.export.import_name = name;
-                        Some(import(self, path, mode, None))
+                        self.import_name = name;
+                        Some(import(self, out, path, mode, None))
                     }
                 }
             }
@@ -2421,7 +2561,7 @@ impl Workspace {
                     }),
                     Some(false) => None,
                     Some(true) => {
-                        let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
+                        let (dialogs, folder) = (env.pickers, env.exports_folder());
                         Some(Otio::PickSearch {
                             picked: Picked::ask(
                                 ctx,
@@ -2436,7 +2576,7 @@ impl Workspace {
             Otio::PickSearch { picked, path, mode } => match picked.take() {
                 None => Some(Otio::PickSearch { picked, path, mode }),
                 Some(None) => None,
-                Some(Some(dir)) => Some(import(self, path, mode, Some(dir))),
+                Some(Some(dir)) => Some(import(self, out, path, mode, Some(dir))),
             },
             Otio::Importing { ask, path, mode } => match ask.take() {
                 None => Some(Otio::Importing { ask, path, mode }),
@@ -2452,7 +2592,7 @@ impl Workspace {
                         ),
                         _ => ("the timeline".to_string(), 0, 0, Vec::new()),
                     };
-                    self.say(match mode {
+                    out.say = Some(match mode {
                         ImportMode::Compound => format!("Imported {name} as a compound clip"),
                         ImportMode::Media => {
                             format!("Imported {media} media file(s) from {name}")
@@ -2460,7 +2600,7 @@ impl Workspace {
                         _ => format!("Imported {clips} clip(s) from {name}"),
                     });
                     if !warnings.is_empty() {
-                        self.export.warnings = Some((name, warnings));
+                        self.warnings = Some((name, warnings));
                     }
                     None
                 }
@@ -2470,7 +2610,7 @@ impl Workspace {
                     message: e.message,
                 }),
                 Some(Err(e)) => {
-                    self.say(format!("Import failed: {}", e.message));
+                    out.say = Some(format!("Import failed: {}", e.message));
                     None
                 }
             },
@@ -2481,13 +2621,13 @@ impl Workspace {
                     if path.extension().is_none() {
                         path.set_extension(ext);
                     }
-                    self.desk.folders.remember(Kind::Exports, &path);
+                    out.remember_exports = Some(path.clone());
                     let background = !vidcut_project::export::is_otio(&path);
                     let mut params = ExportParams::new(path);
                     params.overwrite = true;
                     params.background = background;
                     Some(Otio::Exporting(Ask::send_request(
-                        &self.live,
+                        live,
                         ctx,
                         Request::Export(ExportCommand::ExportStart(params)),
                     )))
@@ -2502,14 +2642,14 @@ impl Workspace {
                     {
                         match start.as_ref() {
                             vidcut_commands::ExportStartAnswer::Job(j) => {
-                                self.say(format!("Writing {} ({})", j.title, j.id));
+                                out.say = Some(format!("Writing {} ({})", j.title, j.id));
                             }
                             vidcut_commands::ExportStartAnswer::Queued { job, .. } => {
-                                self.say(format!("Writing the bundle ({job})"));
+                                out.say = Some(format!("Writing the bundle ({job})"));
                             }
                             vidcut_commands::ExportStartAnswer::Timeline(t) => {
                                 if let Some(o) = t.outputs.first() {
-                                    self.say(format!(
+                                    out.say = Some(format!(
                                         "Wrote {} ({} clips)",
                                         o.path.display(),
                                         o.clips
@@ -2522,27 +2662,24 @@ impl Workspace {
                     None
                 }
                 Some(Err(e)) => {
-                    self.say(format!("Export failed: {}", e.message));
+                    out.say = Some(format!("Export failed: {}", e.message));
                     None
                 }
             },
         };
     }
 
-    fn quit_window(&mut self, ctx: &egui::Context) {
-        let running = self.snap.jobs.iter().filter(|j| j.unfinished()).count();
-        if ctx.input(|i| i.viewport().close_requested())
-            && running > 0
-            && !self.export.quit_confirmed
-        {
+    fn quit_window(&mut self, ctx: &egui::Context, env: &ExportEnv<'_>) {
+        let running = env.jobs.iter().filter(|j| j.unfinished()).count();
+        if ctx.input(|i| i.viewport().close_requested()) && running > 0 && !self.quit_confirmed {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.export.confirm_quit = true;
+            self.confirm_quit = true;
         }
-        if !self.export.confirm_quit {
+        if !self.confirm_quit {
             return;
         }
         if running == 0 {
-            self.export.confirm_quit = false;
+            self.confirm_quit = false;
             return;
         }
         let modal = egui::Modal::new(egui::Id::unique("quit-while-exporting")).show(ctx, |ui| {
@@ -2551,17 +2688,17 @@ impl Workspace {
             ));
             ui.horizontal(|ui| {
                 if ui.button("Keep Running").clicked() {
-                    self.export.confirm_quit = false;
+                    self.confirm_quit = false;
                 }
                 if ui.button("Cancel Jobs and Quit").clicked() {
-                    self.export.confirm_quit = false;
-                    self.export.quit_confirmed = true;
+                    self.confirm_quit = false;
+                    self.quit_confirmed = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
         });
-        if self.export.confirm_quit && escape_cancels(ctx, &modal) {
-            self.export.confirm_quit = false;
+        if self.confirm_quit && escape_cancels(ctx, &modal) {
+            self.confirm_quit = false;
         }
     }
 }
@@ -2765,7 +2902,7 @@ pub(crate) fn job_view(
     j: &JobInfo,
     can_rewind: bool,
     live: &bridge::Bridge,
-    send: impl Fn(Request),
+    mut send: impl FnMut(Request),
 ) {
     match j.state {
         JobState::Queued => {
@@ -2894,17 +3031,17 @@ pub(crate) fn job_view(
             } else {
                 "Cancelled; nothing was written"
             }));
-            run_again(ui, j, &send);
+            run_again(ui, j, &mut send);
         }
         JobState::Failed => {
             let e = j.error.as_ref().map_or("", |e| e.message.as_str());
             ui.label(RichText::new(format!("Failed: {e}")).color(theme::colors().error));
-            run_again(ui, j, &send);
+            run_again(ui, j, &mut send);
         }
     }
 }
 
-fn run_again(ui: &mut egui::Ui, j: &JobInfo, send: &impl Fn(Request)) {
+fn run_again(ui: &mut egui::Ui, j: &JobInfo, send: &mut impl FnMut(Request)) {
     if job_method(j).is_some() && ui.small_button("Run Again").clicked() {
         send((*j.params).clone());
     }
