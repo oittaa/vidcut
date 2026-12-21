@@ -6,13 +6,13 @@ use vidcut_commands::{
 };
 use vidcut_project::model::ClipId;
 
-use super::screens::{Browsers, Screen};
 use crate::bridge::Picked;
-use crate::library::Bin;
-use crate::library::title_browser::LeftTab;
-use crate::theme::{self, Deco};
-use crate::timeline::edit_index::IndexTab;
-use crate::workspace::{BOTTOM_SHARE, Workspace};
+use crate::controls::theme::{self, Deco};
+use crate::frame::workspace::{BOTTOM_SHARE, Workspace};
+use crate::pages::screens::{Browsers, Screen};
+use crate::panels::library::Bin;
+use crate::panels::library::title_browser::LeftTab;
+use crate::panels::timeline::edit_index::IndexTab;
 
 const SIDE_WIDTH: f32 = 380.0;
 const SIDE_LEAST: f32 = 260.0;
@@ -52,9 +52,9 @@ pub(crate) enum EditLeft {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EditPage {
-    pub(super) left: Option<EditLeft>,
-    pub(super) inspector: bool,
-    pub(super) source: bool,
+    pub(crate) left: Option<EditLeft>,
+    pub(crate) inspector: bool,
+    pub(crate) source: bool,
     pub(crate) audio_track: bool,
     pub(crate) offline: bool,
     pub(crate) keyframes: bool,
@@ -62,9 +62,9 @@ pub(crate) struct EditPage {
     pub(crate) bin: Bin,
     pub(crate) bins: bool,
     pub(crate) index: IndexTab,
-    pub(super) dual: bool,
-    pub(super) full_timeline: bool,
-    pub(super) second: Browsers,
+    pub(crate) dual: bool,
+    pub(crate) full_timeline: bool,
+    pub(crate) second: Browsers,
 }
 
 impl Default for EditPage {
@@ -88,11 +88,11 @@ impl Default for EditPage {
 }
 
 impl EditPage {
-    pub(super) fn shows(&self, left: EditLeft) -> bool {
+    pub(crate) fn shows(&self, left: EditLeft) -> bool {
         self.left == Some(left)
     }
 
-    pub(super) fn flip(&mut self, left: EditLeft) {
+    pub(crate) fn flip(&mut self, left: EditLeft) {
         if self.dual {
             let on = self.second.slot(left);
             *on = !*on;
@@ -196,7 +196,7 @@ impl EditPage {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct PageClips {
+pub(crate) struct PageClips {
     path: std::path::PathBuf,
     cut: Picked<ClipId>,
     edit: Picked<ClipId>,
@@ -272,7 +272,7 @@ impl Workspace {
         let (first, second) = page.screens();
         let mut hint = None;
         match second {
-            Some(second) if !super::screens::split(&ctx) => {
+            Some(second) if !crate::pages::screens::split(&ctx) => {
                 self.edit_screen(sheet_id, ui, first, &mut hint);
                 self.second_screen(sheet_id, &ctx, second);
             }
@@ -315,7 +315,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn edit_screen(
+    pub(crate) fn edit_screen(
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,

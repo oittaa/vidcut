@@ -5,11 +5,11 @@ use vidcut_commands::{
     viewer_frame_after,
 };
 
-use super::edit_page::EditLeft;
 use crate::bridge;
-use crate::row::Row;
-use crate::theme::{self, Deco};
-use crate::workspace::Workspace;
+use crate::controls::row::Row;
+use crate::controls::theme::{self, Deco};
+use crate::frame::workspace::Workspace;
+use crate::pages::edit_page::EditLeft;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
@@ -103,7 +103,7 @@ impl Workspace {
         self.fit_row(ui, row, Self::bar_item);
     }
 
-    pub(super) fn second_bar(&mut self, ui: &mut egui::Ui, viewers: bool) {
+    pub(crate) fn second_bar(&mut self, ui: &mut egui::Ui, viewers: bool) {
         let items = if viewers { SECOND_VIEWERS } else { SECOND };
         let (left, right) = items.split_at(4);
         let row = Row {

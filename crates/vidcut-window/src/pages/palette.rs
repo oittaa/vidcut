@@ -17,14 +17,14 @@ use vidcut_settings::preferences::{
 use vidcut_settings::shortcuts::{Action, Keys, Panel, SHORTCUTS};
 
 use crate::bridge;
-use crate::export::Ask;
-use crate::theme;
-use crate::workspace::{Workspace, dim, escape_cancels, vidcut_command};
+use crate::controls::theme;
+use crate::frame::workspace::{Workspace, dim, escape_cancels, vidcut_command};
+use crate::panels::export::Ask;
 
 const MRU_CAP: usize = 20;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum PaletteFilter {
+pub(crate) enum PaletteFilter {
     #[default]
     All,
     Actions,
@@ -54,7 +54,7 @@ impl PaletteFilter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SubPicker {
+pub(crate) enum SubPicker {
     Pages,
     Layouts,
     Themes,
@@ -98,20 +98,20 @@ impl SubPicker {
 
 #[derive(Debug, Default)]
 pub(crate) struct PaletteState {
-    pub(super) open: bool,
-    pub(super) query: String,
-    pub(super) focus: bool,
-    pub(super) selected: usize,
-    pub(super) filter: PaletteFilter,
-    pub(super) picker: Option<SubPicker>,
-    pub(super) recent: VecDeque<String>,
-    pub(super) prefs_ask: Option<Ask>,
-    pub(super) prefs_state: Option<Value>,
-    pub(super) rebind_ask: Option<Ask>,
-    pub(super) capturing: Option<Action>,
-    pub(super) capture_error: Option<String>,
-    pub(super) scroll_to_selected: bool,
-    pub(super) themes_cache: Vec<(String, String)>,
+    pub(crate) open: bool,
+    pub(crate) query: String,
+    pub(crate) focus: bool,
+    pub(crate) selected: usize,
+    pub(crate) filter: PaletteFilter,
+    pub(crate) picker: Option<SubPicker>,
+    pub(crate) recent: VecDeque<String>,
+    pub(crate) prefs_ask: Option<Ask>,
+    pub(crate) prefs_state: Option<Value>,
+    pub(crate) rebind_ask: Option<Ask>,
+    pub(crate) capturing: Option<Action>,
+    pub(crate) capture_error: Option<String>,
+    pub(crate) scroll_to_selected: bool,
+    pub(crate) themes_cache: Vec<(String, String)>,
 }
 
 impl PaletteState {
@@ -167,7 +167,7 @@ struct ScoredEntry {
     positions: Vec<usize>,
 }
 
-pub(super) fn fuzzy_score(query: &str, haystack: &str) -> Option<(i32, Vec<usize>)> {
+pub(crate) fn fuzzy_score(query: &str, haystack: &str) -> Option<(i32, Vec<usize>)> {
     let query = query.trim();
     if query.is_empty() {
         return Some((0, Vec::new()));
@@ -212,7 +212,7 @@ pub(super) fn fuzzy_score(query: &str, haystack: &str) -> Option<(i32, Vec<usize
     }
 }
 
-pub(super) fn format_cli_command(project: Option<&Path>, request: &Request) -> String {
+pub(crate) fn format_cli_command(project: Option<&Path>, request: &Request) -> String {
     let method = request.method();
     let mut params = serde_json::to_value(request)
         .ok()

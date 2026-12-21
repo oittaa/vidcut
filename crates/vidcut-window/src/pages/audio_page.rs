@@ -3,8 +3,8 @@ use vidcut_project::model::SheetId;
 
 use vidcut_commands::GuiPanel;
 
-use crate::theme::{self, Deco};
-use crate::workspace::Workspace;
+use crate::controls::theme::{self, Deco};
+use crate::frame::workspace::Workspace;
 
 const METERS_HEIGHT: f32 = 220.0;
 const METERS_LEAST: f32 = 120.0;
@@ -15,11 +15,11 @@ const SIDE_WIDTH: f32 = 380.0;
 const SIDE_LEAST: f32 = 260.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct AudioPage {
-    pub(super) mixer: bool,
-    pub(super) meters: bool,
-    pub(super) media: bool,
-    pub(super) inspector: bool,
+pub(crate) struct AudioPage {
+    pub(crate) mixer: bool,
+    pub(crate) meters: bool,
+    pub(crate) media: bool,
+    pub(crate) inspector: bool,
 }
 
 impl Default for AudioPage {
@@ -34,11 +34,11 @@ impl Default for AudioPage {
 }
 
 impl AudioPage {
-    pub(super) fn open(mut self, panel: GuiPanel) -> Option<bool> {
+    pub(crate) fn open(mut self, panel: GuiPanel) -> Option<bool> {
         self.panel(panel).map(|on| *on)
     }
 
-    pub(super) fn panel(&mut self, panel: GuiPanel) -> Option<&mut bool> {
+    pub(crate) fn panel(&mut self, panel: GuiPanel) -> Option<&mut bool> {
         match panel {
             GuiPanel::Mixer => Some(&mut self.mixer),
             GuiPanel::Meters => Some(&mut self.meters),
@@ -156,12 +156,13 @@ impl Workspace {
                         .map_or(0, |p| p.vcas().len());
                     if vca_count > 0 {
                         let avail = ui.available_rect_before_wrap();
-                        let min_vca = crate::timeline::vca_tracks::ROW_HEIGHT + 4.0;
+                        let min_vca = crate::panels::timeline::vca_tracks::ROW_HEIGHT + 4.0;
                         let min_timeline = 120.0;
                         let sep_h = 6.0;
-                        let default_h =
-                            (vca_count as f32 * crate::timeline::vca_tracks::ROW_HEIGHT + 4.0)
-                                .min(crate::timeline::vca_tracks::PANEL_MAX);
+                        let default_h = (vca_count as f32
+                            * crate::panels::timeline::vca_tracks::ROW_HEIGHT
+                            + 4.0)
+                            .min(crate::panels::timeline::vca_tracks::PANEL_MAX);
                         let max_vca = (avail.height() - min_timeline - sep_h).max(min_vca);
                         let h = self
                             .timeline

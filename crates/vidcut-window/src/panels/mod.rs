@@ -1,0 +1,14 @@
+pub(crate) mod color;
+pub(crate) mod color_groups;
+pub(crate) mod export;
+pub(crate) mod gallery;
+pub(crate) mod inspector;
+pub(crate) mod keyframe_editor;
+pub(crate) mod library;
+pub(crate) mod node_editor;
+pub(crate) mod pool;
+pub(crate) mod scopes;
+pub(crate) mod sound;
+pub(crate) mod text;
+pub(crate) mod timeline;
+pub(crate) mod viewer;

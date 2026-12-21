@@ -1,33 +1,10 @@
 #![recursion_limit = "256"]
 
-mod app;
 mod bridge;
-mod color;
-mod desk;
-mod dialog;
-mod dialogs;
-mod export;
-mod folders;
-mod inspector;
-mod kept;
-mod keyboard;
-mod keyframe_editor;
-mod library;
-mod number;
+mod controls;
+mod frame;
 mod pages;
-mod pool;
-mod reach;
-mod row;
-mod shortcuts;
-mod sound;
-mod text;
-mod theme;
-mod tiles;
-mod timeline;
-mod video;
-mod viewer;
-mod window;
-mod workspace;
+mod panels;
 
 use eframe::egui;
 use vidcut_base::{Error, ErrorCode, Result};
@@ -44,7 +21,7 @@ pub(crate) fn now_ms() -> u64 {
 pub fn run(start: bridge::Start, wrap: Wrap) -> Result<()> {
     use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
     use eframe::wgpu;
-    let window = window::Window::load();
+    let window = frame::window::Window::load();
     let viewport = window.builder(
         egui::ViewportBuilder::default()
             .with_title("vidcut")
@@ -89,7 +66,7 @@ pub fn run(start: bridge::Start, wrap: Wrap) -> Result<()> {
         "vidcut",
         options,
         Box::new(move |cc| {
-            app::App::new(cc, start, window)
+            frame::app::App::new(cc, start, window)
                 .map(|a| {
                     let live = a.live();
                     wrap(Box::new(a), live)

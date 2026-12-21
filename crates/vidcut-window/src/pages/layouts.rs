@@ -2,12 +2,12 @@ use eframe::egui;
 use vidcut_commands::{GuiPanel, LayoutPreset, MediaCommand, PoolSet, Request, WindowCommand};
 use vidcut_project::model::SheetId;
 
-use super::edit_page::EditLeft;
 use crate::bridge;
-use crate::library::title_browser::LeftTab;
-use crate::workspace::{Workspace, dim};
+use crate::frame::workspace::{Workspace, dim};
+use crate::pages::edit_page::EditLeft;
+use crate::panels::library::title_browser::LeftTab;
 
-pub(super) const KNOWN_PANELS: [&str; 27] = [
+pub(crate) const KNOWN_PANELS: [&str; 27] = [
     "primaries",
     "timeline",
     "color-timeline",
@@ -38,10 +38,10 @@ pub(super) const KNOWN_PANELS: [&str; 27] = [
 ];
 
 #[derive(Debug, Clone)]
-pub(super) struct LayoutSaveDialog {
-    pub(super) name: String,
-    pub(super) overwrite: bool,
-    pub(super) focus: bool,
+pub(crate) struct LayoutSaveDialog {
+    pub(crate) name: String,
+    pub(crate) overwrite: bool,
+    pub(crate) focus: bool,
 }
 
 fn left_tab_key(tab: LeftTab) -> &'static str {
@@ -95,7 +95,7 @@ fn panel_px(ratio: f32, extent: f32, default_px: f32) -> f32 {
     }
 }
 
-pub(super) fn preset_with_known_panels(preset: &LayoutPreset) -> LayoutPreset {
+pub(crate) fn preset_with_known_panels(preset: &LayoutPreset) -> LayoutPreset {
     let mut clean = preset.clone().sanitized();
     clean.panels = known_panels(&clean.panels);
     clean
@@ -188,7 +188,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn sync_layout_pool(&mut self, preset: &LayoutPreset) {
+    pub(crate) fn sync_layout_pool(&mut self, preset: &LayoutPreset) {
         if self.project().is_some()
             && (self.snap.pool.view != preset.pool_view
                 || self.snap.pool.sort != preset.pool_sort
@@ -243,7 +243,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn layout_button_label(&self) -> String {
+    pub(crate) fn layout_button_label(&self) -> String {
         if self.pages.active_layout.is_empty() {
             "Layout".into()
         } else if self.layout_modified() {
@@ -253,7 +253,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn layout_menu_contents(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn layout_menu_contents(&mut self, ui: &mut egui::Ui) {
         let saved = self.pages.saved_layouts.clone();
         if saved.is_empty() {
             ui.label(dim("No Saved Layouts"));
@@ -308,19 +308,19 @@ impl Workspace {
         let Some(mut dialog) = self.pages.layout_save.take() else {
             return;
         };
-        let prompt = crate::dialog::NamePrompt {
+        let prompt = crate::controls::dialog::NamePrompt {
             title: "Save Layout",
             form_id: "save-layout-form",
             ok: "Save",
             empty_why: Some("enter a layout name"),
         };
-        let answer = crate::dialog::name_window(
+        let answer = crate::controls::dialog::name_window(
             ctx,
             prompt,
             &mut dialog.name,
             &mut dialog.focus,
             |ui, _| {
-                crate::dialog::row(ui, "Existing", |ui| {
+                crate::controls::dialog::row(ui, "Existing", |ui| {
                     ui.checkbox(&mut dialog.overwrite, "Overwrite Existing");
                 });
             },
@@ -339,13 +339,13 @@ impl Workspace {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum LayoutSync {
+pub(crate) enum LayoutSync {
     Unchanged,
     ClearPreset,
     LoadPreset(String),
 }
 
-pub(super) fn sync_layout_prefs_step(
+pub(crate) fn sync_layout_prefs_step(
     rev: &mut u64,
     locked: &mut bool,
     active: &mut String,
@@ -434,7 +434,7 @@ impl crate::pages::PagesUi {
         }
     }
 
-    pub(super) fn open_layout_save(&mut self) {
+    pub(crate) fn open_layout_save(&mut self) {
         self.layout_save = Some(LayoutSaveDialog {
             name: self.active_layout.clone(),
             overwrite: !self.active_layout.is_empty(),

@@ -3,22 +3,22 @@ use vidcut_project::model::SheetId;
 
 use vidcut_commands::{Page, Request, WindowCommand};
 
-use super::edit_page::{EditLeft, EditPage};
 use crate::bridge;
 use crate::bridge::Screens;
-use crate::window::Separate;
-use crate::workspace::Workspace;
+use crate::frame::window::Separate;
+use crate::frame::workspace::Workspace;
+use crate::pages::edit_page::{EditLeft, EditPage};
 
 const ULTRA_WIDE: f32 = 2.0;
 
-pub(super) const SECOND: Separate = Separate {
+pub(crate) const SECOND: Separate = Separate {
     title: "Second Screen",
     file: "window-second-screen.json",
     size: [1280.0, 720.0],
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Screen {
+pub(crate) enum Screen {
     Whole,
     Timeline,
     Primary,
@@ -27,20 +27,20 @@ pub(super) enum Screen {
 }
 
 impl Screen {
-    pub(super) fn has_viewers(self) -> bool {
+    pub(crate) fn has_viewers(self) -> bool {
         matches!(self, Self::Whole | Self::Primary | Self::SecondaryViewers)
     }
 
-    pub(super) fn has_pool(self) -> bool {
+    pub(crate) fn has_pool(self) -> bool {
         matches!(self, Self::Secondary | Self::SecondaryViewers)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Browsers {
-    pub(super) media: bool,
-    pub(super) effects: bool,
-    pub(super) index: bool,
+pub(crate) struct Browsers {
+    pub(crate) media: bool,
+    pub(crate) effects: bool,
+    pub(crate) index: bool,
 }
 
 impl Default for Browsers {
@@ -54,11 +54,11 @@ impl Default for Browsers {
 }
 
 impl Browsers {
-    pub(super) fn get(mut self, left: EditLeft) -> bool {
+    pub(crate) fn get(mut self, left: EditLeft) -> bool {
         *self.slot(left)
     }
 
-    pub(super) fn slot(&mut self, left: EditLeft) -> &mut bool {
+    pub(crate) fn slot(&mut self, left: EditLeft) -> &mut bool {
         match left {
             EditLeft::Media => &mut self.media,
             EditLeft::Effects => &mut self.effects,
@@ -68,7 +68,7 @@ impl Browsers {
 }
 
 impl EditPage {
-    pub(super) fn screens(&self) -> (Screen, Option<Screen>) {
+    pub(crate) fn screens(&self) -> (Screen, Option<Screen>) {
         match (self.dual, self.full_timeline) {
             (false, _) => (Screen::Whole, None),
             (true, false) => (Screen::Primary, Some(Screen::Secondary)),
@@ -84,19 +84,19 @@ impl EditPage {
     }
 }
 
-pub(super) fn split(ctx: &egui::Context) -> bool {
+pub(crate) fn split(ctx: &egui::Context) -> bool {
     ctx.input_for(ViewportId::ROOT, |i| i.viewport().monitor_size)
         .is_some_and(|m| m.x > m.y * ULTRA_WIDE)
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Map {
+pub(crate) struct Map {
     scale: f32,
     offset: Vec2,
 }
 
 impl Map {
-    pub(super) fn to_root(ctx: &egui::Context) -> Option<Self> {
+    pub(crate) fn to_root(ctx: &egui::Context) -> Option<Self> {
         let (here, ppp) = ctx.input(|i| (i.viewport().inner_rect, i.pixels_per_point));
         let (root, root_ppp) = ctx.input_for(ViewportId::ROOT, |i| {
             (i.viewport().inner_rect, i.pixels_per_point)
@@ -124,12 +124,12 @@ fn pointer_id() -> egui::Id {
     egui::Id::unique("vidcut-forwarded-pointer")
 }
 
-pub(super) struct Display {
-    pub(super) name: String,
+pub(crate) struct Display {
+    pub(crate) name: String,
     rect: Rect,
 }
 
-pub(super) fn displays() -> Vec<Display> {
+pub(crate) fn displays() -> Vec<Display> {
     let mut found: Vec<Display> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let all = native::displays();
@@ -337,7 +337,7 @@ impl Workspace {
         ui.menu_button("Primary Display", |ui| {
             let all = displays();
             if all.is_empty() {
-                crate::dialog::why(ui, "this system lists no displays");
+                crate::controls::dialog::why(ui, "this system lists no displays");
             }
             for d in all {
                 let now = self.pages.primary_display.as_deref() == Some(d.name.as_str());
@@ -357,7 +357,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn second_screen(
+    pub(crate) fn second_screen(
         &mut self,
         sheet_id: &SheetId,
         ctx: &egui::Context,
@@ -367,19 +367,26 @@ impl Workspace {
         let mut window = std::mem::take(&mut self.pages.second_window);
         let mut open = true;
         self.pages.second_drawn = true;
-        crate::dialog::separate_window(ctx, &mut window, owner, &SECOND, &mut open, |ui| {
-            let idle = self.timeline.drag().is_none();
-            let mut hint = None;
-            self.edit_screen(sheet_id, ui, screen, &mut hint);
-            self.media_drag_overlay(ui.ctx());
-            self.take_dropped(ui.ctx());
-            if let Some(hint) = hint {
-                self.drop_hint(ui.ctx(), hint);
-            }
-            if let Some(map) = Map::to_root(ui.ctx()) {
-                self.hand_to_root(ui.ctx(), map, (idle, screen.has_viewers()));
-            }
-        });
+        crate::controls::dialog::separate_window(
+            ctx,
+            &mut window,
+            owner,
+            &SECOND,
+            &mut open,
+            |ui| {
+                let idle = self.timeline.drag().is_none();
+                let mut hint = None;
+                self.edit_screen(sheet_id, ui, screen, &mut hint);
+                self.media_drag_overlay(ui.ctx());
+                self.take_dropped(ui.ctx());
+                if let Some(hint) = hint {
+                    self.drop_hint(ui.ctx(), hint);
+                }
+                if let Some(map) = Map::to_root(ui.ctx()) {
+                    self.hand_to_root(ui.ctx(), map, (idle, screen.has_viewers()));
+                }
+            },
+        );
         self.pages.second_window = window;
         if !open {
             self.pages.edit.dual = false;
@@ -446,7 +453,7 @@ mod native {
     };
     use windows_sys::core::BOOL;
 
-    pub(super) const PHYSICAL: bool = true;
+    pub(crate) const PHYSICAL: bool = true;
 
     fn text(wide: &[u16]) -> String {
         let n = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
@@ -542,7 +549,7 @@ mod native {
         1
     }
 
-    pub(super) fn displays() -> Vec<(String, Rect)> {
+    pub(crate) fn displays() -> Vec<(String, Rect)> {
         let mut found: Vec<(String, RECT)> = Vec::new();
         // SAFETY: each runs only during this call, and found outlives it.
         unsafe {
@@ -578,9 +585,9 @@ mod native {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSScreen;
 
-    pub(super) const PHYSICAL: bool = false;
+    pub(crate) const PHYSICAL: bool = false;
 
-    pub(super) fn displays() -> Vec<(String, Rect)> {
+    pub(crate) fn displays() -> Vec<(String, Rect)> {
         let Some(mtm) = MainThreadMarker::new() else {
             return Vec::new();
         };
@@ -608,9 +615,9 @@ mod native {
 mod native {
     use eframe::egui::Rect;
 
-    pub(super) const PHYSICAL: bool = false;
+    pub(crate) const PHYSICAL: bool = false;
 
-    pub(super) fn displays() -> Vec<(String, Rect)> {
+    pub(crate) fn displays() -> Vec<(String, Rect)> {
         Vec::new()
     }
 }
