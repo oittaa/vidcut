@@ -12,10 +12,11 @@ use vidcut_project::model::{
 use vidcut_project::time::{Rational, STANDARD_RATES, TimeSpec};
 
 use crate::bridge;
+use crate::controls::dialog::near_center;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::export::{Ask, Picked, near_center};
+use crate::panels::export::{Ask, Picked};
 use vidcut_project::lookup;
 
 const SIZES: [(&str, u32, u32); 7] = [

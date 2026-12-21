@@ -676,11 +676,6 @@ if [[ -n "$win_root_err" ]]; then
   exit 1
 fi
 cat > "$tmp_check/step26_allow" <<'STEP26_ALLOW'
-controls/dialog.rs upward
-controls/kept.rs upward
-controls/row.rs upward
-controls/tiles.rs upward
-controls/video.rs upward
 pages/audio_page.rs upward
 pages/bar.rs upward
 pages/color_page/nodes.rs upward

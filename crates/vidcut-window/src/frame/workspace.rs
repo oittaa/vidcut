@@ -165,10 +165,7 @@ fn edited_text(edited: &LocalTime, today: &LocalTime) -> String {
     }
 }
 
-pub(crate) fn wake(ctx: &egui::Context) -> bridge::Wake {
-    let ctx = ctx.clone();
-    Arc::new(move || ctx.request_repaint())
-}
+pub(crate) use crate::controls::video::wake;
 
 fn decoding(hwdec: &str) -> Option<String> {
     Some(match hwdec {
@@ -182,6 +179,33 @@ fn decoding(hwdec: &str) -> Option<String> {
 }
 
 impl Workspace {
+    pub(crate) fn fit_row<T: Copy + PartialEq>(
+        &mut self,
+        ui: &mut egui::Ui,
+        row: crate::controls::row::Row<T>,
+        draw: impl FnMut(&mut Self, &mut egui::Ui, T) -> egui::Response,
+    ) {
+        crate::controls::row::fit_row(self, ui, row, draw);
+    }
+
+    pub(crate) fn kept(
+        &mut self,
+        ui: &mut egui::Ui,
+        name: &'static str,
+        own: impl std::hash::Hash,
+        draw: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        crate::controls::kept::kept_in(
+            self,
+            |ws| &mut ws.desk.kept,
+            |ws| (&mut ws.desk.kept, ws.desk.tiles.as_deref()),
+            ui,
+            name,
+            own,
+            draw,
+        );
+    }
+
     pub(crate) fn new(live: bridge::Bridge) -> Self {
         let options = crate::panels::timeline::load_options();
         let offline_compare = options.offline_compare;
@@ -1797,7 +1821,7 @@ impl Workspace {
 
     fn keys(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         profiling::function_scope!();
-        crate::controls::dialog::take_forwarded_keys(ctx);
+        crate::frame::window::take_forwarded_keys(ctx);
         self.key_focus(ctx);
         if vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
             ctx.input(|i| {

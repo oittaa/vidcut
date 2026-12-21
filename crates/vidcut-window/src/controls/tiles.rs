@@ -7,11 +7,15 @@ use vidcut_project::model::{MediaId, Project};
 use vidcut_project::pace::Pace;
 
 use crate::bridge::{Picture, Sheets, Strips};
-use crate::panels::timeline::Board;
+
+pub(crate) trait TilePages {
+    fn add_page(&mut self, id: TextureId, view: &wgpu::TextureView);
+    fn drop_page(&mut self, id: TextureId);
+}
 
 struct Registered<'a> {
     render: &'a RenderState,
-    board: &'a mut Board,
+    board: &'a mut dyn TilePages,
 }
 
 impl Sheets for Registered<'_> {
@@ -36,7 +40,7 @@ impl Sheets for Registered<'_> {
 
 pub(crate) fn begin_frame(
     strips: &mut dyn Strips,
-    (render, board): (&RenderState, &mut Board),
+    (render, board): (&RenderState, &mut dyn TilePages),
     p: Option<&Project>,
     thumbs: &HashSet<MediaId>,
 ) {

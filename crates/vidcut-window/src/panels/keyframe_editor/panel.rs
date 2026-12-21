@@ -1338,7 +1338,7 @@ impl Workspace {
             let owner = self.desk.main_window;
             let mut window = std::mem::take(&mut self.keys.window);
             let mut open = true;
-            crate::controls::dialog::separate_window(
+            crate::frame::window::separate_window(
                 ctx,
                 &mut window,
                 owner,

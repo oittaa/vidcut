@@ -367,26 +367,19 @@ impl Workspace {
         let mut window = std::mem::take(&mut self.pages.second_window);
         let mut open = true;
         self.pages.second_drawn = true;
-        crate::controls::dialog::separate_window(
-            ctx,
-            &mut window,
-            owner,
-            &SECOND,
-            &mut open,
-            |ui| {
-                let idle = self.timeline.drag().is_none();
-                let mut hint = None;
-                self.edit_screen(sheet_id, ui, screen, &mut hint);
-                self.media_drag_overlay(ui.ctx());
-                self.take_dropped(ui.ctx());
-                if let Some(hint) = hint {
-                    self.drop_hint(ui.ctx(), hint);
-                }
-                if let Some(map) = Map::to_root(ui.ctx()) {
-                    self.hand_to_root(ui.ctx(), map, (idle, screen.has_viewers()));
-                }
-            },
-        );
+        crate::frame::window::separate_window(ctx, &mut window, owner, &SECOND, &mut open, |ui| {
+            let idle = self.timeline.drag().is_none();
+            let mut hint = None;
+            self.edit_screen(sheet_id, ui, screen, &mut hint);
+            self.media_drag_overlay(ui.ctx());
+            self.take_dropped(ui.ctx());
+            if let Some(hint) = hint {
+                self.drop_hint(ui.ctx(), hint);
+            }
+            if let Some(map) = Map::to_root(ui.ctx()) {
+                self.hand_to_root(ui.ctx(), map, (idle, screen.has_viewers()));
+            }
+        });
         self.pages.second_window = window;
         if !open {
             self.pages.edit.dual = false;

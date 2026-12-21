@@ -7,9 +7,29 @@ use vidcut_project::scopes::CurveHistogramBins;
 use vidcut_settings::preferences::Scope;
 
 use crate::bridge::{self, Card, CellFrame, Shots, Target, Wanted};
-use crate::frame::workspace::wake;
-use crate::panels::color::{NodeShots, ScopePictures};
-use crate::panels::viewer::Picture;
+
+pub(crate) fn wake(ctx: &egui::Context) -> bridge::Wake {
+    let ctx = ctx.clone();
+    Arc::new(move || ctx.request_repaint())
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Picture {
+    pub(crate) texture: Option<egui::TextureId>,
+    pub(crate) has_frame: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ScopePictures {
+    pub(crate) textures: Vec<(vidcut_settings::preferences::Scope, egui::TextureId)>,
+    pub(crate) colors: vidcut_project::model::TimelineSpace,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct NodeShots {
+    pub(crate) texture: Option<egui::TextureId>,
+    pub(crate) cells: Vec<(u32, egui::Rect, egui::Vec2)>,
+}
 
 #[derive(Default)]
 struct Shown(Option<(u64, TextureId)>);

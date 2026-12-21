@@ -877,14 +877,6 @@ fn command(project: &Path, p: &ExportParams) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn near_center(ctx: &egui::Context, w: f32, h: f32) -> egui::Pos2 {
-    let r = ctx.content_rect();
-    egui::pos2(
-        (r.center().x - w / 2.0).max(r.left() + 8.0),
-        (r.center().y - h / 2.0).max(r.top() + 40.0),
-    )
-}
-
 fn clock(secs: f64) -> String {
     let s = secs.max(0.0).round() as u64;
     if s >= 3600 {
@@ -2434,7 +2426,7 @@ impl Workspace {
         let mut open = true;
         let owner = self.desk.main_window;
         let mut window = std::mem::take(&mut self.export.jobs_window);
-        crate::controls::dialog::separate_window(ctx, &mut window, owner, &JOBS, &mut open, |ui| {
+        crate::frame::window::separate_window(ctx, &mut window, owner, &JOBS, &mut open, |ui| {
             if jobs.is_empty() {
                 ui.label(dim("No jobs yet. Jobs from the CLI show here too."));
             }

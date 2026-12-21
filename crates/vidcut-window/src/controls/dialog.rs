@@ -1,9 +1,14 @@
 use eframe::egui::{self, RichText};
-use eframe::wgpu::rwh::RawWindowHandle;
 
 use crate::controls::theme;
-use crate::frame::window::{Separate, Tool};
-use crate::panels::export::near_center;
+
+pub(crate) fn near_center(ctx: &egui::Context, w: f32, h: f32) -> egui::Pos2 {
+    let r = ctx.content_rect();
+    egui::pos2(
+        (r.center().x - w / 2.0).max(r.left() + 8.0),
+        (r.center().y - h / 2.0).max(r.top() + 40.0),
+    )
+}
 
 pub(crate) const WIDTH: f32 = 420.0;
 const LABEL: f32 = 100.0;
@@ -72,116 +77,6 @@ pub(crate) fn tool_window<R>(
             add(ui)
         })
         .and_then(|r| r.inner)
-}
-
-pub(crate) fn separate_window<R>(
-    ctx: &egui::Context,
-    tool: &mut Tool,
-    owner: Option<RawWindowHandle>,
-    spec: &Separate,
-    open: &mut bool,
-    add: impl FnOnce(&mut egui::Ui) -> R,
-) -> Option<R> {
-    held_window(ctx, tool, owner, spec, open, false, add).0
-}
-
-pub(crate) fn held_window<R>(
-    ctx: &egui::Context,
-    tool: &mut Tool,
-    owner: Option<RawWindowHandle>,
-    spec: &Separate,
-    open: &mut bool,
-    hold: bool,
-    add: impl FnOnce(&mut egui::Ui) -> R,
-) -> (Option<R>, bool) {
-    if !*open {
-        tool.close();
-        return (None, false);
-    }
-    let builder = tool.builder(ctx, spec);
-    let mut add = Some(add);
-    let (inner, close) = ctx.show_viewport_immediate(
-        egui::ViewportId::from_hash_of(spec.title),
-        builder,
-        |ui, class| {
-            let separate = class != egui::ViewportClass::EmbeddedWindow;
-            if separate {
-                tool.watch(ui.ctx(), spec, owner);
-            }
-            let frame = egui::Frame::NONE
-                .fill(ui.visuals().window_fill)
-                .inner_margin(ui.style().spacing.window_margin);
-            let inner = egui::CentralPanel::default()
-                .frame(frame)
-                .show(ui, |ui| add.take().map(|add| add(ui)))
-                .inner;
-            if separate {
-                forward_keys(ui.ctx());
-            }
-            let close = separate && ui.input(|i| i.viewport().close_requested());
-            if close && hold {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            }
-            (inner, close)
-        },
-    );
-    if close && !hold {
-        *open = false;
-        tool.close();
-    }
-    (inner, close && hold)
-}
-
-#[derive(Clone, Default)]
-struct Forwarded {
-    events: Vec<egui::Event>,
-    modifiers: egui::Modifiers,
-}
-
-fn forwarded() -> egui::Id {
-    egui::Id::unique("vidcut-forwarded-keys")
-}
-
-fn forward_keys(ctx: &egui::Context) {
-    if ctx.egui_wants_keyboard_input() {
-        return;
-    }
-    let (events, modifiers) = ctx.input(|i| {
-        let keys = i.events.iter().filter(|e| {
-            matches!(
-                e,
-                egui::Event::Key { .. }
-                    | egui::Event::Text(_)
-                    | egui::Event::Copy
-                    | egui::Event::Cut
-                    | egui::Event::Paste(_)
-            )
-        });
-        (keys.cloned().collect::<Vec<_>>(), i.modifiers)
-    });
-    if events.is_empty() {
-        return;
-    }
-    ctx.data_mut(|d| {
-        let f = d.get_temp_mut_or_default::<Forwarded>(forwarded());
-        f.events.extend(events);
-        f.modifiers = modifiers;
-    });
-    ctx.request_repaint_of(egui::ViewportId::ROOT);
-}
-
-pub(crate) fn take_forwarded_keys(ctx: &egui::Context) {
-    let Some(f) = ctx.data_mut(|d| d.remove_temp::<Forwarded>(forwarded())) else {
-        return;
-    };
-    if ctx.egui_wants_keyboard_input() {
-        return;
-    }
-    ctx.input_mut(|i| {
-        i.events.extend(f.events);
-        i.modifiers = f.modifiers;
-    });
 }
 
 pub(crate) fn form(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {

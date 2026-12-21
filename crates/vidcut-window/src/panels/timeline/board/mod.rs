@@ -588,7 +588,19 @@ impl Board {
             shared.pages.remove(&id);
         }
     }
+}
 
+impl crate::controls::tiles::TilePages for Board {
+    fn add_page(&mut self, id: TextureId, page: &wgpu::TextureView) {
+        Self::add_page(self, id, page);
+    }
+
+    fn drop_page(&mut self, id: TextureId) {
+        Self::drop_page(self, id);
+    }
+}
+
+impl Board {
     pub(super) fn stage(
         &mut self,
         sheet_id: &SheetId,
