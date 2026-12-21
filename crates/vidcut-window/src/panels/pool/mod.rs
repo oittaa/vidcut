@@ -782,11 +782,15 @@ impl PoolOut {
 }
 
 fn format_src_tc(p: Option<&Project>, frames: i64) -> String {
-    let (fps, drop) = p.map_or(
-        (vidcut_project::time::Rational::new(24, 1).unwrap(), false),
-        |p| (p.fps(), p.settings.counts_drop_frame()),
-    );
-    vidcut_project::time::format_timecode(frames, fps, 0, drop)
+    match p {
+        Some(p) => p.length_timecode(frames),
+        None => vidcut_project::time::format_timecode(
+            frames,
+            vidcut_project::time::Rational::new(24, 1).unwrap(),
+            0,
+            false,
+        ),
+    }
 }
 
 impl PoolUi {
