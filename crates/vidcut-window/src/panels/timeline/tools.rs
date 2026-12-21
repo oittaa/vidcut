@@ -18,13 +18,11 @@ use vidcut_settings::shortcuts::Action;
 use super::board::{Item, Of, Spot, Stage};
 use super::{EditSel, Side};
 use crate::bridge;
-use crate::bridge::{Audition, MAX_SPEED, PlayerId};
+use crate::bridge::{Audition, MAX_SPEED};
 use crate::controls::ask::Ask;
 use crate::controls::jkl::Jkl;
 use crate::controls::number::{Number, slider};
 use crate::controls::theme::dim;
-use crate::frame::shortcuts::Fired;
-use crate::frame::workspace::Workspace;
 use crate::panels::timeline::geometry::{Bands, Rows, Scale, TrackRect};
 use vidcut_project::lookup::furthest;
 use vidcut_project::model::Edge;
@@ -640,15 +638,64 @@ fn silence_reads(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -> Value {
     serde_json::to_value((p.fps(), read)).unwrap_or(Value::Null)
 }
 
-impl Workspace {
-    pub(super) fn silence_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.timeline.silence.take() else {
-            return;
+pub(crate) struct ToolsEnv<'a> {
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) shown: Option<std::sync::Arc<Project>>,
+    pub(crate) snap: &'a crate::bridge::Snapshot,
+    pub(crate) live: &'a bridge::Bridge,
+    pub(crate) page: Page,
+    pub(crate) fps: vidcut_project::time::Rational,
+    pub(crate) linked: bool,
+    pub(crate) ripple: super::edits::Ripple,
+    pub(crate) drawn_playhead: i64,
+}
+
+impl ToolsEnv<'_> {
+    fn src_tc(&self, frame: i64) -> String {
+        match self.project {
+            Some(p) => p.length_timecode(frame),
+            None => vidcut_project::time::format_timecode(frame, self.fps, 0, false),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ToolsOut {
+    pub(crate) send: Vec<(Vec<Request>, Option<String>)>,
+    pub(crate) seek: Vec<(i64, bool)>,
+    pub(crate) show_timeline: bool,
+    pub(crate) nudge_edits: Option<i64>,
+    pub(crate) set_edit_side: Option<Side>,
+    pub(crate) trim_sent: Option<Project>,
+}
+
+pub(crate) struct DynamicKeys {
+    pub(crate) stop: bool,
+    pub(crate) play_or_stop: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SilenceKeys {
+    pub(crate) mark_clip: bool,
+    pub(crate) prev_key: bool,
+    pub(crate) next_key: bool,
+}
+
+impl crate::panels::timeline::TimelineView {
+    pub(crate) fn silence_window(
+        &mut self,
+        env: &ToolsEnv<'_>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> ToolsOut {
+        let mut out = ToolsOut::default();
+        let Some(mut d) = self.silence.take() else {
+            return out;
         };
-        let bindings = self.snap.bindings.clone();
-        let rev = self.project().map(|p| p.rev);
+        let bindings = env.snap.bindings.clone();
+        let rev = env.project.map(|p| p.rev);
         if std::mem::replace(&mut d.rev, rev) != rev {
-            let reads = self.project().map(|p| silence_reads(p, sheet_id, &d.clips));
+            let reads = env.project.map(|p| silence_reads(p, sheet_id, &d.clips));
             if d.reads != reads {
                 d.reads = reads;
                 d.forget_found();
@@ -695,16 +742,16 @@ impl Workspace {
             d.asked = Some((
                 params.clone(),
                 Ask::send_request_dry(
-                    &self.live,
+                    env.live,
                     ctx,
                     Request::Edit(EditCommand::EditRippleDeleteSilence(params.clone())),
                 ),
             ));
         }
-        self.silence_skips(&mut d);
+        self.silence_skips(env, &mut d);
         let mut open = true;
         let (mut remove, mut select_ranges, mut cancel) = (false, false, false);
-        let fps = self.fps().as_f64().max(1.0);
+        let fps = env.fps.as_f64().max(1.0);
         let what = match d.clips.as_slice() {
             [one] => one.to_string(),
             many => format!("{} clips", many.len()),
@@ -715,7 +762,7 @@ impl Workspace {
             true => ("what isn't speech", "spoken", "Finding speech…"),
         };
         let edited = d.edited();
-        let others = self.project().is_some_and(|p| {
+        let others = env.project.is_some_and(|p| {
             d.cut().any(|s| {
                 let own = p.find_clip(sheet_id, s.clip).map(|(ti, _)| ti);
                 p.tracks(sheet_id).iter().enumerate().any(|(ti, t)| {
@@ -852,7 +899,7 @@ impl Workspace {
                         };
                         ui.label(format!(
                             "Removes {n}{of} parts, {}: the red stripes.",
-                            self.src_tc(frames),
+                            env.src_tc(frames),
                         ));
                     }
                 }
@@ -895,12 +942,15 @@ impl Workspace {
             d.keep(before);
         }
         if remove || select_ranges || cancel || !open {
-            self.live.preview(crate::bridge::Preview::Skip(None));
+            env.live.preview(crate::bridge::Preview::Skip(None));
         }
         if remove {
-            self.send_request(Request::Edit(EditCommand::EditRippleDeleteSilence(
-                d.remove_params(),
-            )));
+            out.send.push((
+                vec![Request::Edit(EditCommand::EditRippleDeleteSilence(
+                    d.remove_params(),
+                ))],
+                None,
+            ));
         } else if select_ranges {
             let ranges = d
                 .cut()
@@ -909,92 +959,103 @@ impl Workspace {
                     end: RangeEnd::At(TimeSpec::Frames(s.end)),
                 })
                 .collect();
-            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
-                SelectionSet {
-                    ranges: Some(ranges),
-                    ..Default::default()
-                },
-            )));
+            out.send.push((
+                vec![Request::Timeline(TimelineCommand::SelectionSet(
+                    SelectionSet {
+                        ranges: Some(ranges),
+                        ..Default::default()
+                    },
+                ))],
+                None,
+            ));
         } else if open && !cancel {
-            self.timeline.silence = Some(d);
+            self.silence = Some(d);
         }
+        out
     }
 
-    fn silence_skips(&mut self, d: &mut SilenceDialog) {
+    fn silence_skips(&mut self, env: &ToolsEnv<'_>, d: &mut SilenceDialog) {
         if d.held.is_some() || d.skipped.as_ref() == Some(&d.stripes) {
             return;
         }
         d.skipped = Some(d.stripes.clone());
         let spans = d.spans();
-        self.live.preview(crate::bridge::Preview::Skip(
+        env.live.preview(crate::bridge::Preview::Skip(
             (!spans.is_empty()).then_some(spans),
         ));
     }
 
-    pub(super) fn silence_keys(&mut self, fired: &Fired) {
-        let at = self.drawn_playhead();
-        let Some(d) = &mut self.timeline.silence else {
-            return;
+    pub(crate) fn silence_keys(&mut self, env: &ToolsEnv<'_>, keys: SilenceKeys) -> ToolsOut {
+        let mut out = ToolsOut::default();
+        let at = env.drawn_playhead;
+        let Some(d) = &mut self.silence else {
+            return out;
         };
-        if fired.pressed(Action::MarkClip)
+        if keys.mark_clip
             && let Some(i) = d.at(at)
         {
             d.mark();
             d.stripes[i].keep ^= true;
         }
-        let dir = match (
-            fired.pressed(Action::PreviousKeyframe),
-            fired.pressed(Action::NextKeyframe),
-        ) {
+        let dir = match (keys.prev_key, keys.next_key) {
             (true, false) => -1,
             (false, true) => 1,
-            _ => return,
+            _ => return out,
         };
         if let Some(to) = d.next(at, dir) {
-            self.show_timeline();
-            self.seek(PlayerId::Timeline, to, false);
-            let from = self.snap.timeline.position;
-            self.timeline.landing = Some((to, std::time::Instant::now(), from));
+            out.show_timeline = true;
+            out.seek.push((to, false));
+            let from = env.snap.timeline.position;
+            self.landing = Some((to, std::time::Instant::now(), from));
         }
+        out
     }
 
-    pub(crate) fn dynamic_way(&self) -> (DynamicMode, bool, super::edits::Ripple) {
-        (
-            self.timeline.options.dynamic_mode,
-            !self.linked_selection(),
-            self.trim_ripple(),
-        )
+    pub(crate) fn dynamic_way(
+        &self,
+        env: &ToolsEnv<'_>,
+    ) -> (DynamicMode, bool, super::edits::Ripple) {
+        (self.options.dynamic_mode, !env.linked, env.ripple)
     }
 
-    pub(crate) fn dynamic_target(&self, sheet_id: &SheetId) -> Option<DynamicTarget> {
-        let edits = self.timeline.selected_edits();
+    pub(crate) fn dynamic_target(
+        &self,
+        env: &ToolsEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> Option<DynamicTarget> {
+        let edits = self.selected_edits();
         if !edits.is_empty() {
             return Some(DynamicTarget::Edits(edits));
         }
-        let clips = &self.snap.selection.clips;
-        let clips = match self.project() {
-            Some(p) if self.linked_selection() => lookup::linked::leads(p, sheet_id, clips),
+        let clips = &env.snap.selection.clips;
+        let clips = match env.project {
+            Some(p) if env.linked => lookup::linked::leads(p, sheet_id, clips),
             _ => clips.to_vec(),
         };
         (!clips.is_empty()).then_some(DynamicTarget::Clips(clips))
     }
 
-    pub(super) fn toggle_dynamic(&mut self, sheet_id: &SheetId) {
-        if self.timeline.dynamic.is_some() {
-            self.dynamic_stop(sheet_id);
-            self.timeline.dynamic = None;
-            self.timeline.set_edit(None);
+    pub(crate) fn toggle_dynamic(
+        &mut self,
+        env: &ToolsEnv<'_>,
+        sheet_id: &SheetId,
+        out: &mut ToolsOut,
+    ) {
+        if self.dynamic.is_some() {
+            self.dynamic_stop(env, sheet_id, out);
+            self.dynamic = None;
+            self.set_edit(None);
             return;
         }
-        if self.dynamic_target(sheet_id).is_none()
-            && let Some(p) = self.project()
+        if self.dynamic_target(env, sheet_id).is_none()
+            && let Some(p) = env.project
             && p.end(sheet_id) > 0
         {
-            let sel = if self.desk.page == Page::Edit {
-                super::nearest_edit_on(p, sheet_id, self.snap.timeline.position, true)
+            let sel = if env.page == Page::Edit {
+                super::nearest_edit_on(p, sheet_id, env.snap.timeline.position, true)
                     .map(|(_, s)| s)
             } else {
-                let at = lookup::nearest_edit(p, sheet_id, self.snap.timeline.position);
+                let at = lookup::nearest_edit(p, sheet_id, env.snap.timeline.position);
                 p.tracks(sheet_id)
                     .id_of_slot(TrackSlot::MAIN)
                     .map(|track| EditSel {
@@ -1003,79 +1064,92 @@ impl Workspace {
                         track,
                     })
             };
-            self.timeline.set_edit(sel);
+            self.set_edit(sel);
         }
-        self.timeline.dynamic = Some(Dynamic::default());
-        self.show_timeline();
-        self.dynamic_edge(sheet_id);
-        self.dynamic_to_head(sheet_id);
+        self.dynamic = Some(Dynamic::default());
+        out.show_timeline = true;
+        self.dynamic_edge(env, sheet_id);
+        self.dynamic_to_head(env, sheet_id, out);
     }
 
-    fn dynamic_edge(&mut self, sheet_id: &SheetId) {
-        let position = self.snap.timeline.position;
-        let end = match (self.dynamic_target(sheet_id), self.shown_project()) {
+    fn dynamic_edge(&mut self, env: &ToolsEnv<'_>, sheet_id: &SheetId) {
+        let position = env.snap.timeline.position;
+        let end = match (self.dynamic_target(env, sheet_id), env.shown.clone()) {
             (Some(DynamicTarget::Clips(ids)), Some(p)) => first_clip(&p, sheet_id, &ids)
                 .is_some_and(|c| nearer_end(position, c.start, c.end())),
             _ => false,
         };
-        if let Some(d) = &mut self.timeline.dynamic {
+        if let Some(d) = &mut self.dynamic {
             d.end_edge = end;
         }
     }
 
     pub(crate) fn dynamic_trim_request(
         &mut self,
+        env: &ToolsEnv<'_>,
         sheet_id: &SheetId,
         r: crate::bridge::DynamicTrim,
         now: f64,
-    ) {
+    ) -> ToolsOut {
+        let mut out = ToolsOut::default();
         use vidcut_commands::DynamicTrimMode;
         if let Some(mode) = r.mode {
-            self.timeline.options.dynamic_mode = match mode {
+            self.options.dynamic_mode = match mode {
                 DynamicTrimMode::Slip => DynamicMode::Slip,
                 DynamicTrimMode::Slide => DynamicMode::Slide,
             };
-            super::save_options(&self.timeline.options);
+            super::save_options(&self.options);
         }
         if let Some(on) = r.on
-            && on != self.timeline.dynamic.is_some()
+            && on != self.dynamic.is_some()
         {
-            self.toggle_dynamic(sheet_id);
+            self.toggle_dynamic(env, sheet_id, &mut out);
         }
         if let Some(side) = r.side
-            && self.timeline.lead_edit().is_some()
+            && self.lead_edit().is_some()
         {
-            let _ = self.set_edit_side(side.into());
+            out.set_edit_side = Some(side.into());
         }
-        if self.timeline.dynamic.is_none() {
-            return;
+        if self.dynamic.is_none() {
+            return out;
         }
         if let Some(step) = r.step {
-            if let Some(d) = &mut self.timeline.dynamic {
+            if let Some(d) = &mut self.dynamic {
                 d.pending += step;
             }
-            self.dynamic_stop(sheet_id);
+            self.dynamic_stop(env, sheet_id, &mut out);
         }
         match r.run {
-            Some(0.0) => self.dynamic_stop(sheet_id),
-            Some(speed) => self.dynamic_start(sheet_id, speed, now),
+            Some(0.0) => self.dynamic_stop(env, sheet_id, &mut out),
+            Some(speed) => self.dynamic_start(env, sheet_id, speed, now, &mut out),
             None => {}
         }
+        out
     }
 
-    pub(super) fn trim_drawn(&self, p: &Project, sheet_id: &SheetId) -> Option<(Project, i64)> {
-        self.dynamic_drawn(p, sheet_id)
-            .or_else(|| self.strip_drawn(p, sheet_id))
+    pub(crate) fn trim_drawn(
+        &self,
+        env: &ToolsEnv<'_>,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> Option<(Project, i64)> {
+        self.dynamic_drawn(env, p, sheet_id)
+            .or_else(|| self.strip_drawn(env, p, sheet_id))
     }
 
-    pub(crate) fn strip_drawn(&self, p: &Project, sheet_id: &SheetId) -> Option<(Project, i64)> {
-        let (e, by) = self.timeline.strip_drag?;
-        let selected = self.timeline.edit?;
+    pub(crate) fn strip_drawn(
+        &self,
+        env: &ToolsEnv<'_>,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> Option<(Project, i64)> {
+        let (e, by) = self.strip_drag?;
+        let selected = self.edit?;
         if (selected.at, selected.track) != (e.at, e.track) {
             return None;
         }
         let mut trimmed = p.clone();
-        let mode = self.dynamic_way();
+        let mode = self.dynamic_way(env);
         let at = dynamic_preview(
             &mut trimmed,
             sheet_id,
@@ -1087,17 +1161,28 @@ impl Workspace {
         Some((trimmed, at))
     }
 
-    pub(super) fn dynamic_drawn(&self, p: &Project, sheet_id: &SheetId) -> Option<(Project, i64)> {
-        let pending = self.timeline.dynamic.as_ref()?.pending;
+    pub(crate) fn dynamic_drawn(
+        &self,
+        env: &ToolsEnv<'_>,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> Option<(Project, i64)> {
+        let pending = self.dynamic.as_ref()?.pending;
         if pending == 0 {
             return None;
         }
-        let target = self.dynamic_target(sheet_id)?;
+        let target = self.dynamic_target(env, sheet_id)?;
         let mut trimmed = p.clone();
-        let at =
-            dynamic_preview(&mut trimmed, sheet_id, &target, self.dynamic_way(), pending).ok()?;
+        let at = dynamic_preview(
+            &mut trimmed,
+            sheet_id,
+            &target,
+            self.dynamic_way(env),
+            pending,
+        )
+        .ok()?;
         let at = match &target {
-            DynamicTarget::Clips(ids) if self.timeline.dynamic_end_edge() => {
+            DynamicTarget::Clips(ids) if self.dynamic_end_edge() => {
                 first_clip(&trimmed, sheet_id, ids).map_or(at, |c| c.end())
             }
             _ => at,
@@ -1105,96 +1190,120 @@ impl Workspace {
         Some((trimmed, at))
     }
 
-    pub(crate) fn dynamic_stopped(&self, sheet_id: &SheetId) -> Option<&str> {
-        let d = self.timeline.dynamic.as_ref()?;
+    pub(crate) fn dynamic_stopped(&self, env: &ToolsEnv<'_>, sheet_id: &SheetId) -> Option<&str> {
+        let d = self.dynamic.as_ref()?;
         let (target, why) = d.stopped.as_ref()?;
-        (!d.running() && self.dynamic_target(sheet_id).as_ref() == Some(target))
+        (!d.running() && self.dynamic_target(env, sheet_id).as_ref() == Some(target))
             .then_some(why.as_str())
     }
 
-    fn dynamic_head(&mut self, sheet_id: &SheetId) -> Option<i64> {
-        match self.dynamic_target(sheet_id)? {
+    fn dynamic_head(&mut self, env: &ToolsEnv<'_>, sheet_id: &SheetId) -> Option<i64> {
+        match self.dynamic_target(env, sheet_id)? {
             DynamicTarget::Edits(all) => all.last().map(|e| e.at),
             DynamicTarget::Clips(ids) => {
-                let end = self.timeline.dynamic_end_edge();
-                let p = self.shown_project()?;
+                let end = self.dynamic_end_edge();
+                let p = env.shown.clone()?;
                 first_clip(&p, sheet_id, &ids).map(|c| if end { c.end() } else { c.start })
             }
         }
     }
 
-    fn dynamic_to_head(&mut self, sheet_id: &SheetId) {
-        if let Some(at) = self.dynamic_head(sheet_id)
-            && at != self.snap.timeline.position
+    fn dynamic_to_head(&mut self, env: &ToolsEnv<'_>, sheet_id: &SheetId, out: &mut ToolsOut) {
+        if let Some(at) = self.dynamic_head(env, sheet_id)
+            && at != env.snap.timeline.position
         {
-            self.seek(PlayerId::Timeline, at, false);
-            let from = self.snap.timeline.position;
-            self.timeline.landing = Some((at, std::time::Instant::now(), from));
+            out.seek.push((at, false));
+            let from = env.snap.timeline.position;
+            self.landing = Some((at, std::time::Instant::now(), from));
         }
     }
 
-    fn dynamic_start(&mut self, sheet_id: &SheetId, speed: f64, now: f64) {
-        if self.dynamic_target(sheet_id).is_none() {
+    fn dynamic_start(
+        &mut self,
+        env: &ToolsEnv<'_>,
+        sheet_id: &SheetId,
+        speed: f64,
+        now: f64,
+        out: &mut ToolsOut,
+    ) {
+        if self.dynamic_target(env, sheet_id).is_none() {
             return;
         }
-        let playing = self.snap.timeline.playing;
-        let fresh = !self.timeline.dynamic.as_ref().is_some_and(Dynamic::running);
+        let playing = env.snap.timeline.playing;
+        let fresh = !self.dynamic.as_ref().is_some_and(Dynamic::running);
         if fresh {
-            self.dynamic_edge(sheet_id);
+            self.dynamic_edge(env, sheet_id);
         }
-        let Some(d) = &mut self.timeline.dynamic else {
+        let Some(d) = &mut self.dynamic else {
             return;
         };
         d.around = None;
         d.stopped = None;
         d.run = Some((speed, now, d.pending));
         if playing && fresh {
-            self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+            out.send.push((
+                vec![Request::Window(WindowCommand::PlayerPause { viewer: None })],
+                None,
+            ));
         }
-        self.show_timeline();
-        self.dynamic_to_head(sheet_id);
-        self.dynamic_sound(sheet_id, speed);
+        out.show_timeline = true;
+        self.dynamic_to_head(env, sheet_id, out);
+        self.dynamic_sound(env, sheet_id, speed);
     }
 
-    fn dynamic_sound(&mut self, sheet_id: &SheetId, speed: f64) {
+    fn dynamic_sound(&mut self, env: &ToolsEnv<'_>, sheet_id: &SheetId, speed: f64) {
         let (Some(target), Some(p), Some(d)) = (
-            self.dynamic_target(sheet_id),
-            self.shown_project(),
-            self.timeline.dynamic.as_ref(),
+            self.dynamic_target(env, sheet_id),
+            env.shown.clone(),
+            self.dynamic.as_ref(),
         ) else {
             return;
         };
-        let mode = self.dynamic_way();
+        let mode = self.dynamic_way(env);
         let a = heard(&p, sheet_id, &target, mode, d.end_edge, d.pending, speed);
-        self.timeline.heard = a.is_some();
-        self.live.preview(crate::bridge::Preview::Audition(a));
+        self.heard = a.is_some();
+        env.live.preview(crate::bridge::Preview::Audition(a));
     }
 
-    fn dynamic_hush(&mut self) {
-        if std::mem::take(&mut self.timeline.heard) {
-            self.live.preview(crate::bridge::Preview::Audition(None));
+    fn dynamic_hush(&mut self, env: &ToolsEnv<'_>) {
+        if std::mem::take(&mut self.heard) {
+            env.live.preview(crate::bridge::Preview::Audition(None));
         }
     }
 
-    pub(super) fn dynamic_stop(&mut self, sheet_id: &SheetId) {
-        self.dynamic_commit(sheet_id);
-        self.dynamic_to_head(sheet_id);
+    pub(crate) fn dynamic_stop(
+        &mut self,
+        env: &ToolsEnv<'_>,
+        sheet_id: &SheetId,
+        out: &mut ToolsOut,
+    ) {
+        self.dynamic_commit(env, sheet_id, out);
+        self.dynamic_to_head(env, sheet_id, out);
     }
 
-    pub(crate) fn dynamic_commit(&mut self, sheet_id: &SheetId) {
-        let playing = self.snap.timeline.playing;
-        if let Some(d) = &mut self.timeline.dynamic
+    pub(crate) fn dynamic_commit(
+        &mut self,
+        env: &ToolsEnv<'_>,
+        sheet_id: &SheetId,
+        out: &mut ToolsOut,
+    ) {
+        let playing = env.snap.timeline.playing;
+        if let Some(d) = &mut self.dynamic
             && d.around.take().is_some()
             && playing
         {
-            self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+            out.send.push((
+                vec![Request::Window(WindowCommand::PlayerPause { viewer: None })],
+                None,
+            ));
         }
-        self.dynamic_hush();
-        let trimmed = self
-            .shown_project()
-            .and_then(|p| self.dynamic_drawn(&p, sheet_id))
+        self.dynamic_hush(env);
+        let trimmed = env
+            .shown
+            .clone()
+            .and_then(|p| self.dynamic_drawn(env, &p, sheet_id))
             .map(|(q, _)| q);
-        let Some(d) = &mut self.timeline.dynamic else {
+        let Some(d) = &mut self.dynamic else {
             return;
         };
         d.run = None;
@@ -1203,24 +1312,27 @@ impl Workspace {
             return;
         }
         d.stopped = None;
-        if let Some(DynamicTarget::Clips(_)) = self.dynamic_target(sheet_id)
+        if let Some(DynamicTarget::Clips(_)) = self.dynamic_target(env, sheet_id)
             && let Some(q) = trimmed
         {
-            self.trim_sent(q);
+            out.trim_sent = Some(q);
         }
-        match self.dynamic_target(sheet_id) {
-            Some(DynamicTarget::Edits(_)) => self.nudge_edits(sheet_id, by),
+        match self.dynamic_target(env, sheet_id) {
+            Some(DynamicTarget::Edits(_)) => out.nudge_edits = Some(by),
             Some(DynamicTarget::Clips(ids)) => {
-                let by = match self.timeline.options.dynamic_mode {
+                let by = match self.options.dynamic_mode {
                     DynamicMode::Slip => -by,
                     DynamicMode::Slide => {
-                        let attached = self.desk.page != Page::Edit;
-                        self.send_request(Request::Edit(EditCommand::EditSlide {
-                            clips: OneOrMany::Many(ids.into_iter().map(ClipRef::Id).collect()),
-                            by: TimeSpec::Frames(by),
-                            alone: false,
-                            attached,
-                        }));
+                        let attached = env.page != Page::Edit;
+                        out.send.push((
+                            vec![Request::Edit(EditCommand::EditSlide {
+                                clips: OneOrMany::Many(ids.into_iter().map(ClipRef::Id).collect()),
+                                by: TimeSpec::Frames(by),
+                                alone: false,
+                                attached,
+                            })],
+                            None,
+                        ));
                         return;
                     }
                 };
@@ -1234,70 +1346,97 @@ impl Workspace {
                         })
                     })
                     .collect();
-                self.send_requests(commands, Some("Dynamic Trim".into()));
+                out.send.push((commands, Some("Dynamic Trim".into())));
             }
             None => {}
         }
     }
 
-    pub(crate) fn dynamic_jkl(&mut self, sheet_id: &SheetId, jkl: Jkl, now: f64) {
-        let running = self.timeline.dynamic.as_ref().is_some_and(Dynamic::running);
-        let step = self.snap.shuttle_step;
+    pub(crate) fn dynamic_jkl(
+        &mut self,
+        env: &ToolsEnv<'_>,
+        sheet_id: &SheetId,
+        jkl: Jkl,
+        now: f64,
+    ) -> ToolsOut {
+        let mut out = ToolsOut::default();
+        let running = self.dynamic.as_ref().is_some_and(Dynamic::running);
+        let step = env.snap.shuttle_step;
         match jkl {
             Jkl::Play(dir) => {
-                let speed = self.timeline.dynamic.as_ref().map_or(0.0, Dynamic::speed);
-                self.dynamic_start(sheet_id, faster(speed, dir, step), now);
+                let speed = self.dynamic.as_ref().map_or(0.0, Dynamic::speed);
+                self.dynamic_start(env, sheet_id, faster(speed, dir, step), now, &mut out);
             }
-            Jkl::Ramp(speed) => self.dynamic_start(sheet_id, speed, now),
+            Jkl::Ramp(speed) => self.dynamic_start(env, sheet_id, speed, now, &mut out),
             Jkl::Step(dir) => {
-                if let Some(d) = &mut self.timeline.dynamic {
+                if let Some(d) = &mut self.dynamic {
                     d.pending += dir as i64;
                 }
-                self.dynamic_stop(sheet_id);
+                self.dynamic_stop(env, sheet_id, &mut out);
             }
-            Jkl::Slow(speed) => self.dynamic_start(sheet_id, speed, now),
-            Jkl::Stop if running => self.dynamic_stop(sheet_id),
+            Jkl::Slow(speed) => self.dynamic_start(env, sheet_id, speed, now, &mut out),
+            Jkl::Stop if running => self.dynamic_stop(env, sheet_id, &mut out),
             Jkl::Stop => {
-                if self.snap.timeline.playing {
-                    self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+                if env.snap.timeline.playing {
+                    out.send.push((
+                        vec![Request::Window(WindowCommand::PlayerPause { viewer: None })],
+                        None,
+                    ));
                 }
             }
         }
+        out
     }
 
-    pub(crate) fn dynamic_keys(&mut self, sheet_id: &SheetId, fired: &Fired) {
-        let running = self.timeline.dynamic.as_ref().is_some_and(Dynamic::running);
-        let playing = self.snap.timeline.playing;
-        if fired.struck(Action::Stop) && self.dynamic_target(sheet_id).is_some() {
+    pub(crate) fn dynamic_keys(
+        &mut self,
+        env: &ToolsEnv<'_>,
+        sheet_id: &SheetId,
+        keys: DynamicKeys,
+    ) -> ToolsOut {
+        let mut out = ToolsOut::default();
+        let running = self.dynamic.as_ref().is_some_and(Dynamic::running);
+        let playing = env.snap.timeline.playing;
+        if keys.stop && self.dynamic_target(env, sheet_id).is_some() {
             if running {
-                self.dynamic_stop(sheet_id);
+                self.dynamic_stop(env, sheet_id, &mut out);
             } else if playing {
-                self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+                out.send.push((
+                    vec![Request::Window(WindowCommand::PlayerPause { viewer: None })],
+                    None,
+                ));
             }
         }
-        if fired.pressed(Action::PlayOrStop) {
+        if keys.play_or_stop {
             if running {
-                self.dynamic_stop(sheet_id);
+                self.dynamic_stop(env, sheet_id, &mut out);
             } else if playing {
-                self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+                out.send.push((
+                    vec![Request::Window(WindowCommand::PlayerPause { viewer: None })],
+                    None,
+                ));
             } else {
-                self.play_around();
+                self.play_around(env, &mut out);
             }
         }
+        out
     }
 
-    fn play_around(&mut self) {
-        let at = self.drawn_playhead();
-        let fps = self.fps().as_f64();
-        let pre = (self.snap.pre_roll_secs * fps).round() as i64;
-        let post = (self.snap.post_roll_secs * fps).round() as i64;
-        self.seek(PlayerId::Timeline, (at - pre).max(0), false);
-        self.send_request(Request::Window(WindowCommand::PlayerPlay {
-            speed: Some(1.0),
-            viewer: Some(ViewerMode::Timeline),
-            smooth: false,
-        }));
-        if let Some(d) = &mut self.timeline.dynamic {
+    fn play_around(&mut self, env: &ToolsEnv<'_>, out: &mut ToolsOut) {
+        let at = env.drawn_playhead;
+        let fps = env.fps.as_f64();
+        let pre = (env.snap.pre_roll_secs * fps).round() as i64;
+        let post = (env.snap.post_roll_secs * fps).round() as i64;
+        out.seek.push(((at - pre).max(0), false));
+        out.send.push((
+            vec![Request::Window(WindowCommand::PlayerPlay {
+                speed: Some(1.0),
+                viewer: Some(ViewerMode::Timeline),
+                smooth: false,
+            })],
+            None,
+        ));
+        if let Some(d) = &mut self.dynamic {
             d.around = Some(Around {
                 until: at + post,
                 back: at,
@@ -1306,20 +1445,26 @@ impl Workspace {
         }
     }
 
-    pub(super) fn dynamic_tick(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+    pub(crate) fn dynamic_tick(
+        &mut self,
+        env: &ToolsEnv<'_>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> ToolsOut {
+        let mut out = ToolsOut::default();
         profiling::function_scope!();
-        if !self.timeline.dynamic.as_ref().is_some_and(Dynamic::running) {
-            self.dynamic_hush();
+        if !self.dynamic.as_ref().is_some_and(Dynamic::running) {
+            self.dynamic_hush(env);
         }
-        let fps = self.fps().as_f64();
+        let fps = env.fps.as_f64();
         let now = ctx.input(|i| i.time);
-        let playing = self.snap.timeline.playing;
-        let position = self.snap.timeline.position;
+        let playing = env.snap.timeline.playing;
+        let position = env.snap.timeline.position;
         let mut ended = None;
-        let mode = self.dynamic_way();
-        if let Some((speed, t0, base)) = self.timeline.dynamic.as_ref().and_then(|d| d.run)
-            && let (Some(target), Some(p)) = (self.dynamic_target(sheet_id), self.shown_project())
-            && let Some(d) = &mut self.timeline.dynamic
+        let mode = self.dynamic_way(env);
+        if let Some((speed, t0, base)) = self.dynamic.as_ref().and_then(|d| d.run)
+            && let (Some(target), Some(p)) = (self.dynamic_target(env, sheet_id), env.shown.clone())
+            && let Some(d) = &mut self.dynamic
         {
             let tried =
                 |by: i64| dynamic_preview(&mut Project::clone(&p), sheet_id, &target, mode, by);
@@ -1347,28 +1492,32 @@ impl Workspace {
             }
         }
         if let Some(why) = ended {
-            self.dynamic_stop(sheet_id);
-            let target = self.dynamic_target(sheet_id);
-            if let (Some(d), Some(target)) = (&mut self.timeline.dynamic, target) {
+            self.dynamic_stop(env, sheet_id, &mut out);
+            let target = self.dynamic_target(env, sheet_id);
+            if let (Some(d), Some(target)) = (&mut self.dynamic, target) {
                 d.stopped = Some((target, why));
             }
             ctx.request_repaint();
         }
-        let Some(d) = &mut self.timeline.dynamic else {
-            return;
+        let Some(d) = &mut self.dynamic else {
+            return out;
         };
         let Some(a) = &mut d.around else {
-            return;
+            return out;
         };
         a.playing |= playing;
         if a.playing && (!playing || position >= a.until) {
             let back = a.back;
             d.around = None;
             if playing {
-                self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+                out.send.push((
+                    vec![Request::Window(WindowCommand::PlayerPause { viewer: None })],
+                    None,
+                ));
             }
-            self.seek(PlayerId::Timeline, back, false);
+            out.seek.push((back, false));
         }
+        out
     }
 }
 

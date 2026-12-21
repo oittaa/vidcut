@@ -1009,7 +1009,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn track_label(
+    pub(crate) fn track_label(
         &mut self,
         ui: &mut egui::Ui,
         at: Rect,
@@ -1133,7 +1133,7 @@ impl Workspace {
         self.set_tracks(&change, |s, on| s.auto_select = Some(on), label);
     }
 
-    pub(super) fn set_tracks(
+    pub(crate) fn set_tracks(
         &mut self,
         change: &[(TrackId, bool)],
         field: fn(&mut TrackSet, bool),
@@ -1758,35 +1758,6 @@ impl Workspace {
             self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
                 format: Some(f),
                 ..TrackSet::new(AnyTrackRef::from(t.id))
-            })));
-        }
-    }
-
-    pub(super) fn audio_channel_menu(&mut self, ui: &mut egui::Ui, c: &Clip) {
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        let (Some(a), Some(m)) = (c.audio.as_ref(), p.clip_media(c)) else {
-            return;
-        };
-        let [ch] = m.info.heard(a)[..] else {
-            return;
-        };
-        let current = m.info.embedded(a.stream, ch);
-        let mut chosen = None;
-        ui.menu_button("Audio Channel", |ui| {
-            for n in 1..=m.info.embedded_count() {
-                let text = format!("Embedded Channel {n}");
-                if ui.selectable_label(n == current, text).clicked() {
-                    chosen = Some(n);
-                    ui.close();
-                }
-            }
-        });
-        if let Some(n) = chosen.filter(|&n| n != current) {
-            self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
-                channel: Some(n),
-                ..ClipSet::new(OneOrMany::One(ClipRef::Id(c.id)))
             })));
         }
     }

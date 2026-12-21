@@ -97,7 +97,7 @@ impl Workspace {
         Some(p)
     }
 
-    pub(super) fn trim_sent(&mut self, trimmed: Project) {
+    pub(crate) fn trim_sent(&mut self, trimmed: Project) {
         self.trim_sent_shared(Arc::new(trimmed));
     }
 

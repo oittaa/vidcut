@@ -199,7 +199,7 @@ impl From<RowTrack> for PreviewRow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Row {
+pub(crate) struct Row {
     pub(super) track: RowTrack,
     pub(super) rect: TrackRect,
 }
@@ -1699,10 +1699,10 @@ mod tests {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct HeaderParts {
+pub(crate) struct HeaderParts {
     pub(super) icons: [Rect; 5],
     pub(super) name: Rect,
-    pub(super) label: Rect,
+    pub(crate) label: Rect,
 }
 
 const HEADER_TOGGLE: f32 = 17.0;
@@ -1726,7 +1726,7 @@ pub(super) const SOURCE_ROW: f32 = HEADER_LINE + 2.0 * HEADER_GAP;
 
 pub(super) const TWO_LINES: f32 = 2.0 * HEADER_LINE + 3.0 * HEADER_GAP;
 
-pub(super) fn header_parts(header: Rect) -> HeaderParts {
+pub(crate) fn header_parts(header: Rect) -> HeaderParts {
     let h = HEADER_LINE.min(header.height() - 2.0).max(1.0);
     let top = (header.center().y - h / 2.0).round();
     let left = header.left().round();
