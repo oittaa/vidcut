@@ -724,7 +724,6 @@ panels/text/transcription.rs cross:pool
 panels/text/transcription.rs cross:timeline
 panels/text/transcription.rs impl_workspace
 panels/text/transcription.rs upward
-panels/timeline/actions.rs impl_workspace
 panels/timeline/actions.rs upward
 panels/timeline/cues.rs cross:text
 panels/timeline/cues.rs impl_workspace
@@ -735,8 +734,6 @@ panels/timeline/drag.rs cross:pool
 panels/timeline/drag.rs cross:viewer
 panels/timeline/drag.rs impl_workspace
 panels/timeline/drag.rs upward
-panels/timeline/edit_index.rs impl_workspace
-panels/timeline/edit_index.rs upward
 panels/timeline/flags.rs upward
 panels/timeline/headers.rs impl_workspace
 panels/timeline/headers.rs upward
@@ -746,19 +743,15 @@ panels/timeline/menus.rs impl_workspace
 panels/timeline/menus.rs upward
 panels/timeline/mod.rs cross:library
 panels/timeline/mod.rs upward
-panels/timeline/multicam.rs impl_workspace
 panels/timeline/multicam.rs upward
 panels/timeline/paint.rs cross:library
 panels/timeline/paint.rs upward
 panels/timeline/pane.rs cross:pool
 panels/timeline/pane.rs impl_workspace
 panels/timeline/pane.rs upward
-panels/timeline/stacked.rs impl_workspace
-panels/timeline/stacked.rs upward
 panels/timeline/tools.rs cross:viewer
 panels/timeline/tools.rs impl_workspace
 panels/timeline/tools.rs upward
-panels/timeline/view.rs impl_workspace
 panels/timeline/view.rs upward
 panels/viewer/edit_viewers.rs cross:timeline
 panels/viewer/edit_viewers.rs impl_workspace

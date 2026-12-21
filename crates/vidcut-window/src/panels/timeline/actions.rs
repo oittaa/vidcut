@@ -1,13 +1,12 @@
 use crate::bridge::{GuiChange, GuiState, Snapshot, Strips};
 use crate::controls::theme;
 use crate::frame::shortcuts::Fired;
-use crate::frame::workspace::Workspace;
-use crate::frame::workspace::follow_selection;
 use crate::panels::timeline::Side;
+use crate::panels::timeline::edits::Ripple;
 use crate::panels::timeline::gesture::Gesture;
 use crate::panels::timeline::stacked::StackedTimelines;
 use crate::panels::timeline::tools::Dynamic;
-use crate::panels::timeline::{ActiveDrag, Board, EditSel, Options, TimelineView};
+use crate::panels::timeline::{ActiveDrag, Board, EditSel, FollowKey, Options, TimelineView};
 use eframe::egui;
 use eframe::egui::RichText;
 use std::collections::HashSet;
@@ -18,9 +17,9 @@ use vidcut_commands::{
     TimelineRef, TrackRef,
 };
 use vidcut_project::lookup;
-use vidcut_project::lookup::implied::Implied;
 use vidcut_project::model::{
-    Align, AudioTransition, MediaId, PictureTransition, Project, SheetId, TrackId, TrackSlot,
+    Align, AudioTransition, ClipId, MediaId, PictureTransition, Project, SheetId, TrackId,
+    TrackSlot,
 };
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::{Action, Bindings};
@@ -41,13 +40,35 @@ impl From<SourceParams> for EditSource {
     }
 }
 
-impl Workspace {
-    pub(crate) fn dissolve_target(&self) -> EditDissolve {
+pub(crate) fn follow_selection(
+    prev: Option<&FollowKey>,
+    key: FollowKey,
+    trimming: bool,
+) -> (Option<FollowKey>, Option<Vec<ClipId>>) {
+    if trimming || prev == Some(&key) {
+        return (Some(key), None);
+    }
+    let clips = key.clip.into_iter().collect();
+    (Some(key), Some(clips))
+}
+
+#[derive(Default)]
+pub(crate) struct EditFromOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) say: Option<String>,
+}
+
+impl TimelineView {
+    pub(crate) fn dissolve_target(
+        &self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        timeline_pos: i64,
+        selected_clips: &[ClipId],
+    ) -> EditDissolve {
         use crate::panels::timeline::Side;
-        if let Some(e) = self.timeline.edit
-            && self
-                .project()
-                .is_some_and(|p| p.tracks(&self.shown_sheet()).by_id(e.track).is_some())
+        if let Some(e) = self.edit
+            && project.is_some_and(|p| p.tracks(sheet_id).by_id(e.track).is_some())
         {
             let align = match e.side {
                 Side::Out => Align::End,
@@ -63,35 +84,21 @@ impl Workspace {
             };
         }
         EditDissolve {
-            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
-            clips: self
-                .snap
-                .selection
-                .clips
-                .iter()
-                .copied()
-                .map(ClipRef::Id)
-                .collect(),
+            at: Some(TimeSpec::Frames(timeline_pos)),
+            clips: selected_clips.iter().copied().map(ClipRef::Id).collect(),
             ..EditDissolve::default()
         }
     }
 
-    pub(crate) fn preview_mark(
+    pub(crate) fn source_tracks_to(
         &self,
-        p: &Project,
+        project: Option<&Project>,
         sheet_id: &SheetId,
-    ) -> Option<(MediaId, Implied)> {
-        self.implied_mark(p, sheet_id)
-            .filter(|_| self.timeline.options.preview_marks)
-    }
-
-    pub(super) fn source_tracks_to(
-        &self,
-        sheet_id: &SheetId,
+        decompose_on_edit: bool,
         source: &mut SourceParams,
         target: Option<TrackSlot>,
     ) {
-        let Some(p) = self.project() else {
+        let Some(p) = project else {
             return;
         };
         let shape = if let Some(m) = source.media {
@@ -99,7 +106,7 @@ impl Workspace {
                 .map(|m| (m.info.video.is_some(), m.info.sound_tracks().len()))
         } else if let Some(TimelineRef::Id(k)) = source.compound {
             p.pooled_compound(k)
-                .filter(|_| !self.snap.decompose_on_edit)
+                .filter(|_| !decompose_on_edit)
                 .map(|k| {
                     (
                         k.has_picture() || !k.has_sound(),
@@ -107,14 +114,12 @@ impl Workspace {
                     )
                 })
         } else if let Some(TimelineRef::Id(t)) = source.timeline {
-            p.played(t)
-                .filter(|_| !self.snap.decompose_on_edit)
-                .map(|k| {
-                    (
-                        k.has_picture() || !k.has_sound(),
-                        usize::from(k.has_sound()),
-                    )
-                })
+            p.played(t).filter(|_| !decompose_on_edit).map(|k| {
+                (
+                    k.has_picture() || !k.has_sound(),
+                    usize::from(k.has_sound()),
+                )
+            })
         } else if source.generator.is_some() || source.adjustment {
             Some((true, 0))
         } else {
@@ -123,13 +128,10 @@ impl Workspace {
         let Some((picture, sounds)) = shape else {
             return;
         };
-        let rows = self.timeline.source_controls.rows_of(
-            picture,
-            sounds,
-            self.timeline.audio_only,
-            target,
-        );
-        let tracks = self.timeline.source_controls.edit_tracks(picture, &rows);
+        let rows = self
+            .source_controls
+            .rows_of(picture, sounds, self.audio_only, target);
+        let tracks = self.source_controls.edit_tracks(picture, &rows);
         if !tracks.is_empty() {
             source.source_tracks = tracks
                 .into_iter()
@@ -147,14 +149,26 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn edit_from(&mut self, sheet_id: &SheetId, method: &str, sources: Vec<EditSource>) {
-        if self.active_tab_empty() {
-            return;
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn edit_from(
+        &self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        method: &str,
+        sources: Vec<EditSource>,
+        active_tab_empty: bool,
+        playhead: i64,
+        multi: bool,
+        page: Page,
+        decompose_on_edit: bool,
+        sync_grid_on: bool,
+    ) -> EditFromOut {
+        let mut out = EditFromOut::default();
+        if active_tab_empty {
+            return out;
         }
-        let playhead = self.snap.timeline.position;
-        let multi = self.multi_on();
-        let cut = self.desk.page == Page::Cut;
-        let edit = self.desk.page == Page::Edit;
+        let cut = page == Page::Cut;
+        let edit = page == Page::Edit;
         let build = |mut item: EditSource, force_keep_marks: bool| -> Request {
             let keep_marks = item.keep_marks || force_keep_marks;
             Request::Edit(match method {
@@ -220,16 +234,22 @@ impl Workspace {
             "edit.append" | "edit.place_on_top" | "edit.source_overwrite"
         ))
         .then(|| {
-            self.project()
-                .and_then(|p| self.timeline.target(p, sheet_id))
+            project
+                .and_then(|p| self.target(p, sheet_id))
                 .map(|t| (t.id, TrackSlot::of(t)))
         })
         .flatten();
         let sources: Vec<EditSource> = sources
             .into_iter()
             .map(|mut s| {
-                self.timeline.only_toggles(&mut s.source);
-                self.source_tracks_to(sheet_id, &mut s.source, target.map(|(_, slot)| slot));
+                self.only_toggles(&mut s.source);
+                self.source_tracks_to(
+                    project,
+                    sheet_id,
+                    decompose_on_edit,
+                    &mut s.source,
+                    target.map(|(_, slot)| slot),
+                );
                 if let Some((id, _)) = target {
                     s.source.track = Some(TrackRef::Id(id));
                 }
@@ -237,9 +257,11 @@ impl Workspace {
             })
             .collect();
         match sources.len() {
-            0 if self.sync_grid_on() => self.say("Select a Camera First"),
-            0 => self.say("Open a clip or select pool media first"),
-            1 => self.send_request(build(sources.into_iter().next().expect("one"), false)),
+            0 if sync_grid_on => out.say = Some("Select a Camera First".into()),
+            0 => out.say = Some("Open a clip or select pool media first".into()),
+            1 => out
+                .send
+                .push(build(sources.into_iter().next().expect("one"), false)),
             _ if method == "edit.append" || method == "edit.source_overwrite" => {
                 let last = sources.len() - 1;
                 let commands: Vec<Request> = sources
@@ -249,74 +271,91 @@ impl Workspace {
                     .collect();
                 let action = method.trim_start_matches("edit.").replace('_', " ");
                 let label = format!("{action} {} clips", commands.len());
-                self.send_request(Request::Project(ProjectCommand::Apply {
+                out.send.push(Request::Project(ProjectCommand::Apply {
                     commands,
                     label: Some(label),
                 }));
             }
-            _ => self.send_request(build(sources.into_iter().next().expect("one"), false)),
+            _ => out
+                .send
+                .push(build(sources.into_iter().next().expect("one"), false)),
         }
+        out
     }
 
-    pub(crate) fn undo_keys(&mut self, fired: &Fired) {
+    pub(crate) fn undo_keys(&mut self, fired: &Fired) -> Vec<Request> {
+        let mut send = Vec::new();
         if fired.pressed(Action::Undo) {
-            match &mut self.timeline.silence {
+            match &mut self.silence {
                 Some(d) => d.undo(),
-                None => self.send_request(Request::Project(ProjectCommand::HistoryUndo(
+                None => send.push(Request::Project(ProjectCommand::HistoryUndo(
                     HistoryUndo::default(),
                 ))),
             }
         }
         if fired.pressed(Action::Redo) {
-            match &mut self.timeline.silence {
+            match &mut self.silence {
                 Some(d) => d.redo(),
-                None => self.send_request(Request::Project(ProjectCommand::HistoryRedo(
+                None => send.push(Request::Project(ProjectCommand::HistoryRedo(
                     HistoryRedo::default(),
                 ))),
             }
         }
+        send
     }
 
-    pub(crate) fn sync_selection_follow(&mut self, sheet_id: &SheetId) {
-        if !self.timeline.options.selection_follows_playhead
-            || self.desk.page != Page::Edit
-            || self.timeline.drag.is_some()
-            || self.active_tab_empty()
+    pub(crate) fn sync_selection_follow(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        edit_page: bool,
+        active_tab_empty: bool,
+        at: i64,
+        selected_clips: &[ClipId],
+    ) -> Option<Request> {
+        if !self.options.selection_follows_playhead
+            || !edit_page
+            || self.drag.is_some()
+            || active_tab_empty
         {
-            self.timeline.follow_key = None;
-            return;
+            self.follow_key = None;
+            return None;
         }
-        let at = self.snap.timeline.position;
-        let Some(key) = self.project().map(|p| crate::panels::timeline::FollowKey {
+        let Some(key) = project.map(|p| FollowKey {
             timeline: p.place_timeline(),
             compound_depth: p.compound_path.len(),
             at,
             clip: lookup::beside::clip_at_playhead(p, sheet_id, at),
         }) else {
-            self.timeline.follow_key = None;
-            return;
+            self.follow_key = None;
+            return None;
         };
-        let trimming = self.timeline.edit.is_some()
-            || !self.timeline.edits.is_empty()
-            || self.timeline.dynamic.is_some();
-        let (next, clips) = follow_selection(self.timeline.follow_key.as_ref(), key, trimming);
-        self.timeline.follow_key = next;
-        if let Some(clips) = clips
-            && clips != *self.snap.selection.clips
-        {
-            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
-                SelectionSet {
-                    clips: Some(OneOrMany::Many(
-                        clips.into_iter().map(ClipRef::Id).collect(),
-                    )),
-                    cues: Some(OneOrMany::Many(Vec::new())),
-                    ..SelectionSet::default()
-                },
-            )));
-        }
+        let trimming = self.edit.is_some() || !self.edits.is_empty() || self.dynamic.is_some();
+        let (next, clips) = follow_selection(self.follow_key.as_ref(), key, trimming);
+        self.follow_key = next;
+        let clips = clips?;
+        (clips != selected_clips).then(|| {
+            Request::Timeline(TimelineCommand::SelectionSet(SelectionSet {
+                clips: Some(OneOrMany::Many(
+                    clips.into_iter().map(ClipRef::Id).collect(),
+                )),
+                cues: Some(OneOrMany::Many(Vec::new())),
+                ..SelectionSet::default()
+            }))
+        })
     }
 
-    pub(crate) fn status_modes(&self, sheet_id: &SheetId, ui: &mut egui::Ui) -> egui::Response {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn status_modes(
+        &self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        page: Page,
+        trim_ripple: Ripple,
+        linked_selection: bool,
+        ranges_len: usize,
+        ui: &mut egui::Ui,
+    ) -> egui::Response {
         let colors = theme::colors();
         let chip = |ui: &mut egui::Ui, label: String, active: bool| {
             let text = RichText::new(label).small().color(if active {
@@ -336,11 +375,11 @@ impl Workspace {
         };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if self.timeline.rate_stretch_hold.is_some() {
+            if self.rate_stretch_hold.is_some() {
                 chip(ui, "Rate Stretch".to_string(), true);
-            } else if self.desk.page == Page::Edit {
-                let held = self.timeline.tool_hold.is_some();
-                let name = match self.timeline.tool {
+            } else if page == Page::Edit {
+                let held = self.tool_hold.is_some();
+                let name = match self.tool {
                     EditTool::Selection => "Select",
                     EditTool::Trim => "Trim",
                     EditTool::Blade => "Blade",
@@ -352,58 +391,45 @@ impl Workspace {
                 chip(ui, label, held);
             }
             let (ripple_on, ripple_accent) = match (
-                self.timeline
-                    .drag
-                    .as_ref()
-                    .and_then(|d| match &d.drag.gesture {
-                        crate::panels::timeline::gesture::Gesture::Trim {
-                            clip, ripple, ..
-                        }
-                        | crate::panels::timeline::gesture::Gesture::RateStretch {
-                            clip,
-                            ripple,
-                            ..
-                        } => Some((*clip, *ripple)),
-                        _ => None,
-                    }),
-                self.project(),
+                self.drag.as_ref().and_then(|d| match &d.drag.gesture {
+                    crate::panels::timeline::gesture::Gesture::Trim { clip, ripple, .. }
+                    | crate::panels::timeline::gesture::Gesture::RateStretch {
+                        clip, ripple, ..
+                    } => Some((*clip, *ripple)),
+                    _ => None,
+                }),
+                project,
             ) {
                 (Some((clip, how)), Some(p)) => {
                     let eff = crate::panels::timeline::gesture::effective_ripple(
                         p,
                         how,
-                        self.timeline.ripple_flipped,
+                        self.ripple_flipped,
                     );
                     let on = eff.rippling(p, sheet_id, clip);
                     let base = p.settings.ripple_on;
-                    (on, self.timeline.ripple_flipped || on != base)
+                    (on, self.ripple_flipped || on != base)
                 }
                 _ => {
-                    let base = match self.trim_ripple() {
-                        crate::panels::timeline::edits::Ripple::Off => false,
-                        crate::panels::timeline::edits::Ripple::Across => true,
-                        crate::panels::timeline::edits::Ripple::Setting => {
-                            self.project().is_some_and(|p| p.settings.ripple_on)
-                        }
+                    let base = match trim_ripple {
+                        Ripple::Off => false,
+                        Ripple::Across => true,
+                        Ripple::Setting => project.is_some_and(|p| p.settings.ripple_on),
                     };
-                    (
-                        base != self.timeline.ripple_flipped,
-                        self.timeline.ripple_flipped,
-                    )
+                    (base != self.ripple_flipped, self.ripple_flipped)
                 }
             };
             if ripple_on {
                 chip(ui, "Ripple".to_string(), ripple_accent);
             }
-            if self.timeline.snapping() {
-                chip(ui, "Snap".to_string(), self.timeline.snap_flipped);
+            if self.snapping() {
+                chip(ui, "Snap".to_string(), self.snap_flipped);
             }
-            if self.linked_selection() {
+            if linked_selection {
                 chip(ui, "Linked".to_string(), false);
             }
-            let n = self.snap.selection.ranges.len();
-            if n > 0 {
-                let label = match n {
+            if ranges_len > 0 {
+                let label = match ranges_len {
                     1 => "1 Range".to_string(),
                     n => format!("{n} Ranges"),
                 };
@@ -415,20 +441,23 @@ impl Workspace {
 
     pub(crate) fn selected_transition_params(
         &self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        timeline_pos: i64,
+        selected_clips: &[ClipId],
         kind: &PictureTransition,
     ) -> Option<EditDissolve> {
-        let audio = self.timeline.edit.is_some_and(|e| {
+        let audio = self.edit.is_some_and(|e| {
             e.side == Side::Audio
-                || self
-                    .project()
-                    .and_then(|p| p.tracks(&self.shown_sheet()).by_id(e.track))
+                || project
+                    .and_then(|p| p.tracks(sheet_id).by_id(e.track))
                     .is_some_and(|t| t.kind == vidcut_project::model::TrackKind::Audio)
         });
-        let none = self.timeline.edit.is_none() && self.snap.selection.clips.is_empty();
+        let none = self.edit.is_none() && selected_clips.is_empty();
         if audio || none {
             return None;
         }
-        let mut params = self.dissolve_target();
+        let mut params = self.dissolve_target(project, sheet_id, timeline_pos, selected_clips);
         params.transition = kind.clone();
         params.sound = false;
         Some(params)
@@ -436,12 +465,16 @@ impl Workspace {
 
     pub(crate) fn selected_audio_transition_params(
         &self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        timeline_pos: i64,
+        selected_clips: &[ClipId],
         kind: AudioTransition,
     ) -> Option<EditDissolve> {
-        if self.timeline.edit.is_none() && self.snap.selection.clips.is_empty() {
+        if self.edit.is_none() && selected_clips.is_empty() {
             return None;
         }
-        let mut params = self.dissolve_target();
+        let mut params = self.dissolve_target(project, sheet_id, timeline_pos, selected_clips);
         params.picture = false;
         params.sound = true;
         params.audio_transition = Some(kind);
@@ -578,7 +611,7 @@ impl TimelineView {
         s.automation_pencil = self.automation.pencil;
     }
 
-    fn follow(&mut self, sheet_id: &SheetId, snap: &Snapshot) -> bool {
+    pub(crate) fn follow_snap(&mut self, sheet_id: &SheetId, snap: &Snapshot) -> bool {
         let sel = &snap.selection;
         if sel.clips != self.chosen.0 || sel.cues != self.chosen.1 {
             if !sel.clips.is_empty() || !sel.cues.is_empty() {
@@ -601,7 +634,7 @@ impl TimelineView {
         changed
     }
 
-    fn keep_existing(&mut self, p: &Project, sheet_id: &SheetId) {
+    pub(crate) fn keep_existing(&mut self, p: &Project, sheet_id: &SheetId) {
         let exists = |e: &EditSel| crate::panels::timeline::edit_exists(p, sheet_id, e);
         if !self.selected_edits().iter().all(exists) {
             self.edit = self.edit.filter(exists);
@@ -643,72 +676,67 @@ impl TimelineView {
             }
         }
     }
-}
 
-impl Workspace {
-    pub(crate) fn follow_project(&mut self, sheet_id: &SheetId) {
-        if self.timeline.follow(sheet_id, &self.snap)
-            && let Some(p) = self.shown_project()
-        {
-            self.timeline.keep_existing(&p, sheet_id);
-        }
-    }
-
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn tool_keys(
         &mut self,
-        sheet_id: &SheetId,
+        bindings: &Bindings,
+        edit_page: bool,
+        active_tab_empty: bool,
+        has_selected_clips: bool,
         fired: &Fired,
         input: &egui::InputState,
-    ) {
-        let bindings = self.snap.bindings.clone();
-        if self.desk.page == Page::Edit {
-            self.timeline.hold_tools(&bindings, fired, input);
+    ) -> bool {
+        if edit_page {
+            self.hold_tools(bindings, fired, input);
         }
-        if let Some(mut hold) = self.timeline.tool_hold {
-            hold.acted = hold.acted || self.timeline.drag.is_some();
+        if let Some(mut hold) = self.tool_hold {
+            hold.acted = hold.acted || self.drag.is_some();
             if input.key_pressed(egui::Key::Escape) {
-                self.timeline.tool = hold.was;
-                self.timeline.tool_hold = None;
-            } else if crate::frame::shortcuts::held_with_extras(&bindings, input, hold.action) {
-                self.timeline.tool_hold = Some(hold);
+                self.tool = hold.was;
+                self.tool_hold = None;
+            } else if crate::frame::shortcuts::held_with_extras(bindings, input, hold.action) {
+                self.tool_hold = Some(hold);
             } else {
                 if hold.should_revert(std::time::Instant::now()) {
-                    self.timeline.tool = hold.was;
+                    self.tool = hold.was;
                 }
-                self.timeline.tool_hold = None;
+                self.tool_hold = None;
             }
         }
-        if fired.struck(Action::ChangeSpeed) && !self.active_tab_empty() {
-            if crate::frame::shortcuts::held_with_extras(&bindings, input, Action::ChangeSpeed) {
-                self.timeline.rate_stretch_hold = Some((std::time::Instant::now(), false));
-            } else if !self.snap.selection.clips.is_empty() {
-                self.trigger_change_speed(sheet_id);
+        let mut trigger_speed = false;
+        if fired.struck(Action::ChangeSpeed) && !active_tab_empty {
+            if crate::frame::shortcuts::held_with_extras(bindings, input, Action::ChangeSpeed) {
+                self.rate_stretch_hold = Some((std::time::Instant::now(), false));
+            } else if has_selected_clips {
+                trigger_speed = true;
             }
         }
-        if let Some((pressed, mut acted)) = self.timeline.rate_stretch_hold {
+        if let Some((pressed, mut acted)) = self.rate_stretch_hold {
             acted = acted
                 || matches!(
-                    self.timeline.drag.as_ref().map(|d| &d.drag.gesture),
+                    self.drag.as_ref().map(|d| &d.drag.gesture),
                     Some(crate::panels::timeline::gesture::Gesture::RateStretch { .. })
                 );
             if input.key_pressed(egui::Key::Escape) {
-                self.timeline.rate_stretch_hold = None;
+                self.rate_stretch_hold = None;
             } else if crate::frame::shortcuts::held_with_extras(
-                &bindings,
+                bindings,
                 input,
                 Action::ChangeSpeed,
             ) {
-                self.timeline.rate_stretch_hold = Some((pressed, acted));
+                self.rate_stretch_hold = Some((pressed, acted));
             } else {
-                self.timeline.rate_stretch_hold = None;
+                self.rate_stretch_hold = None;
                 if !acted
                     && pressed.elapsed() < crate::panels::timeline::ToolHold::THRESHOLD
-                    && !self.snap.selection.clips.is_empty()
+                    && has_selected_clips
                 {
-                    self.trigger_change_speed(sheet_id);
+                    trigger_speed = true;
                 }
             }
         }
+        trigger_speed
     }
 }
 

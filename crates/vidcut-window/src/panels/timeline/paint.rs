@@ -30,7 +30,7 @@ use crate::panels::library::title_browser::Thumbs;
 use vidcut_project::lookup;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Look {
+pub(crate) struct Look {
     pub(super) names: bool,
     pub(super) durations: bool,
     pub(super) status: bool,
@@ -49,7 +49,7 @@ pub(super) struct Look {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Wave {
+pub(crate) struct Wave {
     pub(super) centered: bool,
     pub(super) full: bool,
     pub(super) borders: bool,

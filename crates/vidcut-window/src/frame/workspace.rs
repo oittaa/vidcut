@@ -7230,6 +7230,849 @@ impl Workspace {
             LeftTab::Hidden => self.pool.pool_gone(ui.ctx()),
         }
     }
+
+    pub(crate) fn index_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let env = crate::panels::timeline::edit_index::IndexEnv {
+            project: project.as_ref(),
+            missing: &self.snap.missing,
+            tiles: self.desk.tiles.as_deref(),
+            timeline_pos: self.snap.timeline.position,
+            index_tab: self.pages.edit().index,
+            index_layout: self.snap.index_layout.as_deref(),
+            index_layouts: &self.snap.index_layouts,
+        };
+        let out = self.timeline.index_panel(sheet_id, ui, &env);
+        if out.unfocus_pool {
+            self.pool.unfocus();
+        }
+        if let Some(tab) = out.set_index_tab {
+            self.pages.set_index(tab);
+        }
+        if out.export_csv {
+            let stem = self
+                .snap
+                .project
+                .as_ref()
+                .and_then(|s| s.path.file_stem())
+                .map_or("timeline".into(), |s| s.to_string_lossy().into_owned());
+            let file = format!("{stem} Edit Index.csv");
+            let dialogs = self.desk.pickers.clone();
+            let folder = self
+                .desk
+                .folders
+                .get(crate::controls::folders::Kind::Exports)
+                .or_else(|| self.project_folder())
+                .unwrap_or_else(|| PathBuf::from("."));
+            self.timeline
+                .set_saving_csv(crate::controls::ask::Picked::ask(
+                    ui.ctx(),
+                    dialogs.save_file("Export Edit Index", &folder, &file, &["csv", "txt"]),
+                ));
+        }
+        if out.export_pdf {
+            let stem = self
+                .snap
+                .project
+                .as_ref()
+                .and_then(|s| s.path.file_stem())
+                .map_or("timeline".into(), |s| s.to_string_lossy().into_owned());
+            let file = format!("{stem} Markers Report.pdf");
+            let dialogs = self.desk.pickers.clone();
+            let folder = self
+                .desk
+                .folders
+                .get(crate::controls::folders::Kind::Exports)
+                .or_else(|| self.project_folder())
+                .unwrap_or_else(|| PathBuf::from("."));
+            self.timeline
+                .set_saving_pdf(crate::controls::ask::Picked::ask(
+                    ui.ctx(),
+                    dialogs.save_file("Export Markers Report", &folder, &file, &["pdf"]),
+                ));
+        }
+        for batch in out.batches {
+            self.send_requests(batch, None);
+        }
+        if let Some(at) = out.seek {
+            self.seek(PlayerId::Timeline, at, false);
+        }
+    }
+
+    pub(crate) fn shown_heights(&self) -> Option<&crate::panels::timeline::view::TrackHeights> {
+        let key = self
+            .project()
+            .and_then(crate::panels::timeline::view::shown_key);
+        self.timeline.shown_heights(key)
+    }
+
+    pub(crate) fn kind_row(&self, kind: vidcut_project::model::TrackKind) -> f32 {
+        let key = self
+            .project()
+            .and_then(crate::panels::timeline::view::shown_key);
+        self.timeline.kind_row(key, kind)
+    }
+
+    pub(crate) fn row_height(&self, t: vidcut_project::model::TrackView<'_>) -> f32 {
+        let key = self
+            .project()
+            .and_then(crate::panels::timeline::view::shown_key);
+        self.timeline.row_height_for(key, t)
+    }
+
+    pub(crate) fn subtitle_row(&self) -> Option<f32> {
+        self.timeline.subtitle_row(self.desk.page == Page::Edit)
+    }
+
+    pub(crate) fn wave_look(&self) -> crate::panels::timeline::paint::Wave {
+        self.timeline.wave_look(self.desk.page == Page::Edit)
+    }
+
+    pub(crate) fn fixed_x(&self, content: egui::Rect) -> f32 {
+        self.timeline.fixed_x(self.desk.page == Page::Edit, content)
+    }
+
+    pub(crate) fn check_view(
+        &mut self,
+        sheet_id: &SheetId,
+        set: &vidcut_commands::TimelineOptions,
+        track_heights: &std::collections::BTreeMap<vidcut_project::model::TrackId, f32>,
+    ) -> Result<(), String> {
+        let p = self.shown_project();
+        self.timeline
+            .check_view(p.as_deref(), sheet_id, set, track_heights)
+    }
+
+    pub(crate) fn set_view_options(
+        &mut self,
+        sheet_id: &SheetId,
+        set: &vidcut_commands::TimelineOptions,
+        track_heights: &std::collections::BTreeMap<vidcut_project::model::TrackId, f32>,
+    ) {
+        let p = self.shown_project();
+        let key = self
+            .project()
+            .and_then(crate::panels::timeline::view::shown_key);
+        let out = self
+            .timeline
+            .set_view_options(p.as_deref(), key, sheet_id, set, track_heights);
+        if let Some(cmp) = out.compare_offline {
+            self.viewer.compare_offline(cmp);
+        }
+        if let Some(bg) = out.viewer_background {
+            self.viewer.set_background(bg);
+        }
+    }
+
+    pub(crate) fn view_options_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let p = self.shown_project();
+        let key = self
+            .project()
+            .and_then(crate::panels::timeline::view::shown_key);
+        let bg = self.viewer.background();
+        let offline_project = self.project_shared();
+        let (new_bg, offline_out) = {
+            let mut offline_out = None;
+            let mut offline_menu = |ui: &mut egui::Ui| {
+                offline_out = Some(self.viewer.offline_ref_menu(ui, offline_project.as_deref()));
+            };
+            let new_bg = self.timeline.view_options_menu(
+                p.as_deref(),
+                key,
+                sheet_id,
+                ui,
+                bg,
+                &mut offline_menu,
+            );
+            (new_bg, offline_out)
+        };
+        self.viewer.set_background(new_bg);
+        if let Some(out) = offline_out {
+            self.apply_offline_out(out);
+        }
+    }
+
+    pub(crate) fn page_step(&mut self, sheet_id: &SheetId, forward: bool) {
+        let end = self.shown_project().map_or(0, |p| p.end(sheet_id));
+        let at = self.snap.timeline.position;
+        if let Some(to) = self.timeline.page_step(end, at, forward) {
+            self.seek(PlayerId::Timeline, to, false);
+        }
+    }
+
+    pub(crate) fn track_dividers(
+        &mut self,
+        ui: &egui::Ui,
+        header: egui::Rect,
+        rows: &crate::panels::timeline::geometry::Rows,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) {
+        let Some(all) = self.snap.project() else {
+            return;
+        };
+        let key = crate::panels::timeline::view::shown_key(all);
+        let edit_rows = self.desk.page == Page::Edit;
+        let locked = self.pages.locked();
+        self.timeline
+            .track_dividers(ui, header, rows, p, all, key, sheet_id, edit_rows, locked);
+    }
+
+    pub(crate) fn height_wheel(
+        &mut self,
+        ui: &egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        layout: &crate::panels::timeline::Layout,
+    ) -> bool {
+        let key = self
+            .project()
+            .and_then(crate::panels::timeline::view::shown_key);
+        let edit_rows = self.desk.page == Page::Edit;
+        let locked = self.pages.locked();
+        self.timeline
+            .height_wheel(ui, p, key, sheet_id, layout, edit_rows, locked)
+    }
+
+    pub(crate) fn view_drag(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        p: &Project,
+        sheet_id: &SheetId,
+        layout: &crate::panels::timeline::Layout,
+        now: std::time::Instant,
+    ) -> bool {
+        let edit_rows = self.desk.page == Page::Edit;
+        let drawn = self.drawn_playhead();
+        let (used, seek) = self
+            .timeline
+            .view_drag(ui, resp, p, sheet_id, layout, now, edit_rows, drawn);
+        if let Some(to) = seek {
+            self.seek(PlayerId::Timeline, to, true);
+        }
+        used
+    }
+
+    pub(crate) fn pointer_playhead(
+        &mut self,
+        ui: &egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        layout: &crate::panels::timeline::Layout,
+    ) {
+        let edit_rows = self.desk.page == Page::Edit;
+        let asking = self.asking();
+        let to = self.timeline.pointer_playhead(
+            ui,
+            p,
+            sheet_id,
+            layout,
+            edit_rows,
+            asking,
+            &self.snap.bindings,
+            self.snap.timeline.position,
+        );
+        if let Some(to) = to {
+            self.seek(PlayerId::Timeline, to, false);
+        }
+    }
+
+    fn multicam_env<'a>(
+        &'a self,
+        project: Option<&'a Project>,
+    ) -> crate::panels::timeline::multicam::MulticamEnv<'a> {
+        let player = self.snap.player(PlayerId::Timeline);
+        crate::panels::timeline::multicam::MulticamEnv {
+            project,
+            has_project: self.snap.project.is_some(),
+            selected_clips: &self.snap.selection.clips,
+            timeline_pos: player.position,
+            timeline_playing: player.playing,
+            timeline_speed: player.speed,
+            angle_tracks: self.snap.angle_tracks,
+            multicam: self.snap.multicam,
+            viewer_mode: self.snap.viewer,
+            two_viewers: self.two_viewers(),
+            multicam_grid: self.snap.multicam_grid,
+            multicam_page: self.snap.multicam_page,
+            pool_syncing: self.pool.syncing(),
+            bindings: &self.snap.bindings,
+        }
+    }
+
+    fn apply_multicam_out(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        out: crate::panels::timeline::multicam::MulticamOut,
+    ) {
+        if out.want_one_viewer {
+            self.viewer.want_one();
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some((reqs, model)) = out.ask {
+            self.ask_request(reqs, model);
+        }
+        if out.draw_transport {
+            self.transport(sheet_id, ui, PlayerId::Timeline, None);
+        }
+    }
+
+    pub(crate) fn multicam_in_source(&self) -> bool {
+        self.snap.multicam && self.snap.viewer == ViewerMode::Timeline && self.two_viewers()
+    }
+
+    pub(crate) fn multicam_view(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        area: egui::Rect,
+    ) {
+        let p = self.shown_project();
+        let colors = self.timeline_colors();
+        let env = {
+            let player = self.snap.player(PlayerId::Timeline);
+            crate::panels::timeline::multicam::MulticamEnv {
+                project: p.as_deref(),
+                has_project: self.snap.project.is_some(),
+                selected_clips: &self.snap.selection.clips,
+                timeline_pos: player.position,
+                timeline_playing: player.playing,
+                timeline_speed: player.speed,
+                angle_tracks: self.snap.angle_tracks,
+                multicam: self.snap.multicam,
+                viewer_mode: self.snap.viewer,
+                two_viewers: self.two_viewers(),
+                multicam_grid: self.snap.multicam_grid,
+                multicam_page: self.snap.multicam_page,
+                pool_syncing: self.pool.syncing(),
+                bindings: &self.snap.bindings,
+            }
+        };
+        let out = {
+            let missing = &self.snap.missing;
+            let drawer = self.desk.drawer.as_ref();
+            let desk_cells = &mut self.desk.cells;
+            let mut camera_grid =
+                |ui: &mut egui::Ui,
+                 area: egui::Rect,
+                 p: &Project,
+                 cells: &[crate::controls::grid::GridCell],
+                 speed: f64,
+                 shape: Option<(usize, usize)>| {
+                    crate::panels::viewer::camera_grid_ui(
+                        ui, area, p, cells, speed, shape, colors, missing, drawer, desk_cells,
+                    )
+                };
+            self.timeline
+                .multicam_view(sheet_id, ui, area, &env, &mut camera_grid)
+        };
+        self.apply_multicam_out(sheet_id, ui, out);
+    }
+
+    pub(crate) fn multicam_source(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let p = self.shown_project();
+        let colors = self.timeline_colors();
+        let env = {
+            let player = self.snap.player(PlayerId::Timeline);
+            crate::panels::timeline::multicam::MulticamEnv {
+                project: p.as_deref(),
+                has_project: self.snap.project.is_some(),
+                selected_clips: &self.snap.selection.clips,
+                timeline_pos: player.position,
+                timeline_playing: player.playing,
+                timeline_speed: player.speed,
+                angle_tracks: self.snap.angle_tracks,
+                multicam: self.snap.multicam,
+                viewer_mode: self.snap.viewer,
+                two_viewers: self.two_viewers(),
+                multicam_grid: self.snap.multicam_grid,
+                multicam_page: self.snap.multicam_page,
+                pool_syncing: self.pool.syncing(),
+                bindings: &self.snap.bindings,
+            }
+        };
+        let out = {
+            let missing = &self.snap.missing;
+            let drawer = self.desk.drawer.as_ref();
+            let desk_cells = &mut self.desk.cells;
+            let mut camera_grid =
+                |ui: &mut egui::Ui,
+                 area: egui::Rect,
+                 p: &Project,
+                 cells: &[crate::controls::grid::GridCell],
+                 speed: f64,
+                 shape: Option<(usize, usize)>| {
+                    crate::panels::viewer::camera_grid_ui(
+                        ui, area, p, cells, speed, shape, colors, missing, drawer, desk_cells,
+                    )
+                };
+            self.timeline
+                .multicam_source(sheet_id, ui, &env, &mut camera_grid)
+        };
+        self.apply_multicam_out(sheet_id, ui, out);
+    }
+
+    pub(crate) fn multicam_clip_menu(&self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let p = self.project();
+        let env = self.multicam_env(p);
+        let out = self.timeline.multicam_clip_menu(sheet_id, ui, &env);
+        for req in out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn edit_multicam_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let two_viewers = self.two_viewers();
+        let player = self.snap.player(PlayerId::Timeline);
+        let env = crate::panels::timeline::multicam::MulticamEnv {
+            project: self.snap.project(),
+            has_project: self.snap.project.is_some(),
+            selected_clips: &self.snap.selection.clips,
+            timeline_pos: player.position,
+            timeline_playing: player.playing,
+            timeline_speed: player.speed,
+            angle_tracks: self.snap.angle_tracks,
+            multicam: self.snap.multicam,
+            viewer_mode: self.snap.viewer,
+            two_viewers,
+            multicam_grid: self.snap.multicam_grid,
+            multicam_page: self.snap.multicam_page,
+            pool_syncing: self.pool.syncing(),
+            bindings: &self.snap.bindings,
+        };
+        let out = self.timeline.edit_multicam_menu(sheet_id, ui, &env);
+        for req in out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn clip_angle_menu(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        c: &vidcut_project::model::Clip,
+    ) {
+        let two_viewers = self.two_viewers();
+        let player = self.snap.player(PlayerId::Timeline);
+        let env = crate::panels::timeline::multicam::MulticamEnv {
+            project: self.snap.project(),
+            has_project: self.snap.project.is_some(),
+            selected_clips: &self.snap.selection.clips,
+            timeline_pos: player.position,
+            timeline_playing: player.playing,
+            timeline_speed: player.speed,
+            angle_tracks: self.snap.angle_tracks,
+            multicam: self.snap.multicam,
+            viewer_mode: self.snap.viewer,
+            two_viewers,
+            multicam_grid: self.snap.multicam_grid,
+            multicam_page: self.snap.multicam_page,
+            pool_syncing: self.pool.syncing(),
+            bindings: &self.snap.bindings,
+        };
+        let out = self.timeline.clip_angle_menu(sheet_id, ui, c, &env);
+        for req in out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn smart_switch_window_tick(&mut self, ctx: &egui::Context) {
+        let out = self.timeline.smart_switch_window_tick(ctx);
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some((reqs, model)) = out.ask {
+            self.ask_request(reqs, model);
+        }
+    }
+
+    pub(crate) fn multicam_keys(&self, sheet_id: &SheetId, fired: &crate::frame::shortcuts::Fired) {
+        let p = self.project();
+        let env = self.multicam_env(p);
+        let out = self.timeline.multicam_keys(sheet_id, fired, &env);
+        for req in out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn stacked_active(&self) -> bool {
+        self.timeline.stacked_active(
+            self.desk.page == Page::Edit,
+            self.snap.loaded_source_timeline().is_some(),
+        )
+    }
+
+    pub(crate) fn source_timeline_focused(&self) -> bool {
+        self.timeline.source_timeline_focused(
+            self.desk.page == Page::Edit,
+            self.snap.loaded_source_timeline().is_some(),
+        )
+    }
+
+    pub(crate) fn active_tab_empty(&self) -> bool {
+        self.timeline.active_tab_empty(
+            self.desk.page == Page::Edit,
+            self.snap.loaded_source_timeline().is_some(),
+        )
+    }
+
+    fn apply_stacked_out(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        out: crate::panels::timeline::stacked::StackedOut,
+    ) {
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+        if out.show_pool {
+            self.show_panel(sheet_id, vidcut_commands::GuiPanel::Media, ctx);
+        }
+        if out.clear_pool_search {
+            self.pool.clear_search();
+        }
+        if let Some((id, name)) = out.rename_timeline {
+            self.pool.rename_timeline(id, name);
+        }
+        if let Some((from, want, req)) = out.open_pending {
+            let answer = self.send_request_answered(req);
+            self.timeline.set_pending_open(from, want, answer);
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+        if let Some(to) = out.seek_source {
+            self.seek(PlayerId::Source, to, false);
+        }
+        if let Some(to) = out.seek_timeline {
+            self.seek(PlayerId::Timeline, to, false);
+        }
+    }
+
+    pub(crate) fn open_timeline_from_ui(&mut self, id: vidcut_project::model::TimelineId) {
+        let stacked_active = self.stacked_active();
+        let p = self.project_shared();
+        let out = self
+            .timeline
+            .open_timeline_from_ui(id, stacked_active, p.as_deref());
+        if let Some((from, want, req)) = out.open_pending {
+            let answer = self.send_request_answered(req);
+            self.timeline.set_pending_open(from, want, answer);
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn stacked_state(&self) -> crate::bridge::StackedTimelinesState {
+        let src = self.snap.loaded_source_timeline().map(|t| t.id);
+        self.timeline.stacked_state(src)
+    }
+
+    pub(crate) fn sync_stacked(&mut self, p: &Project) {
+        let path = self.snap.project.as_ref().map(|s| s.path.as_path());
+        let open_seq = self.snap.timeline_open_seq;
+        let has_src = self.snap.loaded_source_timeline().is_some();
+        self.timeline.sync_stacked(p, path, open_seq, has_src);
+    }
+
+    pub(crate) fn toggle_source_timeline_view(&mut self) {
+        let has_src = self.snap.loaded_source_timeline().is_some();
+        let out = self.timeline.toggle_source_timeline_view(has_src);
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+    }
+
+    pub(crate) fn open_timeline_with_source_viewer(
+        &mut self,
+        id: vidcut_project::model::TimelineId,
+    ) {
+        let out = self.timeline.open_timeline_with_source_viewer(id);
+        for req in out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn copy_source_timeline_selection(&mut self, ctx: &egui::Context) -> bool {
+        let focused = self.source_timeline_focused();
+        let tl_id = self.snap.loaded_source_timeline().map(|t| t.id);
+        let p = self.project();
+        if let Some(req) = self
+            .timeline
+            .copy_source_timeline_selection(ctx, focused, tl_id, p)
+        {
+            self.send_request(req);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn apply_stacked_action(
+        &mut self,
+        sheet_id: &SheetId,
+        change: crate::bridge::StackedTimelinesChange,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        let p = self
+            .project()
+            .cloned()
+            .ok_or_else(|| "Open a project first".to_string())?;
+        let path = self.snap.project.as_ref().map(|s| s.path.as_path());
+        let open_seq = self.snap.timeline_open_seq;
+        let has_src = self.snap.loaded_source_timeline().is_some();
+        let out = self
+            .timeline
+            .apply_stacked_action(change, &p, path, open_seq, has_src)?;
+        self.apply_stacked_out(sheet_id, ctx, out);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn cross_pane_drop_from_active(
+        &mut self,
+        p: &Project,
+        sheet_id: &SheetId,
+        clips: &[ClipId],
+        from_track: vidcut_project::model::TrackId,
+        grab_len: (f64, i64),
+        pos_rel: (egui::Pos2, bool),
+    ) -> bool {
+        let stacked_active = self.stacked_active();
+        let (used, out) = self.timeline.cross_pane_drop_from_active(
+            p,
+            sheet_id,
+            clips,
+            from_track,
+            grab_len,
+            pos_rel,
+            stacked_active,
+            &self.snap.playheads,
+        );
+        if let Some((from, want, req)) = out.open_pending {
+            let answer = self.send_request_answered(req);
+            self.timeline.set_pending_open(from, want, answer);
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+        used
+    }
+
+    pub(crate) fn stacked_timeline_body(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        p: &Arc<Project>,
+        full: egui::Rect,
+    ) {
+        let look = self.look();
+        let subtitle_row = self.subtitle_row();
+        let linked_selection = self.linked_selection();
+        let env = crate::panels::timeline::stacked::StackedEnv {
+            pages_locked: self.pages.locked(),
+            project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
+            timeline_open_seq: self.snap.timeline_open_seq,
+            source_timeline_id: self.snap.loaded_source_timeline().map(|t| t.id),
+            source_pos: self.snap.source.position,
+            timeline_pos: self.snap.timeline.position,
+            playheads: &self.snap.playheads,
+            linked_selection,
+            look,
+            subtitle_row,
+            tiles: self.desk.tiles.as_deref(),
+            waveforms: &self.snap.waveforms,
+            missing: &self.snap.missing,
+            transcribed: &self.snap.transcribed,
+            live: &self.live,
+            show_playhead_shadow: self.snap.show_playhead_shadow,
+            pre_playhead_shadow_frames: self.snap.pre_playhead_shadow_frames,
+            post_playhead_shadow_frames: self.snap.post_playhead_shadow_frames,
+        };
+        let (pass, out1) = self.timeline.stacked_begin_pass(ui, p, full, &env);
+        let ctx = ui.ctx().clone();
+        self.apply_stacked_out(sheet_id, &ctx, out1);
+        let Some(pass) = pass else {
+            return;
+        };
+        if let Some(slot) = &pass.active {
+            if let Some(active_p) = &slot.active_project {
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(slot.body)
+                        .id_salt(("stacked-active", slot.pane)),
+                );
+                self.timeline_pane_body(&active_p.open_sheet(), &mut child, active_p, slot.body);
+            } else {
+                self.run_empty_pane_drag(ui);
+            }
+        }
+        let look = self.look();
+        let subtitle_row = self.subtitle_row();
+        let linked_selection = self.linked_selection();
+        let env2 = crate::panels::timeline::stacked::StackedEnv {
+            pages_locked: self.pages.locked(),
+            project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
+            timeline_open_seq: self.snap.timeline_open_seq,
+            source_timeline_id: self.snap.loaded_source_timeline().map(|t| t.id),
+            source_pos: self.snap.source.position,
+            timeline_pos: self.snap.timeline.position,
+            playheads: &self.snap.playheads,
+            linked_selection,
+            look,
+            subtitle_row,
+            tiles: self.desk.tiles.as_deref(),
+            waveforms: &self.snap.waveforms,
+            missing: &self.snap.missing,
+            transcribed: &self.snap.transcribed,
+            live: &self.live,
+            show_playhead_shadow: self.snap.show_playhead_shadow,
+            pre_playhead_shadow_frames: self.snap.pre_playhead_shadow_frames,
+            post_playhead_shadow_frames: self.snap.post_playhead_shadow_frames,
+        };
+        let out2 = self.timeline.stacked_finish_pass(ui, p, pass, &env2);
+        self.apply_stacked_out(sheet_id, &ctx, out2);
+    }
+
+    pub(crate) fn dissolve_target(&self) -> vidcut_commands::EditDissolve {
+        self.timeline.dissolve_target(
+            self.project(),
+            &self.shown_sheet(),
+            self.snap.timeline.position,
+            &self.snap.selection.clips,
+        )
+    }
+
+    pub(crate) fn preview_mark(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> Option<(MediaId, vidcut_project::lookup::implied::Implied)> {
+        self.implied_mark(p, sheet_id)
+            .filter(|_| self.timeline.options().preview_marks)
+    }
+
+    pub(crate) fn edit_from(
+        &mut self,
+        sheet_id: &SheetId,
+        method: &str,
+        sources: Vec<crate::panels::timeline::EditSource>,
+    ) {
+        let active_empty = self.active_tab_empty();
+        let multi = self.multi_on();
+        let sync_grid = self.sync_grid_on();
+        let out = self.timeline.edit_from(
+            self.project(),
+            sheet_id,
+            method,
+            sources,
+            active_empty,
+            self.snap.timeline.position,
+            multi,
+            self.desk.page,
+            self.snap.decompose_on_edit,
+            sync_grid,
+        );
+        if let Some(msg) = out.say {
+            self.say(msg);
+        }
+        for req in out.send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn undo_keys(&mut self, fired: &crate::frame::shortcuts::Fired) {
+        for req in self.timeline.undo_keys(fired) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn sync_selection_follow(&mut self, sheet_id: &SheetId) {
+        let active_empty = self.active_tab_empty();
+        if let Some(req) = self.timeline.sync_selection_follow(
+            self.snap.project(),
+            sheet_id,
+            self.desk.page == Page::Edit,
+            active_empty,
+            self.snap.timeline.position,
+            &self.snap.selection.clips,
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn status_modes(&self, sheet_id: &SheetId, ui: &mut egui::Ui) -> egui::Response {
+        let ripple = self.trim_ripple();
+        let linked = self.linked_selection();
+        self.timeline.status_modes(
+            self.project(),
+            sheet_id,
+            self.desk.page,
+            ripple,
+            linked,
+            self.snap.selection.ranges.len(),
+            ui,
+        )
+    }
+
+    pub(crate) fn selected_transition_params(
+        &self,
+        kind: &vidcut_project::model::PictureTransition,
+    ) -> Option<vidcut_commands::EditDissolve> {
+        self.timeline.selected_transition_params(
+            self.project(),
+            &self.shown_sheet(),
+            self.snap.timeline.position,
+            &self.snap.selection.clips,
+            kind,
+        )
+    }
+
+    pub(crate) fn selected_audio_transition_params(
+        &self,
+        kind: vidcut_project::model::AudioTransition,
+    ) -> Option<vidcut_commands::EditDissolve> {
+        self.timeline.selected_audio_transition_params(
+            self.project(),
+            &self.shown_sheet(),
+            self.snap.timeline.position,
+            &self.snap.selection.clips,
+            kind,
+        )
+    }
+
+    pub(crate) fn follow_project(&mut self, sheet_id: &SheetId) {
+        if self.timeline.follow_snap(sheet_id, &self.snap)
+            && let Some(p) = self.shown_project()
+        {
+            self.timeline.keep_existing(&p, sheet_id);
+        }
+    }
+
+    pub(crate) fn tool_keys(
+        &mut self,
+        sheet_id: &SheetId,
+        fired: &crate::frame::shortcuts::Fired,
+        input: &egui::InputState,
+    ) {
+        let active_empty = self.active_tab_empty();
+        let trigger = self.timeline.tool_keys(
+            &self.snap.bindings,
+            self.desk.page == Page::Edit,
+            active_empty,
+            !self.snap.selection.clips.is_empty(),
+            fired,
+            input,
+        );
+        if trigger {
+            self.trigger_change_speed(sheet_id);
+        }
+    }
 }
 
 fn edit_icon_btn(ui: &mut egui::Ui, glyph: &str, name: &str, size: f32) -> bool {
@@ -7278,20 +8121,8 @@ pub(crate) struct ViewState {
 
 pub(crate) use crate::controls::dialog::escape_cancels;
 
-pub(crate) fn follow_selection(
-    prev: Option<&crate::panels::timeline::FollowKey>,
-    key: crate::panels::timeline::FollowKey,
-    trimming: bool,
-) -> (
-    Option<crate::panels::timeline::FollowKey>,
-    Option<Vec<ClipId>>,
-) {
-    if trimming || prev == Some(&key) {
-        return (Some(key), None);
-    }
-    let clips = key.clip.into_iter().collect();
-    (Some(key), Some(clips))
-}
+#[cfg(test)]
+pub(crate) use crate::panels::timeline::actions::follow_selection;
 
 #[cfg(test)]
 mod tests {

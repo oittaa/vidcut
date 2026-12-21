@@ -1070,7 +1070,7 @@ impl Workspace {
         }
     }
 
-    fn apply_offline_out(&mut self, out: offline_ref::OfflineOut) {
+    pub(crate) fn apply_offline_out(&mut self, out: offline_ref::OfflineOut) {
         if let Some(c) = out.compare {
             self.timeline.change_options(|o| o.offline_compare = c);
         }
@@ -1439,28 +1439,14 @@ impl Workspace {
         speed: f64,
         shape: Option<(usize, usize)>,
     ) -> Option<usize> {
-        ui.allocate_rect(area, Sense::hover());
-        ui.painter_at(area)
-            .rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
-        let pictures = grid_pictures(area, p, cells.len(), shape);
-        self.camera_cells(ui, &pictures, p, cells, speed)
-    }
-
-    pub(crate) fn camera_cells(
-        &mut self,
-        ui: &mut egui::Ui,
-        pictures: &[Rect],
-        p: &Project,
-        cells: &[GridCell],
-        speed: f64,
-    ) -> Option<usize> {
         let colors = self.timeline_colors();
-        camera_cells_ui(
+        camera_grid_ui(
             ui,
-            pictures,
+            area,
             p,
             cells,
             speed,
+            shape,
             colors,
             &self.snap.missing,
             self.desk.drawer.as_ref(),
@@ -3596,6 +3582,28 @@ impl ViewerUi {
             focus: true,
         });
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn camera_grid_ui(
+    ui: &mut egui::Ui,
+    area: Rect,
+    p: &Project,
+    cells: &[GridCell],
+    speed: f64,
+    shape: Option<(usize, usize)>,
+    colors: vidcut_project::model::TimelineSpace,
+    missing: &std::collections::HashSet<MediaId>,
+    drawer: Option<&crate::controls::video::Drawer>,
+    desk_cells: &mut Option<crate::controls::video::Cells>,
+) -> Option<usize> {
+    ui.allocate_rect(area, Sense::hover());
+    ui.painter_at(area)
+        .rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
+    let pictures = grid_pictures(area, p, cells.len(), shape);
+    camera_cells_ui(
+        ui, &pictures, p, cells, speed, colors, missing, drawer, desk_cells,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

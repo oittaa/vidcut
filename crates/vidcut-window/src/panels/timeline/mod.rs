@@ -1,10 +1,10 @@
-mod actions;
+pub(crate) mod actions;
 mod attributes;
 mod batch_fades;
 pub(crate) mod clipboard;
 pub(crate) mod edit_index;
 pub(crate) mod flags;
-mod multicam;
+pub(crate) mod multicam;
 mod normalize;
 mod retime;
 pub(crate) mod retime_process;
@@ -32,7 +32,7 @@ pub(crate) mod stacked;
 mod takes;
 mod tests;
 pub(crate) mod tools;
-mod view;
+pub(crate) mod view;
 mod widgets;
 
 use edit_points::{BORING_SECS, JUMP_FRAMES, SentTrim, ZOOM};
