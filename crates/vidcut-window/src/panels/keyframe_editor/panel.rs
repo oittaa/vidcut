@@ -849,7 +849,7 @@ impl super::Editor {
             false => Self::first_clip(env, sheet_id, &p),
         }
         .ok_or("Select a clip or a subtitle first")?;
-        let e = &*self;
+        let e = self;
         let mine = e.clip.as_ref() == Some(&clip.id);
         let mut shown = Vec::new();
         if env.key_tray {
