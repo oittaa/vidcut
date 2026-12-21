@@ -4882,14 +4882,9 @@ impl Workspace {
         spacing: &egui::style::Spacing,
     ) -> f32 {
         let open = self.pages.key_tray();
-        let project = self.project_shared();
-        self.keys.tray_height(
-            open,
-            project.as_ref(),
-            &self.snap.selection.order,
-            sheet_id,
-            spacing,
-        )
+        let project = self.snap.project.as_ref().map(|s| &s.project);
+        self.keys
+            .tray_height(open, project, &self.snap.selection.order, sheet_id, spacing)
     }
 }
 
