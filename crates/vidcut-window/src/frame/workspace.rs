@@ -218,6 +218,7 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn cue_gesture(
         &mut self,
         p: &Project,

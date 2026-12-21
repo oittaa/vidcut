@@ -65,13 +65,15 @@ pub(crate) struct DialogsEnv<'a> {
     pub(crate) linked_request: &'a dyn Fn(Request) -> Request,
 }
 
+pub(crate) type TrackToggle = (Vec<(TrackId, bool)>, bool, String);
+
 #[derive(Default)]
 pub(crate) struct DialogsOut {
     pub(crate) send: Vec<Request>,
     pub(crate) send_asking: Vec<Request>,
     pub(crate) show_timeline: bool,
     pub(crate) step_keys: Option<i64>,
-    pub(crate) set_tracks: Vec<(Vec<(TrackId, bool)>, bool, String)>,
+    pub(crate) set_tracks: Vec<TrackToggle>,
     pub(crate) trim_sent: Option<Project>,
     pub(crate) dynamic_stop: bool,
     pub(crate) toggle_dynamic: bool,

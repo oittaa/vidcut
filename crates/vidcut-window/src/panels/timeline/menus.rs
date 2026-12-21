@@ -65,13 +65,15 @@ impl MenusOut {
     }
 }
 
+pub(crate) type IsolationFn<'a> = &'a mut dyn FnMut(
+    &mut egui::Ui,
+    crate::controls::isolation::Isolate,
+    Option<f64>,
+    &str,
+) -> (bool, Vec<Request>);
+
 pub(crate) struct ClipMenuUi<'a> {
-    pub(crate) isolation: &'a mut dyn FnMut(
-        &mut egui::Ui,
-        crate::controls::isolation::Isolate,
-        Option<f64>,
-        &str,
-    ) -> (bool, Vec<Request>),
+    pub(crate) isolation: IsolationFn<'a>,
     pub(crate) alpha_mode: &'a mut dyn FnMut(&mut egui::Ui, &[MediaId]) -> Vec<Request>,
 }
 

@@ -476,6 +476,7 @@ impl crate::panels::timeline::TimelineView {
         paint::trim_pointer(&painter, pos, kind);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn cue_secondary(
         &mut self,
         env: &CuesEnv<'_>,

@@ -7,15 +7,14 @@ use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Align2, Rect, RichText, Sense, pos2, vec2};
 use vidcut_commands::{
-    AnyTrackRef, ClipRef, ClipSet, EditCommand, EditDetectSceneCuts, EditDissolve,
-    EditRemoveTransition, EditTool, GuiPanel, MarkersAdd, NewTrack, OneOrMany, Page,
-    ProjectCommand, ProjectSet, Request, Resync, TimelineCommand, TimelineSet, TrackAdd, TrackSet,
-    WindowCommand,
+    AnyTrackRef, ClipRef, EditCommand, EditDetectSceneCuts, EditDissolve, EditRemoveTransition,
+    EditTool, GuiPanel, MarkersAdd, NewTrack, OneOrMany, Page, ProjectCommand, ProjectSet, Request,
+    Resync, TimelineCommand, TimelineSet, TrackAdd, TrackSet, WindowCommand,
 };
 use vidcut_project::automation::Param;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    ADAPTIVE_MOST, Clip, Project, TrackFormat, TrackId, TrackKind, TrackSlot, TrackView,
+    ADAPTIVE_MOST, Project, TrackFormat, TrackId, TrackKind, TrackSlot, TrackView,
 };
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
