@@ -429,6 +429,31 @@ impl EffectsPage {
     ) -> Option<usize> {
         self.mask.mask_choice(of, grade, n)
     }
+
+    pub(crate) fn set_split_screen(
+        &mut self,
+        on: Option<bool>,
+        mode: Option<vidcut_project::model::SplitScreenMode>,
+        outline: Option<bool>,
+    ) {
+        self.gallery.set_split_screen(on, mode, outline);
+    }
+
+    pub(crate) fn invert_wipe(&mut self) {
+        self.gallery.invert_wipe();
+    }
+
+    pub(crate) fn toggle_split_screen(&mut self) {
+        self.gallery.toggle_split_screen();
+    }
+
+    pub(crate) fn clear_preview_memory(&mut self) {
+        self.gallery.clear_preview_memory();
+    }
+
+    pub(crate) fn split_header_menu(&mut self, ui: &mut egui::Ui) {
+        self.gallery.split_header_menu(ui);
+    }
 }
 
 struct Alone {

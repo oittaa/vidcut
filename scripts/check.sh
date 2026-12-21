@@ -692,8 +692,6 @@ panels/export/mod.rs cross:inspector
 panels/export/mod.rs cross:text
 panels/export/mod.rs impl_workspace
 panels/export/mod.rs upward
-panels/gallery/mod.rs impl_workspace
-panels/gallery/mod.rs upward
 panels/inspector/actions.rs cross:keyframe_editor
 panels/inspector/actions.rs cross:timeline
 panels/inspector/actions.rs cross:viewer
