@@ -66,6 +66,15 @@ pub(crate) struct Shape {
     pub(crate) crop: [f64; 2],
 }
 
+pub(crate) fn plain_shape(p: &Project) -> Shape {
+    let frame = [f64::from(p.width().max(1)), f64::from(p.height().max(1))];
+    Shape {
+        frame,
+        mapped: frame,
+        crop: frame,
+    }
+}
+
 pub(crate) fn shape(p: &Project, c: &Clip) -> Shape {
     let (w, h) = (p.width().max(1), p.height().max(1));
     let frame = [f64::from(w), f64::from(h)];

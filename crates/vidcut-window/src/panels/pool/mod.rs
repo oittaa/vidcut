@@ -35,12 +35,12 @@ use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use crate::bridge::PoolView;
+use crate::controls::labels::LeftTab;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::controls::theme::fit;
 use crate::controls::tiles;
 use crate::frame::workspace::Workspace;
-use crate::panels::library::title_browser::LeftTab;
 use crate::panels::pool::clip_info::scene_shot_take;
 use vidcut_project::lookup;
 
@@ -2810,8 +2810,8 @@ impl Workspace {
         });
         let now = m.input_lut.as_deref();
         let mut lut = None;
-        ui.menu_button(crate::panels::library::luts::menu_title(now), |ui| {
-            lut = crate::panels::library::luts::menu(ui, &self.snap.luts, now);
+        ui.menu_button(crate::controls::luts::menu_title(now), |ui| {
+            lut = crate::controls::luts::menu(ui, &self.snap.luts, now);
         });
         if let Some(path) = lut {
             let path = path.unwrap_or_default();
@@ -2884,8 +2884,8 @@ impl Workspace {
             });
             let now = m.input_lut.as_deref();
             let mut lut = None;
-            ui.menu_button(crate::panels::library::luts::menu_title(now), |ui| {
-                lut = crate::panels::library::luts::menu(ui, &self.snap.luts, now);
+            ui.menu_button(crate::controls::luts::menu_title(now), |ui| {
+                lut = crate::controls::luts::menu(ui, &self.snap.luts, now);
             });
             if let Some(path) = lut {
                 let path = path.unwrap_or_default();

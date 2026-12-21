@@ -726,14 +726,14 @@ impl Workspace {
                         ))
                     });
                     let project = project.unwrap_or(vidcut_project::model::Retime::Nearest);
-                    let text = |r| crate::panels::timeline::retime_process::clip_text(r, project);
+                    let text = |r| crate::controls::upscale::clip_text(r, project);
                     crate::controls::dialog::row(ui, "Retime Process", |ui| {
                         ui.add_enabled_ui(!d.freeze, |ui| {
                             crate::controls::dialog::pick(
                                 ui,
                                 "speed-retime",
                                 &mut d.retime,
-                                crate::panels::timeline::retime_process::PROCESSES,
+                                crate::controls::upscale::PROCESSES,
                                 text,
                             );
                         });

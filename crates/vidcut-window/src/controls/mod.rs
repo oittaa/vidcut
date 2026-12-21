@@ -10,6 +10,7 @@ pub(crate) mod kept;
 pub(crate) mod keyframe;
 pub(crate) mod labels;
 pub(crate) mod look_tiles;
+pub(crate) mod luts;
 pub(crate) mod number;
 pub(crate) mod reach;
 pub(crate) mod row;

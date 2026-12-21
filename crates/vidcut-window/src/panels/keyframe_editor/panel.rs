@@ -3,11 +3,11 @@ use crate::bridge::PlayerId;
 use crate::controls::keyframe::Shape as Frame;
 use vidcut_project::model::SheetId;
 
+use crate::controls::labels::LeftTab;
 use crate::controls::number::slider;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::panels::library::title_browser::LeftTab;
 use eframe::egui;
 use eframe::egui::Align;
 use eframe::egui::Align2;

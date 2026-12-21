@@ -292,12 +292,12 @@ impl Format {
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 let label = ui.label("Retime Process");
-                let text = crate::panels::timeline::retime_process::project_text;
+                let text = crate::controls::upscale::project_text;
                 egui::ComboBox::from_id_salt("project retime")
                     .selected_text(text(self.retime))
                     .width(240.0)
                     .show_ui(ui, |ui| {
-                        for r in crate::panels::timeline::retime_process::PROJECT_PROCESSES {
+                        for r in crate::controls::upscale::PROJECT_PROCESSES {
                             ui.selectable_value(&mut self.retime, r, text(r));
                         }
                     })
@@ -495,13 +495,8 @@ impl Format {
                 for row in [LutRow::Input, LutRow::Output, LutRow::VideoMonitor] {
                     let label = ui.label(row.name());
                     let now = self.lut_mut(row).clone();
-                    let (r, pick) = crate::panels::library::luts::combo(
-                        ui,
-                        row.name(),
-                        list,
-                        now.as_deref(),
-                        240.0,
-                    );
+                    let (r, pick) =
+                        crate::controls::luts::combo(ui, row.name(), list, now.as_deref(), 240.0);
                     r.labelled_by(label.id);
                     if let Some(path) = pick {
                         *self.lut_mut(row) = path;
@@ -515,7 +510,7 @@ impl Format {
                 for (name, now) in monitors {
                     let label = ui.label(name);
                     let (r, pick) =
-                        crate::panels::library::luts::monitor_combo(ui, name, list, now, 240.0);
+                        crate::controls::luts::monitor_combo(ui, name, list, now, 240.0);
                     r.labelled_by(label.id);
                     if let Some(lut) = pick {
                         *now = lut;

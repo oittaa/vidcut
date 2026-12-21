@@ -22,10 +22,10 @@ use vidcut_settings::shortcuts::{Action, Panel};
 
 use crate::bridge;
 use crate::bridge::{PlayerId, Snapshot};
+use crate::controls::labels::LeftTab;
 use crate::controls::theme::{self, Deco};
 use crate::frame::shortcuts::Fired;
 use crate::panels::library::effect_browser::EffectsTab;
-use crate::panels::library::title_browser::LeftTab;
 use crate::panels::timeline::EditSource;
 use crate::panels::timeline::TimelineView;
 use crate::panels::timeline::clipboard::Clipping;

@@ -1491,7 +1491,7 @@ pub(super) struct Snap {
     cues: HashSet<CueId>,
 }
 
-pub(crate) const SNAP_PX: f32 = 8.0;
+pub(crate) use crate::controls::grid::SNAP_PX;
 
 impl Snap {
     pub(super) fn besides(clips: &[ClipId]) -> Self {

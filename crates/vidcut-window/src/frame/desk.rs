@@ -1,7 +1,7 @@
 pub(crate) struct Desk {
     pub(crate) display: Option<String>,
     pub(crate) main_window: Option<eframe::wgpu::rwh::RawWindowHandle>,
-    pub(crate) left: crate::panels::library::title_browser::LeftTab,
+    pub(crate) left: crate::controls::labels::LeftTab,
     pub(crate) flash: Option<(String, std::time::Instant)>,
     pub(crate) notice_shown: Option<(u64, f64)>,
     pub(crate) notices_done: u64,

@@ -2024,12 +2024,12 @@ pub(super) fn speed_section(
         }
         ui.end_row();
         let (retime, project) = (paced[0].retime, paced[0].project);
-        let text = |r| crate::panels::timeline::retime_process::clip_text(r, project);
+        let text = |r| crate::controls::upscale::clip_text(r, project);
         label(ui, "Retime Process", !retime.is_project());
         egui::ComboBox::from_id_salt("inspector-retime")
             .selected_text(text(retime))
             .show_ui(ui, |ui| {
-                for r in crate::panels::timeline::retime_process::PROCESSES {
+                for r in crate::controls::upscale::PROCESSES {
                     if ui.selectable_label(retime == r, text(r)).clicked() && r != retime {
                         acts.push(Act::Retime(r));
                     }

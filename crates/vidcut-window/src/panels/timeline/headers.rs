@@ -129,8 +129,7 @@ impl Workspace {
                         project: p,
                         selected: ws.selected_strip_clips(p, sheet_id),
                         current: ws.current_strip_clip(p, sheet_id),
-                        open_bin: (ws.desk.left
-                            == crate::panels::library::title_browser::LeftTab::Pool)
+                        open_bin: (ws.desk.left == crate::controls::labels::LeftTab::Pool)
                             .then_some(ws.snap.pool.bin.as_str()),
                     };
                     let r = ui.menu_button(icon::CLIP_FILTER, |ui| {

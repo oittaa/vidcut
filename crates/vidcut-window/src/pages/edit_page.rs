@@ -7,11 +7,11 @@ use vidcut_commands::{
 use vidcut_project::model::ClipId;
 
 use crate::bridge::Picked;
+use crate::controls::labels::LeftTab;
 use crate::controls::theme::{self, Deco};
 use crate::frame::workspace::{BOTTOM_SHARE, Workspace};
 use crate::pages::screens::{Browsers, Screen};
 use crate::panels::library::Bin;
-use crate::panels::library::title_browser::LeftTab;
 use crate::panels::timeline::edit_index::IndexTab;
 
 const SIDE_WIDTH: f32 = 380.0;

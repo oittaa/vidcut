@@ -1,6 +1,6 @@
 use crate::bridge::Picked;
+use crate::controls::grid::SNAP_PX;
 use crate::controls::keyframe::Shape as Frame;
-use crate::panels::timeline::geometry::SNAP_PX;
 use eframe::egui::{Color32, Pos2, Rect, Vec2};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -485,7 +485,7 @@ impl Holder {
     pub(super) fn shape(&self, p: &Project) -> Frame {
         match self.clip() {
             Some(c) => crate::controls::keyframe::shape(p, c),
-            None => crate::panels::inspector::plain_shape(p),
+            None => crate::controls::keyframe::plain_shape(p),
         }
     }
 

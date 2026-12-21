@@ -46,3 +46,24 @@ pub(crate) fn mode_label(m: CompositeMode) -> &'static str {
         M::InvertedLum => "Inverted Lum",
     }
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum LeftTab {
+    #[default]
+    Pool,
+    SyncBin,
+    Transitions,
+    Titles,
+    Effects,
+    Inspector,
+    Keyframes,
+    Hidden,
+}
+
+pub(crate) fn tab_after_click(open: LeftTab, clicked: LeftTab) -> LeftTab {
+    if open == LeftTab::Pool && clicked == LeftTab::Pool {
+        LeftTab::Hidden
+    } else {
+        clicked
+    }
+}

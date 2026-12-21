@@ -4,7 +4,8 @@ use vidcut_commands::{
 };
 use vidcut_project::catalog::Need;
 use vidcut_project::model::{
-    Media, MediaUpscaler, ProjectUpscaler, Retime, Sharpness, TimelineSpace, Upscale, Upscaler,
+    ClipRetime, Media, MediaUpscaler, ProjectRetime, ProjectUpscaler, Retime, Sharpness,
+    TimelineSpace, Upscale, Upscaler,
 };
 
 use crate::bridge::{self, Model};
@@ -160,5 +161,70 @@ pub(crate) fn with_download_request(request: &mut Request) {
         Request::Subtitles(SubtitlesCommand::SubtitlesRetime(p)) => p.download = true,
         Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(p)) => p.download = true,
         _ => {}
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) const PROCESSES: [ClipRetime; 4] = [
+    ClipRetime::Project,
+    ClipRetime::Nearest,
+    ClipRetime::FrameBlend,
+    ClipRetime::Macos,
+];
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) const PROCESSES: [ClipRetime; 5] = [
+    ClipRetime::Project,
+    ClipRetime::Nearest,
+    ClipRetime::FrameBlend,
+    ClipRetime::AiFast,
+    ClipRetime::AiSlow,
+];
+
+#[cfg(target_os = "macos")]
+pub(crate) const PROJECT_PROCESSES: [ProjectRetime; 4] = [
+    ProjectRetime::Auto,
+    ProjectRetime::Nearest,
+    ProjectRetime::FrameBlend,
+    ProjectRetime::Macos,
+];
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) const PROJECT_PROCESSES: [ProjectRetime; 5] = [
+    ProjectRetime::Auto,
+    ProjectRetime::Nearest,
+    ProjectRetime::FrameBlend,
+    ProjectRetime::AiFast,
+    ProjectRetime::AiSlow,
+];
+
+pub(crate) fn clip_text(r: ClipRetime, project: Retime) -> String {
+    match r {
+        ClipRetime::Project => format!("Project Settings ({})", project.title()),
+        r => r.title().into(),
+    }
+}
+
+pub(crate) fn project_text(r: ProjectRetime) -> String {
+    match r {
+        ProjectRetime::Auto => format!("Auto ({} for slow motion)", Retime::ai_here().title()),
+        r => r.title().into(),
+    }
+}
+
+pub(crate) fn retime_choices() -> Vec<(&'static str, &'static str)> {
+    PROCESSES
+        .iter()
+        .filter_map(|c| c.process().map(|r| (r.title(), retime_does(r))))
+        .collect()
+}
+
+fn retime_does(r: Retime) -> &'static str {
+    match r {
+        Retime::Nearest => "Repeats or skips source frames. Makes no new frames.",
+        Retime::FrameBlend => "Mixes the two source frames around each frame.",
+        Retime::AiFast => "Makes new frames from the motion. Fast, also for UHD video.",
+        Retime::AiSlow => "Slower than AI Fast, with frames nearer to the real ones.",
+        Retime::Macos => "The frame rate conversion of macOS. Makes new frames from the motion.",
     }
 }
