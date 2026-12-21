@@ -89,6 +89,7 @@ pub(super) struct Background {
     files: PlaybackFiles,
     project_dir: Option<PathBuf>,
     gpu: Gpu,
+    caches: vidcut_render::Caches,
     index: Scan,
     upscale: bool,
     base: Option<Planned>,
@@ -115,7 +116,7 @@ enum Scan {
 }
 
 impl Background {
-    pub(super) fn new(prefs: &Preferences) -> Self {
+    pub(super) fn new(prefs: &Preferences, caches: vidcut_render::Caches) -> Self {
         Self {
             kept: Kept {
                 cache: Arc::default(),
@@ -126,6 +127,7 @@ impl Background {
             files: prefs.playback_files.clone(),
             project_dir: None,
             gpu: prefs.gpu.clone(),
+            caches,
             index: Scan::None,
             upscale: prefs.viewer.upscale,
             base: None,
@@ -474,6 +476,7 @@ impl Background {
             decodes: self.kept.decodes.clone(),
             gpu_decoding: crate::system::GpuDecoding::of(&self.gpu),
             gpu_acceleration: self.gpu.acceleration,
+            caches: self.caches.clone(),
             look: self.kept.look(project),
             dir: self.dir(),
             from,
@@ -646,7 +649,8 @@ pub(crate) fn render_all(
     cancel: Arc<AtomicBool>,
     dry_run: bool,
 ) -> vidcut_base::Result<vidcut_commands::CacheStatusAnswer> {
-    let mut background = Background::new(prefs);
+    let caches = vidcut_render::Caches::default();
+    let mut background = Background::new(prefs, caches.clone());
     background.open(file);
     if !dry_run {
         crate::render_caches::remember(file);
@@ -661,7 +665,7 @@ pub(crate) fn render_all(
         background.base = Some(whole);
         let gpu = crate::system::GpuDecoding::of(&prefs.gpu).own_decoder();
         let mut decodes = HashMap::new();
-        render_work::find_slow(project, gpu.as_ref(), &mut decodes);
+        render_work::find_slow(project, gpu.as_ref(), &caches, &mut decodes);
         background.kept.decodes = Arc::new(decodes);
         if !dry_run {
             let mut work = background.work(project, base, start);
@@ -743,7 +747,7 @@ mod tests {
 
     #[test]
     fn a_new_plan_ignores_the_render_of_the_old_one() {
-        let mut bg = Background::new(&Preferences::default());
+        let mut bg = Background::new(&Preferences::default(), vidcut_render::Caches::default());
         bg.index = Scan::Done;
         bg.take(whole(plan(1)));
         let job = JobId::new(1);
@@ -760,7 +764,7 @@ mod tests {
 
     #[test]
     fn a_stopped_render_keeps_the_error() {
-        let mut bg = Background::new(&Preferences::default());
+        let mut bg = Background::new(&Preferences::default(), vidcut_render::Caches::default());
         let job = JobId::new(1);
         bg.running = Some(job);
         let dir = bg.dir();
@@ -780,7 +784,7 @@ mod tests {
 
     #[test]
     fn a_failed_pass_is_not_finished() {
-        let mut bg = Background::new(&Preferences::default());
+        let mut bg = Background::new(&Preferences::default(), vidcut_render::Caches::default());
         let job = JobId::new(1);
         bg.running = Some(job);
         bg.on_ended(job, false, Some("three writes failed".into()));
@@ -791,7 +795,7 @@ mod tests {
 
     #[test]
     fn a_finished_pass_clears_the_error() {
-        let mut bg = Background::new(&Preferences::default());
+        let mut bg = Background::new(&Preferences::default(), vidcut_render::Caches::default());
         let job = JobId::new(1);
         bg.running = Some(job);
         bg.error = Some("three writes failed".into());
@@ -805,7 +809,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut prefs = Preferences::default();
         prefs.playback_files.render_cache = root.path().to_path_buf();
-        let mut bg = Background::new(&prefs);
+        let mut bg = Background::new(&prefs, vidcut_render::Caches::default());
         bg.open(std::path::Path::new("/projects/p.vidcut"));
         let file = root.path().join("0123456789abcdef0123456789abcdef.mkv");
         std::fs::write(&file, b"frame").unwrap();
@@ -815,7 +819,7 @@ mod tests {
 
     #[test]
     fn stop_cancels_running_render_cache_job() {
-        let mut bg = Background::new(&Preferences::default());
+        let mut bg = Background::new(&Preferences::default(), vidcut_render::Caches::default());
         let job = JobId::new(1);
         bg.running = Some(job);
         assert_eq!(bg.stop(), Some(job));

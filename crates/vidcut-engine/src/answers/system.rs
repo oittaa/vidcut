@@ -30,7 +30,11 @@ impl System for Answers {
     }
 
     fn strips(&self, prefs: &Thumbnails) -> Box<dyn Strips> {
-        Box::new(crate::live::draw::Strips::new(prefs, self.prefs.clone()))
+        Box::new(crate::live::draw::Strips::new(
+            prefs,
+            self.prefs.clone(),
+            self.caches.render.clone(),
+        ))
     }
 
     fn scope_marks(

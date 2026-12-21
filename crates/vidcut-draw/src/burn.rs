@@ -501,6 +501,8 @@ impl Fonts {
 struct Held {
     id: u64,
     fonts: OnceLock<Mutex<Fonts>>,
+    lines: Arc<LineStore>,
+    images: Arc<text_plus_image::ImageCaches>,
 }
 
 #[derive(Clone)]
@@ -508,12 +510,77 @@ pub struct FontSet(Arc<Held>);
 
 const FONT_SETS_KEPT: usize = 4;
 
-static FONT_SETS: Mutex<Lru<Vec<ProjectFont>, FontSet, FONT_SETS_KEPT>> = Mutex::new(Lru::new());
+struct BurnCachesInner {
+    plain: OnceLock<FontSet>,
+    sets: Mutex<Lru<Vec<ProjectFont>, FontSet, FONT_SETS_KEPT>>,
+    lines: Arc<LineStore>,
+    images: Arc<text_plus_image::ImageCaches>,
+}
+
+impl Default for BurnCachesInner {
+    fn default() -> Self {
+        Self {
+            plain: OnceLock::new(),
+            sets: Mutex::new(Lru::new()),
+            lines: Arc::new(LineStore::new()),
+            images: Arc::new(text_plus_image::ImageCaches::default()),
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct BurnCaches(Arc<BurnCachesInner>);
+
+impl BurnCaches {
+    fn plain(&self) -> FontSet {
+        self.0
+            .plain
+            .get_or_init(|| {
+                FontSet(Arc::new(Held {
+                    id: 0,
+                    fonts: OnceLock::new(),
+                    lines: Arc::clone(&self.0.lines),
+                    images: Arc::clone(&self.0.images),
+                }))
+            })
+            .clone()
+    }
+
+    pub fn cached(&self, files: &[ProjectFont]) -> Option<FontSet> {
+        if files.is_empty() {
+            return Some(self.plain());
+        }
+        let mut sets = self.0.sets.lock().unwrap_or_else(|e| e.into_inner());
+        sets.get(files).cloned()
+    }
+
+    pub fn from_bytes(&self, files: &[ProjectFont], fonts: Vec<Vec<u8>>) -> FontSet {
+        if files.is_empty() {
+            return self.plain();
+        }
+        let mut sets = self.0.sets.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(set) = sets.get(files) {
+            return set.clone();
+        }
+        let fonts = Fonts::with(fonts, PROJECT_FONTS_MAX_BYTES);
+        let set = FontSet::holding_with(
+            OnceLock::from(Mutex::new(fonts)),
+            Arc::clone(&self.0.lines),
+            Arc::clone(&self.0.images),
+        );
+        sets.insert(files.to_vec(), set.clone());
+        set
+    }
+}
 
 impl Default for FontSet {
     fn default() -> Self {
-        static PLAIN: OnceLock<FontSet> = OnceLock::new();
-        PLAIN.get_or_init(|| Self::holding(OnceLock::new())).clone()
+        Self(Arc::new(Held {
+            id: 0,
+            fonts: OnceLock::new(),
+            lines: Arc::new(LineStore::new()),
+            images: Arc::new(text_plus_image::ImageCaches::default()),
+        }))
     }
 }
 
@@ -538,36 +605,33 @@ impl std::fmt::Debug for FontSet {
 }
 
 impl FontSet {
-    pub fn cached(files: &[ProjectFont]) -> Option<Self> {
-        if files.is_empty() {
-            return Some(Self::default());
-        }
-        let mut sets = FONT_SETS.lock().unwrap_or_else(|e| e.into_inner());
-        sets.get(files).cloned()
+    fn image_caches(&self) -> &text_plus_image::ImageCaches {
+        &self.0.images
     }
 
-    pub fn from_bytes(files: &[ProjectFont], fonts: Vec<Vec<u8>>) -> Self {
-        if files.is_empty() {
-            return Self::default();
-        }
-        let mut sets = FONT_SETS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(set) = sets.get(files) {
-            return set.clone();
-        }
-        let set = Self::loaded(fonts, PROJECT_FONTS_MAX_BYTES);
-        sets.insert(files.to_vec(), set.clone());
-        set
-    }
-
+    #[cfg(test)]
     fn loaded(fonts: Vec<Vec<u8>>, max_bytes: usize) -> Self {
         let fonts = Fonts::with(fonts, max_bytes);
-        Self::holding(OnceLock::from(Mutex::new(fonts)))
+        Self::holding_with(
+            OnceLock::from(Mutex::new(fonts)),
+            Arc::new(LineStore::new()),
+            Arc::new(text_plus_image::ImageCaches::default()),
+        )
     }
 
-    fn holding(fonts: OnceLock<Mutex<Fonts>>) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
+    fn holding_with(
+        fonts: OnceLock<Mutex<Fonts>>,
+        lines: Arc<LineStore>,
+        images: Arc<text_plus_image::ImageCaches>,
+    ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        Self(Arc::new(Held { id, fonts }))
+        Self(Arc::new(Held {
+            id,
+            fonts,
+            lines,
+            images,
+        }))
     }
 
     pub fn id(&self) -> u64 {
@@ -1169,15 +1233,16 @@ struct LineStore {
     ready: Condvar,
 }
 
-fn line_store() -> &'static LineStore {
-    static LINES_KEPT: OnceLock<LineStore> = OnceLock::new();
-    LINES_KEPT.get_or_init(|| LineStore {
-        inner: Mutex::new(Lines {
-            kept: ByBytes::new(),
-            building: Vec::new(),
-        }),
-        ready: Condvar::new(),
-    })
+impl LineStore {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(Lines {
+                kept: ByBytes::new(),
+                building: Vec::new(),
+            }),
+            ready: Condvar::new(),
+        }
+    }
 }
 
 struct BuildingLine<'a> {
@@ -1198,7 +1263,7 @@ impl Drop for BuildingLine<'_> {
 }
 
 fn laid_line(fonts: &FontSet, line: Line, look: &Typeset) -> Option<Laid> {
-    let store = line_store();
+    let store = &fonts.0.lines;
     {
         let mut inner = store.inner.lock().unwrap_or_else(|e| e.into_inner());
         loop {
@@ -4121,10 +4186,14 @@ mod tests {
         assert_eq!(probed.weight, 700);
         assert_eq!(probed.style, "Bold");
         assert!(!probed.italic);
-        let own = FontSet::from_bytes(&[file], vec![ttf]);
+        let own = super::BurnCaches::default().from_bytes(&[file], vec![ttf]);
         assert!(own.has_family("Test Brand Sans"));
         assert_eq!(own.project_families(), ["Test Brand Sans"]);
-        assert!(!FontSet::from_bytes(&[], Vec::new()).has_family("Test Brand Sans"));
+        assert!(
+            !super::BurnCaches::default()
+                .from_bytes(&[], Vec::new())
+                .has_family("Test Brand Sans")
+        );
     }
 
     #[test]

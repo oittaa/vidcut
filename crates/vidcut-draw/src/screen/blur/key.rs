@@ -650,13 +650,14 @@ pub(super) fn key_qualify_into(
 pub(super) fn mask_into(
     gpu: &Gpu,
     storage: &mut StoragePool,
+    masks: &vidcut_project::masks::MaskMaps,
     to: &Texture,
     (masking, spot): (&Masking, &Spot),
     scratch: &Texture,
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let maps: Vec<_> = (masking.maps.iter())
-        .filter_map(|name| vidcut_project::masks::get(name))
+        .filter_map(|name| masks.get(name))
         .collect();
     let mut cells: Vec<u8> = maps
         .iter()

@@ -692,6 +692,7 @@ impl Decoder {
             format::Pixel::YUV420P,
             vidcut_project::model::TimelineSpace::Sdr,
         )
+        .with_caches(self.shared.caches.clone())
         .with_timeline(p.colors)
         .with_resize_filter(p.resize_filter)
         .with_fonts(&plan.fonts)

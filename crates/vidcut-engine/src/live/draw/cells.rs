@@ -131,6 +131,7 @@ impl Cells {
                 on_picture: Some(self.wake.clone()),
                 hardware: self.viewer.gpu_decoding().on,
                 gpu_pictures: self.viewer.gpu_pictures(),
+                caches: self.viewer.caches(),
                 ..Config::default()
             };
             let player = Player::new(plan.clone(), config, Box::new(ManualOutput::new())).ok()?;

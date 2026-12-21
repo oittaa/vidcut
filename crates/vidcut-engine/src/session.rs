@@ -236,13 +236,14 @@ pub(crate) fn export_media(
     path: &Path,
     params: &vidcut_project::export::ExportParams,
     prefs: &Arc<vidcut_settings::preferences::Preferences>,
+    caches: &Arc<crate::caches::EngineCaches>,
     hooks: &mut Hooks<'_>,
     rendered_clips: &mut Vec<ClipId>,
     started: &mut dyn FnMut(JobPlan) -> Result<()>,
 ) -> Result<Response> {
     if export::timeline_format(&params.output).is_some() {
         let name = export::timeline_name(p, path);
-        let plan = export::timeline(p, sheet_id, &name, params, None, None)?;
+        let plan = export::timeline(p, sheet_id, &name, params, None, None, &caches.render)?;
         let frames = plan.output.frames;
         started(JobPlan {
             outputs: vec![JobOutput {
@@ -278,6 +279,7 @@ pub(crate) fn export_media(
                 cancel: hooks.cancel,
                 progress: &mut bytes,
             }),
+            &caches.render,
         )?;
         let mut r = Response {
             result: Answer::Export(ExportAnswer::Start(Box::new(ExportStartAnswer::Timeline(
@@ -307,7 +309,7 @@ pub(crate) fn export_media(
         }
     }));
     let with = (path, params, decoder.as_ref(), &*control);
-    let mut ready = Ready::of(p, sheet_id, with, prefs, hooks.progress, started)?;
+    let mut ready = Ready::of(p, sheet_id, with, prefs, caches, hooks.progress, started)?;
     let mut unfinished = None;
     let reports = loop {
         let count = ready.prepared.outputs.len();
@@ -318,6 +320,7 @@ pub(crate) fn export_media(
             decoder.as_ref(),
             &control,
             &plugins,
+            &caches.render,
             unfinished.take(),
             rendered_clips,
             &mut |i, path, pr| (hooks.progress)(i, count, path, pr),
@@ -327,7 +330,17 @@ pub(crate) fn export_media(
             Ran::Rewound(back) => back,
         };
         let latest = hooks.rewind_project.and_then(|rx| rx.try_iter().last());
-        match latest.map(|p| Ready::of(&p, &p.open_sheet(), with, prefs, hooks.progress, started)) {
+        match latest.map(|p| {
+            Ready::of(
+                &p,
+                &p.open_sheet(),
+                with,
+                prefs,
+                caches,
+                hooks.progress,
+                started,
+            )
+        }) {
             None => {}
             Some(Ok(next)) => ready = next,
             Some(Err(e)) if control.is_cancelled() => return Err(e),
@@ -389,11 +402,12 @@ impl Ready {
             &RenderControl,
         ),
         prefs: &Arc<vidcut_settings::preferences::Preferences>,
+        caches: &Arc<crate::caches::EngineCaches>,
         progress: &mut dyn FnMut(usize, usize, &Path, Progress),
         started: &mut dyn FnMut(JobPlan) -> Result<()>,
     ) -> Result<Self> {
         let go_on = || control.wait_if_paused().map_err(export::from_av);
-        let env = AvEnv::for_project(path, prefs.clone(), Arc::default());
+        let env = AvEnv::for_project(path, prefs.clone(), caches.clone());
         let mut p = p.clone();
         if let Some(first) = masks_first(
             &p,
@@ -486,6 +500,7 @@ impl Ready {
             Some(export::Measuring {
                 decoder,
                 control,
+                caches: &caches.render,
                 progress,
             }),
             &crate::system::GpuDecoding::of(&prefs.gpu),

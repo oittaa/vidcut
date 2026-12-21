@@ -138,6 +138,18 @@ impl Screen {
         Self::default()
     }
 
+    pub fn with_masks(mut self, maps: vidcut_project::masks::MaskMaps) -> Self {
+        self.set_masks(maps);
+        self
+    }
+
+    pub fn set_masks(&mut self, maps: vidcut_project::masks::MaskMaps) {
+        self.blurred.set_mask_maps(maps.clone());
+        if let Some(full) = &mut self.full {
+            full.set_masks(maps);
+        }
+    }
+
     pub fn set_alpha(&mut self, alpha: bool) {
         self.alpha = alpha;
     }

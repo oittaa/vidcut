@@ -2068,18 +2068,6 @@ crates/vidcut-system/src/temp.rs COUNT id counter
 crates/vidcut-media/src/decode/braw.rs PATH singleton setting
 crates/vidcut-media/src/gpus.rs CHOSEN singleton setting
 crates/vidcut-play/src/player/mod.rs VIDEO_AUTO singleton setting
-crates/vidcut-draw/src/burn.rs FONT_SETS cache (step 24)
-crates/vidcut-draw/src/burn.rs LINES_KEPT cache (step 24)
-crates/vidcut-draw/src/burn/text_plus_image.rs BRUSHES cache (step 24)
-crates/vidcut-draw/src/burn/text_plus_image.rs CLIP_METAS cache (step 24)
-crates/vidcut-draw/src/burn/text_plus_image.rs CLIP_READERS cache (step 24)
-crates/vidcut-draw/src/burn/text_plus_image.rs CLIP_FRAMES cache (step 24)
-crates/vidcut-draw/src/light.rs RANKS_KEPT cache (step 24)
-crates/vidcut-media/src/decode/dng.rs CACHE cache (step 24)
-crates/vidcut-media/src/decode.rs KNOWN cache (step 24)
-crates/vidcut-media/src/hw/deinterlace.rs VERDICTS cache (step 24)
-crates/vidcut-plugins/src/lib.rs CATALOG cache (step 24)
-crates/vidcut-project/src/masks.rs MAPS_KEPT cache (step 24)
 ALLOW
   } > "$tmp_check/statics_allow"
   found=$(
@@ -2193,7 +2181,6 @@ ALLOW
       ok_reason["threads"] = 1
       ok_reason["id counter"] = 1
       ok_reason["singleton setting"] = 1
-      ok_reason["cache (step 24)"] = 1
       while ((getline line < allow) > 0) {
         if (line == "") continue
         f = line; sub(/ .*/, "", f)

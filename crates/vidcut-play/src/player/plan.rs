@@ -249,18 +249,26 @@ impl Plan {
     }
 
     pub(crate) fn new(played: impl Into<Played>) -> Self {
-        let played = played.into();
-        let luts = vidcut_media::files::lut_stamps(played.plan.lut_files());
-        Self::stamped(played, luts)
+        Self::new_cached(played, &vidcut_render::Caches::default())
     }
 
-    pub(crate) fn stamped(played: Played, luts: Stamps) -> Self {
+    pub(crate) fn new_cached(played: impl Into<Played>, caches: &vidcut_render::Caches) -> Self {
+        let played = played.into();
+        let luts = vidcut_media::files::lut_stamps(played.plan.lut_files());
+        Self::stamped_cached(played, luts, caches)
+    }
+
+    pub(crate) fn stamped_cached(
+        played: Played,
+        luts: Stamps,
+        caches: &vidcut_render::Caches,
+    ) -> Self {
         let pictures = match &played.timeline {
             Some(timeline) => Pictures::Near(timeline.clone(), Mutex::default()),
             None => Pictures::Whole(Part::of(played.plan.clone()).into()),
         };
         Self {
-            fonts: vidcut_render::font_set(&played.plan.fonts),
+            fonts: caches.font_set(&played.plan.fonts),
             samples: played.plan.samples(),
             played,
             luts,

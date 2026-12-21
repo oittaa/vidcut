@@ -150,7 +150,9 @@ pub(in crate::live) fn run_projectless(
     let dry_run = envelope.dry_run;
     let mut r = match &envelope.request {
         Request::Media(_) => media::run_projectless(envelope, pieces),
-        Request::Picture(_) => picture::run_projectless(envelope, prefs, load_error, pieces),
+        Request::Picture(_) => {
+            picture::run_projectless(envelope, prefs, caches, load_error, pieces)
+        }
         Request::Project(_) => {
             project::run_projectless(envelope, prefs, caches, load_error, pieces)
         }
@@ -174,22 +176,23 @@ pub(in crate::live) fn run_project_task(
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
     match &envelope.request {
-        Request::Export(_) => {
-            export::run_project_task(project, path, envelope, sheet_id, prefs, hooks, pieces)
-        }
+        Request::Export(_) => export::run_project_task(
+            project, path, envelope, sheet_id, prefs, caches, hooks, pieces,
+        ),
         Request::Media(_) => media::run_project_task(
             project,
             envelope,
             sheet_id,
             &crate::system::GpuDecoding::of(&prefs.gpu),
+            caches,
             pieces,
         ),
         Request::Timeline(_) => {
             timeline::run_project_task(project, path, envelope, prefs, caches, pieces)
         }
-        Request::Window(_) => {
-            window::run_project_task(project, path, envelope, sheet_id, prefs, load_error, pieces)
-        }
+        Request::Window(_) => window::run_project_task(
+            project, path, envelope, sheet_id, prefs, caches, load_error, pieces,
+        ),
         _ => Err(Error::internal("command is not a project task")),
     }
 }

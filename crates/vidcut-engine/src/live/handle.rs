@@ -153,6 +153,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             }
         })
     };
+    let caches = config.caches.unwrap_or_default();
     let player = {
         let (tx, notify) = (tx.clone(), notify.clone());
         Player::new(
@@ -165,6 +166,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             settings.audio_device(),
             settings.audio_plugin_scan_config(),
             settings.shuttle_audio(),
+            caches.render.clone(),
         )
     };
     let instance = config.socket.clone().map(|socket| Instance {
@@ -173,17 +175,18 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         project: None,
         version: crate::system::build().into(),
     });
-    let playback =
-        owners::playback::PlaybackOwner::new(player, config.preview_error, settings.prefs());
+    let playback = owners::playback::PlaybackOwner::new(
+        player,
+        config.preview_error,
+        settings.prefs(),
+        caches.render.clone(),
+    );
     let project_owner = owners::project::ProjectOwner::new(config.registers_dir.map(Arc::from));
     let mut live = Live {
         messages: owners::messages::MessagesOwner::new(),
         settings,
         jobs: owners::jobs::JobsOwner::new(),
-        media_facts: owners::media_facts::MediaFactsOwner::new(
-            tx.clone(),
-            config.caches.unwrap_or_default(),
-        ),
+        media_facts: owners::media_facts::MediaFactsOwner::new(tx.clone(), caches),
         workspace: owners::workspace::WorkspaceOwner::new(),
         playback,
         project: project_owner,
@@ -327,6 +330,7 @@ pub(super) fn make_thumbs(
     media: &vidcut_project::model::Media,
     (lut, look): (Option<&Path>, &str),
     gpu_decoding: &crate::system::GpuDecoding,
+    caches: &vidcut_render::Caches,
 ) -> std::result::Result<bool, String> {
     let origin = fingerprint::media_origin(media);
     let variant = crate::thumbcache::thumbs_variant(media, look);
@@ -350,10 +354,25 @@ pub(super) fn make_thumbs(
         lut.as_ref(),
     );
     let (images, times) = match media.sequence.as_ref().map(|s| s.count) {
-        Some(pictures) => {
-            vidcut_render::thumbs::filmstrip_pictures(&input, pictures, count, w, h, decoder, look)
-        }
-        None => vidcut_render::thumbs::filmstrip(&input, count, w, h, decoder, look),
+        Some(pictures) => vidcut_render::thumbs::filmstrip_pictures_cached(
+            &input,
+            pictures,
+            count,
+            w,
+            h,
+            decoder,
+            look,
+            caches.media(),
+        ),
+        None => vidcut_render::thumbs::filmstrip_cached(
+            &input,
+            count,
+            w,
+            h,
+            decoder,
+            look,
+            caches.media(),
+        ),
     }
     .map_err(|e| e.to_string())?;
     Ok(!images.is_empty() && crate::thumbcache::store_thumbs(&origin, &variant, &images, &times))

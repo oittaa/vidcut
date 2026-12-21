@@ -63,6 +63,7 @@ pub(in crate::live) enum JobWork {
         project_path: PathBuf,
         params: Box<ExportParams>,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
     },
     MaskRetrack {
         project: Box<Project>,
@@ -118,6 +119,7 @@ pub(in crate::live) enum JobWork {
         picked: Box<crate::queue::Picked>,
         project_path: PathBuf,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
     },
     GalleryExport {
         project: Box<Project>,
@@ -171,6 +173,7 @@ pub(in crate::live) enum JobWork {
         look: String,
         wanted: String,
         gpu_decoding: crate::system::GpuDecoding,
+        caches: vidcut_render::Caches,
     },
     Waveforms {
         media: MediaId,

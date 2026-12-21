@@ -1456,6 +1456,23 @@ impl Fixture {
     }
 
     pub(crate) fn new(media: &[(f64, bool)]) -> Self {
+        struct TestMaskCache(std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>);
+        impl vidcut_project::masks::MaskCache for TestMaskCache {
+            fn read(&self, name: &str) -> Option<Vec<u8>> {
+                self.0.lock().ok()?.get(name).cloned()
+            }
+            fn write(&self, name: &str, bytes: &[u8]) {
+                if let Ok(mut m) = self.0.lock() {
+                    m.insert(name.to_string(), bytes.to_vec());
+                }
+            }
+            fn has(&self, name: &str) -> bool {
+                self.0.lock().is_ok_and(|m| m.contains_key(name))
+            }
+        }
+        static TEST_MASKS: std::sync::LazyLock<TestMaskCache> =
+            std::sync::LazyLock::new(|| TestMaskCache(Default::default()));
+        vidcut_project::masks::set_cache(&*TEST_MASKS);
         let fps = Rational::new(25, 1).unwrap();
         let mut env = FakeEnv::default();
         let mut paths = Vec::new();

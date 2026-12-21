@@ -69,6 +69,7 @@ impl PlaybackOwner {
         player: player::Player,
         preview_error: Option<String>,
         prefs: &Preferences,
+        caches: vidcut_render::Caches,
     ) -> Self {
         Self {
             player: Some(player),
@@ -85,7 +86,7 @@ impl PlaybackOwner {
             title_preview: None,
             heard: None,
             preview_error,
-            render: Some(render_cache::Background::new(prefs)),
+            render: Some(render_cache::Background::new(prefs, caches)),
             drops: drops::Drops::default(),
         }
     }

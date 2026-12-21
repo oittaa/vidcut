@@ -2377,6 +2377,7 @@ fn merged_change(
 }
 
 fn build_look(
+    images: &super::text_plus_image::ImageCaches,
     lk: &LookKey,
     key_idx: usize,
     tint: Option<&Tint>,
@@ -2428,7 +2429,7 @@ fn build_look(
         let (src, mut im) = t.local.clone()?;
         im.soft_fill = lk.soft_fill;
         match src {
-            LocalSource::Brush(kind) => Some((brush_picture(kind, ink), im)),
+            LocalSource::Brush(kind) => Some((brush_picture(images, kind, ink), im)),
             LocalSource::Clip { .. } => base_local.map(|(pic, _)| (Arc::clone(pic), im)),
         }
     });
@@ -2606,7 +2607,11 @@ fn shaped(
     let base_local = tint.and_then(|t| {
         let (source, imaged) = t.local.as_ref()?;
         let pic = match source {
-            LocalSource::Brush(kind) => Some(brush_picture(*kind, [r, g, b].map(|v| v as f32))),
+            LocalSource::Brush(kind) => Some(brush_picture(
+                fonts.image_caches(),
+                *kind,
+                [r, g, b].map(|v| v as f32),
+            )),
             LocalSource::Clip {
                 file,
                 frame,
@@ -2614,6 +2619,7 @@ fn shaped(
                 stamp,
                 colors,
             } => clip_picture(
+                fonts.image_caches(),
                 Path::new(file),
                 *stamp,
                 *frame,
@@ -2675,7 +2681,14 @@ fn shaped(
         if let Some(pos) = look_keys.iter().position(|k| k == &lk) {
             return pos;
         }
-        let built = build_look(&lk, key_idx, tint, base_local.as_ref(), sigmas);
+        let built = build_look(
+            fonts.image_caches(),
+            &lk,
+            key_idx,
+            tint,
+            base_local.as_ref(),
+            sigmas,
+        );
         let idx = looks.len();
         look_keys.push(lk);
         looks.push(built);

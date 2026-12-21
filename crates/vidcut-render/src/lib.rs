@@ -25,13 +25,90 @@ pub mod burn {
     };
 }
 
+#[derive(Clone, Default)]
+pub struct Caches {
+    burn: vidcut_draw::burn::BurnCaches,
+    media: vidcut_media::MediaCaches,
+    light_ranks: vidcut_draw::light::RanksCache,
+    masks: vidcut_project::masks::MaskMaps,
+    plugins: vidcut_plugins::CatalogCache,
+}
+
+impl std::fmt::Debug for Caches {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Caches").finish_non_exhaustive()
+    }
+}
+
+impl Caches {
+    pub fn font_set(&self, files: &[ProjectFont]) -> FontSet {
+        if let Some(set) = self.burn.cached(files) {
+            return set;
+        }
+        let bytes = files::read_fonts(files, PROJECT_FONTS_MAX_BYTES);
+        self.burn.from_bytes(files, bytes)
+    }
+
+    pub fn put_mask(&self, name: &str, map: Arc<[f32]>) {
+        self.masks.put(name, map);
+    }
+
+    pub fn get_mask(&self, name: &str) -> Option<Arc<[f32]>> {
+        self.masks.get(name)
+    }
+
+    pub fn has_mask(&self, name: &str) -> bool {
+        self.masks.has(name)
+    }
+
+    pub fn plugin_catalog(&self, config: &ScanConfig) -> vidcut_project::plugins::PluginCatalog {
+        self.plugins.catalog(config)
+    }
+
+    pub fn refresh_plugin_catalog(
+        &self,
+        config: &ScanConfig,
+        force_rescan: bool,
+    ) -> vidcut_project::plugins::PluginCatalog {
+        self.plugins.refresh_catalog(config, force_rescan)
+    }
+
+    pub fn h264_open_gop(&self, source: &Input) -> bool {
+        self.media.h264_open_gop(source)
+    }
+
+    pub fn screen(&self) -> screen::Screen {
+        screen::Screen::new().with_masks(self.masks.clone())
+    }
+
+    pub fn meter(&self) -> light::Meter {
+        light::Meter::with_ranks(self.light_ranks.clone())
+    }
+
+    pub fn media(&self) -> &vidcut_media::MediaCaches {
+        &self.media
+    }
+
+    pub fn light_ranks(&self) -> &light::RanksCache {
+        &self.light_ranks
+    }
+
+    pub fn plugin_cache(&self) -> &vidcut_plugins::CatalogCache {
+        &self.plugins
+    }
+}
+
 pub mod thumbs {
-    pub use vidcut_draw::thumbs::{filmstrip, filmstrip_pictures, from_bytes, to_bytes};
+    pub use vidcut_draw::thumbs::{
+        filmstrip, filmstrip_cached, filmstrip_pictures, filmstrip_pictures_cached, from_bytes,
+        to_bytes,
+    };
 }
 
 pub mod light {
     pub use vidcut_draw::light::{
-        LightCache, Lights, Meter, Span, made_level, made_shots, set_cache,
+        LightCache, Lights, Meter, RanksCache, Span, made_level, made_level_with, made_shots,
+        made_shots_with, set_cache,
     };
 }
 
@@ -70,14 +147,6 @@ use vidcut_project::render_cache::MadeRecord;
 pub fn load_lut(path: &Path) -> Result<Lut> {
     let file = files::read_lut(path)?;
     vidcut_draw::screen::load_lut(path, file.stamp, &file.bytes)
-}
-
-pub fn font_set(files: &[ProjectFont]) -> FontSet {
-    if let Some(set) = FontSet::cached(files) {
-        return set;
-    }
-    let bytes = files::read_fonts(files, PROJECT_FONTS_MAX_BYTES);
-    FontSet::from_bytes(files, bytes)
 }
 
 pub fn piece_stamp(piece: &VideoPiece) -> (u64, i64) {

@@ -70,6 +70,7 @@ pub struct Config {
     pub gpu_pictures: vidcut_media::hw::GpuPictures,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
     pub audio_plugins: vidcut_render::ScanConfig,
+    pub caches: vidcut_render::Caches,
 }
 
 impl Default for Config {
@@ -82,6 +83,7 @@ impl Default for Config {
             gpu_pictures: Vec::new(),
             shuttle_audio: vidcut_project::playback::ShuttleAudio::default(),
             audio_plugins: vidcut_render::ScanConfig::default(),
+            caches: vidcut_render::Caches::default(),
         }
     }
 }
@@ -280,6 +282,7 @@ pub(crate) struct Shared {
     levels: Mutex<std::collections::VecDeque<Level>>,
     loudness: Mutex<Option<LoudnessMeter>>,
     pub(crate) subtitles: vidcut_render::subtitles::Subtitles,
+    pub(crate) caches: vidcut_render::Caches,
     placing: Mutex<Vec<(ClipId, vidcut_project::model::Picture)>>,
     grading: Mutex<Option<vidcut_project::model::Grade>>,
 }
@@ -737,7 +740,7 @@ impl Player {
         let shared = Arc::new(Shared {
             id,
             control: Mutex::new(Control {
-                plan: Arc::new(Plan::new(played)),
+                plan: Arc::new(Plan::new_cached(played, &config.caches)),
                 plan_gen: 0,
                 mode: Mode::Paused { at },
                 version: 0,
@@ -784,6 +787,7 @@ impl Player {
             levels: Mutex::new(std::collections::VecDeque::new()),
             loudness: Mutex::new(None),
             subtitles: vidcut_render::subtitles::Subtitles::default(),
+            caches: config.caches,
             placing: Mutex::new(Vec::new()),
             grading: Mutex::new(None),
         });
@@ -864,7 +868,8 @@ impl Player {
         }
         let luts = vidcut_media::files::lut_stamps(plan.lut_files());
         let shown = self.shared.control().plan.clone();
-        Ok((!shown.is(&played, &luts)).then(|| Plan::stamped(played, luts)))
+        Ok((!shown.is(&played, &luts))
+            .then(|| Plan::stamped_cached(played, luts, &self.shared.caches)))
     }
 
     pub fn prepare(&self, next: Option<(Played, i64)>) {
@@ -872,7 +877,8 @@ impl Player {
         let next = next
             .filter(|(played, _)| played.plan.frames > 0)
             .map(|(played, at)| {
-                let plan = Plan::new(played).keeping_output_lut_of(&old);
+                let plan =
+                    Plan::new_cached(played, &self.shared.caches).keeping_output_lut_of(&old);
                 let at = plan.clamp(at);
                 (Arc::new(plan), at)
             });

@@ -216,7 +216,7 @@ impl AvEnv {
         let audio_plugins = if load_plugins {
             crate::cache_store::ready();
             let cfg = crate::system::audio_plugin_scan_config(prefs);
-            vidcut_plugins::catalog(&cfg)
+            self.caches.render.plugin_catalog(&cfg)
         } else {
             vidcut_project::plugins::PluginCatalog::default()
         };
@@ -536,7 +536,7 @@ impl AvEnv {
                 "the picture changed while the still was drawn; grab it again",
             ));
         }
-        crate::export::still(plan, &path, &self.gpu_decoding())?;
+        crate::export::still(plan, &path, &self.gpu_decoding(), &self.caches.render)?;
         Ok(name)
     }
 
@@ -559,14 +559,15 @@ impl AvEnv {
         let mut reader = match decoding.own_decoder() {
             Some(gpu) => vidcut_render::renderer::FrameReader::decoding_on(gpu),
             None => vidcut_render::renderer::FrameReader::default(),
-        };
+        }
+        .with_caches(self.caches.render.clone());
         let sizes = Sizes {
             drawn: (160, 90),
             timeline: (p.width(), p.height()),
         };
         let finish = Finish {
             filter: p.resize_filter(),
-            fonts: vidcut_render::font_set(&crate::present_fonts(p)),
+            fonts: self.caches.render.font_set(&crate::present_fonts(p)),
             ..Default::default()
         };
         rows.iter()
@@ -1423,7 +1424,8 @@ impl AvEnv {
             return Ok(*l);
         }
         let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
-        let l = vidcut_play::export::loudness::loudness(plan, &plugins).map_err(av_error)?;
+        let l = vidcut_play::export::loudness::loudness_cached(plan, &plugins, &self.caches.render)
+            .map_err(av_error)?;
         lock().insert(key, l);
         Ok(l)
     }
@@ -1687,7 +1689,7 @@ pub(crate) fn mask_made(
     let prepared = vidcut_edit::editor::prepared_for_plan(p, &need.plan, None);
     let maps = env.subject_masks(&prepared, &need.plan, need.size, &points, need.download)?;
     for ((name, _), map) in need.subjects.iter().zip(maps) {
-        vidcut_project::masks::put(name, map);
+        env.caches.render.put_mask(name, map);
     }
     Ok(())
 }
@@ -1700,7 +1702,7 @@ pub(crate) fn mask_tracked(
     if need
         .names
         .iter()
-        .all(|(_, _, name)| vidcut_project::masks::get(name).is_some())
+        .all(|(_, _, name)| env.caches.render.get_mask(name).is_some())
     {
         return Ok(());
     }
@@ -1708,7 +1710,7 @@ pub(crate) fn mask_tracked(
     env.subject_tracks(&prepared, need, &mut |f, maps| {
         for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
             if let Some(map) = maps.get(*k) {
-                vidcut_project::masks::put(name, map.clone());
+                env.caches.render.put_mask(name, map.clone());
             }
         }
         Ok(())
@@ -2922,7 +2924,7 @@ pub(crate) fn fetch_need(
                 .subject_tracks(&project, &need, &mut |f, maps| {
                     for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
                         if let Some(map) = maps.get(*k) {
-                            vidcut_project::masks::put(name, map.clone());
+                            env.caches.render.put_mask(name, map.clone());
                             written.push(name.clone());
                         }
                     }
@@ -3312,7 +3314,7 @@ pub(crate) fn apply_file_effects(
         env.remove_transcript(&r.media, r.stream, &r.key)?;
     }
     for (name, map) in &effects.mask_puts {
-        vidcut_project::masks::put(name, map.clone());
+        env.caches.render.put_mask(name, map.clone());
     }
     for (dir, file) in &effects.remove_proxies {
         cache::remove_proxy(dir, file).map_err(|e| Error::media(e.to_string()))?;

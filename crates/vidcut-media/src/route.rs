@@ -45,13 +45,17 @@ impl Facts {
         }
     }
 
-    pub(crate) fn deinterlacing(f: &frame::Video, gpu_failed: bool) -> Self {
+    pub(crate) fn deinterlacing(
+        f: &frame::Video,
+        gpu_failed: bool,
+        verdicts: &crate::hw::deinterlace::VerdictCache,
+    ) -> Self {
         let place = Place::of(f);
         Self {
             place,
             keep: !gpu_failed
                 && matches!(place, Place::Cuda | Place::Vulkan)
-                && crate::hw::deinterlace::gives_bwdifs(f),
+                && verdicts.gives_bwdifs(f),
             displayable: true,
             keep_failed: gpu_failed,
         }

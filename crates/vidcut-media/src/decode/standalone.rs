@@ -168,9 +168,13 @@ impl Kind {
         unsafe { (*ctx.as_mut_ptr()).pkt_timebase = self.time_base.into() };
         crate::buffers::own(&mut ctx);
         ctx.set_threading(one_thread());
-        let decoder =
-            VideoDecoder::open_with_raw(ctx, None, self.raw.as_ref().map(|r| r.0.clone()))
-                .map(VideoDecoder::whole_frames);
+        let decoder = VideoDecoder::open_with_raw(
+            ctx,
+            None,
+            self.raw.as_ref().map(|r| r.0.clone()),
+            super::dng::BayerCache::default(),
+        )
+        .map(VideoDecoder::whole_frames);
         crate::parts::decoder_opened(decoder, self.params.id(), "video")
     }
 
