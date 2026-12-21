@@ -432,7 +432,7 @@ impl Workspace {
                 self.sound.ducking.asking = None;
                 self.send_duck(track, set, false);
             } else {
-                match crate::panels::text::speech::ask_download(
+                match crate::controls::ask::ask_download(
                     ctx,
                     "ducking-download",
                     &needs,

@@ -2895,7 +2895,7 @@ impl Workspace {
             }
             let mut put: Option<MediaSet> = None;
             ui.menu_button("Upscale", |ui| {
-                use crate::panels::inspector::upscale::{SHARPNESS, UPSCALERS};
+                use crate::controls::upscale::{SHARPNESS, UPSCALERS};
                 use vidcut_project::model::Upscaler;
                 let now = m.upscale;
                 let settings = self.project_shared().map(|p| p.settings.clone());
@@ -2916,9 +2916,8 @@ impl Workspace {
                 ui.add_enabled_ui(!now.is_off(), |ui| {
                     ui.menu_button("Upscaler", |ui| {
                         for &(upscaler, label) in UPSCALERS {
-                            let text = crate::panels::inspector::upscale::upscaler_text(
-                                upscaler, label, project,
-                            );
+                            let text =
+                                crate::controls::upscale::upscaler_text(upscaler, label, project);
                             if ui.radio(now.upscaler == upscaler, text).clicked() {
                                 let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
                                 set.upscaler = Some(upscaler);
@@ -2927,9 +2926,7 @@ impl Workspace {
                         }
                     });
                     let timeline = self.timeline_colors();
-                    if let Some(text) =
-                        crate::panels::inspector::upscale::unfit(shown, [m], timeline)
-                    {
+                    if let Some(text) = crate::controls::upscale::unfit(shown, [m], timeline) {
                         crate::controls::dialog::warn(ui, text);
                     }
                     ui.add_enabled_ui(shown.upscaler == Upscaler::Classic, |ui| {

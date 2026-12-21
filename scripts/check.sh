@@ -688,8 +688,6 @@ pages/palette.rs upward
 pages/screens.rs upward
 panels/export/export_page.rs impl_workspace
 panels/export/export_page.rs upward
-panels/export/mod.rs cross:inspector
-panels/export/mod.rs cross:text
 panels/export/mod.rs impl_workspace
 panels/export/mod.rs upward
 panels/inspector/actions.rs cross:keyframe_editor
@@ -701,7 +699,6 @@ panels/inspector/controls.rs cross:viewer
 panels/inspector/effects.rs cross:keyframe_editor
 panels/inspector/effects.rs cross:timeline
 panels/inspector/fields.rs cross:timeline
-panels/inspector/isolation.rs cross:text
 panels/inspector/isolation.rs impl_workspace
 panels/inspector/isolation.rs upward
 panels/inspector/leveler.rs impl_workspace
@@ -726,7 +723,6 @@ panels/inspector/sections.rs cross:keyframe_editor
 panels/inspector/sections.rs cross:library
 panels/inspector/sections.rs cross:pool
 panels/inspector/sections.rs cross:sound
-panels/inspector/sections.rs cross:text
 panels/inspector/sections.rs cross:timeline
 panels/inspector/sections.rs cross:viewer
 panels/inspector/sections.rs impl_workspace
@@ -739,7 +735,6 @@ panels/inspector/text_plus_text.rs upward
 panels/inspector/titles.rs cross:text
 panels/inspector/titles.rs impl_workspace
 panels/inspector/titles.rs upward
-panels/inspector/upscale.rs cross:text
 panels/inspector/upscale.rs impl_workspace
 panels/inspector/upscale.rs upward
 panels/keyframe_editor/bar.rs cross:inspector
@@ -760,7 +755,6 @@ panels/keyframe_editor/rows.rs upward
 panels/keyframe_editor/tray.rs impl_workspace
 panels/keyframe_editor/tray.rs upward
 panels/pool/clip_filter.rs cross:timeline
-panels/pool/clip_info.rs cross:inspector
 panels/pool/clip_info.rs impl_workspace
 panels/pool/clip_info.rs upward
 panels/pool/compound.rs impl_workspace
@@ -770,7 +764,6 @@ panels/pool/import.rs upward
 panels/pool/marks.rs cross:timeline
 panels/pool/marks.rs impl_workspace
 panels/pool/marks.rs upward
-panels/pool/mod.rs cross:inspector
 panels/pool/mod.rs cross:library
 panels/pool/mod.rs cross:timeline
 panels/pool/mod.rs impl_workspace
@@ -795,7 +788,6 @@ panels/sound/bus_sends.rs impl_workspace
 panels/sound/bus_sends.rs upward
 panels/sound/compressor.rs impl_workspace
 panels/sound/compressor.rs upward
-panels/sound/ducking.rs cross:text
 panels/sound/ducking.rs impl_workspace
 panels/sound/ducking.rs upward
 panels/sound/equalizer.rs cross:inspector

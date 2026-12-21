@@ -375,7 +375,7 @@ fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Sect
         if let Some(p) = app.project_shared().filter(|_| !m.upscale.is_off()) {
             rows.push((
                 "Upscale".into(),
-                crate::panels::inspector::upscale::described(vidcut_project::model::upscale_of(
+                crate::controls::upscale::described(vidcut_project::model::upscale_of(
                     m.upscale,
                     &p.settings,
                 )),

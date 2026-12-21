@@ -7,7 +7,7 @@ use vidcut_commands::{
     SubtitlesTimeWords, SubtitlesTranscribe, TrackRef,
 };
 use vidcut_project::catalog::{
-    self, File, MOSS_GGUF, Need, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
+    self, File, MOSS_GGUF, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
 };
 use vidcut_project::model::{CueId, MediaId, Project, SubtitleSlot, SubtitleTrackId, TrackId};
 use vidcut_project::speech::{
@@ -409,48 +409,6 @@ fn words_from(ui: &mut egui::Ui, s: &mut Settings, marks: bool) {
     } else if !can {
         dialog::why(ui, "In–Out hears only its part");
     }
-}
-
-pub(crate) fn ask_download(
-    ctx: &egui::Context,
-    id: &str,
-    needs: &[Need],
-    go: &str,
-) -> Option<bool> {
-    let total: u64 = needs.iter().filter_map(|n| n.bytes).sum();
-    let unknown = needs.iter().any(|n| n.bytes.is_none());
-    let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-        ui.set_width(dialog::WIDTH);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        ui.heading(if unknown {
-            "Download?".to_string()
-        } else {
-            format!("Download {}?", catalog::size(total))
-        });
-        ui.add(egui::Label::new(catalog::listed(needs)).wrap());
-        if needs.iter().any(|n| !n.system) {
-            dialog::note(
-                ui,
-                format!("Kept in {}", crate::bridge::ask().models_dir().display()),
-            );
-        }
-        if needs.iter().any(|n| n.system) {
-            dialog::note(ui, "macOS downloads and keeps its own model");
-        }
-        dialog::footer(ui, |ui| {
-            if dialog::main_button(ui, go, true) {
-                answer = Some(true);
-            }
-            if ui.button("Not Now").clicked() {
-                answer = Some(false);
-            }
-        });
-    });
-    if escape_cancels(ctx, &modal) {
-        answer = Some(false);
-    }
-    answer
 }
 
 struct Paying {
@@ -874,7 +832,7 @@ impl SpeechUi {
             Some(_) => "Download and Update",
             None => "Download and Synchronize",
         };
-        match ask_download(ctx, "word-times-download", &needs, go) {
+        match crate::controls::ask::ask_download(ctx, "word-times-download", &needs, go) {
             Some(true) => {
                 if let Some(request) = project.and_then(|p| target.command(p, sheet_id, true)) {
                     reply.send.push(request);
@@ -1391,7 +1349,7 @@ impl SpeechUi {
                 true => "Download and Transcribe",
                 false => "Download and Create",
             };
-            match ask_download(ctx, "speech-download", &needs, go) {
+            match crate::controls::ask::ask_download(ctx, "speech-download", &needs, go) {
                 Some(true) => {
                     let go = Go {
                         download: true,

@@ -17,5 +17,6 @@ pub(crate) mod text;
 pub(crate) mod theme;
 pub(crate) mod tiles;
 pub(crate) mod timecode;
+pub(crate) mod upscale;
 pub(crate) mod video;
 pub(crate) mod waveform;

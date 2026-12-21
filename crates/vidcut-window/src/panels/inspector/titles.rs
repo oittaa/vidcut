@@ -394,33 +394,9 @@ fn title_of(d: &TitleDialog, stored: &Title) -> Result<Title, String> {
 fn anchor_row(ui: &mut egui::Ui, f: &mut LineFields, usual: TitleAnchor) -> bool {
     ui.label("Anchor");
     let changed = ui
-        .horizontal_wrapped(|ui| anchor_buttons(ui, &mut f.anchor, usual))
+        .horizontal_wrapped(|ui| crate::controls::text::anchor_buttons(ui, &mut f.anchor, usual))
         .inner;
     ui.end_row();
-    changed
-}
-
-pub(crate) fn anchor_buttons(
-    ui: &mut egui::Ui,
-    anchor: &mut Option<TitleAnchor>,
-    usual: TitleAnchor,
-) -> bool {
-    let [across, down] = anchor.unwrap_or(usual).fractions();
-    let at = |i: usize| i as f64 / 2.0;
-    let mut changed = false;
-    for (i, label) in ["Left", "Middle", "Right"].into_iter().enumerate() {
-        if ui.radio(across == at(i), label).clicked() && across != at(i) {
-            *anchor = Some(TitleAnchor::at([at(i), down]));
-            changed = true;
-        }
-    }
-    ui.separator();
-    for (i, label) in ["Top", "Middle", "Bottom"].into_iter().enumerate() {
-        if ui.radio(down == at(i), label).clicked() && down != at(i) {
-            *anchor = Some(TitleAnchor::at([across, at(i)]));
-            changed = true;
-        }
-    }
     changed
 }
 

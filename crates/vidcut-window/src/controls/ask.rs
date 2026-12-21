@@ -228,3 +228,45 @@ impl PickedFiles {
         }
     }
 }
+
+pub(crate) fn ask_download(
+    ctx: &egui::Context,
+    id: &str,
+    needs: &[vidcut_project::catalog::Need],
+    go: &str,
+) -> Option<bool> {
+    let total: u64 = needs.iter().filter_map(|n| n.bytes).sum();
+    let unknown = needs.iter().any(|n| n.bytes.is_none());
+    let mut answer = None;
+    let modal = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
+        ui.set_width(crate::controls::dialog::WIDTH);
+        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.heading(if unknown {
+            "Download?".to_string()
+        } else {
+            format!("Download {}?", vidcut_project::catalog::size(total))
+        });
+        ui.add(egui::Label::new(vidcut_project::catalog::listed(needs)).wrap());
+        if needs.iter().any(|n| !n.system) {
+            crate::controls::dialog::note(
+                ui,
+                format!("Kept in {}", crate::bridge::ask().models_dir().display()),
+            );
+        }
+        if needs.iter().any(|n| n.system) {
+            crate::controls::dialog::note(ui, "macOS downloads and keeps its own model");
+        }
+        crate::controls::dialog::footer(ui, |ui| {
+            if crate::controls::dialog::main_button(ui, go, true) {
+                answer = Some(true);
+            }
+            if ui.button("Not Now").clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    if crate::controls::dialog::escape_cancels(ctx, &modal) {
+        answer = Some(false);
+    }
+    answer
+}

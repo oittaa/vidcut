@@ -286,9 +286,7 @@ impl Format {
     }
 
     fn edit_ai(&mut self, ui: &mut egui::Ui) {
-        use crate::panels::inspector::upscale::{
-            PROJECT_UPSCALERS, label_of, project_upscaler_text,
-        };
+        use crate::controls::upscale::{PROJECT_UPSCALERS, label_of, project_upscaler_text};
         egui::Grid::new(ui.scope_id().with("ai"))
             .num_columns(2)
             .spacing([12.0, 8.0])

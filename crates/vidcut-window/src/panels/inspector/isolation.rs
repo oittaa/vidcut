@@ -166,7 +166,7 @@ impl Workspace {
             self.send_isolation(&on, change, false);
             return;
         }
-        match crate::panels::text::speech::ask_download(
+        match crate::controls::ask::ask_download(
             ctx,
             "voice-isolation-download",
             &needs,
