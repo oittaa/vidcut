@@ -24,3 +24,28 @@ pub fn track_latency_samples<C>(t: &Track<C>, sample_rate: u32) -> u32 {
     }
     total
 }
+
+pub fn track_of_clip(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: crate::model::ClipId,
+) -> Option<crate::model::TrackId> {
+    let (t, _) = p.find_clip(sheet_id, id)?;
+    Some(p.tracks(sheet_id).at(t).id)
+}
+
+pub fn leveler_reset_targets(
+    p: &Project,
+    sheet_id: &SheetId,
+    clips: &[crate::model::ClipId],
+) -> Vec<crate::model::ClipId> {
+    clips
+        .iter()
+        .copied()
+        .filter(|&id| {
+            p.clip(sheet_id, id)
+                .and_then(|c| c.clip.audio.as_ref())
+                .is_some_and(|a| a.dialogue_leveler.is_some())
+        })
+        .collect()
+}
