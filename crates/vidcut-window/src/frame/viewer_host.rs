@@ -1272,7 +1272,6 @@ impl Workspace {
             skim_held,
             dynamic_stopped: None,
             preview_mark: None,
-            crossing_span: self.crossing_span(),
             viewer_span: self.viewer_span(),
         }
     }
@@ -1325,7 +1324,6 @@ impl Workspace {
         let trim_ripple_across = self.trim_ripple_across();
         let sync_grid_on = self.sync_grid_on();
         let asking = self.asking();
-        let crossing_span = self.crossing_span();
         let viewer_span = self.viewer_span();
         let env = crate::panels::viewer::ViewerEnv {
             snap: &self.snap,
@@ -1339,7 +1337,6 @@ impl Workspace {
             skim_held,
             dynamic_stopped: None,
             preview_mark,
-            crossing_span,
             viewer_span,
         };
         f(&mut self.viewer, &env)
@@ -1373,9 +1370,7 @@ impl Workspace {
     }
 
     pub(crate) fn multi_numbers(&mut self, ctx: &egui::Context) {
-        let project = self.project_shared();
-        let env = self.viewer_env(project.as_ref(), false);
-        if let Some(req) = crate::panels::viewer::ViewerUi::multi_numbers(&env, ctx) {
+        if let Some(req) = crate::panels::viewer::ViewerUi::multi_numbers(&self.snap, ctx) {
             self.send_request(req);
         }
     }
