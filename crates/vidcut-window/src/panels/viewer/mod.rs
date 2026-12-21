@@ -2,11 +2,11 @@ mod audio_track;
 pub(crate) mod edit_viewers;
 mod effect_overlay;
 pub(crate) mod offline_ref;
-mod onscreen;
+pub(crate) mod onscreen;
 pub(crate) mod placing;
 mod reframe;
 pub(crate) mod shuttle;
-mod trim_views;
+pub(crate) mod trim_views;
 
 use crate::bridge;
 use std::collections::HashSet;
@@ -44,7 +44,7 @@ use vidcut_project::lookup::compound::{host_span, marked};
 use vidcut_project::lookup::implied::{Implied, retimed};
 
 #[derive(Debug, Clone, PartialEq)]
-struct TimecodeEntry {
+pub(crate) struct TimecodeEntry {
     sign: Option<i64>,
     text: String,
     focus: bool,
@@ -424,17 +424,14 @@ impl Workspace {
         if self.snap.open_timeline_clip().is_some() && !self.linked_selection() {
             params.alone = true;
         }
-        let across = matches!(
-            self.trim_ripple(),
-            crate::panels::timeline::edits::Ripple::Across
-        );
+        let across = self.trim_ripple_across();
         if self.snap.open_timeline_clip().is_some() && across && !params.slip {
             params.ripple = true;
         }
         self.send_request(Request::Window(WindowCommand::ViewerMarksSet(params)));
     }
 
-    fn viewer_body(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, idle: bool) {
+    pub(crate) fn viewer_body(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, idle: bool) {
         let mode = self.snap.viewer;
         let id = PlayerId::of(mode);
         let modes = [
@@ -648,12 +645,7 @@ impl Workspace {
             self.render_range_row(sheet_id, ui);
         }
 
-        let dynamic = !idle
-            && self
-                .timeline
-                .dynamic()
-                .is_some_and(crate::panels::timeline::tools::Dynamic::running)
-            && self.dynamic_target(sheet_id).is_some();
+        let dynamic = !idle && self.dynamic_running() && self.dynamic_target(sheet_id).is_some();
         let trim = self.trim_editor_edit().filter(|_| !idle);
         let shift = ui.input(|i| i.modifiers.shift);
         let multiview = match !idle && !dynamic && mode == ViewerMode::Timeline {
@@ -1545,52 +1537,22 @@ impl Workspace {
     }
 
     fn dynamic_view(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: Rect) {
-        use crate::controls::edit_sel::first_clip;
-        use crate::panels::timeline::tools::{DynamicTarget, dynamic_preview};
-        let (Some(target), Some(p)) = (self.dynamic_target(sheet_id), self.shown_project()) else {
+        let Some((p, pending, view)) = self.dynamic_view_data(sheet_id) else {
             return;
         };
-        let mut p = Project::clone(&p);
-        let pending = self.timeline.dynamic().map_or(0, |d| d.pending);
-        let mode = self.dynamic_way();
         let shown = *sheet_id;
-        let Ok(at) = dynamic_preview(&mut p, &shown, &target, mode, pending) else {
-            return;
-        };
         let pictures = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - 28.0));
-        match (&target, target.lead()) {
-            (_, Some(e)) => self.draw_two_up(
+        match view {
+            trim_views::MultiviewView::Cells(track, cells) => self.draw_two_up(
                 ui,
                 pictures,
                 &p,
                 &shown,
-                e.track,
+                track,
                 TwoUpMode::DynamicTrim,
-                &[(at - 1, "Out (outgoing)"), (at, "In (incoming)")],
+                &cells,
             ),
-            (DynamicTarget::Edits(_), None) => {}
-            (DynamicTarget::Clips(ids), None) => {
-                let Some((track, start, end)) = first_clip(&p, &shown, ids).and_then(|c| {
-                    let track = vidcut_project::lookup::tracks::track_of_clip(&p, &shown, c.id)?;
-                    Some((track, c.start, c.end()))
-                }) else {
-                    return;
-                };
-                self.draw_two_up(
-                    ui,
-                    pictures,
-                    &p,
-                    &shown,
-                    track,
-                    TwoUpMode::DynamicTrim,
-                    &[
-                        (start, "First frame"),
-                        (end - 1, "Last frame"),
-                        (start - 1, "Before"),
-                        (end, "After"),
-                    ],
-                );
-            }
+            trim_views::MultiviewView::Whole(_) => {}
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -1611,7 +1573,7 @@ impl Workspace {
         });
     }
 
-    fn draw_whole(
+    pub(crate) fn draw_whole(
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,
@@ -1651,7 +1613,7 @@ impl Workspace {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_two_up(
+    pub(crate) fn draw_two_up(
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,

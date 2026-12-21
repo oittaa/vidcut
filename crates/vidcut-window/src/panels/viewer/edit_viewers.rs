@@ -1,18 +1,16 @@
 use crate::controls::edit_sel::split_whole;
 use crate::controls::edit_source::{EditSource, OverlayDrag};
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
+use crate::panels::viewer::ViewerUi;
 use eframe::egui;
 use eframe::egui::Align2;
 use eframe::egui::FontId;
 use eframe::egui::Pos2;
 use eframe::egui::Rect;
-use eframe::egui::Sense;
 use eframe::egui::pos2;
 use eframe::egui::vec2;
-use std::sync::Arc;
-use vidcut_commands::{Page, Request, SourceParams, ViewerMode, ViewerSet, WindowCommand};
-use vidcut_project::model::SheetId;
+use vidcut_commands::{Page, SourceParams, ViewerMode};
+use vidcut_project::model::{MediaId, Project};
 use vidcut_project::time::TimeSpec;
 
 const OVERLAY_WIDTH: f32 = 150.0;
@@ -44,12 +42,53 @@ fn overlay_rows(area: Rect) -> impl Iterator<Item = Rect> {
     })
 }
 
-impl Workspace {
-    pub(crate) fn overlay_item(&self, pos: Pos2, _drag: OverlayDrag) -> Option<usize> {
-        let area = self
-            .viewer
-            .overlay_area
-            .filter(|_| self.desk.page == Page::Edit)?;
+pub(crate) fn overlay_drop_action(
+    item: usize,
+    drag: OverlayDrag,
+    source_at: Option<(MediaId, i64)>,
+    backtimed: impl FnOnce(MediaId) -> bool,
+    project: Option<&Project>,
+) -> Option<(&'static str, Vec<EditSource>)> {
+    if OVERLAY[item].1 == Some("edit.replace_clip") {
+        let (media, range) = drag.media()?;
+        let frame = match source_at {
+            Some((m, f)) if m == media => f,
+            _ => range.0,
+        };
+        let source = EditSource {
+            source: SourceParams {
+                media: Some(media),
+                ..Default::default()
+            },
+            keep_marks: false,
+            source_at: Some(TimeSpec::Frames(frame)),
+        };
+        return Some(("edit.replace_clip", vec![source]));
+    }
+    let method = OVERLAY[item].1?;
+    let mut source = drag.source();
+    let keep_marks = method == "edit.ripple_overwrite";
+    if let Some((media, range)) = drag.media() {
+        if backtimed(media) {
+            source.backtime = true;
+        }
+        if let Some(p) = project
+            && split_whole(p, media, range).is_some()
+        {
+            source.range = None;
+        }
+    }
+    let item = EditSource {
+        source,
+        keep_marks,
+        source_at: None,
+    };
+    Some((method, vec![item]))
+}
+
+impl ViewerUi {
+    pub(crate) fn overlay_item(&self, page: Page, pos: Pos2, _drag: OverlayDrag) -> Option<usize> {
+        let area = self.overlay_area.filter(|_| page == Page::Edit)?;
         if !area.contains(pos) {
             return None;
         }
@@ -60,54 +99,13 @@ impl Workspace {
         )
     }
 
-    pub(crate) fn overlay_drop(&mut self, sheet_id: &SheetId, item: usize, drag: OverlayDrag) {
-        if OVERLAY[item].1 == Some("edit.replace_clip") {
-            if let Some((media, range)) = drag.media() {
-                let frame = match self.snap.source_at() {
-                    Some((m, f)) if m == media => f,
-                    _ => range.0,
-                };
-                let source = EditSource {
-                    source: SourceParams {
-                        media: Some(media),
-                        ..Default::default()
-                    },
-                    keep_marks: false,
-                    source_at: Some(TimeSpec::Frames(frame)),
-                };
-                self.edit_from(sheet_id, "edit.replace_clip", vec![source]);
-            }
-            return;
-        }
-        if let Some(method) = OVERLAY[item].1 {
-            let mut source = drag.source();
-            let keep_marks = method == "edit.ripple_overwrite";
-            if let Some((media, range)) = drag.media() {
-                if self.backtimed(media) {
-                    source.backtime = true;
-                }
-                if let Some(p) = self.project()
-                    && split_whole(p, media, range).is_some()
-                {
-                    source.range = None;
-                }
-            }
-            let item = EditSource {
-                source,
-                keep_marks,
-                source_at: None,
-            };
-            self.edit_from(sheet_id, method, vec![item]);
-        }
-    }
-
-    pub(crate) fn edit_overlay(&self, ctx: &egui::Context) {
-        let (Some(_), Some(area)) = (self.timeline.drag(), self.viewer.overlay_area) else {
+    pub(crate) fn edit_overlay(&self, ctx: &egui::Context, page: Page, drag: Option<OverlayDrag>) {
+        let (Some(drag), Some(area)) = (drag, self.overlay_area) else {
             return;
         };
         let Some(lit) = ctx
             .input(|i| i.pointer.latest_pos())
-            .and_then(|pos| self.overlay_item(pos, self.timeline_overlay_drag()?))
+            .and_then(|pos| self.overlay_item(page, pos, drag))
         else {
             return;
         };
@@ -132,65 +130,40 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn edit_viewers(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        profiling::function_scope!();
-        self.viewer.overlay_area = None;
-        self.viewer.source_area = None;
-        if !self.two_viewers()
-            || (self.snap.trim_editor_single_viewer && self.trim_editor_edit().is_some())
-        {
-            self.viewer_panel(sheet_id, ui);
-            return;
-        }
-        let all = ui.available_rect_before_wrap();
+    pub(crate) fn clear_edit_areas(&mut self) {
+        self.overlay_area = None;
+        self.source_area = None;
+    }
+
+    pub(crate) fn split_edit_viewers(
+        all: Rect,
+        shown: ViewerMode,
+        last_source: ViewerMode,
+    ) -> (Rect, Rect, ViewerMode) {
         let width = (all.width() - VIEWER_GAP) / 2.0;
         let source = Rect::from_min_size(all.min, vec2(width, all.height()));
         let timeline = Rect::from_min_max(pos2(source.right() + VIEWER_GAP, all.top()), all.max);
-        let shown = self.snap.viewer;
         let idle = match shown.is_source() {
             true => ViewerMode::Timeline,
-            false => self.snap.last_source,
+            false => last_source,
         };
         let (active, other) = match shown.is_source() {
             true => (source, timeline),
             false => (timeline, source),
         };
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(active).id_salt("active"));
-        self.viewer_panel(sheet_id, &mut child);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(other).id_salt("idle"));
-        match self.multicam_in_source() {
-            true => self.multicam_source(sheet_id, &mut child),
-            false => self.idle_viewer(sheet_id, &mut child, idle, other),
-        }
-        ui.allocate_rect(all, Sense::hover());
+        (active, other, idle)
     }
 
-    pub(super) fn idle_viewer(
+    pub(crate) fn take_typing(
         &mut self,
-        sheet_id: &SheetId,
-        ui: &mut egui::Ui,
-        mode: ViewerMode,
-        rect: Rect,
+    ) -> (Option<crate::panels::viewer::TimecodeEntry>, Option<String>) {
+        (self.timecode.take(), self.duration_text.take())
+    }
+
+    pub(crate) fn restore_typing(
+        &mut self,
+        (tc, dur): (Option<crate::panels::viewer::TimecodeEntry>, Option<String>),
     ) {
-        profiling::function_scope!();
-        let real = self.snap.clone();
-        let typing = (
-            self.viewer.timecode.take(),
-            self.viewer.duration_text.take(),
-        );
-        self.snap = Arc::new(crate::bridge::Snapshot {
-            viewer: mode,
-            ..(*real).clone()
-        });
-        self.viewer_body(sheet_id, ui, true);
-        self.snap = real;
-        (self.viewer.timecode, self.viewer.duration_text) = typing;
-        let hit = ui.interact(rect, ui.scope_id().with("wake"), Sense::click_and_drag());
-        if hit.hovered() && ui.input(|i| i.pointer.any_pressed()) {
-            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
-                mode: Some(mode),
-                ..Default::default()
-            })));
-        }
+        (self.timecode, self.duration_text) = (tc, dur);
     }
 }

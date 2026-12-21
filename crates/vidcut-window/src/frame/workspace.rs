@@ -158,6 +158,701 @@ fn decoding(hwdec: &str) -> Option<String> {
 }
 
 impl Workspace {
+    pub(crate) fn trim_ripple_across(&self) -> bool {
+        matches!(
+            self.trim_ripple(),
+            crate::panels::timeline::edits::Ripple::Across
+        )
+    }
+
+    pub(crate) fn dynamic_running(&self) -> bool {
+        self.timeline
+            .dynamic()
+            .is_some_and(crate::panels::timeline::tools::Dynamic::running)
+    }
+
+    pub(crate) fn dynamic_view_data(
+        &mut self,
+        sheet_id: &SheetId,
+    ) -> Option<(
+        Project,
+        i64,
+        crate::panels::viewer::trim_views::MultiviewView,
+    )> {
+        use crate::controls::edit_sel::first_clip;
+        use crate::panels::timeline::tools::{DynamicTarget, dynamic_preview};
+        use crate::panels::viewer::trim_views::{MultiviewView, four, two};
+        let (target, p) = (self.dynamic_target(sheet_id)?, self.shown_project()?);
+        let mut p = Project::clone(&p);
+        let pending = self.timeline.dynamic().map_or(0, |d| d.pending);
+        let mode = self.dynamic_way();
+        let shown = *sheet_id;
+        let at = dynamic_preview(&mut p, &shown, &target, mode, pending).ok()?;
+        let view = match (&target, target.lead()) {
+            (_, Some(e)) => MultiviewView::Cells(e.track, two(at)),
+            (DynamicTarget::Edits(_), None) => MultiviewView::Whole(at),
+            (DynamicTarget::Clips(ids), None) => {
+                let c = first_clip(&p, &shown, ids)?;
+                let track = vidcut_project::lookup::tracks::track_of_clip(&p, &shown, c.id)?;
+                MultiviewView::Cells(track, four(c))
+            }
+        };
+        Some((p, pending, view))
+    }
+
+    pub(crate) fn overlay_item(
+        &self,
+        pos: eframe::egui::Pos2,
+        drag: crate::controls::edit_source::OverlayDrag,
+    ) -> Option<usize> {
+        self.viewer.overlay_item(self.desk.page, pos, drag)
+    }
+
+    pub(crate) fn overlay_drop(
+        &mut self,
+        sheet_id: &SheetId,
+        item: usize,
+        drag: crate::controls::edit_source::OverlayDrag,
+    ) {
+        if let Some((method, items)) = crate::panels::viewer::edit_viewers::overlay_drop_action(
+            item,
+            drag,
+            self.snap.source_at(),
+            |m| self.backtimed(m),
+            self.project(),
+        ) {
+            self.edit_from(sheet_id, method, items);
+        }
+    }
+
+    pub(crate) fn edit_overlay(&self, ctx: &eframe::egui::Context) {
+        let drag = self.timeline_overlay_drag();
+        self.viewer.edit_overlay(ctx, self.desk.page, drag);
+    }
+
+    pub(crate) fn edit_viewers(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        profiling::function_scope!();
+        self.viewer.clear_edit_areas();
+        if !self.two_viewers()
+            || (self.snap.trim_editor_single_viewer && self.trim_editor_edit().is_some())
+        {
+            self.viewer_panel(sheet_id, ui);
+            return;
+        }
+        let all = ui.available_rect_before_wrap();
+        let (active, other, idle) = crate::panels::viewer::ViewerUi::split_edit_viewers(
+            all,
+            self.snap.viewer,
+            self.snap.last_source,
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(active).id_salt("active"));
+        self.viewer_panel(sheet_id, &mut child);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(other).id_salt("idle"));
+        match self.multicam_in_source() {
+            true => self.multicam_source(sheet_id, &mut child),
+            false => self.idle_viewer(sheet_id, &mut child, idle, other),
+        }
+        ui.allocate_rect(all, eframe::egui::Sense::hover());
+    }
+
+    pub(crate) fn idle_viewer(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        mode: ViewerMode,
+        rect: eframe::egui::Rect,
+    ) {
+        profiling::function_scope!();
+        let real = self.snap.clone();
+        let typing = self.viewer.take_typing();
+        self.snap = Arc::new(crate::bridge::Snapshot {
+            viewer: mode,
+            ..(*real).clone()
+        });
+        self.viewer_body(sheet_id, ui, true);
+        self.snap = real;
+        self.viewer.restore_typing(typing);
+        let hit = ui.interact(
+            rect,
+            ui.scope_id().with("wake"),
+            eframe::egui::Sense::click_and_drag(),
+        );
+        if hit.hovered() && ui.input(|i| i.pointer.any_pressed()) {
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                mode: Some(mode),
+                ..Default::default()
+            })));
+        }
+    }
+
+    pub(crate) fn multiview(
+        &mut self,
+        shift: bool,
+    ) -> Option<crate::panels::viewer::trim_views::Multiview> {
+        use crate::controls::edit_sel::first_clip;
+        use crate::panels::timeline::edits;
+        use crate::panels::timeline::gesture::Gesture;
+        use crate::panels::viewer::trim_views::{
+            Multiview, MultiviewView, at_edit, four, picture_track,
+        };
+        if self.desk.page != Page::Edit || !self.timeline.options().multiview || shift {
+            return None;
+        }
+        let p = self.shown_project()?;
+        let d = self.timeline.drag()?;
+        if !matches!(
+            d.drag.gesture,
+            Gesture::Edits { .. }
+                | Gesture::Trim { .. }
+                | Gesture::Roll { .. }
+                | Gesture::Slip { .. }
+                | Gesture::Slide { .. }
+        ) {
+            return None;
+        }
+        let q = match (&d.drag.gesture, &d.preview.request) {
+            (Gesture::Edits { .. }, _) => d
+                .preview
+                .moved(&p, &p.open_sheet())
+                .unwrap_or_else(|| Project::clone(&p)),
+            (_, Some(r)) => {
+                let mut q = Project::clone(&p);
+                bridge::ask()
+                    .preview(&mut q, std::slice::from_ref(r))
+                    .ok()?;
+                q
+            }
+            (_, None) => Project::clone(&p),
+        };
+        let view = match &d.drag.gesture {
+            Gesture::Trim {
+                clip,
+                edge,
+                ripple: edits::Ripple::Across,
+                ..
+            } => {
+                let c = q.clip(&q.open_sheet(), *clip)?;
+                let at = match edge {
+                    Edge::Head => c.start,
+                    Edge::Tail => c.end(),
+                };
+                at_edit(picture_track(&q, &q.open_sheet(), *clip), at)
+            }
+            Gesture::Trim { clip, edge, .. } => {
+                let c = q.clip(&q.open_sheet(), *clip)?;
+                MultiviewView::Whole(match edge {
+                    Edge::Head => c.start,
+                    Edge::Tail => c.end() - 1,
+                })
+            }
+            Gesture::Roll { outgoing, .. } => at_edit(
+                picture_track(&q, &q.open_sheet(), *outgoing),
+                q.clip(&q.open_sheet(), *outgoing)?.end(),
+            ),
+            Gesture::Edits { lead, .. } => {
+                let at = edits::moved(&d.preview.trims, &q, &q.open_sheet())
+                    .into_iter()
+                    .find(|(was, _)| was == lead)
+                    .map_or(lead.at, |(_, now)| now.at);
+                let picture = q
+                    .tracks(&q.open_sheet())
+                    .by_id(lead.track)
+                    .filter(|t| t.kind == vidcut_project::model::TrackKind::Video)
+                    .map(|t| t.id);
+                at_edit(picture, at)
+            }
+            Gesture::Slip { clips } => {
+                let c = first_clip(&q, &q.open_sheet(), clips)?;
+                MultiviewView::Cells(picture_track(&q, &q.open_sheet(), c.id)?, four(c))
+            }
+            Gesture::Slide { clip, .. } => MultiviewView::Cells(
+                picture_track(&q, &q.open_sheet(), *clip)?,
+                four(q.clip(&q.open_sheet(), *clip)?),
+            ),
+            _ => return None,
+        };
+        Some(Multiview { project: q, view })
+    }
+
+    pub(crate) fn multiview_view(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        area: eframe::egui::Rect,
+        m: &crate::panels::viewer::trim_views::Multiview,
+    ) {
+        use crate::panels::viewer::TwoUpMode;
+        use crate::panels::viewer::trim_views::MultiviewView;
+        match &m.view {
+            MultiviewView::Cells(track, cells) => {
+                self.draw_two_up(
+                    ui,
+                    area,
+                    &m.project,
+                    sheet_id,
+                    *track,
+                    TwoUpMode::Multiview,
+                    cells,
+                );
+            }
+            MultiviewView::Whole(at) => self.draw_whole(ui, area, &m.project, sheet_id, *at),
+        }
+        ui.add_space(4.0);
+        self.clip_edge_hint(sheet_id, ui);
+        self.transport(sheet_id, ui, PlayerId::Timeline, None);
+    }
+
+    pub(crate) fn edit_trim_editor(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        area: eframe::egui::Rect,
+        e: crate::controls::edit_sel::EditSel,
+    ) {
+        use crate::controls::edit_sel::ends;
+        use crate::panels::viewer::TwoUpMode;
+        use crate::panels::viewer::trim_views::{IN, OUT};
+        let Some(p) = self.shown_project() else {
+            return;
+        };
+        let dragged = self.strip_drawn(&p, sheet_id);
+        let (out, inc) = ends(&p, sheet_id, e);
+        let anchored = self.anchored(e.track, (out, inc));
+        let fast = self.fast_nudge();
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.timeline.set_edit(None);
+            return;
+        }
+        let pictures = crate::panels::viewer::ViewerUi::trim_editor_pictures(area);
+        let (drawn, at) = match &dragged {
+            Some((q, at)) => (q, *at),
+            None => (&*p, e.at),
+        };
+        self.draw_two_up(
+            ui,
+            pictures,
+            drawn,
+            sheet_id,
+            e.track,
+            TwoUpMode::TrimEditor,
+            &[(at - 1, OUT), (at, IN)],
+        );
+        let handles =
+            crate::panels::viewer::ViewerUi::trim_editor_handles(ui, pictures, &p, sheet_id, e);
+        let held = self.trim_held(ui, &p, sheet_id, e, &handles);
+        let res = crate::panels::viewer::ViewerUi::trim_editor_bar(
+            ui, pictures, &p, sheet_id, e, anchored, fast, held,
+        );
+        if res.close {
+            self.timeline.set_edit(None);
+            return;
+        }
+        if let Some((side, by)) = res.nudge {
+            self.nudge_edit(sheet_id, side, by);
+        }
+        if res.add_transition {
+            self.send_request(Request::Edit(vidcut_commands::EditCommand::EditDissolve(
+                self.dissolve_target(),
+            )));
+        }
+        self.trim_dropped(sheet_id, e, res.held);
+        self.transport(sheet_id, ui, PlayerId::Timeline, None);
+    }
+
+    fn apply_viewer_title_out(
+        &mut self,
+        sheet_id: &SheetId,
+        out: crate::panels::viewer::onscreen::TitleOut,
+    ) {
+        for r in out.send {
+            self.send_request(r);
+        }
+        if let Some((clip, title)) = out.title_placed {
+            self.inspector.title_placed(clip, &title);
+        }
+        if let Some((id, focus)) = out.show_title {
+            self.show_title(sheet_id, id, focus);
+        }
+        if let Some(t) = out.retype_title {
+            self.retype_title(sheet_id, t);
+        }
+        if let Some(passed) = out.commit_title_form {
+            self.commit_title_form(sheet_id, passed);
+        }
+        if let Some(wanted) = out.preview {
+            self.live.preview(crate::bridge::Preview::Title(wanted));
+        }
+    }
+
+    pub(crate) fn stored_title(
+        &self,
+        sheet_id: &SheetId,
+        clip: ClipId,
+    ) -> Option<vidcut_project::model::Title> {
+        crate::panels::viewer::ViewerUi::stored_title(self.project(), sheet_id, clip)
+    }
+
+    pub(crate) fn title_landing(
+        &mut self,
+        sheet_id: &SheetId,
+        clip: ClipId,
+        to: &vidcut_project::model::Title,
+    ) {
+        let p = self.project_shared();
+        self.viewer.title_landing(p.as_deref(), sheet_id, clip, to);
+    }
+
+    pub(crate) fn sync_title_preview(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let mut viewer = std::mem::replace(
+            &mut self.viewer,
+            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+        );
+        let wanted = {
+            let fonts = || self.fonts();
+            let env = crate::panels::viewer::onscreen::TitleEnv {
+                project: project.as_ref(),
+                at: self.snap.player(PlayerId::Timeline).position,
+                viewer: self.snap.viewer,
+                selected_clips: &self.snap.selection.clips,
+                fonts: &fonts,
+                title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
+                title_dialog_text: self
+                    .inspector
+                    .title_dialog()
+                    .map(|d| (d.clip(), d.text().to_string())),
+            };
+            viewer.sync_title_preview(&env, sheet_id)
+        };
+        self.viewer = viewer;
+        if let Some(wanted) = wanted {
+            self.live.preview(crate::bridge::Preview::Title(wanted));
+        }
+    }
+
+    pub(crate) fn title_controls(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: eframe::egui::Rect,
+    ) {
+        let project = self.project_shared();
+        let mut viewer = std::mem::replace(
+            &mut self.viewer,
+            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+        );
+        let out = {
+            let fonts = || self.fonts();
+            let env = crate::panels::viewer::onscreen::TitleEnv {
+                project: project.as_ref(),
+                at: self.snap.player(PlayerId::Timeline).position,
+                viewer: self.snap.viewer,
+                selected_clips: &self.snap.selection.clips,
+                fonts: &fonts,
+                title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
+                title_dialog_text: self
+                    .inspector
+                    .title_dialog()
+                    .map(|d| (d.clip(), d.text().to_string())),
+            };
+            viewer.title_controls(&env, sheet_id, ui, resp, picture)
+        };
+        self.viewer = viewer;
+        self.apply_viewer_title_out(sheet_id, out);
+    }
+
+    pub(crate) fn type_title_text(&mut self, sheet_id: &SheetId) -> Result<(), String> {
+        let project = self.project_shared();
+        let mut viewer = std::mem::replace(
+            &mut self.viewer,
+            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+        );
+        let res = {
+            let fonts = || self.fonts();
+            let env = crate::panels::viewer::onscreen::TitleEnv {
+                project: project.as_ref(),
+                at: self.snap.player(PlayerId::Timeline).position,
+                viewer: self.snap.viewer,
+                selected_clips: &self.snap.selection.clips,
+                fonts: &fonts,
+                title_dialog_preview: None,
+                title_dialog_text: None,
+            };
+            viewer.type_title_text(&env, sheet_id)
+        };
+        self.viewer = viewer;
+        let id = res?;
+        self.show_title(sheet_id, id, false);
+        Ok(())
+    }
+
+    pub(crate) fn stop_title_text(&mut self, sheet_id: &SheetId) {
+        if let Some(passed) = self.viewer.stop_title_text() {
+            self.commit_title_form(sheet_id, passed);
+        }
+    }
+
+    fn apply_placing_out(
+        &mut self,
+        sheet_id: &SheetId,
+        out: crate::panels::viewer::placing::PlacingOut,
+    ) {
+        for (reqs, label) in out.send {
+            if reqs.len() == 1 && label.is_none() {
+                if let Some(r) = reqs.into_iter().next() {
+                    self.send_request(r);
+                }
+            } else {
+                self.send_requests(reqs, label);
+            }
+        }
+        if out.leave_transform_tools {
+            self.inspector.leave_transform_tools();
+        }
+        if out.open_speed_dialog {
+            self.open_speed_dialog(sheet_id);
+        }
+        if out.show_reframe_tool {
+            self.show_reframe_tool(sheet_id);
+        }
+        if out.settle_inspector {
+            self.settle_inspector(sheet_id);
+        }
+        if let Some(shown) = out.preview_pictures {
+            self.live.preview(crate::bridge::Preview::Pictures(shown));
+        }
+        if let Some(grade) = out.preview_grade {
+            self.live.preview(crate::bridge::Preview::Grade(grade));
+        }
+    }
+
+    fn with_placing_env<R>(
+        &mut self,
+        f: impl FnOnce(
+            &mut crate::panels::viewer::ViewerUi,
+            &crate::panels::viewer::placing::PlacingEnv<'_>,
+        ) -> R,
+    ) -> R {
+        let project = self.project_shared();
+        let mut viewer = std::mem::replace(
+            &mut self.viewer,
+            crate::panels::viewer::ViewerUi::new(vidcut_commands::OfflineCompare::default()),
+        );
+        let r = {
+            let inspector_wanted = |sid: &SheetId| self.inspector_wanted(sid);
+            let with_group = |sid: &SheetId, w| self.with_group(sid, w);
+            let grade_frame = |sid: &SheetId, of: &vidcut_project::lookup::grade::GradeOf| {
+                self.grade_frame(sid, of)
+            };
+            let env = crate::panels::viewer::placing::PlacingEnv {
+                project: project.as_ref(),
+                at: self.snap.timeline.position,
+                selected_clips: &self.snap.selection.clips,
+                page: self.desk.page,
+                bindings: &self.snap.bindings,
+                inspector_wanted: &inspector_wanted,
+                graded_wanted: self.graded_wanted(),
+                timeline_grade_wanted: self.timeline_grade_wanted(),
+                with_group: &with_group,
+                grade_frame: &grade_frame,
+            };
+            f(&mut viewer, &env)
+        };
+        self.viewer = viewer;
+        r
+    }
+
+    pub(crate) fn picture_wanted(
+        &self,
+        sheet_id: &SheetId,
+    ) -> Vec<(ClipId, vidcut_project::model::Picture)> {
+        let project = self.project_shared();
+        let inspector_wanted = |sid: &SheetId| self.inspector_wanted(sid);
+        let with_group = |sid: &SheetId, w| self.with_group(sid, w);
+        let grade_frame =
+            |sid: &SheetId, of: &vidcut_project::lookup::grade::GradeOf| self.grade_frame(sid, of);
+        let env = crate::panels::viewer::placing::PlacingEnv {
+            project: project.as_ref(),
+            at: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            page: self.desk.page,
+            bindings: &self.snap.bindings,
+            inspector_wanted: &inspector_wanted,
+            graded_wanted: self.graded_wanted(),
+            timeline_grade_wanted: self.timeline_grade_wanted(),
+            with_group: &with_group,
+            grade_frame: &grade_frame,
+        };
+        self.viewer.picture_wanted(&env, sheet_id)
+    }
+
+    pub(crate) fn sync_picture_preview(&mut self, sheet_id: &SheetId) {
+        let out = self.with_placing_env(|viewer, env| viewer.sync_picture_preview(env, sheet_id));
+        self.apply_placing_out(sheet_id, out);
+    }
+
+    pub(crate) fn sync_grade_preview(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let grade = self.timeline_grade_wanted();
+        let inspector_wanted = |_sid: &SheetId| Vec::new();
+        let with_group = |_sid: &SheetId, w| w;
+        let grade_frame = |_sid: &SheetId, _of: &vidcut_project::lookup::grade::GradeOf| 0;
+        let env = crate::panels::viewer::placing::PlacingEnv {
+            project: project.as_ref(),
+            at: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            page: self.desk.page,
+            bindings: &self.snap.bindings,
+            inspector_wanted: &inspector_wanted,
+            graded_wanted: None,
+            timeline_grade_wanted: grade,
+            with_group: &with_group,
+            grade_frame: &grade_frame,
+        };
+        if let Some(gr) = self.viewer.sync_grade_preview(&env, sheet_id) {
+            self.live.preview(crate::bridge::Preview::Grade(gr));
+        }
+    }
+
+    pub(crate) fn path_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
+        let p = self.project_shared();
+        let (shown, req) = self.viewer.path_menu(p.as_deref(), sheet_id, ui);
+        if let Some(r) = req {
+            self.send_request(r);
+        }
+        shown
+    }
+
+    pub(crate) fn end_picture_wheel(&mut self, sheet_id: &SheetId) {
+        let p = self.project_shared();
+        let out =
+            self.viewer
+                .end_picture_wheel(p.as_deref(), self.snap.timeline.position, sheet_id);
+        self.apply_placing_out(sheet_id, out);
+    }
+
+    pub(crate) fn settle_picture_wheel(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let out =
+            self.with_placing_env(|viewer, env| viewer.settle_picture_wheel(env, sheet_id, ctx));
+        self.apply_placing_out(sheet_id, out);
+    }
+
+    pub(crate) fn picture_tool(&mut self, sheet_id: &SheetId, tool: PictureTool) {
+        let req = self.with_placing_env(|viewer, env| viewer.picture_tool(env, sheet_id, tool));
+        if let Some(r) = req {
+            self.send_request(r);
+        }
+    }
+
+    pub(crate) fn show_picture_tool(&mut self, sheet_id: &SheetId, tool: PictureTool) {
+        let req =
+            self.with_placing_env(|viewer, env| viewer.show_picture_tool(env, sheet_id, tool));
+        if let Some(r) = req {
+            self.send_request(r);
+        }
+    }
+
+    pub(crate) fn show_speed_tool(&mut self, sheet_id: &SheetId) {
+        let req = self.with_placing_env(|viewer, env| viewer.show_speed_tool(env, sheet_id));
+        if let Some(r) = req {
+            self.send_request(r);
+        }
+    }
+
+    pub(crate) fn show_color_tool(&mut self, sheet_id: &SheetId) {
+        let req = self.with_placing_env(|viewer, env| viewer.show_color_tool(env, sheet_id));
+        if let Some(r) = req {
+            self.send_request(r);
+        }
+    }
+
+    pub(crate) fn viewer_overlay(&mut self, sheet_id: &SheetId, on: Option<bool>) {
+        let out = self.with_placing_env(|viewer, env| viewer.viewer_overlay(env, sheet_id, on));
+        self.apply_placing_out(sheet_id, out);
+    }
+
+    pub(crate) fn viewer_overlay_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let out =
+            self.with_placing_env(|viewer, env| viewer.viewer_overlay_menu(env, sheet_id, ui));
+        self.apply_placing_out(sheet_id, out);
+    }
+
+    pub(crate) fn select_shown(&mut self, sheet_id: &SheetId) {
+        let req = self.with_placing_env(|viewer, env| viewer.select_shown(env, sheet_id));
+        if let Some(r) = req {
+            self.send_request(r);
+        }
+    }
+
+    pub(crate) fn picture_tools_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let (out, rest) =
+            self.with_placing_env(|viewer, env| viewer.picture_tools_row_begin(env, sheet_id, ui));
+        self.apply_placing_out(sheet_id, out);
+        let Some(crate::panels::viewer::placing::ToolsRowRest {
+            clip_id,
+            pic,
+            found,
+            tool,
+        }) = rest
+        else {
+            return;
+        };
+        let Some(tool) = tool else {
+            self.speed_tools(sheet_id, ui, clip_id);
+            return;
+        };
+        if tool == PictureTool::Transform {
+            self.transform_tools(sheet_id, ui, clip_id);
+        }
+        let p = self.project_shared();
+        let out = self.viewer.picture_tools_row_end(
+            p.as_deref(),
+            self.snap.timeline.position,
+            sheet_id,
+            ui,
+            clip_id,
+            &pic,
+            found,
+            tool,
+        );
+        self.apply_placing_out(sheet_id, out);
+    }
+
+    pub(crate) fn window_framing(
+        &self,
+        sheet_id: &SheetId,
+        of: &vidcut_project::lookup::grade::GradeOf,
+        picture: eframe::egui::Rect,
+    ) -> Option<crate::controls::framing::Framing> {
+        crate::panels::viewer::ViewerUi::window_framing(
+            self.project(),
+            self.snap.timeline.position,
+            sheet_id,
+            of,
+            picture,
+        )
+    }
+
+    pub(crate) fn picture_controls(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: eframe::egui::Rect,
+    ) -> bool {
+        let (busy, out) = self.with_placing_env(|viewer, env| {
+            viewer.picture_controls(env, sheet_id, ui, resp, picture)
+        });
+        self.apply_placing_out(sheet_id, out);
+        busy
+    }
+
+    pub(crate) fn trigger_change_speed(&mut self, sheet_id: &SheetId) {
+        let out = self.with_placing_env(|viewer, env| viewer.trigger_change_speed(env, sheet_id));
+        self.apply_placing_out(sheet_id, out);
+    }
+
     pub(crate) fn timeline_overlay_drag(
         &self,
     ) -> Option<crate::controls::edit_source::OverlayDrag> {
@@ -6210,21 +6905,6 @@ impl Workspace {
     pub(crate) fn show_reframe_tool(&mut self, sheet_id: &SheetId) {
         self.viewer.show_reframe_tool_overlay();
         self.select_shown(sheet_id);
-    }
-
-    pub(crate) fn reframe_tool_button(
-        &mut self,
-        sheet_id: &SheetId,
-        ui: &mut egui::Ui,
-        clip: Option<ClipId>,
-    ) {
-        let project = self.project_shared();
-        if self
-            .viewer
-            .reframe_tool_button(project.as_deref(), sheet_id, ui, clip)
-        {
-            self.show_reframe_tool(sheet_id);
-        }
     }
 
     pub(crate) fn retime_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {

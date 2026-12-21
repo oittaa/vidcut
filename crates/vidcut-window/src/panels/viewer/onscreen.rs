@@ -9,7 +9,6 @@ use vidcut_project::time::TimeSpec;
 
 use crate::controls::kept::landing;
 use crate::controls::title_text::{Laid, Typing};
-use crate::frame::workspace::Workspace;
 use crate::panels::viewer::placing::Side;
 
 const GRAB: f32 = 6.0;
@@ -249,61 +248,99 @@ impl Grab {
     }
 }
 
-impl Workspace {
-    pub(crate) fn stored_title(&self, sheet_id: &SheetId, clip: ClipId) -> Option<Title> {
-        self.project()?.clip(sheet_id, clip)?.title().cloned()
+pub(crate) struct TitleEnv<'a> {
+    pub(crate) project: Option<&'a std::sync::Arc<Project>>,
+    pub(crate) at: i64,
+    pub(crate) viewer: vidcut_commands::ViewerMode,
+    pub(crate) selected_clips: &'a [ClipId],
+    pub(crate) fonts: &'a dyn Fn() -> Fonts,
+    pub(crate) title_dialog_preview: Option<(ClipId, Title)>,
+    pub(crate) title_dialog_text: Option<(ClipId, String)>,
+}
+
+#[derive(Default)]
+pub(crate) struct TitleOut {
+    pub(crate) send: Vec<Request>,
+    pub(crate) title_placed: Option<(ClipId, Title)>,
+    pub(crate) show_title: Option<(ClipId, bool)>,
+    pub(crate) retype_title: Option<String>,
+    pub(crate) commit_title_form: Option<Vec<String>>,
+    pub(crate) preview: Option<Option<(ClipId, Title)>>,
+}
+
+impl crate::panels::viewer::ViewerUi {
+    pub(crate) fn stored_title(
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        clip: ClipId,
+    ) -> Option<Title> {
+        project?.clip(sheet_id, clip)?.title().cloned()
     }
 
-    fn title_wanted(&self, sheet_id: &SheetId) -> Option<(ClipId, Title)> {
-        let g = &self.viewer.title_grab;
+    fn title_wanted(&self, env: &TitleEnv<'_>, sheet_id: &SheetId) -> Option<(ClipId, Title)> {
+        let g = &self.title_grab;
         if let Some(h) = &g.held {
             return Some((h.clip, h.now.clone()));
         }
-        if let Some(p) = self.inspector.title_dialog().and_then(|d| d.previewing()) {
-            return Some(p);
+        if let Some(p) = &env.title_dialog_preview {
+            return Some(p.clone());
         }
         let (clip, to, since, from) = g.landing.as_ref()?;
         landing(
             to,
             since.elapsed(),
             from,
-            &self.stored_title(sheet_id, *clip)?,
+            &Self::stored_title(env.project.map(|p| p.as_ref()), sheet_id, *clip)?,
         )
         .map(|t| (*clip, t.clone()))
     }
 
-    pub(crate) fn title_landing(&mut self, sheet_id: &SheetId, clip: ClipId, to: &Title) {
-        self.viewer.title_grab.landing = self
-            .stored_title(sheet_id, clip)
+    pub(crate) fn title_landing(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        clip: ClipId,
+        to: &Title,
+    ) {
+        self.title_grab.landing = Self::stored_title(project, sheet_id, clip)
             .map(|from| (clip, to.clone(), std::time::Instant::now(), from));
     }
 
-    pub(crate) fn sync_title_preview(&mut self, sheet_id: &SheetId) {
-        let wanted = self.title_wanted(sheet_id);
-        let g = &mut self.viewer.title_grab;
+    pub(crate) fn sync_title_preview(
+        &mut self,
+        env: &TitleEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> Option<Option<(ClipId, Title)>> {
+        let wanted = self.title_wanted(env, sheet_id);
+        let g = &mut self.title_grab;
         if wanted.is_none() {
             g.landing = None;
         }
         if wanted != g.sent {
-            self.live
-                .preview(crate::bridge::Preview::Title(wanted.clone()));
-            g.sent = wanted;
+            g.sent = wanted.clone();
+            return Some(wanted);
         }
+        None
     }
 
-    fn title_shapes(&mut self, sheet_id: &SheetId, picture: Rect) -> Vec<Shown> {
-        let Some(p) = self.project_shared() else {
+    fn title_shapes(
+        &mut self,
+        env: &TitleEnv<'_>,
+        sheet_id: &SheetId,
+        picture: Rect,
+    ) -> Vec<Shown> {
+        let Some(p) = env.project else {
             return Vec::new();
         };
-        let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
+        let at = env.at;
         let size = (p.width(), p.height());
         let (w, h) = (f64::from(size.0), f64::from(size.1));
         let scale = vec2(picture.width() / w as f32, picture.height() / h as f32);
-        let wanted = self.title_wanted(sheet_id);
-        let fonts = self.fonts();
-        self.viewer.title_grab.sync_fonts(fonts);
+        let wanted = self.title_wanted(env, sheet_id);
+        let fonts = (env.fonts)();
+        self.title_grab.sync_fonts(fonts);
         let mut out = Vec::new();
-        for (c, stored) in showing(&p, sheet_id, at) {
+        for (c, stored) in showing(p, sheet_id, at) {
             let title = match &wanted {
                 Some((id, t)) if *id == c.id => t.clone(),
                 _ => stored,
@@ -315,8 +352,7 @@ impl Workspace {
                 upper: None,
                 ..title.clone()
             };
-            let Some([bx, by, bw, bh, lift, travel]) =
-                self.viewer.title_grab.upright_box(&base, size)
+            let Some([bx, by, bw, bh, lift, travel]) = self.title_grab.upright_box(&base, size)
             else {
                 continue;
             };
@@ -458,18 +494,20 @@ impl Workspace {
         picture.min + vec2(px as f32 * picture.width(), py as f32 * picture.height())
     }
 
-    pub(super) fn title_controls(
+    pub(crate) fn title_controls(
         &mut self,
+        env: &TitleEnv<'_>,
         sheet_id: &SheetId,
         ui: &egui::Ui,
         resp: &egui::Response,
         picture: Rect,
-    ) {
-        let shapes = self.title_shapes(sheet_id, picture);
+    ) -> TitleOut {
+        let mut out = TitleOut::default();
+        let shapes = self.title_shapes(env, sheet_id, picture);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let (shift, free) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
-        let selected = self.viewer.title_grab.selected;
-        let typed = self.viewer.typed_title();
+        let selected = self.title_grab.selected;
+        let typed = self.typed_title();
         let grip = |p: Pos2| {
             shapes
                 .iter()
@@ -478,7 +516,7 @@ impl Workspace {
                 .filter(|s| Some(s.clip) != typed)
                 .find_map(|s| Some((s, s.grip(p)?)))
         };
-        let cursor = match &self.viewer.title_grab.held {
+        let cursor = match &self.title_grab.held {
             Some(h) => shapes
                 .iter()
                 .find(|s| s.clip == h.clip)
@@ -495,8 +533,8 @@ impl Workspace {
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
             && let Some((s, hold)) = grip(press)
         {
-            self.viewer.title_grab.selected = Some(s.clip);
-            self.viewer.title_grab.held = Some(Held {
+            self.title_grab.selected = Some(s.clip);
+            self.title_grab.held = Some(Held {
                 clip: s.clip,
                 hold,
                 from: press,
@@ -505,40 +543,42 @@ impl Workspace {
                 guides: (None, None),
             });
         }
-        if let (Some(held), Some(to)) = (self.viewer.title_grab.held.clone(), pointer)
+        if let (Some(held), Some(to)) = (self.title_grab.held.clone(), pointer)
             && resp.dragged()
         {
-            self.viewer.title_grab.held = Some(self.moved(&held, to, picture, shift, free));
+            self.title_grab.held = Some(self.moved(&held, to, picture, shift, free));
         }
         if resp.drag_stopped()
-            && let Some(held) = self.viewer.title_grab.held.take()
-            && let Some(request) = changed(
-                &held,
-                self.snap.player(crate::bridge::PlayerId::Timeline).position,
-            )
+            && let Some(held) = self.title_grab.held.take()
+            && let Some(request) = changed(&held, env.at)
         {
-            self.send_request(request);
-            self.title_landing(sheet_id, held.clip, &held.now);
-            self.inspector.title_placed(held.clip, &held.now);
+            out.send.push(request);
+            self.title_landing(
+                env.project.map(|p| p.as_ref()),
+                sheet_id,
+                held.clip,
+                &held.now,
+            );
+            out.title_placed = Some((held.clip, held.now));
         }
         if resp.clicked() {
             let hit = pointer.and_then(|p| shapes.iter().find(|s| s.inside(p)));
-            self.viewer.title_grab.selected = hit.map(|s| s.clip);
+            self.title_grab.selected = hit.map(|s| s.clip);
         }
         if resp.double_clicked()
             && let Some(p) = pointer
-            && let Some((id, part)) = self.hit_title_text(&shapes, picture, p)
+            && let Some((id, part)) = self.hit_title_text(env, &shapes, picture, p)
             && Some(id) != typed
         {
-            self.show_title(sheet_id, id, false);
-            self.viewer.title_grab.typed_outline = None;
-            self.viewer.title_grab.typing = Some(match part {
+            out.show_title = Some((id, false));
+            self.title_grab.typed_outline = None;
+            self.title_grab.typing = Some(match part {
                 Some(part) => Typing::line(id, part, Some(p)),
                 None => Typing::new(id, Some(p)),
             });
         }
-        let typing = self.title_typing(sheet_id, ui, &shapes, picture);
-        if let Some(h) = &self.viewer.title_grab.held
+        let typing = self.title_typing(env, sheet_id, ui, &shapes, picture, &mut out);
+        if let Some(h) = &self.title_grab.held
             && matches!(h.hold, Hold::Zoom | Hold::Stretch(_))
         {
             let zoom = crate::panels::viewer::placing::zoom_text(h.now.scale());
@@ -551,37 +591,34 @@ impl Workspace {
             .gap(12.0)
             .show(|ui| ui.add(egui::Label::new(zoom).extend()));
         }
-        self.sync_title_preview(sheet_id);
+        out.preview = self.sync_title_preview(env, sheet_id);
         match typing {
             Some((laid, outline, fresh)) => {
                 let shapes = fresh.unwrap_or(shapes);
-                self.viewer
-                    .paint_title_controls(ui, picture, &shapes, pointer, Some(outline));
-                if let Some(t) = &self.viewer.title_grab.typing {
+                self.paint_title_controls(ui, picture, &shapes, pointer, Some(outline));
+                if let Some(t) = &self.title_grab.typing {
                     t.paint(ui, &laid, outline, picture);
                 }
             }
-            None => self
-                .viewer
-                .paint_title_controls(ui, picture, &shapes, pointer, None),
+            None => self.paint_title_controls(ui, picture, &shapes, pointer, None),
         }
+        out
     }
 
     fn title_letters_for(
         &mut self,
+        env: &TitleEnv<'_>,
         title: &Title,
     ) -> (Vec<vidcut_project::letters::Letters>, (u32, u32)) {
-        let fonts = self.fonts();
-        self.viewer.title_grab.sync_fonts(fonts.clone());
-        let size = self
-            .project_shared()
-            .map_or((1, 1), |p| (p.width(), p.height()));
+        let fonts = (env.fonts)();
+        self.title_grab.sync_fonts(fonts.clone());
+        let size = env.project.map_or((1, 1), |p| (p.width(), p.height()));
         let key = (title.clone(), size);
-        let letters = match self.viewer.title_grab.letters.get(&key) {
+        let letters = match self.title_grab.letters.get(&key) {
             Some(l) => l.clone(),
             None => {
                 let l = bridge::ask().title_letters(&fonts, title, size);
-                self.viewer.title_grab.letters.insert(key, l.clone());
+                self.title_grab.letters.insert(key, l.clone());
                 l
             }
         };
@@ -590,13 +627,14 @@ impl Workspace {
 
     fn hit_title_text(
         &mut self,
+        env: &TitleEnv<'_>,
         shapes: &[Shown],
         picture: Rect,
         p: Pos2,
     ) -> Option<(ClipId, Option<TitlePart>)> {
         for s in shapes {
             if s.title.kind == TitleKind::LowerThird {
-                let (letters, size) = self.title_letters_for(&s.title);
+                let (letters, size) = self.title_letters_for(env, &s.title);
                 let frame = (size.0 as f32, size.1 as f32);
                 if letters.iter().any(|b| inside_line(b, picture, frame, p)) || s.inside(p) {
                     let part = pick_part(&letters, picture, frame, p).unwrap_or(TitlePart::Lower);
@@ -611,60 +649,58 @@ impl Workspace {
 
     fn title_typing(
         &mut self,
+        env: &TitleEnv<'_>,
         sheet_id: &SheetId,
         ui: &egui::Ui,
         shapes: &[Shown],
         picture: Rect,
+        out: &mut TitleOut,
     ) -> Option<(Laid, [Pos2; 4], Option<Vec<Shown>>)> {
-        let clip = self.viewer.typed_title()?;
-        let part = self
-            .viewer
-            .title_grab
-            .typing
+        let clip = self.typed_title()?;
+        let part = self.title_grab.typing.as_ref().and_then(Typing::part);
+        let text = env
+            .title_dialog_text
             .as_ref()
-            .and_then(Typing::part);
-        let text = self
-            .inspector
-            .title_dialog()
-            .filter(|d| d.clip() == clip)
-            .map(|d| d.text().to_string());
+            .filter(|(c, _)| *c == clip)
+            .map(|(_, t)| t.clone());
         let s = text
             .as_deref()
-            .and_then(|t| self.viewer.typed_shape(shapes, clip, t));
+            .and_then(|t| self.typed_shape(shapes, clip, t));
         let (Some(s), Some(text)) = (s, text) else {
-            self.stop_title_text(sheet_id);
+            out.commit_title_form = self.stop_title_text();
             return None;
         };
-        let (laid, outline) = self.typed_laid(&s, part, picture);
-        let mut typing = self.viewer.title_grab.typing.take()?;
+        let (laid, outline) = self.typed_laid(env, &s, part, picture);
+        let mut typing = self.title_grab.typing.take()?;
         let (changed, done) = typing.frame(ui, &text, &laid, outline, None);
         let fresh = changed.clone();
         if let Some(t) = changed {
-            self.retype_title(sheet_id, t);
+            out.retype_title = Some(t);
         }
         if done {
-            self.viewer.title_grab.typed_shown = None;
-            self.viewer.title_grab.typed_outline = None;
-            self.commit_title_form(sheet_id, typing.passed());
+            self.title_grab.typed_shown = None;
+            self.title_grab.typed_outline = None;
+            out.commit_title_form = Some(typing.passed());
             return None;
         }
-        self.viewer.title_grab.typing = Some(typing);
+        self.title_grab.typing = Some(typing);
         let Some(text) = fresh else {
             return Some((laid, outline, None));
         };
-        let shapes = self.title_shapes(sheet_id, picture);
-        let s = self.viewer.typed_shape(&shapes, clip, &text)?;
-        let (laid, outline) = self.typed_laid(&s, part, picture);
+        let shapes = self.title_shapes(env, sheet_id, picture);
+        let s = self.typed_shape(&shapes, clip, &text)?;
+        let (laid, outline) = self.typed_laid(env, &s, part, picture);
         Some((laid, outline, Some(shapes)))
     }
 
     fn typed_laid(
         &mut self,
+        env: &TitleEnv<'_>,
         s: &Shown,
         part: Option<TitlePart>,
         picture: Rect,
     ) -> (Laid, [Pos2; 4]) {
-        let (letters, size) = self.title_letters_for(&s.title);
+        let (letters, size) = self.title_letters_for(env, &s.title);
         let (w, h) = (size.0 as f32, size.1 as f32);
         let run = s.run;
         let drop = |b: &vidcut_project::letters::Letters| match run {
@@ -680,9 +716,9 @@ impl Workspace {
                 .first()
                 .and_then(|b| line_outline(b, picture, (w, h)))
                 .inspect(|&box4| {
-                    self.viewer.title_grab.typed_outline = Some(box4);
+                    self.title_grab.typed_outline = Some(box4);
                 })
-                .or(self.viewer.title_grab.typed_outline)
+                .or(self.title_grab.typed_outline)
                 .unwrap_or(s.corners);
             let along = s.title.align().fraction() as f32;
             let home = [
@@ -699,30 +735,30 @@ impl Workspace {
         (Laid::new(&letters, picture, (w, h), drop, home), s.corners)
     }
 
-    pub(crate) fn type_title_text(&mut self, sheet_id: &SheetId) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
-        if self.snap.viewer != vidcut_commands::ViewerMode::Timeline {
+    pub(crate) fn type_title_text(
+        &mut self,
+        env: &TitleEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> Result<ClipId, String> {
+        let p = env.project.ok_or("Open a project first")?;
+        if env.viewer != vidcut_commands::ViewerMode::Timeline {
             return Err("The viewer does not show the timeline".into());
         }
-        let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        let shown: Vec<(ClipId, Title)> = showing(&p, sheet_id, at)
+        let shown: Vec<(ClipId, Title)> = showing(p, sheet_id, env.at)
             .into_iter()
             .map(|(c, t)| (c.id, t))
             .collect();
-        let (id, title) = self
-            .snap
-            .selection
-            .clips
+        let (id, title) = env
+            .selected_clips
             .iter()
             .find_map(|id| shown.iter().find(|(s, _)| s == id))
             .or(shown.first())
             .cloned()
             .ok_or("No title at the playhead")?;
-        self.viewer.picture_grab.tool = None;
-        self.viewer.title_grab.selected = Some(id);
-        self.viewer.title_grab.typed_outline = None;
-        self.show_title(sheet_id, id, false);
-        self.viewer.title_grab.typing = Some(if title.kind == TitleKind::LowerThird {
+        self.picture_grab.tool = None;
+        self.title_grab.selected = Some(id);
+        self.title_grab.typed_outline = None;
+        self.title_grab.typing = Some(if title.kind == TitleKind::LowerThird {
             let part = if vidcut_project::rich::plain(&title.text).contains('\n') {
                 TitlePart::Upper
             } else {
@@ -732,16 +768,14 @@ impl Workspace {
         } else {
             Typing::new(id, None)
         });
-        Ok(())
+        Ok(id)
     }
 
-    pub(crate) fn stop_title_text(&mut self, sheet_id: &SheetId) {
-        let g = &mut self.viewer.title_grab;
+    pub(crate) fn stop_title_text(&mut self) -> Option<Vec<String>> {
+        let g = &mut self.title_grab;
         g.typed_shown = None;
         g.typed_outline = None;
-        if let Some(t) = g.typing.take() {
-            self.commit_title_form(sheet_id, t.passed());
-        }
+        g.typing.take().map(|t| t.passed())
     }
 }
 

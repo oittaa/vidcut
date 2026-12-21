@@ -19,7 +19,6 @@ use vidcut_settings::shortcuts::Action;
 use crate::bridge::{self, Place};
 use crate::controls::framing::Framing;
 use crate::controls::kept::landing;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::picture::takes_effects;
 
@@ -632,9 +631,62 @@ fn grade_has_follow(g: &vidcut_project::model::Grade) -> bool {
     })
 }
 
-impl Workspace {
-    fn grab_wanted(&self, sheet_id: &SheetId) -> Option<(ClipId, Picture, Picture)> {
-        let g = &self.viewer.picture_grab;
+pub(crate) type GroupFn<'a> = dyn Fn(&SheetId, (ClipId, Picture)) -> (ClipId, Picture) + 'a;
+
+pub(crate) struct ToolsRowRest {
+    pub(crate) clip_id: Option<ClipId>,
+    pub(crate) pic: Picture,
+    pub(crate) found: bool,
+    pub(crate) tool: Option<PictureTool>,
+}
+
+pub(crate) struct PlacingEnv<'a> {
+    pub(crate) project: Option<&'a std::sync::Arc<Project>>,
+    pub(crate) at: i64,
+    pub(crate) selected_clips: &'a [ClipId],
+    pub(crate) page: Page,
+    pub(crate) bindings: &'a vidcut_settings::shortcuts::Bindings,
+    pub(crate) inspector_wanted: &'a dyn Fn(&SheetId) -> Vec<(ClipId, Picture)>,
+    pub(crate) graded_wanted: Option<(ClipId, Picture)>,
+    pub(crate) timeline_grade_wanted: Option<vidcut_project::model::Grade>,
+    pub(crate) with_group: &'a GroupFn<'a>,
+    pub(crate) grade_frame: &'a dyn Fn(&SheetId, &GradeOf) -> i64,
+}
+
+#[derive(Default)]
+pub(crate) struct PlacingOut {
+    pub(crate) send: Vec<(Vec<Request>, Option<String>)>,
+    pub(crate) leave_transform_tools: bool,
+    pub(crate) open_speed_dialog: bool,
+    pub(crate) show_reframe_tool: bool,
+    pub(crate) settle_inspector: bool,
+    pub(crate) preview_pictures: Option<Vec<(ClipId, Picture)>>,
+    pub(crate) preview_grade: Option<Option<vidcut_project::model::Grade>>,
+}
+
+impl PlacingOut {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.send.extend(other.send);
+        self.leave_transform_tools |= other.leave_transform_tools;
+        self.open_speed_dialog |= other.open_speed_dialog;
+        self.show_reframe_tool |= other.show_reframe_tool;
+        self.settle_inspector |= other.settle_inspector;
+        if other.preview_pictures.is_some() {
+            self.preview_pictures = other.preview_pictures;
+        }
+        if other.preview_grade.is_some() {
+            self.preview_grade = other.preview_grade;
+        }
+    }
+}
+
+impl crate::panels::viewer::ViewerUi {
+    fn grab_wanted(
+        &self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+    ) -> Option<(ClipId, Picture, Picture)> {
+        let g = &self.picture_grab;
         if let Some(h) = &g.held {
             return Some((h.clip, h.now.clone(), h.start.clone()));
         }
@@ -642,8 +694,7 @@ impl Workspace {
             return Some((w.clip, w.now.clone(), w.start.clone()));
         }
         let (clip, to, since, from) = g.landing.as_ref()?;
-        let stored = self
-            .project()?
+        let stored = project?
             .clip(sheet_id, *clip)?
             .picture
             .clone()
@@ -652,10 +703,15 @@ impl Workspace {
         Some((*clip, landed.clone(), from.clone()))
     }
 
-    pub(crate) fn picture_wanted(&self, sheet_id: &SheetId) -> Vec<(ClipId, Picture)> {
-        let frame = self.snap.timeline.position;
+    pub(crate) fn picture_wanted(
+        &self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> Vec<(ClipId, Picture)> {
+        let project = env.project.map(|p| p.as_ref());
+        let frame = env.at;
         let preview = |id: ClipId, baseline: &Picture, picture: &Picture| {
-            let Some(p) = self.project() else {
+            let Some(p) = project else {
                 return (id, picture.clone());
             };
             let Some(c) = p.clip(sheet_id, id) else {
@@ -665,23 +721,21 @@ impl Workspace {
             let at = c.content_at(frame);
             (id, stored.preview(baseline, picture, at))
         };
-        if let Some(graded) = self.graded_wanted() {
-            return vec![graded];
+        if let Some(graded) = &env.graded_wanted {
+            return vec![graded.clone()];
         }
-        if let Some(moved) = self.path_wanted(sheet_id) {
-            return vec![self.with_group(sheet_id, moved)];
+        if let Some(moved) = self.path_wanted(project, sheet_id) {
+            return vec![(env.with_group)(sheet_id, moved)];
         }
-        if let Some(moved) = self.viewer.effect_wanted(self.project(), sheet_id) {
-            return vec![self.with_group(sheet_id, moved)];
+        if let Some(moved) = self.effect_wanted(project, sheet_id) {
+            return vec![(env.with_group)(sheet_id, moved)];
         }
-        let wanted = match self.grab_wanted(sheet_id) {
+        let wanted = match self.grab_wanted(project, sheet_id) {
             Some((id, picture, baseline)) => vec![preview(id, &baseline, &picture)],
-            None => self
-                .inspector_wanted(sheet_id)
+            None => (env.inspector_wanted)(sheet_id)
                 .into_iter()
                 .map(|(id, picture)| {
-                    let stored = self
-                        .project()
+                    let stored = project
                         .and_then(|p| p.clip(sheet_id, id))
                         .and_then(|c| c.picture.clone())
                         .unwrap_or_default();
@@ -691,18 +745,21 @@ impl Workspace {
         };
         wanted
             .into_iter()
-            .map(|w| self.with_group(sheet_id, w))
+            .map(|w| (env.with_group)(sheet_id, w))
             .collect()
     }
 
-    fn path_wanted(&self, sheet_id: &SheetId) -> Option<(ClipId, Picture)> {
-        let g = &self.viewer.picture_grab;
+    fn path_wanted(
+        &self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+    ) -> Option<(ClipId, Picture)> {
+        let g = &self.picture_grab;
         if let Some(h) = g.held.as_ref().filter(|h| h.hold.is_path()) {
             return Some((h.clip, h.now.clone()));
         }
         let (clip, to, since, from) = g.path_landing.as_ref()?;
-        let stored = self
-            .project()?
+        let stored = project?
             .clip(sheet_id, *clip)?
             .picture
             .clone()
@@ -711,22 +768,26 @@ impl Workspace {
         Some((*clip, landed.clone()))
     }
 
-    pub(crate) fn sync_picture_preview(&mut self, sheet_id: &SheetId) {
-        if self.grab_wanted(sheet_id).is_none() {
-            self.viewer.picture_grab.landing = None;
+    pub(crate) fn sync_picture_preview(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> PlacingOut {
+        let mut out = PlacingOut::default();
+        let project = env.project.map(|p| p.as_ref());
+        if self.grab_wanted(project, sheet_id).is_none() {
+            self.picture_grab.landing = None;
         }
-        if self.path_wanted(sheet_id).is_none() {
-            self.viewer.picture_grab.path_landing = None;
+        if self.path_wanted(project, sheet_id).is_none() {
+            self.picture_grab.path_landing = None;
         }
-        let project = self.project_shared();
-        self.viewer
-            .settle_effect_landing(project.as_deref(), sheet_id);
-        self.settle_inspector(sheet_id);
-        let mut shown = self.picture_wanted(sheet_id);
+        self.settle_effect_landing(project, sheet_id);
+        out.settle_inspector = true;
+        let mut shown = self.picture_wanted(env, sheet_id);
         if !shown.is_empty()
-            && let Some(p) = self.project()
+            && let Some(p) = project
         {
-            let at = self.snap.timeline.position;
+            let at = env.at;
             for (id, pic) in &mut shown {
                 let needs = pic.grade.as_ref().is_some_and(grade_has_follow)
                     || pic.pre_clip_grade.as_ref().is_some_and(grade_has_follow);
@@ -739,48 +800,63 @@ impl Workspace {
                 bridge::ask().settle_picture(p, sheet_id, c, pic, at);
             }
         }
-        let g = &mut self.viewer.picture_grab;
+        let g = &mut self.picture_grab;
         if shown != g.sent {
-            self.live
-                .preview(crate::bridge::Preview::Pictures(shown.clone()));
+            out.preview_pictures = Some(shown.clone());
             g.sent = shown;
         }
-        self.sync_grade_preview(sheet_id);
+        out.preview_grade = self.sync_grade_preview(env, sheet_id);
+        out
     }
 
-    pub(crate) fn sync_grade_preview(&mut self, sheet_id: &SheetId) {
-        let mut grade = self.timeline_grade_wanted();
+    pub(crate) fn sync_grade_preview(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> Option<Option<vidcut_project::model::Grade>> {
+        let mut grade = env.timeline_grade_wanted.clone();
         if let Some(gr) = grade.as_mut().filter(|gr| grade_has_follow(gr))
-            && let Some(p) = self.project()
+            && let Some(p) = env.project
         {
-            bridge::ask().settle_grade(p, sheet_id, gr, self.snap.timeline.position);
+            bridge::ask().settle_grade(p, sheet_id, gr, env.at);
         }
-        let g = &mut self.viewer.picture_grab;
+        let g = &mut self.picture_grab;
         if grade != g.graded {
-            self.live
-                .preview(crate::bridge::Preview::Grade(grade.clone()));
-            g.graded = grade;
+            g.graded = grade.clone();
+            return Some(grade);
         }
+        None
     }
 
-    fn land_picture(&mut self, sheet_id: &SheetId, clip: ClipId, from: &Picture, to: &Picture) {
+    #[allow(clippy::too_many_arguments)]
+    fn land_picture(
+        &mut self,
+        project: Option<&Project>,
+        at_frame: i64,
+        sheet_id: &SheetId,
+        clip: ClipId,
+        from: &Picture,
+        to: &Picture,
+        out: &mut PlacingOut,
+    ) {
         if let Some(change) = picture_change(from, to) {
-            let keyed = self
-                .project()
+            let keyed = project
                 .and_then(|p| p.clip(sheet_id, clip))
                 .and_then(|c| c.picture.as_ref().filter(|pic| pic.is_keyed()).map(|_| ()));
-            let at = keyed.map(|()| TimeSpec::Frames(self.snap.timeline.position));
-            self.send_request(Request::Picture(PictureCommand::PictureSet {
-                clips: OneOrMany::One(ClipRef::Id(clip)),
-                at,
-                change: Box::new(change),
-            }));
-            self.viewer.picture_grab.landing =
-                Some((clip, to.clone(), Instant::now(), from.clone()));
+            let at = keyed.map(|()| TimeSpec::Frames(at_frame));
+            out.send.push((
+                vec![Request::Picture(PictureCommand::PictureSet {
+                    clips: OneOrMany::One(ClipRef::Id(clip)),
+                    at,
+                    change: Box::new(change),
+                })],
+                None,
+            ));
+            self.picture_grab.landing = Some((clip, to.clone(), Instant::now(), from.clone()));
         }
     }
 
-    fn land_path(&mut self, held: &Held, frame: i64) {
+    fn land_path(&mut self, held: &Held, frame: i64, out: &mut PlacingOut) {
         let Some(value) = held.now.key_value(PictureValue::Position, frame) else {
             return;
         };
@@ -791,13 +867,16 @@ impl Workspace {
             KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(held.clip))));
         target.param = KeyParam::Position;
         target.frames = Some(OneOrMany::One(frame));
-        self.send_request(Request::Picture(PictureCommand::KeyframesSet(
-            KeyframesSet {
-                value: Some(KeyValue::Pair(value)),
-                ..KeyframesSet::new(target)
-            },
-        )));
-        self.viewer.picture_grab.path_landing = Some((
+        out.send.push((
+            vec![Request::Picture(PictureCommand::KeyframesSet(
+                KeyframesSet {
+                    value: Some(KeyValue::Pair(value)),
+                    ..KeyframesSet::new(target)
+                },
+            ))],
+            None,
+        ));
+        self.picture_grab.path_landing = Some((
             held.clip,
             held.now.clone(),
             Instant::now(),
@@ -805,7 +884,7 @@ impl Workspace {
         ));
     }
 
-    fn land_path_handle(&mut self, held: &Held, frame: i64) {
+    fn land_path_handle(&mut self, held: &Held, frame: i64, out: &mut PlacingOut) {
         if held.now == held.start {
             return;
         }
@@ -853,8 +932,8 @@ impl Workspace {
         if commands.is_empty() {
             return;
         }
-        self.send_requests(commands, None);
-        self.viewer.picture_grab.path_landing = Some((
+        out.send.push((commands, None));
+        self.picture_grab.path_landing = Some((
             held.clip,
             held.now.clone(),
             Instant::now(),
@@ -862,11 +941,16 @@ impl Workspace {
         ));
     }
 
-    pub(super) fn path_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
-        let Some((clip, frame)) = self.viewer.picture_grab.path_menu else {
-            return false;
+    pub(crate) fn path_menu(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+    ) -> (bool, Option<Request>) {
+        let Some((clip, frame)) = self.picture_grab.path_menu else {
+            return (false, None);
         };
-        let smoothed = (self.project())
+        let smoothed = project
             .and_then(|p| p.clip(sheet_id, clip)?.picture.clone())
             .is_some_and(|pic| pic.smoothed(PictureValue::Position, frame));
         let mut target = KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))));
@@ -884,42 +968,63 @@ impl Workspace {
                 smooth: true,
                 ..KeyframesSet::new(target.clone())
             }));
-            self.viewer.picture_grab.path_selected = Some((clip, frame));
+            self.picture_grab.path_selected = Some((clip, frame));
         }
         if ui.button("Delete Keyframe").clicked() {
             cmd = Some(PictureCommand::KeyframesRemove { target });
-            if self.viewer.picture_grab.path_selected == Some((clip, frame)) {
-                self.viewer.picture_grab.path_selected = None;
+            if self.picture_grab.path_selected == Some((clip, frame)) {
+                self.picture_grab.path_selected = None;
             }
         }
-        if let Some(cmd) = cmd {
-            self.send_request(Request::Picture(cmd));
-            self.viewer.picture_grab.path_menu = None;
+        let req = cmd.map(|c| {
+            self.picture_grab.path_menu = None;
             ui.close();
-        }
-        true
+            Request::Picture(c)
+        });
+        (true, req)
     }
 
-    pub(crate) fn end_picture_wheel(&mut self, sheet_id: &SheetId) {
-        if let Some(w) = self.viewer.picture_grab.wheel.take() {
-            self.land_picture(sheet_id, w.clip, &w.start, &w.now);
+    pub(crate) fn end_picture_wheel(
+        &mut self,
+        project: Option<&Project>,
+        at: i64,
+        sheet_id: &SheetId,
+    ) -> PlacingOut {
+        let mut out = PlacingOut::default();
+        if let Some(w) = self.picture_grab.wheel.take() {
+            self.land_picture(project, at, sheet_id, w.clip, &w.start, &w.now, &mut out);
         }
+        out
     }
 
-    pub(crate) fn settle_picture_wheel(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(last) = self.viewer.picture_grab.wheel.as_ref().map(|w| w.last) else {
-            return;
+    pub(crate) fn settle_picture_wheel(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> PlacingOut {
+        let mut out = PlacingOut::default();
+        let Some(last) = self.picture_grab.wheel.as_ref().map(|w| w.last) else {
+            return out;
         };
         let quiet = last.elapsed();
         if quiet < STILL {
             ctx.request_repaint_after(STILL - quiet);
         } else {
-            self.end_picture_wheel(sheet_id);
-            self.sync_picture_preview(sheet_id);
+            out.merge(self.end_picture_wheel(env.project.map(|p| p.as_ref()), env.at, sheet_id));
+            out.merge(self.sync_picture_preview(env, sheet_id));
         }
+        out
     }
 
-    fn picture_wheel(&mut self, sheet_id: &SheetId, ui: &egui::Ui, s: &Shown, mods: (bool, bool)) {
+    fn picture_wheel(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        s: &Shown,
+        mods: (bool, bool),
+    ) {
         let (shift, alt) = mods;
         let (zoom, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
         let notch = ui
@@ -933,27 +1038,22 @@ impl Workspace {
         if k == 1.0 && turn == 0.0 {
             return;
         }
-        let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        let frame = self
-            .project_shared()
-            .and_then(|p| p.clip(sheet_id, s.clip).map(|c| c.content_at(at)));
+        let frame = env
+            .project
+            .and_then(|p| p.clip(sheet_id, s.clip).map(|c| c.content_at(env.at)));
         let adopted = frame
             .map(|f| s.picture.adopt(f as f64))
             .unwrap_or_else(|| s.picture.clone());
         let turn0 = adopted.turn();
-        let w = self
-            .viewer
-            .picture_grab
-            .wheel
-            .get_or_insert_with(|| Wheeled {
-                clip: s.clip,
-                now: adopted.clone(),
-                start: adopted,
-                zoom: 1.0,
-                turn: turn0,
-                steps: 0.0,
-                last: Instant::now(),
-            });
+        let w = self.picture_grab.wheel.get_or_insert_with(|| Wheeled {
+            clip: s.clip,
+            now: adopted.clone(),
+            start: adopted,
+            zoom: 1.0,
+            turn: turn0,
+            steps: 0.0,
+            last: Instant::now(),
+        });
         w.last = Instant::now();
         if k != 1.0 {
             let [zx, zy] = w.start.scale();
@@ -981,62 +1081,113 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn picture_tool(&mut self, sheet_id: &SheetId, tool: PictureTool) {
-        if self.viewer.picture_grab.tool == Some(tool) {
-            self.viewer.picture_grab.tool = None;
+    pub(crate) fn picture_tool(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+        tool: PictureTool,
+    ) -> Option<Request> {
+        if self.picture_grab.tool == Some(tool) {
+            self.picture_grab.tool = None;
+            None
         } else {
-            self.show_picture_tool(sheet_id, tool);
+            self.show_picture_tool(env, sheet_id, tool)
         }
     }
 
-    pub(crate) fn show_picture_tool(&mut self, sheet_id: &SheetId, tool: PictureTool) {
-        self.viewer.picture_grab.show(Overlay::Tool(tool));
-        self.select_shown(sheet_id);
+    pub(crate) fn show_picture_tool(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+        tool: PictureTool,
+    ) -> Option<Request> {
+        self.picture_grab.show(Overlay::Tool(tool));
+        self.select_shown(env, sheet_id)
     }
 
-    pub(crate) fn show_speed_tool(&mut self, sheet_id: &SheetId) {
-        self.viewer.picture_grab.show(Overlay::Speed);
-        self.select_shown(sheet_id);
+    pub(crate) fn show_speed_tool(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> Option<Request> {
+        self.picture_grab.show(Overlay::Speed);
+        self.select_shown(env, sheet_id)
     }
 
-    pub(crate) fn show_color_tool(&mut self, sheet_id: &SheetId) {
-        self.viewer.picture_grab.show(Overlay::Color);
-        self.select_shown(sheet_id);
+    pub(crate) fn show_color_tool(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> Option<Request> {
+        self.picture_grab.show(Overlay::Color);
+        self.select_shown(env, sheet_id)
     }
 
-    fn show_overlay(&mut self, sheet_id: &SheetId, o: Overlay) {
-        match o {
-            Overlay::Tool(t) => self.show_picture_tool(sheet_id, t),
-            Overlay::Speed => self.show_speed_tool(sheet_id),
-            Overlay::Color => self.show_color_tool(sheet_id),
-            Overlay::Reframe => self.show_reframe_tool(sheet_id),
-            Overlay::Effects => self.viewer.show_effects_overlay(),
+    fn show_overlay(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+        o: Overlay,
+        out: &mut PlacingOut,
+    ) {
+        let req = match o {
+            Overlay::Tool(t) => self.show_picture_tool(env, sheet_id, t),
+            Overlay::Speed => self.show_speed_tool(env, sheet_id),
+            Overlay::Color => self.show_color_tool(env, sheet_id),
+            Overlay::Reframe => {
+                out.show_reframe_tool = true;
+                None
+            }
+            Overlay::Effects => {
+                self.show_effects_overlay();
+                None
+            }
+        };
+        if let Some(r) = req {
+            out.send.push((vec![r], None));
         }
     }
 
-    pub(crate) fn viewer_overlay(&mut self, sheet_id: &SheetId, on: Option<bool>) {
-        let g = &self.viewer.picture_grab;
+    pub(crate) fn viewer_overlay(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+        on: Option<bool>,
+    ) -> PlacingOut {
+        let mut out = PlacingOut::default();
+        let g = &self.picture_grab;
         match (g.shown(), g.hidden(), on) {
             (Some(_), _, None | Some(false)) => {
-                self.end_picture_wheel(sheet_id);
-                self.viewer.picture_grab.hide();
+                out.merge(self.end_picture_wheel(
+                    env.project.map(|p| p.as_ref()),
+                    env.at,
+                    sheet_id,
+                ));
+                self.picture_grab.hide();
             }
-            (None, Some(o), None | Some(true)) => self.show_overlay(sheet_id, o),
+            (None, Some(o), None | Some(true)) => self.show_overlay(env, sheet_id, o, &mut out),
             _ => {}
         }
+        out
     }
 
-    pub(crate) fn viewer_overlay_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let g = &self.viewer.picture_grab;
+    pub(crate) fn viewer_overlay_menu(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+    ) -> PlacingOut {
+        let mut out = PlacingOut::default();
+        let g = &self.picture_grab;
         let mode = g.shown().or(g.hidden());
-        let key = self.snap.bindings.first(Action::ViewerOverlay);
+        let key = env.bindings.first(Action::ViewerOverlay);
         let toggle = egui::Button::new("Toggle On/Off").shortcut_text(key.unwrap_or_default());
         if ui.add_enabled(mode.is_some(), toggle).clicked() {
-            self.viewer_overlay(sheet_id, None);
+            out.merge(self.viewer_overlay(env, sheet_id, None));
             ui.close();
         }
         ui.separator();
-        let found = self.tools_clip().is_some();
+        let found = self.tools_clip(env).is_some();
         for (label, o) in [
             ("Transform", Overlay::Tool(PictureTool::Transform)),
             ("Crop", Overlay::Tool(PictureTool::Crop)),
@@ -1049,44 +1200,54 @@ impl Workspace {
                 .add_enabled(found || on, egui::Button::selectable(on, label))
                 .clicked()
             {
-                self.show_overlay(sheet_id, o);
+                self.show_overlay(env, sheet_id, o, &mut out);
                 ui.close();
             }
         }
+        out
     }
 
-    pub(crate) fn select_shown(&mut self, sheet_id: &SheetId) {
-        let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        let Some(p) = self.project_shared() else {
-            return;
-        };
-        if target(&p, sheet_id, &self.snap.selection.clips, at).is_none()
-            && let Some(id) = topmost(&p, sheet_id, at)
+    pub(crate) fn select_shown(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> Option<Request> {
+        let p = env.project?;
+        if target(p, sheet_id, env.selected_clips, env.at).is_none()
+            && let Some(id) = topmost(p, sheet_id, env.at)
         {
-            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+            return Some(Request::Timeline(TimelineCommand::SelectionSet(
                 SelectionSet {
                     clips: Some(OneOrMany::One(ClipRef::Id(id))),
                     ..Default::default()
                 },
             )));
         }
+        None
     }
 
-    fn tools_clip(&self) -> Option<(ClipId, Picture)> {
-        let p = self.project_shared()?;
-        let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        let c = match target(&p, &p.open_sheet(), &self.snap.selection.clips, at) {
+    fn tools_clip(&self, env: &PlacingEnv<'_>) -> Option<(ClipId, Picture)> {
+        let p = env.project?;
+        let c = match target(p, &p.open_sheet(), env.selected_clips, env.at) {
             Some(c) => c,
-            None => p.clip(&p.open_sheet(), topmost(&p, &p.open_sheet(), at)?)?,
+            None => p.clip(&p.open_sheet(), topmost(p, &p.open_sheet(), env.at)?)?,
         };
         Some((c.id, c.picture.as_deref().cloned().unwrap_or_default()))
     }
 
-    pub(super) fn picture_tools_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let tool = self.viewer.picture_grab.tool;
-        let clip = self.tools_clip();
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn picture_tools_row_begin(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+    ) -> (PlacingOut, Option<ToolsRowRest>) {
+        let mut out = PlacingOut::default();
+        let project = env.project.map(|p| p.as_ref());
+        let tool = self.picture_grab.tool;
+        let clip = self.tools_clip(env);
         let found = clip.is_some();
-        let hidden = self.viewer.picture_grab.hidden();
+        let hidden = self.picture_grab.hidden();
         for (label, t) in [
             ("Transform", PictureTool::Transform),
             ("Crop", PictureTool::Crop),
@@ -1094,43 +1255,60 @@ impl Workspace {
         ] {
             let lit = tool == Some(t);
             let dim = hidden == Some(Overlay::Tool(t));
-            if overlay_button(ui, label, (lit, dim), found).clicked() {
-                self.picture_tool(sheet_id, t);
+            if overlay_button(ui, label, (lit, dim), found).clicked()
+                && let Some(r) = self.picture_tool(env, sheet_id, t)
+            {
+                out.send.push((vec![r], None));
             }
         }
-        let g = &self.viewer.picture_grab;
+        let g = &self.picture_grab;
         let lit = g.speed && g.tool.is_none();
         if overlay_button(ui, "Speed", (lit, hidden == Some(Overlay::Speed)), found).clicked() {
             match lit {
-                true => self.viewer.picture_grab.speed = false,
-                false => self.show_speed_tool(sheet_id),
+                true => self.picture_grab.speed = false,
+                false => {
+                    if let Some(r) = self.show_speed_tool(env, sheet_id) {
+                        out.send.push((vec![r], None));
+                    }
+                }
             }
         }
-        let graded = self.graded(clip.as_ref());
+        let graded = self.graded(project, clip.as_ref());
         let kept = clip.as_ref().and_then(|(id, p)| {
-            let frame = self.grade_frame(sheet_id, &GradeOf::Clip(*id, 1)) as f64;
+            let frame = (env.grade_frame)(sheet_id, &GradeOf::Clip(*id, 1)) as f64;
             let node = p.grade.as_ref()?.node(1)?;
             node.corrector_at(frame)?.auto_color.clone()
         });
-        self.color_tool_button(sheet_id, ui, graded.is_some(), kept.as_ref());
-        self.viewer.effects_overlay_button(ui, graded.is_some());
-        self.reframe_tool_button(sheet_id, ui, clip.as_ref().map(|(id, _)| *id));
-        let Some(tool) = self.viewer.picture_grab.tool else {
-            self.inspector.leave_transform_tools();
-            if self.viewer.picture_grab.speed {
+        self.color_tool_button(env, sheet_id, ui, graded.is_some(), kept.as_ref(), &mut out);
+        self.effects_overlay_button(ui, graded.is_some());
+        if self.reframe_tool_button(project, sheet_id, ui, clip.as_ref().map(|(id, _)| *id)) {
+            out.show_reframe_tool = true;
+        }
+        let clip_id = clip.as_ref().map(|(id, _)| *id);
+        let pic = clip.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
+        let Some(tool) = self.picture_grab.tool else {
+            out.leave_transform_tools = true;
+            if self.picture_grab.speed {
                 ui.separator();
-                self.speed_tools(sheet_id, ui, clip.as_ref().map(|(id, _)| *id));
-            } else if self.viewer.picture_grab.color {
+                return (
+                    out,
+                    Some(ToolsRowRest {
+                        clip_id,
+                        pic,
+                        found,
+                        tool: None,
+                    }),
+                );
+            } else if self.picture_grab.color {
                 ui.separator();
-                self.color_tools(sheet_id, ui, graded, kept);
+                self.color_tools(project, env.at, sheet_id, ui, graded, kept, &mut out);
             }
-            return;
+            return (out, None);
         };
         if tool != PictureTool::Transform {
-            self.inspector.leave_transform_tools();
+            out.leave_transform_tools = true;
         }
         ui.separator();
-        let pic = clip.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
         let switch = match tool {
             PictureTool::Transform => Some((0, pic.transform_off)),
             PictureTool::Crop => Some((1, pic.crop_off)),
@@ -1153,16 +1331,42 @@ impl Workspace {
                     1 => change.crop_off = Some(!on),
                     _ => change.lens_correction_off = Some(!on),
                 }
-                self.end_picture_wheel(sheet_id);
-                self.send_request(Request::Picture(PictureCommand::PictureSet {
-                    clips: OneOrMany::One(ClipRef::Id(*id)),
-                    at: None,
-                    change: Box::new(change),
-                }));
+                out.merge(self.end_picture_wheel(project, env.at, sheet_id));
+                out.send.push((
+                    vec![Request::Picture(PictureCommand::PictureSet {
+                        clips: OneOrMany::One(ClipRef::Id(*id)),
+                        at: None,
+                        change: Box::new(change),
+                    })],
+                    None,
+                ));
             }
         }
+        (
+            out,
+            Some(ToolsRowRest {
+                clip_id,
+                pic,
+                found,
+                tool: Some(tool),
+            }),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn picture_tools_row_end(
+        &mut self,
+        project: Option<&Project>,
+        at: i64,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        clip_id: Option<ClipId>,
+        pic: &Picture,
+        found: bool,
+        tool: PictureTool,
+    ) -> PlacingOut {
+        let mut out = PlacingOut::default();
         if tool == PictureTool::Transform {
-            self.transform_tools(sheet_id, ui, clip.as_ref().map(|(id, _)| *id));
             use egui_phosphor::regular::{FLIP_HORIZONTAL, FLIP_VERTICAL};
             for (icon, label, horiz, on) in [
                 (
@@ -1175,51 +1379,64 @@ impl Workspace {
             ] {
                 let b = egui::Button::selectable(on, format!("{icon} {label}"));
                 if ui.add_enabled(found, b).clicked()
-                    && let Some((id, _)) = &clip
+                    && let Some(id) = clip_id
                 {
                     let mut change = PictureChange::default();
                     match horiz {
                         true => change.flip_horizontal = Some(!on),
                         false => change.flip_vertical = Some(!on),
                     }
-                    self.end_picture_wheel(sheet_id);
-                    self.send_request(Request::Picture(PictureCommand::PictureSet {
-                        clips: OneOrMany::One(ClipRef::Id(*id)),
-                        at: None,
-                        change: Box::new(change),
-                    }));
+                    out.merge(self.end_picture_wheel(project, at, sheet_id));
+                    out.send.push((
+                        vec![Request::Picture(PictureCommand::PictureSet {
+                            clips: OneOrMany::One(ClipRef::Id(id)),
+                            at: None,
+                            change: Box::new(change),
+                        })],
+                        None,
+                    ));
                 }
             }
         }
         if tool == PictureTool::DynamicZoom {
-            self.zoom_tools(sheet_id, ui, clip.as_ref().map(|(id, _)| *id), &pic);
+            self.zoom_tools(project, at, sheet_id, ui, clip_id, pic, &mut out);
         }
         if ui.add_enabled(found, egui::Button::new("Reset")).clicked()
-            && let Some((id, _)) = &clip
+            && let Some(id) = clip_id
         {
-            self.end_picture_wheel(sheet_id);
-            self.viewer.picture_grab.landing = None;
-            self.send_request(Request::Picture(PictureCommand::PictureClear {
-                clips: OneOrMany::One(ClipRef::Id(*id)),
-                tool: Some(tool),
-            }));
+            out.merge(self.end_picture_wheel(project, at, sheet_id));
+            self.picture_grab.landing = None;
+            out.send.push((
+                vec![Request::Picture(PictureCommand::PictureClear {
+                    clips: OneOrMany::One(ClipRef::Id(id)),
+                    tool: Some(tool),
+                })],
+                None,
+            ));
         }
+        out
     }
 
-    fn graded(&self, clip: Option<&(ClipId, Picture)>) -> Option<ClipId> {
+    fn graded(
+        &self,
+        project: Option<&Project>,
+        clip: Option<&(ClipId, Picture)>,
+    ) -> Option<ClipId> {
         let &(id, _) = clip?;
-        let p = self.project_shared()?;
+        let p = project?;
         takes_effects(p.clip(&p.open_sheet(), id)?.clip).then_some(id)
     }
 
     fn color_tool_button(
         &mut self,
+        env: &PlacingEnv<'_>,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         graded: bool,
         kept: Option<&AutoColor>,
+        out: &mut PlacingOut,
     ) {
-        let g = &self.viewer.picture_grab;
+        let g = &self.picture_grab;
         let lit = g.color && g.tool.is_none();
         let dim = g.hidden() == Some(Overlay::Color);
         let r = overlay_button(ui, "Color", (lit, dim), graded);
@@ -1233,18 +1450,26 @@ impl Workspace {
         }
         if r.clicked() {
             match lit {
-                true => self.viewer.picture_grab.color = false,
-                false => self.show_color_tool(sheet_id),
+                true => self.picture_grab.color = false,
+                false => {
+                    if let Some(r) = self.show_color_tool(env, sheet_id) {
+                        out.send.push((vec![r], None));
+                    }
+                }
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn color_tools(
         &mut self,
+        project: Option<&Project>,
+        at: i64,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         clip: Option<ClipId>,
         kept: Option<AutoColor>,
+        out: &mut PlacingOut,
     ) {
         let on = kept.as_ref().is_none_or(|a| a.on);
         let mut switch = on;
@@ -1293,17 +1518,21 @@ impl Workspace {
                     ..Default::default()
                 })),
             };
-            self.end_picture_wheel(sheet_id);
-            self.send_request(request);
+            out.merge(self.end_picture_wheel(project, at, sheet_id));
+            out.send.push((vec![request], None));
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn zoom_tools(
         &mut self,
+        project: Option<&Project>,
+        at: i64,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         clip: Option<ClipId>,
         pic: &Picture,
+        out: &mut PlacingOut,
     ) {
         let z = pic.dynamic_zoom.unwrap_or_default();
         let mut wanted = None;
@@ -1327,32 +1556,36 @@ impl Workspace {
         if let (Some(id), Some(z)) = (clip, wanted)
             && pic.dynamic_zoom != Some(z)
         {
-            self.end_picture_wheel(sheet_id);
-            self.viewer.picture_grab.landing = None;
-            self.send_request(Request::Picture(PictureCommand::PictureSet {
-                clips: OneOrMany::One(ClipRef::Id(id)),
-                at: None,
-                change: Box::new(PictureChange {
-                    dynamic_zoom: Some(Some(zoom_set(&z))),
-                    ..Default::default()
-                }),
-            }));
+            out.merge(self.end_picture_wheel(project, at, sheet_id));
+            self.picture_grab.landing = None;
+            out.send.push((
+                vec![Request::Picture(PictureCommand::PictureSet {
+                    clips: OneOrMany::One(ClipRef::Id(id)),
+                    at: None,
+                    change: Box::new(PictureChange {
+                        dynamic_zoom: Some(Some(zoom_set(&z))),
+                        ..Default::default()
+                    }),
+                })],
+                None,
+            ));
         }
     }
 
     pub(crate) fn window_framing(
-        &self,
+        project: Option<&Project>,
+        at: i64,
         sheet_id: &SheetId,
         of: &GradeOf,
         picture: Rect,
     ) -> Option<Framing> {
-        let p = self.project_shared()?;
+        let p = project?;
         let (w, h) = (f64::from(p.width()), f64::from(p.height()));
         let clip = match of.clip() {
             None => None,
             Some(id) => Some(p.clip(sheet_id, id)?),
         };
-        let windows = bridge::ask().grade_windows(&p, sheet_id, clip, self.snap.timeline.position);
+        let windows = bridge::ask().grade_windows(p, sheet_id, clip, at);
         Some(Framing {
             windows,
             frame: [w, h],
@@ -1363,20 +1596,24 @@ impl Workspace {
         })
     }
 
-    fn picture_shape(&self, sheet_id: &SheetId, picture: Rect) -> Option<Shown> {
-        let p = self.project_shared()?;
-        let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        let c = target(&p, sheet_id, &self.snap.selection.clips, at)?;
-        self.viewer.picture_grab.tool?;
+    fn picture_shape(
+        &self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+        picture: Rect,
+    ) -> Option<Shown> {
+        let p = env.project?;
+        let c = target(p, sheet_id, env.selected_clips, env.at)?;
+        self.picture_grab.tool?;
         let shown = match self
-            .picture_wanted(sheet_id)
+            .picture_wanted(env, sheet_id)
             .into_iter()
             .find(|(id, _)| *id == c.id)
         {
             Some((_, x)) => x,
             None => c.picture.as_deref().cloned().unwrap_or_default(),
         };
-        Some(shape_of(&p, sheet_id, c, shown, picture, at))
+        Some(shape_of(p, sheet_id, c, shown, picture, env.at))
     }
 
     fn picture_moved(
@@ -1736,32 +1973,30 @@ impl Workspace {
         next
     }
 
-    pub(super) fn picture_controls(
+    pub(crate) fn picture_controls(
         &mut self,
+        env: &PlacingEnv<'_>,
         sheet_id: &SheetId,
         ui: &egui::Ui,
         resp: &egui::Response,
         picture: Rect,
-    ) -> bool {
-        let tool = self.viewer.picture_grab.tool;
-        let shape = tool.and_then(|_| self.picture_shape(sheet_id, picture));
+    ) -> (bool, PlacingOut) {
+        let mut out = PlacingOut::default();
+        let project = env.project.map(|p| p.as_ref());
+        let tool = self.picture_grab.tool;
+        let shape = tool.and_then(|_| self.picture_shape(env, sheet_id, picture));
         let (Some(tool), Some(s)) = (tool, shape) else {
-            self.viewer.picture_grab.held = None;
-            self.end_picture_wheel(sheet_id);
-            self.sync_picture_preview(sheet_id);
-            return false;
+            self.picture_grab.held = None;
+            out.merge(self.end_picture_wheel(project, env.at, sheet_id));
+            out.merge(self.sync_picture_preview(env, sheet_id));
+            return (false, out);
         };
         let elsewhere = |w: &Wheeled| w.clip != s.clip;
         if tool != PictureTool::Transform
             || resp.drag_started()
-            || self
-                .viewer
-                .picture_grab
-                .wheel
-                .as_ref()
-                .is_some_and(elsewhere)
+            || self.picture_grab.wheel.as_ref().is_some_and(elsewhere)
         {
-            self.end_picture_wheel(sheet_id);
+            out.merge(self.end_picture_wheel(project, env.at, sheet_id));
         }
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let mods = ui.input(|i| {
@@ -1771,19 +2006,17 @@ impl Workspace {
                 i.modifiers.command || i.modifiers.ctrl,
             )
         });
-        let held = self.viewer.picture_grab.held.clone();
+        let held = self.picture_grab.held.clone();
         if tool != PictureTool::Transform
             || self
-                .viewer
                 .picture_grab
                 .path_selected
                 .as_ref()
                 .is_some_and(|(clip, _)| *clip != s.clip)
         {
-            self.viewer.picture_grab.path_selected = None;
+            self.picture_grab.path_selected = None;
         }
         let selected_frame = self
-            .viewer
             .picture_grab
             .path_selected
             .as_ref()
@@ -1804,13 +2037,13 @@ impl Workspace {
             && let Some(p) = resp.interact_pointer_pos()
         {
             if let Some(f) = on_point(p) {
-                self.viewer.picture_grab.path_selected = Some((s.clip, f));
+                self.picture_grab.path_selected = Some((s.clip, f));
             } else if pick_path_grip(&path, p).is_none() {
-                self.viewer.picture_grab.path_selected = None;
+                self.picture_grab.path_selected = None;
             }
         }
         if resp.secondary_clicked() {
-            self.viewer.picture_grab.path_menu = pointer.and_then(on_point).map(|f| (s.clip, f));
+            self.picture_grab.path_menu = pointer.and_then(on_point).map(|f| (s.clip, f));
         }
         let hover = pointer
             .filter(|_| resp.hovered())
@@ -1827,17 +2060,15 @@ impl Workspace {
             && let Some(hold) = grip(press)
         {
             if let Hold::Path(f) = hold {
-                self.viewer.picture_grab.path_selected = Some((s.clip, f));
+                self.picture_grab.path_selected = Some((s.clip, f));
             }
-            let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-            let frame = self
-                .project_shared()
-                .and_then(|p| p.clip(sheet_id, s.clip).map(|c| c.content_at(at)));
+            let frame =
+                project.and_then(|p| p.clip(sheet_id, s.clip).map(|c| c.content_at(env.at)));
             let start = frame
                 .filter(|_| !hold.is_path())
                 .map(|f| s.picture.adopt(f as f64))
                 .unwrap_or_else(|| s.picture.clone());
-            self.viewer.picture_grab.held = Some(Held {
+            self.picture_grab.held = Some(Held {
                 clip: s.clip,
                 hold,
                 from: press,
@@ -1846,40 +2077,43 @@ impl Workspace {
                 guides: (None, None),
             });
         }
-        let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        if let (Some(held), Some(to), Some(p)) = (
-            self.viewer.picture_grab.held.clone(),
-            pointer,
-            self.project_shared(),
-        ) && resp.dragged()
+        if let (Some(held), Some(to), Some(p)) = (self.picture_grab.held.clone(), pointer, project)
+            && resp.dragged()
             && let Some(s0) = p
                 .clip(sheet_id, held.clip)
-                .map(|c| shape_of(&p, sheet_id, c, held.start.clone(), picture, at))
+                .map(|c| shape_of(p, sheet_id, c, held.start.clone(), picture, env.at))
         {
-            self.viewer.picture_grab.held =
-                Some(Self::picture_moved(&held, &s0, to, picture, mods));
+            self.picture_grab.held = Some(Self::picture_moved(&held, &s0, to, picture, mods));
         }
         if tool == PictureTool::Transform
-            && self.viewer.picture_grab.held.is_none()
+            && self.picture_grab.held.is_none()
             && resp.hovered()
             && pointer.is_some_and(|p| picture.contains(p))
         {
-            self.picture_wheel(sheet_id, ui, &s, (mods.0, mods.1));
+            self.picture_wheel(env, sheet_id, ui, &s, (mods.0, mods.1));
         }
         let mut busy = held.is_some() || hover.is_some();
         if resp.drag_stopped()
-            && let Some(held) = self.viewer.picture_grab.held.take()
+            && let Some(held) = self.picture_grab.held.take()
         {
             busy = true;
             match held.hold {
-                Hold::Path(frame) => self.land_path(&held, frame),
+                Hold::Path(frame) => self.land_path(&held, frame, &mut out),
                 Hold::PathHandle(frame, _) | Hold::PathAccel(frame, _) => {
-                    self.land_path_handle(&held, frame)
+                    self.land_path_handle(&held, frame, &mut out)
                 }
-                _ => self.land_picture(sheet_id, held.clip, &held.start, &held.now),
+                _ => self.land_picture(
+                    project,
+                    env.at,
+                    sheet_id,
+                    held.clip,
+                    &held.start,
+                    &held.now,
+                    &mut out,
+                ),
             }
         }
-        let g = &self.viewer.picture_grab;
+        let g = &self.picture_grab;
         let readout = match (&g.held, &g.wheel) {
             (Some(h), _) => match h.hold {
                 Hold::Corner | Hold::Stretch(_) => Some(zoom_text(h.now.scale())),
@@ -1900,21 +2134,28 @@ impl Workspace {
             .gap(12.0)
             .show(|ui| ui.add(egui::Label::new(text).extend()));
         }
-        self.sync_picture_preview(sheet_id);
-        let shown = self.picture_shape(sheet_id, picture).unwrap_or(s);
-        self.viewer
-            .paint_picture_controls(ui, picture, &shown, tool);
-        busy
+        out.merge(self.sync_picture_preview(env, sheet_id));
+        let shown = self.picture_shape(env, sheet_id, picture).unwrap_or(s);
+        self.paint_picture_controls(ui, picture, &shown, tool);
+        (busy, out)
     }
 
-    pub(crate) fn trigger_change_speed(&mut self, sheet_id: &SheetId) {
-        match self.desk.page {
+    pub(crate) fn trigger_change_speed(
+        &mut self,
+        env: &PlacingEnv<'_>,
+        sheet_id: &SheetId,
+    ) -> PlacingOut {
+        let mut out = PlacingOut::default();
+        match env.page {
             Page::Cut => {
-                self.viewer.picture_grab.row = true;
-                self.show_speed_tool(sheet_id);
+                self.picture_grab.row = true;
+                if let Some(r) = self.show_speed_tool(env, sheet_id) {
+                    out.send.push((vec![r], None));
+                }
             }
-            _ => self.open_speed_dialog(sheet_id),
+            _ => out.open_speed_dialog = true,
         }
+        out
     }
 }
 
@@ -2176,7 +2417,14 @@ mod tests {
             now: Picture::default(),
             guides: (None, None),
         };
-        Workspace::picture_moved(&held, &s, to, picture, (mods.0, mods.1, false)).now
+        crate::panels::viewer::ViewerUi::picture_moved(
+            &held,
+            &s,
+            to,
+            picture,
+            (mods.0, mods.1, false),
+        )
+        .now
     }
 
     #[test]
@@ -2332,12 +2580,26 @@ mod tests {
             guides: (None, None),
         };
         let to = out_h.end + vec2(0.0, 54.0);
-        let linked = Workspace::picture_moved(&held, &s, to, picture, (false, false, false)).now;
+        let linked = crate::panels::viewer::ViewerUi::picture_moved(
+            &held,
+            &s,
+            to,
+            picture,
+            (false, false, false),
+        )
+        .now;
         assert_eq!(linked.position_keys[1].out_handle.unwrap().value, 0.075);
         assert_eq!(linked.position_y_keys[1].out_handle.unwrap().value, 0.1);
         assert_eq!(linked.position_keys[1].in_handle.unwrap().value, -0.045);
         assert_eq!(linked.position_y_keys[1].in_handle.unwrap().value, -0.06);
-        let broken = Workspace::picture_moved(&held, &s, to, picture, (false, false, true)).now;
+        let broken = crate::panels::viewer::ViewerUi::picture_moved(
+            &held,
+            &s,
+            to,
+            picture,
+            (false, false, true),
+        )
+        .now;
         assert_eq!(broken.position_y_keys[1].out_handle.unwrap().value, 0.1);
         assert_eq!(broken.position_keys[1].in_handle.unwrap().value, -0.075);
         assert_eq!(broken.position_y_keys[1].in_handle.unwrap().value, 0.0);
@@ -2359,7 +2621,14 @@ mod tests {
             guides: (None, None),
         };
         let mid = out_h.origin + (out_h.end - out_h.origin) * 0.5;
-        let after = Workspace::picture_moved(&held, &s, mid, picture, (false, false, false)).now;
+        let after = crate::panels::viewer::ViewerUi::picture_moved(
+            &held,
+            &s,
+            mid,
+            picture,
+            (false, false, false),
+        )
+        .now;
         assert_eq!(after.position_keys[1].out_handle.unwrap().frames, 10.0);
         assert_eq!(after.position_y_keys[1].out_handle.unwrap().frames, 10.0);
         assert_eq!(after.position_keys[1].out_handle.unwrap().value, 0.075);
