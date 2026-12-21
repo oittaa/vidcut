@@ -80,6 +80,24 @@ pub(crate) struct ActionsOut {
 }
 
 impl ActionsOut {
+    pub(super) fn push_batch(&mut self, commands: impl IntoIterator<Item = Request>) {
+        let mut iter = commands.into_iter();
+        let Some(first) = iter.next() else {
+            return;
+        };
+        let mut commands = vec![first];
+        commands.extend(iter);
+        if commands.len() == 1 {
+            self.send.push(commands.remove(0));
+        } else {
+            self.send
+                .push(Request::Project(vidcut_commands::ProjectCommand::Apply {
+                    commands,
+                    label: None,
+                }));
+        }
+    }
+
     pub(crate) fn merge(&mut self, other: Self) {
         self.send.extend(other.send);
         self.send_asking.extend(other.send_asking);
@@ -561,9 +579,7 @@ impl Inspector {
             }
         });
         if (r.drag_stopped() || (r.changed() && !r.dragged())) && factor != speed {
-            let f_out = self.send_factor(&paced, factor, env);
-            out.send.extend(f_out.send);
-            out.send_asking.extend(f_out.send_asking);
+            out.merge(self.send_factor(&paced, factor, env));
         }
         ui.label("Duration");
         let span = length as f64 * speed.abs();
@@ -1020,7 +1036,7 @@ impl Inspector {
             return out;
         }
         out.end_picture_wheel = true;
-        out.send.extend(merged_picture(at, changes));
+        out.push_batch(merged_picture(at, changes));
         self.landing = Some(Landing {
             since: Instant::now(),
             pictures: list,
