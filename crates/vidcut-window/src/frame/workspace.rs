@@ -8239,6 +8239,503 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    fn inspector_actions_env<'a>(
+        &'a self,
+        project: Option<&'a std::sync::Arc<Project>>,
+        wanted: &'a [(ClipId, vidcut_project::model::Picture)],
+    ) -> crate::panels::inspector::actions::ActionsEnv<'a> {
+        crate::panels::inspector::actions::ActionsEnv {
+            project,
+            page: self.desk.page,
+            timeline_pos: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            wanted,
+            dropped: self.dropped(),
+            zoom_tool: self.viewer.zoom_tool(),
+        }
+    }
+
+    fn apply_inspector_out(
+        &mut self,
+        sheet_id: &SheetId,
+        out: crate::panels::inspector::actions::ActionsOut,
+    ) {
+        for req in out.send {
+            self.send_request(req);
+        }
+        for req in out.send_asking {
+            self.send_asking_request(sheet_id, req);
+        }
+        for (reqs, model) in out.ask {
+            self.ask_request(reqs, model);
+        }
+        if let Some(t) = out.seek {
+            self.seek(PlayerId::Timeline, t, false);
+        }
+        if out.end_picture_wheel {
+            self.end_picture_wheel(sheet_id);
+        }
+        if out.cancel_viewer_landing {
+            self.viewer.cancel_landing();
+        }
+        if let Some((ids, r)) = out.set_retime {
+            self.set_retime(sheet_id, &ids, r);
+        }
+        if out.close_dynamic_zoom {
+            self.viewer.close(vidcut_commands::GuiPanel::DynamicZoom);
+        }
+        if let Some(tool) = out.show_tool {
+            self.viewer.show_tool(tool);
+        }
+        if let Some(ids) = out.open_normalize {
+            self.timeline.open_normalize(ids);
+        }
+        if let Some(ids) = out.open_compressor {
+            self.open_compressor(sheet_id, ids);
+        }
+        if let Some(ids) = out.open_noise {
+            self.open_noise(sheet_id, ids);
+        }
+        if let Some(ids) = out.open_reverb {
+            self.open_reverb(sheet_id, ids);
+        }
+        if let Some((clip, idx)) = out.open_clip_plugin {
+            let _ = self.open_clip_plugin(clip, idx, None);
+        }
+        if out.close_forms {
+            self.close_forms(sheet_id);
+        }
+        if out.close_cue_form {
+            self.close_cue_form(sheet_id);
+        }
+        if out.close_track_form {
+            self.close_track_form();
+        }
+        if out.close_title_form {
+            self.close_title_form(sheet_id);
+        }
+        if let Some(id) = out.inspect_title {
+            self.inspect_title(sheet_id, id, false);
+        }
+        if let Some(id) = out.inspect_cue {
+            self.inspect_cue(sheet_id, id, false);
+        }
+    }
+
+    pub(crate) fn close_forms(&mut self, sheet_id: &SheetId) {
+        self.close_title_form(sheet_id);
+        self.close_cue_form(sheet_id);
+        self.close_track_form();
+    }
+
+    pub(crate) fn valid_pinned_clip(&self, sheet_id: &SheetId) -> Option<ClipId> {
+        let project = self.project_shared();
+        let env = self.inspector_actions_env(project.as_ref(), &[]);
+        self.inspector.valid_pinned_clip(sheet_id, &env)
+    }
+
+    pub(crate) fn prune_pinned(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let env = crate::panels::inspector::actions::ActionsEnv {
+            project: project.as_ref(),
+            page: self.desk.page,
+            timeline_pos: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            wanted: &[],
+            dropped: self.dropped(),
+            zoom_tool: self.viewer.zoom_tool(),
+        };
+        self.inspector.prune_pinned(sheet_id, &env);
+    }
+
+    pub(crate) fn pin_inspector(&mut self, sheet_id: &SheetId, clip: Option<ClipId>) {
+        let project = self.project_shared();
+        let env = crate::panels::inspector::actions::ActionsEnv {
+            project: project.as_ref(),
+            page: self.desk.page,
+            timeline_pos: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            wanted: &[],
+            dropped: self.dropped(),
+            zoom_tool: self.viewer.zoom_tool(),
+        };
+        let out = self.inspector.pin_inspector(sheet_id, clip, &env);
+        self.apply_inspector_out(sheet_id, out);
+    }
+
+    pub(crate) fn leave_inspector(&mut self, sheet_id: &SheetId) {
+        self.inspector.leave_inspector();
+        self.close_forms(sheet_id);
+    }
+
+    pub(crate) fn watch_inspector(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let env = crate::panels::inspector::actions::ActionsEnv {
+            project: project.as_ref(),
+            page: self.desk.page,
+            timeline_pos: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            wanted: &[],
+            dropped: self.dropped(),
+            zoom_tool: self.viewer.zoom_tool(),
+        };
+        self.inspector.watch_inspector(sheet_id, &env);
+    }
+
+    pub(crate) fn inspector_wanted(
+        &self,
+        sheet_id: &SheetId,
+    ) -> Vec<(ClipId, vidcut_project::model::Picture)> {
+        let project = self.project_shared();
+        let wanted = self.picture_wanted(sheet_id);
+        let env = self.inspector_actions_env(project.as_ref(), &wanted);
+        self.inspector.inspector_wanted(sheet_id, &env)
+    }
+
+    pub(crate) fn settle_inspector(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let wanted = self.picture_wanted(sheet_id);
+        let env = crate::panels::inspector::actions::ActionsEnv {
+            project: project.as_ref(),
+            page: self.desk.page,
+            timeline_pos: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            wanted: &wanted,
+            dropped: self.dropped(),
+            zoom_tool: self.viewer.zoom_tool(),
+        };
+        self.inspector.settle_inspector(sheet_id, &env);
+    }
+
+    pub(crate) fn inspector_saw_selection(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let env = crate::panels::inspector::actions::ActionsEnv {
+            project: project.as_ref(),
+            page: self.desk.page,
+            timeline_pos: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            wanted: &[],
+            dropped: self.dropped(),
+            zoom_tool: self.viewer.zoom_tool(),
+        };
+        self.inspector.inspector_saw_selection(sheet_id, &env);
+    }
+
+    pub(crate) fn transform_tools(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        clip: Option<ClipId>,
+    ) {
+        let project = self.project_shared();
+        let wanted = self.picture_wanted(sheet_id);
+        let dropped = self.dropped();
+        let zoom_tool = self.viewer.zoom_tool();
+        let env = crate::panels::inspector::actions::ActionsEnv {
+            project: project.as_ref(),
+            page: self.desk.page,
+            timeline_pos: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            wanted: &wanted,
+            dropped,
+            zoom_tool,
+        };
+        let (chosen, acts) = self.inspector.transform_tools(sheet_id, ui, clip, &env);
+        let mut out = crate::panels::inspector::actions::ActionsOut::default();
+        for act in acts {
+            out.end_picture_wheel = true;
+            out.merge(
+                self.inspector
+                    .inspect_from(sheet_id, act, (&chosen, &[], &[]), true, &env),
+            );
+        }
+        self.apply_inspector_out(sheet_id, out);
+    }
+
+    pub(crate) fn speed_tools(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        clip: Option<ClipId>,
+    ) {
+        let project = self.project_shared();
+        let dropped = self.dropped();
+        let zoom_tool = self.viewer.zoom_tool();
+        let env = crate::panels::inspector::actions::ActionsEnv {
+            project: project.as_ref(),
+            page: self.desk.page,
+            timeline_pos: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            wanted: &[],
+            dropped,
+            zoom_tool,
+        };
+        let (paced, acts, length_to, mut out) =
+            self.inspector.speed_tools(sheet_id, ui, clip, &env);
+        if let Some(to) = length_to {
+            out.merge(self.inspector.put(
+                crate::panels::inspector::fields::Key::Length,
+                to,
+                (&[], &[], &paced),
+                &env,
+            ));
+        }
+        for act in acts {
+            out.merge(
+                self.inspector
+                    .inspect(sheet_id, act, (&[], &[], &paced), &env),
+            );
+        }
+        self.apply_inspector_out(sheet_id, out);
+    }
+
+    pub(crate) fn tracks_running(&self) -> Vec<vidcut_commands::JobId> {
+        crate::panels::inspector::Inspector::tracks_running(&self.snap.jobs)
+    }
+
+    pub(crate) fn stop_tracks(&mut self) {
+        for req in crate::panels::inspector::Inspector::stop_tracks(&self.snap.jobs) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn stop_tracks_window(&mut self, ctx: &egui::Context) {
+        for req in self.inspector.stop_tracks_window(ctx, &self.snap.jobs) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn ask_request(
+        &mut self,
+        asks: Vec<vidcut_commands::Request>,
+        wanted: crate::bridge::Model,
+    ) {
+        for req in self.inspector.ask_request(asks, wanted) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn motion_prompt(&mut self, ctx: &egui::Context) {
+        for req in self.inspector.motion_prompt(ctx) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn inspect_audio_track(
+        &mut self,
+        sheet_id: &SheetId,
+        id: Option<vidcut_project::model::TrackId>,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        let project = self.project_shared();
+        let plugin_groups = Vec::new();
+        let env = crate::panels::inspector::sections::SectionsEnv {
+            actions: crate::panels::inspector::actions::ActionsEnv {
+                project: project.as_ref(),
+                page: self.desk.page,
+                timeline_pos: self.snap.timeline.position,
+                selected_clips: &self.snap.selection.clips,
+                selected_cues: &self.snap.selection.cues,
+                wanted: &[],
+                dropped: self.dropped(),
+                zoom_tool: self.viewer.zoom_tool(),
+            },
+            luts: &self.snap.luts,
+            jobs: &self.snap.jobs,
+            timeline_colors: self.timeline_colors(),
+            zoom_tool: self.viewer.zoom_tool(),
+            plugin_groups: &plugin_groups,
+            selected_tracks: self.sound.selected_tracks(),
+            picked_track: None,
+            track_dialog_open: self.text.track_dialog_open(),
+        };
+        let out = self.inspector.inspect_audio_track(sheet_id, id, &env)?;
+        self.sound.take_picked_track();
+        let show = out.show_panel_inspector;
+        self.apply_inspector_out(sheet_id, out);
+        if show {
+            self.show_panel(sheet_id, vidcut_commands::GuiPanel::Inspector, ctx);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn inspector_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        let wanted = self.picture_wanted(sheet_id);
+        let picked_track = self.sound.take_picked_track();
+        let plugin_groups = self.sound.plugins_by_category();
+        let timeline_colors = self.timeline_colors();
+        let zoom_tool = self.viewer.zoom_tool();
+        let dropped = self.dropped();
+        let track_dialog_open = self.text.track_dialog_open();
+        let (mut state, mut out) = {
+            let env = crate::panels::inspector::sections::SectionsEnv {
+                actions: crate::panels::inspector::actions::ActionsEnv {
+                    project: project.as_ref(),
+                    page: self.desk.page,
+                    timeline_pos: self.snap.timeline.position,
+                    selected_clips: &self.snap.selection.clips,
+                    selected_cues: &self.snap.selection.cues,
+                    wanted: &wanted,
+                    dropped,
+                    zoom_tool,
+                },
+                luts: &self.snap.luts,
+                jobs: &self.snap.jobs,
+                timeline_colors,
+                zoom_tool,
+                plugin_groups: &plugin_groups,
+                selected_tracks: self.sound.selected_tracks(),
+                picked_track,
+                track_dialog_open,
+            };
+            self.inspector.inspector_panel_begin(sheet_id, ui, &env)
+        };
+        self.apply_inspector_out(sheet_id, std::mem::take(&mut out));
+        if let Some(p) = &project
+            && let Some(tid) = self.inspector.audio_track_header(ui, p, sheet_id, &state)
+            && let Some(track) = p.tracks(sheet_id).by_id(tid)
+        {
+            egui::ScrollArea::vertical()
+                .id_salt("inspector-audio-track")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_max_width(
+                        ui.available_width() - crate::controls::dialog::scroll_room(ui),
+                    );
+                    self.audio_track_inspector(ui, p, sheet_id, track);
+                });
+            return;
+        }
+        let tab =
+            self.inspector
+                .clip_header(ui, project.as_deref(), sheet_id, &mut state, &mut out);
+        let pinned = self.inspector.is_pinned();
+        let show_title = self
+            .inspector
+            .show_title_form_in_scroll(state.first.is_some(), tab);
+        let mut reframe_asks = Vec::new();
+        let mut reframe_show_tool = false;
+        let mut send_extra = Vec::new();
+        let mut pick_track = None;
+        egui::ScrollArea::vertical()
+            .id_salt(tab)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - crate::controls::dialog::scroll_room(ui));
+                let titled = show_title && self.title_form(sheet_id, ui);
+                let forms = if pinned {
+                    titled
+                } else {
+                    titled
+                        | self.cue_form(sheet_id, ui)
+                        | self.track_form(sheet_id, ui)
+                        | self.transition_form(sheet_id, ui)
+                };
+                let (Some(p), Some(first_id)) = (&project, state.first) else {
+                    if project.is_some() && !forms {
+                        ui.label(dim("Select a clip or audio track"));
+                        if !state.audio_tracks.is_empty() {
+                            ui.add_space(4.0);
+                            ui.menu_button("Inspect Audio Track", |ui| {
+                                for (id, label) in &state.audio_tracks {
+                                    if ui.button(label).clicked() {
+                                        pick_track = Some(*id);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    return;
+                };
+                let selected_tracks = self.sound.selected_tracks().to_vec();
+                let env = crate::panels::inspector::sections::SectionsEnv {
+                    actions: crate::panels::inspector::actions::ActionsEnv {
+                        project: project.as_ref(),
+                        page: self.desk.page,
+                        timeline_pos: self.snap.timeline.position,
+                        selected_clips: &self.snap.selection.clips,
+                        selected_cues: &self.snap.selection.cues,
+                        wanted: &wanted,
+                        dropped,
+                        zoom_tool,
+                    },
+                    luts: &self.snap.luts,
+                    jobs: &self.snap.jobs,
+                    timeline_colors,
+                    zoom_tool,
+                    plugin_groups: &plugin_groups,
+                    selected_tracks: &selected_tracks,
+                    picked_track: None,
+                    track_dialog_open,
+                };
+                let (inspector, viewer, sound, jobs, timeline_pos) = (
+                    &mut self.inspector,
+                    &mut self.viewer,
+                    &mut self.sound,
+                    &self.snap.jobs,
+                    self.snap.timeline.position,
+                );
+                let mut reframe_fn = |ui: &mut egui::Ui, p: &Project, ids: &[ClipId]| {
+                    let r_out = viewer.reframe_section(ui, p, sheet_id, ids, jobs, timeline_pos);
+                    if r_out.show_tool {
+                        reframe_show_tool = true;
+                    }
+                    if let Some((req, wanted)) = r_out.ask {
+                        reframe_asks.push((vec![req], wanted));
+                    }
+                };
+                let mut eq_fn = |ui: &mut egui::Ui, p: &Project, ids: &[ClipId]| {
+                    if let Some(req) = sound.equalizer_section(ui, p, sheet_id, ids) {
+                        send_extra.push(req);
+                    }
+                };
+                inspector.clip_sections(
+                    ui,
+                    p,
+                    sheet_id,
+                    first_id,
+                    tab,
+                    &mut state,
+                    &env,
+                    &mut out,
+                    &mut reframe_fn,
+                    &mut eq_fn,
+                );
+            });
+        if let Some(tid) = pick_track {
+            self.inspector.set_audio_track(Some(tid));
+        }
+        out.send.extend(send_extra);
+        out.ask.extend(reframe_asks);
+        if reframe_show_tool {
+            self.show_reframe_tool(sheet_id);
+        }
+        let env = crate::panels::inspector::actions::ActionsEnv {
+            project: project.as_ref(),
+            page: self.desk.page,
+            timeline_pos: self.snap.timeline.position,
+            selected_clips: &self.snap.selection.clips,
+            selected_cues: &self.snap.selection.cues,
+            wanted: &wanted,
+            dropped,
+            zoom_tool,
+        };
+        self.inspector
+            .inspector_panel_finish(sheet_id, ui, state, &env, &mut out);
+        self.apply_inspector_out(sheet_id, out);
+        self.sync_picture_preview(sheet_id);
+    }
 }
 
 fn edit_icon_btn(ui: &mut egui::Ui, glyph: &str, name: &str, size: f32) -> bool {

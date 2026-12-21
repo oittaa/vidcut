@@ -690,10 +690,6 @@ panels/export/export_page.rs impl_workspace
 panels/export/export_page.rs upward
 panels/export/mod.rs impl_workspace
 panels/export/mod.rs upward
-panels/inspector/actions.rs impl_workspace
-panels/inspector/actions.rs upward
-panels/inspector/sections.rs impl_workspace
-panels/inspector/sections.rs upward
 panels/keyframe_editor/model.rs upward
 panels/keyframe_editor/panel.rs impl_workspace
 panels/keyframe_editor/panel.rs upward

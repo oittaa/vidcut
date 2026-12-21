@@ -21,10 +21,10 @@ use crate::controls::ask::Ask;
 use crate::controls::ask::Picked;
 use crate::controls::dialog;
 use crate::controls::folders::Kind;
+use crate::controls::looks::{Parts, Picker, TextFields, Usual, kept_plain, plain};
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
-use crate::controls::looks::{Parts, Picker, TextFields, Usual, kept_plain, plain};
 use vidcut_project::lookup;
 
 #[derive(Debug)]

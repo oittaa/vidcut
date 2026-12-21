@@ -87,7 +87,7 @@ pub(super) enum Field {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Key {
+pub(crate) enum Key {
     Picture(Field),
     Effect(usize, EffectValue, usize),
     Node(usize, EffectValue, usize),
