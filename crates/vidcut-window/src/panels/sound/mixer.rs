@@ -14,7 +14,6 @@ pub(crate) use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::model::{
     Bus, BusId, BusOrTrack, BusSend, EffectsOrder, MediaId, Project, SENDS_MOST,
     Strip as MixerStrip, StripStage, TrackFormat, TrackId, TrackOrVca, TrackView, Vca, VcaId,
-    VcaLevel,
 };
 use vidcut_settings::window::MixerOptions;
 
@@ -116,13 +115,7 @@ fn position(level: f32) -> f32 {
     ((db(level) + 60.0) / 60.0).clamp(0.0, 1.0)
 }
 
-pub(crate) fn fader_text(db: f64) -> String {
-    if vidcut_project::fader::fader_silent(db) {
-        "-∞ dB".into()
-    } else {
-        format!("{db:+.1} dB")
-    }
-}
+pub(crate) use crate::controls::mixer::{fader_text, own_fader, shown_fader, solo_look};
 
 fn fader_y(px: f64, rect: Rect, handle: egui::style::HandleShape) -> f32 {
     let mut radius = rect.width() / 2.5;
@@ -297,18 +290,6 @@ fn heard_meters(
         tracks,
         mix: map_channels(&levels.mix, n),
     }
-}
-
-pub(crate) fn solo_look(t: TrackView<'_>, vca: VcaLevel, text: RichText) -> egui::Button<'static> {
-    if !(t.solo || vca.solo || t.solo_safe) {
-        return egui::Button::selectable(false, text);
-    }
-    let fill = if t.solo_safe {
-        theme::SOLO_SAFE
-    } else {
-        theme::colors().ok
-    };
-    egui::Button::selectable(true, text.color(Color32::BLACK)).fill(fill)
 }
 
 impl Workspace {
@@ -1655,16 +1636,6 @@ impl Fader {
             Self::Vca(_) => None,
         }
     }
-}
-
-pub(crate) fn shown_fader(own: f64, above: f64) -> f64 {
-    let range = vidcut_project::fader::FADER;
-    (own + above).clamp(*range.start(), *range.end())
-}
-
-pub(crate) fn own_fader(shown: f64, above: f64) -> f64 {
-    let range = vidcut_project::fader::FADER;
-    ((shown - above).clamp(*range.start(), *range.end()) * 100.0).round() / 100.0
 }
 
 fn vca_menu(

@@ -15,9 +15,10 @@ use vidcut_settings::shortcuts::Action;
 use super::Layout;
 use super::board::{Item, Of, Spot, Stage};
 use super::geometry::{Hit, Rows, Scale};
+use crate::controls::mixer::fader_text;
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::sound::mixer::{FADER_TRAVEL, fader_db, fader_px, fader_text};
+use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::lookup::automation::{Lift, Strip, nudged, shift_range, trimmed, with_drawn};
 
 const INSET: f32 = 8.0;

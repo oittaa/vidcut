@@ -2,7 +2,6 @@ use eframe::egui::{self, Color32, CornerRadius, RichText};
 use vidcut_project::model::{Clip, ClipFilter, ClipId, Project};
 
 use crate::controls::theme;
-use crate::panels::timeline::paint;
 use vidcut_project::lookup;
 use vidcut_project::lookup::clip_filter::MODIFIED_HOURS;
 
@@ -54,7 +53,7 @@ pub(crate) fn menu(ui: &mut egui::Ui, now: &ClipFilter, ctx: &Context<'_>) -> Op
         colors(ui, now, p, (none, "Any Clip Color"), &clip, false, of);
     });
     let marker: Vec<_> = (lookup::MARKER_COLORS.iter())
-        .map(|name| (*name, paint::marker_color(name)))
+        .map(|name| (*name, theme::marker_color(name)))
         .collect();
     ui.menu_button("Flagged Clips", |ui| {
         let none = (ClipFilter::NoFlag, "No Flag");

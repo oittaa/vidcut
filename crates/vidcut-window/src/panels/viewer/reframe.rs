@@ -9,9 +9,9 @@ use vidcut_project::time::TimeSpec;
 
 use crate::controls::dialog;
 use crate::controls::number::Number;
+use crate::controls::section::{label, switched_group};
 use crate::controls::theme;
 use crate::frame::workspace::Workspace;
-use crate::panels::inspector::{label, switched_group};
 use crate::panels::viewer::placing::{Overlay, overlay_button};
 use vidcut_project::lookup;
 

@@ -98,26 +98,7 @@ pub(super) fn pulse(time: f64) -> f32 {
     (0.66 + 0.06 * (time * std::f64::consts::TAU / PULSE).cos()) as f32
 }
 
-pub(crate) fn marker_color(name: &str) -> Color32 {
-    match name {
-        "red" => Color32::from_rgb(220, 70, 60),
-        "green" => Color32::from_rgb(90, 190, 90),
-        "yellow" => Color32::from_rgb(230, 200, 60),
-        "purple" => Color32::from_rgb(160, 100, 220),
-        "cyan" => Color32::from_rgb(80, 200, 210),
-        "pink" => Color32::from_rgb(230, 120, 180),
-        "fuchsia" => Color32::from_rgb(200, 70, 200),
-        "rose" => Color32::from_rgb(230, 110, 130),
-        "lavender" => Color32::from_rgb(170, 150, 230),
-        "sky" => Color32::from_rgb(120, 190, 240),
-        "mint" => Color32::from_rgb(120, 220, 170),
-        "lemon" => Color32::from_rgb(240, 240, 120),
-        "sand" => Color32::from_rgb(210, 180, 130),
-        "cocoa" => Color32::from_rgb(150, 100, 70),
-        "cream" => Color32::from_rgb(240, 230, 200),
-        _ => Color32::from_rgb(80, 140, 230),
-    }
-}
+pub(crate) use crate::controls::theme::marker_color;
 
 fn darker(c: Color32, k: f32) -> Color32 {
     let f = |v: u8| (v as f32 * k).round() as u8;

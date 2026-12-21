@@ -699,6 +699,27 @@ pub(crate) fn clip_color(name: &str) -> Option<Color32> {
         .map(|(_, [r, g, b])| Color32::from_rgb(*r, *g, *b))
 }
 
+pub(crate) fn marker_color(name: &str) -> Color32 {
+    match name {
+        "red" => Color32::from_rgb(220, 70, 60),
+        "green" => Color32::from_rgb(90, 190, 90),
+        "yellow" => Color32::from_rgb(230, 200, 60),
+        "purple" => Color32::from_rgb(160, 100, 220),
+        "cyan" => Color32::from_rgb(80, 200, 210),
+        "pink" => Color32::from_rgb(230, 120, 180),
+        "fuchsia" => Color32::from_rgb(200, 70, 200),
+        "rose" => Color32::from_rgb(230, 110, 130),
+        "lavender" => Color32::from_rgb(170, 150, 230),
+        "sky" => Color32::from_rgb(120, 190, 240),
+        "mint" => Color32::from_rgb(120, 220, 170),
+        "lemon" => Color32::from_rgb(240, 240, 120),
+        "sand" => Color32::from_rgb(210, 180, 130),
+        "cocoa" => Color32::from_rgb(150, 100, 70),
+        "cream" => Color32::from_rgb(240, 230, 200),
+        _ => Color32::from_rgb(80, 140, 230),
+    }
+}
+
 pub(crate) fn color_title(name: &str) -> String {
     let mut title = name.to_string();
     if let Some(first) = title.get_mut(..1) {
