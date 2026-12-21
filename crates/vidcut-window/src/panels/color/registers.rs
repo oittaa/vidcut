@@ -1,14 +1,12 @@
 use eframe::egui;
-use vidcut_project::model::SheetId;
 
 use vidcut_commands::{
-    ClipRef, OneOrMany, Page, PasteKeyTiming, ProjectCommand, RegisterScope, RegistersPaste,
+    ClipRef, OneOrMany, PasteKeyTiming, ProjectCommand, RegisterScope, RegistersPaste,
     RegistersSave, Request,
 };
 
 use crate::controls::dialog;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RegisterMode {
@@ -19,13 +17,13 @@ pub(crate) enum RegisterMode {
 #[derive(Debug, Clone)]
 pub(crate) struct RegistersDialog {
     mode: RegisterMode,
-    scope: RegisterScope,
+    pub(crate) scope: RegisterScope,
     name: String,
     save_keyframes: PasteKeyTiming,
     save_ripple: bool,
     paste_keyframes: Option<PasteKeyTiming>,
     paste_ripple: Option<bool>,
-    struck: Option<u8>,
+    pub(crate) struck: Option<u8>,
 }
 
 fn timing_label(timing: PasteKeyTiming) -> &'static str {
@@ -36,7 +34,7 @@ fn timing_label(timing: PasteKeyTiming) -> &'static str {
     }
 }
 
-fn quick_digit(ctx: &egui::Context) -> Option<u8> {
+pub(crate) fn quick_digit(ctx: &egui::Context) -> Option<u8> {
     ctx.input(|i| {
         if i.modifiers.any() {
             return None;
@@ -53,15 +51,17 @@ fn quick_digit(ctx: &egui::Context) -> Option<u8> {
     })
 }
 
-impl Workspace {
-    pub(crate) fn open_registers(&mut self, mode: RegisterMode) {
-        if self.desk.page == Page::Export {
-            return;
-        }
-        self.send_request(Request::Project(ProjectCommand::RegistersList {
-            scope: None,
-        }));
-        self.color.registers = Some(RegistersDialog {
+pub(crate) struct RegistersEnv<'a> {
+    pub(crate) slots: &'a [vidcut_commands::RegisterSummary],
+    pub(crate) source_clip: Option<vidcut_project::model::ClipId>,
+    pub(crate) targets: &'a [vidcut_project::model::ClipId],
+    pub(crate) project_open: bool,
+    pub(crate) can_apply: bool,
+}
+
+impl RegistersDialog {
+    pub(crate) fn new(mode: RegisterMode) -> Self {
+        Self {
             mode,
             scope: RegisterScope::Project,
             name: String::new(),
@@ -70,48 +70,35 @@ impl Workspace {
             paste_keyframes: None,
             paste_ripple: None,
             struck: None,
-        });
+        }
     }
 
-    pub(crate) fn registers_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.color.registers.take() else {
-            return;
-        };
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        env: &RegistersEnv<'_>,
+    ) -> (bool, Vec<Request>) {
+        let mut send = Vec::new();
         let mut open = true;
         let mut done =
             !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut save_slot = None;
         let mut paste_slot = None;
         let mut clear_slot = None;
-        let slots = match d.scope {
-            RegisterScope::Project => &self.snap.registers.project,
-            RegisterScope::Global => &self.snap.registers.global,
-        }
-        .clone();
-        let source_clip = self
-            .snap
-            .selection
-            .clips
-            .iter()
-            .find(|&&id| {
-                self.project()
-                    .is_some_and(|p| p.clip(sheet_id, id).is_some_and(|c| c.video))
-            })
-            .or(self.snap.selection.clips.first())
-            .copied()
-            .or_else(|| self.valid_pinned_clip(sheet_id));
-        let targets = self.snap.selection.clips.clone();
-        let project_open = self.snap.project.is_some();
-        let can_apply = project_open && self.desk.page != Page::Export;
+        let slots = env.slots;
+        let source_clip = env.source_clip;
+        let targets = env.targets;
+        let project_open = env.project_open;
+        let can_apply = env.can_apply;
         let can_save = can_apply && source_clip.is_some();
         let can_paste = can_apply && !targets.is_empty();
 
-        if let Some(digit) = d.struck.take().filter(|_| !done) {
+        if let Some(digit) = self.struck.take().filter(|_| !done) {
             let filled = slots
                 .iter()
                 .find(|s| s.slot == digit)
                 .is_some_and(|s| s.filled);
-            match d.mode {
+            match self.mode {
                 RegisterMode::Save if can_save => save_slot = Some(digit),
                 RegisterMode::Paste if filled && can_paste => paste_slot = Some(digit),
                 _ => {}
@@ -124,17 +111,20 @@ impl Workspace {
                     dialog::switch(ui, |ui| {
                         ui.add_enabled(
                             project_open,
-                            egui::Button::selectable(d.scope == RegisterScope::Project, "Project"),
+                            egui::Button::selectable(
+                                self.scope == RegisterScope::Project,
+                                "Project",
+                            ),
                         )
                         .clicked()
-                        .then(|| d.scope = RegisterScope::Project);
-                        ui.selectable_value(&mut d.scope, RegisterScope::Global, "Global");
+                        .then(|| self.scope = RegisterScope::Project);
+                        ui.selectable_value(&mut self.scope, RegisterScope::Global, "Global");
                     });
                 });
-                if d.mode == RegisterMode::Save {
+                if self.mode == RegisterMode::Save {
                     dialog::row(ui, "Name", |ui| {
                         ui.add(
-                            egui::TextEdit::singleline(&mut d.name)
+                            egui::TextEdit::singleline(&mut self.name)
                                 .hint_text("Clip Name")
                                 .desired_width(220.0),
                         );
@@ -142,41 +132,41 @@ impl Workspace {
                     dialog::row(ui, "Keyframes", |ui| {
                         dialog::switch(ui, |ui| {
                             ui.selectable_value(
-                                &mut d.save_keyframes,
+                                &mut self.save_keyframes,
                                 PasteKeyTiming::Maintain,
                                 "Maintain Timing",
                             );
                             ui.selectable_value(
-                                &mut d.save_keyframes,
+                                &mut self.save_keyframes,
                                 PasteKeyTiming::Stretch,
                                 "Stretch to Fit",
                             );
                             ui.selectable_value(
-                                &mut d.save_keyframes,
+                                &mut self.save_keyframes,
                                 PasteKeyTiming::None,
                                 "None",
                             );
                         });
                     });
                     dialog::row(ui, "Timeline", |ui| {
-                        ui.checkbox(&mut d.save_ripple, "Ripple Timeline");
+                        ui.checkbox(&mut self.save_ripple, "Ripple Timeline");
                     });
                 } else {
                     dialog::row(ui, "Keyframes", |ui| {
                         dialog::switch(ui, |ui| {
-                            ui.selectable_value(&mut d.paste_keyframes, None, "Slot Default");
+                            ui.selectable_value(&mut self.paste_keyframes, None, "Slot Default");
                             ui.selectable_value(
-                                &mut d.paste_keyframes,
+                                &mut self.paste_keyframes,
                                 Some(PasteKeyTiming::Maintain),
                                 "Maintain",
                             );
                             ui.selectable_value(
-                                &mut d.paste_keyframes,
+                                &mut self.paste_keyframes,
                                 Some(PasteKeyTiming::Stretch),
                                 "Stretch",
                             );
                             ui.selectable_value(
-                                &mut d.paste_keyframes,
+                                &mut self.paste_keyframes,
                                 Some(PasteKeyTiming::None),
                                 "None",
                             );
@@ -184,9 +174,9 @@ impl Workspace {
                     });
                     dialog::row(ui, "Timeline", |ui| {
                         dialog::switch(ui, |ui| {
-                            ui.selectable_value(&mut d.paste_ripple, None, "Slot Default");
-                            ui.selectable_value(&mut d.paste_ripple, Some(true), "Ripple");
-                            ui.selectable_value(&mut d.paste_ripple, Some(false), "Keep");
+                            ui.selectable_value(&mut self.paste_ripple, None, "Slot Default");
+                            ui.selectable_value(&mut self.paste_ripple, Some(true), "Ripple");
+                            ui.selectable_value(&mut self.paste_ripple, Some(false), "Keep");
                         });
                     });
                 }
@@ -196,7 +186,7 @@ impl Workspace {
                 .num_columns(5)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
-                    for s in &slots {
+                    for s in slots {
                         ui.label(format!("Slot {}", s.slot));
                         if s.filled {
                             ui.add(egui::Label::new(&s.name).truncate());
@@ -228,7 +218,7 @@ impl Workspace {
                             if ui
                                 .add_enabled(
                                     (s.filled || s.error.is_some())
-                                        && (d.scope == RegisterScope::Global || project_open),
+                                        && (self.scope == RegisterScope::Global || project_open),
                                     egui::Button::new("Clear"),
                                 )
                                 .clicked()
@@ -246,42 +236,32 @@ impl Workspace {
 
         if let (Some(slot), Some(clip)) = (save_slot, source_clip) {
             let mut cmd = RegistersSave::new(slot);
-            cmd.scope = d.scope;
+            cmd.scope = self.scope;
             cmd.clip = Some(ClipRef::Id(clip));
-            cmd.keyframes = Some(d.save_keyframes);
-            cmd.ripple = Some(d.save_ripple);
-            let trimmed = d.name.trim();
+            cmd.keyframes = Some(self.save_keyframes);
+            cmd.ripple = Some(self.save_ripple);
+            let trimmed = self.name.trim();
             if !trimmed.is_empty() {
                 cmd.name = Some(trimmed.to_owned());
             }
-            self.send_request(Request::Project(ProjectCommand::RegistersSave(cmd)));
+            send.push(Request::Project(ProjectCommand::RegistersSave(cmd)));
             done = true;
         }
         if let Some(slot) = paste_slot {
             let clips = OneOrMany::Many(targets.iter().copied().map(ClipRef::Id).collect());
             let mut cmd = RegistersPaste::new(slot, clips);
-            cmd.scope = d.scope;
-            cmd.keyframes = d.paste_keyframes;
-            cmd.ripple = d.paste_ripple;
-            self.send_request(Request::Project(ProjectCommand::RegistersPaste(cmd)));
+            cmd.scope = self.scope;
+            cmd.keyframes = self.paste_keyframes;
+            cmd.ripple = self.paste_ripple;
+            send.push(Request::Project(ProjectCommand::RegistersPaste(cmd)));
             done = true;
         }
         if let Some(slot) = clear_slot {
-            self.send_request(Request::Project(ProjectCommand::RegistersClear {
+            send.push(Request::Project(ProjectCommand::RegistersClear {
                 slot,
-                scope: d.scope,
+                scope: self.scope,
             }));
         }
-        if open && !done {
-            self.color.registers = Some(d);
-        }
-    }
-}
-
-impl crate::pages::effects_page::EffectsPage {
-    pub(crate) fn registers_keys(&mut self, ctx: &egui::Context) {
-        if let Some(d) = &mut self.registers {
-            d.struck = quick_digit(ctx);
-        }
+        (open && !done, send)
     }
 }

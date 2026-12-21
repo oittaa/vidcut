@@ -365,6 +365,12 @@ impl EffectsPage {
             cells.engine.keep(0);
         }
     }
+
+    pub(crate) fn registers_keys(&mut self, ctx: &egui::Context) {
+        if let Some(d) = &mut self.registers {
+            d.struck = crate::panels::color::registers::quick_digit(ctx);
+        }
+    }
 }
 
 struct Alone {
