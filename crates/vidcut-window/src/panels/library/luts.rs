@@ -7,8 +7,6 @@ use vidcut_commands::{Page, ProjectCommand, Request};
 use vidcut_project::luts::{Lut, LutList};
 use vidcut_project::model::MonitorLut;
 
-use crate::frame::workspace::Workspace;
-
 const NONE: &str = "No LUT selected";
 
 const FOLLOW: &str = "Use video monitoring selection";
@@ -20,40 +18,48 @@ pub(super) struct Luts {
     read: u64,
 }
 
-impl Workspace {
-    pub(crate) fn luts_frame(&mut self) {
-        if !self.library.luts.asked || self.library.luts.folders != self.snap.lut_folders {
-            self.library.luts.folders = self.snap.lut_folders.clone();
-            self.update_luts();
+impl Luts {
+    pub(crate) fn frame(
+        &mut self,
+        snap: &crate::bridge::Snapshot,
+        live: &crate::bridge::Bridge,
+    ) -> bool {
+        if !self.asked || self.folders != snap.lut_folders {
+            self.folders = snap.lut_folders.clone();
+            self.update(live);
         }
-        if self.library.luts.read != self.snap.luts_read {
-            self.library.luts.read = self.snap.luts_read;
-            if let (Some(tiles), Some(p)) = (&mut self.desk.tiles, self.snap.project()) {
-                tiles.check_luts(p);
-            }
+        if self.read != snap.luts_read {
+            self.read = snap.luts_read;
+            return true;
         }
+        false
     }
 
-    pub(crate) fn update_luts(&mut self) {
-        self.library.luts.asked = true;
-        self.send_request(Request::Project(ProjectCommand::LutsList {}));
+    pub(crate) fn update(&mut self, live: &crate::bridge::Bridge) {
+        self.asked = true;
+        live.send(vidcut_commands::Envelope::new(Request::Project(
+            ProjectCommand::LutsList {},
+        )));
     }
 
-    pub(crate) fn monitor_luts(&self) -> [Option<PathBuf>; 2] {
-        let Some(p) = self.project() else {
+    pub(crate) fn monitor_luts(snap: &crate::bridge::Snapshot, page: Page) -> [Option<PathBuf>; 2] {
+        let Some(p) = snap.project() else {
             return [None, None];
         };
-        let display = match self.desk.page {
+        let display = match page {
             Page::Color => p.settings.viewer_lut_file(),
             _ => None,
         };
         [display, p.settings.scopes_lut_file()].map(|p| p.map(Path::to_path_buf))
     }
 
-    pub(crate) fn open_lut_folder(&mut self) {
+    pub(crate) fn open_folder(live: &crate::bridge::Bridge) -> Option<String> {
         match crate::bridge::ask().ensure_lut_folder() {
-            Ok(folder) => self.live.reveal_file(folder),
-            Err(e) => self.say(e.message),
+            Ok(folder) => {
+                live.reveal_file(folder);
+                None
+            }
+            Err(e) => Some(e.message),
         }
     }
 }

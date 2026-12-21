@@ -932,10 +932,7 @@ pub(crate) fn show_fonts(ctx: &egui::Context, fonts: Fonts) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gui-fonts"), fonts));
 }
 
-pub(crate) fn shown_fonts(ctx: &egui::Context) -> Fonts {
-    ctx.data(|d| d.get_temp(egui::Id::unique("gui-fonts")))
-        .unwrap_or_default()
-}
+pub(crate) use crate::controls::fonts::shown_fonts;
 
 pub(crate) fn cached_font_choices(ctx: &egui::Context) -> std::sync::Arc<FontChoices> {
     let key = egui::Id::unique("gui-font-choices");

@@ -769,6 +769,20 @@ pub(crate) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Opti
     picked
 }
 
+pub(crate) fn fit(avail: egui::Rect, aspect: f32) -> egui::Rect {
+    let (w, h) = (avail.width(), avail.height());
+    let size = if w / h.max(1.0) > aspect {
+        egui::vec2(h * aspect, h)
+    } else {
+        egui::vec2(w, w / aspect.max(0.01))
+    };
+    egui::Rect::from_center_size(avail.center(), size)
+}
+
+pub(crate) fn dim(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text.into()).color(colors().text_dim)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

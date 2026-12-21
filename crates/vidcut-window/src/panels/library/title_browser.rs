@@ -15,11 +15,12 @@ use vidcut_project::time::TimeSpec;
 use vidcut_settings::looks::{Look, LookKind, Styled};
 
 use super::look_tiles::{Tiles, Took};
+use crate::controls::ask::Ask;
+use crate::controls::fonts::shown_fonts;
 use crate::controls::theme;
-use crate::frame::workspace::{Workspace, dim};
-use crate::panels::export::Ask;
+use crate::controls::theme::dim;
+use crate::frame::workspace::Workspace;
 use crate::panels::library::{cards_area, favorite_star, title_key};
-use crate::panels::text::subtitles::shown_fonts;
 
 pub(super) const KINDS: [(&str, TitleKind, Option<TitleAlign>); 5] = [
     ("Text", TitleKind::Text, None),
@@ -357,7 +358,7 @@ impl Thumbs {
                 of.title.clone(),
                 of.size,
                 of.timeline,
-                crate::frame::workspace::wake(ctx),
+                crate::controls::video::wake(ctx),
             );
             *self.pending.borrow_mut() = Some((key.clone(), of.clone(), pending));
             kept.insert(key, Thumb { of, texture, used });
