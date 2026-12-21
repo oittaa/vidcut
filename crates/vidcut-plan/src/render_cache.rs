@@ -958,8 +958,13 @@ impl Cache {
         })
     }
 
-    pub fn apply(&mut self, plan: &mut RenderPlan, setup: &Setup, exists: &dyn Fn(&Path) -> bool) {
-        self.applied(plan, setup, exists, true);
+    pub fn apply(
+        &mut self,
+        plan: &mut RenderPlan,
+        setup: &Setup,
+        exists: &dyn Fn(&Path) -> bool,
+    ) -> Vec<Arc<Path>> {
+        self.applied(plan, setup, exists, true)
     }
 
     pub fn apply_clips(
@@ -967,8 +972,8 @@ impl Cache {
         plan: &mut RenderPlan,
         setup: &Setup,
         exists: &dyn Fn(&Path) -> bool,
-    ) {
-        self.applied(plan, setup, exists, false);
+    ) -> Vec<Arc<Path>> {
+        self.applied(plan, setup, exists, false)
     }
 
     fn applied(
@@ -977,13 +982,14 @@ impl Cache {
         setup: &Setup,
         exists: &dyn Fn(&Path) -> bool,
         timeline: bool,
-    ) {
+    ) -> Vec<Arc<Path>> {
         if setup.mode == RenderCache::Off || self.index.is_empty() {
-            return;
+            return Vec::new();
         }
         let pieces = std::mem::take(&mut plan.video);
         let mut video = Vec::with_capacity(pieces.len());
         let mut seen: HashMap<Arc<Path>, bool> = HashMap::new();
+        let mut used: Vec<Arc<Path>> = Vec::new();
         for piece in pieces {
             let (whole, clips) = self.levels(&piece, setup, plan);
             let whole = whole.filter(|_| timeline);
@@ -1004,6 +1010,7 @@ impl Cache {
                     && let Some((f, i)) = found(&keys[k])
                 {
                     let m = index.run(&f, i, &keys[k..]);
+                    used.push(f.clone());
                     video.push(cached(&f, i, m as i64));
                     k += m;
                     continue;
@@ -1034,6 +1041,7 @@ impl Cache {
                 for (layer, a) in part.layers_mut().into_iter().zip(&at) {
                     if let Some((f, i)) = a {
                         let shape = setup.shape(layer);
+                        used.push(f.clone());
                         from_file(layer, f, *i, shape);
                     }
                 }
@@ -1050,6 +1058,7 @@ impl Cache {
         for f in &gone {
             self.index.forget(f);
         }
+        used
     }
 }
 
