@@ -759,8 +759,6 @@ panels/text/transcription.rs impl_workspace
 panels/text/transcription.rs upward
 panels/timeline/actions.rs impl_workspace
 panels/timeline/actions.rs upward
-panels/timeline/attributes.rs impl_workspace
-panels/timeline/attributes.rs upward
 panels/timeline/automation.rs cross:sound
 panels/timeline/automation.rs impl_workspace
 panels/timeline/automation.rs upward
@@ -805,17 +803,11 @@ panels/timeline/pane.rs upward
 panels/timeline/retime.rs cross:text
 panels/timeline/retime.rs impl_workspace
 panels/timeline/retime.rs upward
-panels/timeline/scrollbar.rs impl_workspace
-panels/timeline/scrollbar.rs upward
 panels/timeline/stacked.rs impl_workspace
 panels/timeline/stacked.rs upward
-panels/timeline/takes.rs impl_workspace
-panels/timeline/takes.rs upward
 panels/timeline/tools.rs cross:viewer
 panels/timeline/tools.rs impl_workspace
 panels/timeline/tools.rs upward
-panels/timeline/trim_strips.rs impl_workspace
-panels/timeline/trim_strips.rs upward
 panels/timeline/vca_tracks.rs cross:sound
 panels/timeline/vca_tracks.rs impl_workspace
 panels/timeline/vca_tracks.rs upward

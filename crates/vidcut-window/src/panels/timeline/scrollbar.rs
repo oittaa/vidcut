@@ -10,11 +10,9 @@ use vidcut_project::model::{Clip, Project, Timed, TrackKind};
 use super::edit_points::ZOOM;
 use super::geometry::Scale;
 use super::paint::Assets;
-use crate::bridge::PlayerId;
 use crate::bridge::{TileKey, Tiled};
 use crate::controls::theme;
 use crate::controls::tiles;
-use crate::frame::workspace::Workspace;
 use vidcut_project::model::Media;
 
 pub(super) const STANDARD_HEIGHT: f32 = 14.0;
@@ -332,17 +330,18 @@ fn paint_playhead_mark(painter: &Painter, bar: Rect, geo: &ScrollbarGeo, color: 
     }
 }
 
-impl Workspace {
-    pub(super) fn scrollbar_height(&self) -> f32 {
-        match self.desk.page {
-            Page::Edit => height(self.timeline.options.scrollbar_mode),
+impl crate::panels::timeline::TimelineView {
+    pub(crate) fn scrollbar_height(&self, page: Page) -> f32 {
+        match page {
+            Page::Edit => height(self.options.scrollbar_mode),
             _ => 0.0,
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn horizontal_scrollbar(
+    pub(crate) fn horizontal_scrollbar(
         &mut self,
+        page: Page,
         ui: &egui::Ui,
         (bar, content): (Rect, Rect),
         scale: &Scale,
@@ -350,12 +349,13 @@ impl Workspace {
         sheet_id: &SheetId,
         playhead: f64,
         assets: &Assets,
-    ) {
+    ) -> Option<i64> {
         profiling::function_scope!();
-        if self.desk.page != Page::Edit || bar.height() < 4.0 || bar.width() < 16.0 {
-            return;
+        if page != Page::Edit || bar.height() < 4.0 || bar.width() < 16.0 {
+            return None;
         }
-        let mode = self.timeline.options.scrollbar_mode;
+        let mut seek = None;
+        let mode = self.options.scrollbar_mode;
         let geo = geometry(
             bar,
             content,
@@ -409,7 +409,7 @@ impl Workspace {
                 let visible = geo.view_end - geo.view_start;
                 let start_view =
                     (target - visible * 0.5).clamp(0.0, (geo.total_frames - visible).max(0.0));
-                self.scroll_to_view_start(start_view, visible, p.end(sheet_id));
+                seek = self.scroll_to_view_start(start_view, visible, p.end(sheet_id));
                 Grab::Thumb {
                     start_x: press.x,
                     start_view,
@@ -432,24 +432,24 @@ impl Workspace {
                         * geo.total_frames;
                     let max_start = (geo.total_frames - visible).max(0.0);
                     let next = (start_view + delta).clamp(0.0, max_start);
-                    self.scroll_to_view_start(next, visible, p.end(sheet_id));
+                    seek = self.scroll_to_view_start(next, visible, p.end(sheet_id));
                 }
                 Grab::LeftEdge { anchor_end } => {
                     let target_start = bar_frame_at(bar, geo.total_frames, pos.x);
                     let (ppf, scroll) =
                         zoom_from_edges(content.width(), target_start, anchor_end, true);
-                    self.timeline.options.ppf = ppf;
-                    if !self.timeline.options.fixed_playhead {
-                        self.timeline.scroll = scroll;
+                    self.options.ppf = ppf;
+                    if !self.options.fixed_playhead {
+                        self.scroll = scroll;
                     }
                 }
                 Grab::RightEdge { anchor_start } => {
                     let target_end = bar_frame_at(bar, geo.total_frames, pos.x);
                     let (ppf, scroll) =
                         zoom_from_edges(content.width(), anchor_start, target_end, false);
-                    self.timeline.options.ppf = ppf;
-                    if !self.timeline.options.fixed_playhead {
-                        self.timeline.scroll = scroll;
+                    self.options.ppf = ppf;
+                    if !self.options.fixed_playhead {
+                        self.scroll = scroll;
                     }
                 }
             }
@@ -465,11 +465,11 @@ impl Workspace {
                     bar_frame_at(bar, geo.total_frames, pos.x)
                 };
             let next = (target - visible * 0.5).clamp(0.0, (geo.total_frames - visible).max(0.0));
-            self.scroll_to_view_start(next, visible, p.end(sheet_id));
+            seek = self.scroll_to_view_start(next, visible, p.end(sheet_id));
         }
         if resp.drag_stopped() {
             if matches!(held, Some(Grab::LeftEdge { .. } | Grab::RightEdge { .. })) {
-                super::save_options(&self.timeline.options);
+                super::save_options(&self.options);
             }
             ui.data_mut(|d| d.remove::<Grab>(grab_key));
         }
@@ -534,17 +534,22 @@ impl Workspace {
                 }
             }
         }
-        paint_playhead_mark(&painter, bar, &geo, self.timeline.playhead_color());
+        paint_playhead_mark(&painter, bar, &geo, self.playhead_color());
+        seek
     }
 
-    fn scroll_to_view_start(&mut self, view_start: f64, visible: f64, timeline_end: i64) {
-        if self.timeline.options.fixed_playhead {
-            let frac = f64::from(self.timeline.options.fixed_at);
-            let target =
-                ((view_start + visible * frac).round() as i64).clamp(0, timeline_end.max(0));
-            self.seek(PlayerId::Timeline, target, true);
+    fn scroll_to_view_start(
+        &mut self,
+        view_start: f64,
+        visible: f64,
+        timeline_end: i64,
+    ) -> Option<i64> {
+        if self.options.fixed_playhead {
+            let frac = f64::from(self.options.fixed_at);
+            Some(((view_start + visible * frac).round() as i64).clamp(0, timeline_end.max(0)))
         } else {
-            self.timeline.scroll = view_start.max(0.0);
+            self.scroll = view_start.max(0.0);
+            None
         }
     }
 }

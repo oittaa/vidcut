@@ -6,7 +6,6 @@ use vidcut_project::time::TimeSpec;
 
 use super::Layout;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup;
 
 const ROW: f32 = 22.0;
@@ -52,101 +51,108 @@ fn sources(c: &Clip, takes: &Takes) -> Vec<TakeSource> {
         .collect()
 }
 
-impl Workspace {
-    pub(super) fn open_takes(&mut self, c: &Clip) {
-        if c.takes.is_none() {
-            self.send_request(Request::Edit(EditCommand::TakeCreate {
+impl crate::panels::timeline::TimelineView {
+    pub(crate) fn open_takes(&mut self, c: &Clip) -> Option<Request> {
+        let req = c
+            .takes
+            .is_none()
+            .then_some(Request::Edit(EditCommand::TakeCreate {
                 clip: ClipRef::Id(c.id),
             }));
-        }
-        self.timeline.takes = Some(TakePanel {
+        self.takes = Some(TakePanel {
             clip: c.id,
             picked: None,
             rect: Rect::NOTHING,
             slipping: None,
             seen: c.takes.is_some(),
         });
+        req
     }
 
-    pub(super) fn close_takes(&mut self, p: &Project, sheet_id: &SheetId) {
-        let Some(panel) = self.timeline.takes.take() else {
-            return;
-        };
+    fn close_takes(&mut self, p: &Project, sheet_id: &SheetId) -> Option<Request> {
+        let panel = self.takes.take()?;
         let current = (p.clip(sheet_id, panel.clip))
             .and_then(|c| c.clip.takes.as_ref())
             .map(|t| t.current);
         if let (Some(n), Some(picked)) = (current, panel.picked)
             && n != picked
         {
-            self.send_request(Request::Edit(EditCommand::TakeSelect {
+            return Some(Request::Edit(EditCommand::TakeSelect {
                 clip: ClipRef::Id(panel.clip),
                 take: picked,
             }));
         }
+        None
     }
 
-    pub(crate) fn take_clip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let edit = self.desk.page == Page::Edit;
-        let one = match &self.snap.selection.clips[..] {
-            &[id] => self
-                .project()
-                .and_then(|p| p.clip(sheet_id, id).map(|c| c.clip.clone())),
+    pub(crate) fn take_clip_menu(
+        &mut self,
+        page: Page,
+        project: Option<&Project>,
+        selected_clips: &[ClipId],
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+    ) -> Option<Request> {
+        let edit = page == Page::Edit;
+        let one = match selected_clips {
+            &[id] => project.and_then(|p| p.clip(sheet_id, id).map(|c| c.clip)),
             _ => None,
         };
         let one = one.filter(|_| edit);
-        let able = (one.as_ref()).is_some_and(|c| {
-            (self.project()).is_some_and(|p| lookup::takes::able(p, sheet_id, c).is_ok())
-        });
+        let able = one
+            .is_some_and(|c| project.is_some_and(|p| lookup::takes::able(p, sheet_id, c).is_ok()));
+        let mut req = None;
         if ui
             .add_enabled(able, egui::Button::new("Take Selector"))
             .clicked()
-            && let Some(c) = &one
+            && let Some(c) = one
         {
-            self.open_takes(c);
+            req = self.open_takes(c);
             ui.close();
         }
-        let selector = (one.as_ref())
+        let selector = one
             .and_then(|c| c.takes.as_ref())
             .is_some_and(|t| t.list.len() > 1);
         if ui
             .add_enabled(selector, egui::Button::new("Finalize Take"))
             .clicked()
-            && let Some(c) = &one
+            && let Some(c) = one
         {
-            self.send_request(Request::Edit(EditCommand::TakeFinalize {
+            req = Some(Request::Edit(EditCommand::TakeFinalize {
                 clip: ClipRef::Id(c.id),
             }));
             ui.close();
         }
+        req
     }
 
-    pub(super) fn take_panel(
+    pub(crate) fn take_panel(
         &mut self,
         ui: &egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
         layout: &Layout,
-    ) {
-        let Some(mut panel) = self.timeline.takes.take() else {
-            return;
+    ) -> Vec<Request> {
+        let Some(mut panel) = self.takes.take() else {
+            return Vec::new();
         };
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
         let clip = p.clip(sheet_id, panel.clip);
         let Some(c) = clip.filter(|c| c.takes.is_some()) else {
             if clip.is_some() && !panel.seen && !escape {
-                self.timeline.takes = Some(panel);
+                self.takes = Some(panel);
             }
-            return;
+            return Vec::new();
         };
         panel.seen = true;
         let Some(row) = (p.find_clip(sheet_id, c.id))
             .and_then(|(ti, _)| layout.lower.get_track(p.tracks(sheet_id).at(ti).id))
         else {
-            self.timeline.takes = Some(panel);
+            self.takes = Some(panel);
             if escape {
-                self.close_takes(p, sheet_id);
+                return self.close_takes(p, sheet_id).into_iter().collect();
             }
-            return;
+            return Vec::new();
         };
         let takes = c.takes.as_ref().expect("a take selector");
         let all = sources(&c, takes);
@@ -273,17 +279,13 @@ impl Workspace {
                     }
                 }
             });
-        for request in sent {
-            self.send_request(request);
+        self.takes = Some(panel);
+        if close && let Some(req) = self.close_takes(p, sheet_id) {
+            sent.push(req);
         }
-        self.timeline.takes = Some(panel);
-        if close {
-            self.close_takes(p, sheet_id);
-        }
+        sent
     }
-}
 
-impl crate::panels::timeline::TimelineView {
     pub(super) fn take_drop(&mut self, pos: egui::Pos2) -> Option<ClipId> {
         let panel = self.takes.as_mut()?;
         if !panel.rect.contains(pos) {

@@ -495,7 +495,7 @@ struct MarkerDialog {
 }
 
 #[derive(Debug, Clone)]
-struct Layout {
+pub(crate) struct Layout {
     upper_ruler: Rect,
     upper: Rows,
     upper_scale: Scale,

@@ -20,7 +20,7 @@ pub(crate) enum Ripple {
 }
 
 impl Ripple {
-    pub(super) fn rippling(self, p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
+    pub(crate) fn rippling(self, p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
         match self {
             Self::Setting => p.settings.ripple_on && ripples(p, sheet_id, clip),
             Self::Off => false,

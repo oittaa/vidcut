@@ -964,7 +964,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn trim_transition(
+    pub(crate) fn trim_transition(
         &self,
         p: &Project,
         sheet_id: &SheetId,
