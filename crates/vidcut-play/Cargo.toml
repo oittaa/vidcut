@@ -1,6 +1,6 @@
 [package]
 name = "vidcut-play"
-description = "vidcut plays video and sound, with masks, tracking and stabilization"
+description = "vidcut plays video and sound"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,20 +13,11 @@ vidcut-log.workspace = true
 vidcut-project.workspace = true
 vidcut-plan.workspace = true
 vidcut-media.workspace = true
-vidcut-ai.workspace = true
 vidcut-render.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 cpal.workspace = true
-libc.workspace = true
-wgpu.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
 
 [dev-dependencies]
-vidcut-settings.workspace = true
-vidcut-storage.workspace = true
 tempfile.workspace = true
 
 [lints]

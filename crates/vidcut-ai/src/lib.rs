@@ -3,7 +3,6 @@ pub mod interpolate;
 pub mod isolate;
 pub mod models;
 pub mod salience;
-pub mod smart_switch;
 pub mod speech_api;
 pub mod subjects;
 pub mod transcribe;

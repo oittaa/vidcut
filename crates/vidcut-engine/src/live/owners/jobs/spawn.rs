@@ -636,14 +636,14 @@ fn run_work(
                 });
                 match cached {
                     Some(w) => Ok(w),
-                    None => vidcut_media::waveform::waveform(
+                    None => vidcut_analysis::waveform::waveform(
                         &path,
                         0,
                         vidcut_bridge::WAVEFORM_RATE,
                         channels,
                     )
                     .map(|mut w| {
-                        w.sources = vidcut_media::waveform::sources(
+                        w.sources = vidcut_analysis::waveform::sources(
                             &path,
                             streams,
                             vidcut_bridge::WAVEFORM_RATE,

@@ -653,7 +653,7 @@ impl Source {
         };
         let l = match (held, &self.drawn) {
             (Some(rgb), Some(single)) => single.small_luma(&rgb)?,
-            _ => vidcut_media::analysis::small_luma(&mut None, f)?,
+            _ => vidcut_media::decode::small_luma(&mut None, f)?,
         };
         self.lumas.insert(pts, l.clone());
         Ok(l)
@@ -670,9 +670,9 @@ impl Source {
             self.luma_of(&a, size, reading)?,
             self.luma_of(&b, size, reading)?,
         );
-        let before = vidcut_media::analysis::mafd(&lz, &la);
+        let before = vidcut_project::analysis::mafd(&lz, &la);
         let score =
-            vidcut_media::analysis::scene_score(vidcut_media::analysis::mafd(&la, &lb), before);
+            vidcut_project::analysis::scene_score(vidcut_project::analysis::mafd(&la, &lb), before);
         Ok(f64::from(score) >= vidcut_project::analysis::SCENE_SCORE)
     }
 

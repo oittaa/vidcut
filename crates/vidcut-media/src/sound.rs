@@ -130,11 +130,11 @@ impl Drop for Resampler {
 }
 
 impl Resampler {
-    pub(crate) fn new(src: &frame::Audio, rate: u32, channels: u16) -> Result<Self> {
+    pub fn new(src: &frame::Audio, rate: u32, channels: u16) -> Result<Self> {
         Self::heard(src, rate, channels, ChannelMap::default())
     }
 
-    pub(crate) fn heard(
+    pub fn heard(
         src: &frame::Audio,
         rate: u32,
         channels: u16,
@@ -294,7 +294,7 @@ impl Resampler {
     }
 }
 
-pub(crate) fn frame_channels(src: &frame::Audio) -> u16 {
+pub fn frame_channels(src: &frame::Audio) -> u16 {
     // SAFETY: the frame pointer is valid for the life of `src`.
     let n = unsafe { (*src.as_ptr()).ch_layout.nb_channels };
     u16::try_from(n).unwrap_or(1).max(1)

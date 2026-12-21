@@ -7,6 +7,22 @@ use crate::model::{Clip, Project, Timed, TrackKind, TrackView};
 use crate::pace::Pace;
 use crate::time::Rational;
 
+pub const MEASURE: (u32, u32) = (96, 54);
+pub const SEED: i64 = 2;
+
+pub fn mafd(a: &[u8], b: &[u8]) -> f64 {
+    let sad: u64 = a
+        .iter()
+        .zip(b)
+        .map(|(&x, &y)| u64::from(x.abs_diff(y)))
+        .sum();
+    sad as f64 * 100.0 / a.len() as f64 / 256.0
+}
+
+pub fn scene_score(mafd: f64, prev_mafd: f64) -> f32 {
+    mafd.min((mafd - prev_mafd).abs()).clamp(0.0, 100.0) as f32
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AudioLevels {
     pub per_second: u32,

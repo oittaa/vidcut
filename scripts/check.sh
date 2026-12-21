@@ -215,12 +215,13 @@ dep_err=$(
       may["vidcut-ai"] = "base|log|system|project|plan|media" # plan: step 25
       may["vidcut-draw"] = "base|log|system|project|plan|media"
       may["vidcut-render"] = "base|log|system|project|plan|media|plugins|ai|draw"
-      may["vidcut-play"] = "base|log|system|project|plan|media|ai|render" # ai: step 25
+      may["vidcut-play"] = "base|log|system|project|plan|media|render"
       may["vidcut-export"] = "base|log|system|project|plan|media|ai|render|play" # ai, play: step 25
+      may["vidcut-analysis"] = "base|log|system|project|plan|media|ai|render"
       may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: step 26
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play|export"
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play|export|analysis"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
-      no["vidcut-export"] = "eframe|egui|clap|toml|cpal"
+      no["vidcut-export"] = no["vidcut-analysis"] = "eframe|egui|clap|toml|cpal"
       no["vidcut-plugins"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
       no["vidcut-render"] = "eframe|egui|clap|toml|cpal|ffmpeg-next"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"
@@ -456,7 +457,7 @@ thread_err=$(
     /^#\[cfg\(test\)\]/ { tests = 1 }
     tests { next }
     FILENAME ~ /\/examples\// { next }
-    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|export|plugins|render|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
+    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|export|analysis|plugins|render|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
       if ($0 ~ /thread::(spawn|Builder::new)([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
       }
@@ -1298,7 +1299,7 @@ step "only owning parts create, write, move or delete files"
 # Allowlisted owners and remaining exceptions:
 #   developer .npy dumps: vidcut-media/src/npy.rs (whole file), plus line-scoped
 #     std::fs::create_dir_all dump lines in vidcut-ai/src/{interpolate,subjects,upscale/flashvsr}.rs
-#     and vidcut-play/src/mask.rs
+#     and vidcut-analysis/src/mask.rs
 file_writes=$(
   grep -E '^crates/.*\.rs$' "$tmp_check/rs_files" \
     | grep -v -E '/(examples|tests|benches)/|/(build|tests|[a-z0-9_]+_tests)\.rs$' \
@@ -1369,7 +1370,7 @@ file_writes=$(
       }
       (FILENAME == "crates/vidcut-ai/src/interpolate.rs" ||
        FILENAME == "crates/vidcut-ai/src/subjects.rs" ||
-       FILENAME == "crates/vidcut-play/src/mask.rs") &&
+       FILENAME == "crates/vidcut-analysis/src/mask.rs") &&
         $0 ~ /^[ \t]*std::fs::create_dir_all\(&dir\)\?;[ \t]*$/ { next }
       FILENAME == "crates/vidcut-ai/src/upscale/flashvsr.rs" &&
         $0 ~ /^[ \t]*std::fs::create_dir_all\(dir\)\?;[ \t]*$/ { next }
@@ -2038,7 +2039,7 @@ crates/vidcut-ai/src/upscale/flashvsr.rs ENGINE loaded AI model
 crates/vidcut-ai/src/upscale/nanovsr.rs ENGINE loaded AI model
 crates/vidcut-ai/src/voices.rs MODELS loaded AI model
 crates/vidcut-draw/src/auto_color.rs RUNNER loaded AI model
-crates/vidcut-play/src/mask.rs NET loaded AI model
+crates/vidcut-analysis/src/mask.rs NET loaded AI model
 crates/vidcut-media/src/buffers.rs SPARES process memory
 crates/vidcut-media/src/buffers.rs ASKED process memory
 crates/vidcut-media/src/memory.rs BOOK process memory
@@ -2062,7 +2063,7 @@ crates/vidcut-draw/src/burn.rs NEXT id counter
 crates/vidcut-media/src/card.rs IDS id counter
 crates/vidcut-media/src/card/held.rs HELD_IDS id counter
 crates/vidcut-media/src/card/held.rs SHARE_IDS id counter
-crates/vidcut-play/src/mask.rs NEXT id counter
+crates/vidcut-analysis/src/mask.rs NEXT id counter
 crates/vidcut-play/src/player/mod.rs PLAYERS id counter
 crates/vidcut-system/src/temp.rs COUNT id counter
 crates/vidcut-media/src/decode/braw.rs PATH singleton setting

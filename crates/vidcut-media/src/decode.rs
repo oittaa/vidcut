@@ -425,7 +425,7 @@ pub fn send_packet(decoder: &mut impl Decoder, packet: &ffmpeg::Packet) -> Resul
     }
 }
 
-pub(crate) fn decode_stream<F, D>(
+pub fn decode_stream<F, D>(
     input: &mut format::context::Input,
     index: usize,
     decoder: &mut D,
@@ -2054,6 +2054,43 @@ pub fn read_barcode(frame: &frame::Video) -> Result<Option<u32>> {
             Ok(crate::barcode::read(gray.data(0), w, h, gray.stride(0)))
         }
     }
+}
+
+pub fn small_luma(
+    scaler: &mut Option<ffmpeg::software::scaling::Context>,
+    decoded: &frame::Video,
+) -> Result<Vec<u8>> {
+    let (w, h) = vidcut_project::analysis::MEASURE;
+    let down;
+    let decoded = if crate::hw::on_gpu(decoded) {
+        down = crate::hw::to_read(decoded)?;
+        &down
+    } else {
+        decoded
+    };
+    let scaler = match scaler {
+        Some(s) if s.input().format == decoded.format() => s,
+        _ => scaler.insert(
+            ffmpeg::software::scaling::Context::get(
+                decoded.format(),
+                decoded.width(),
+                decoded.height(),
+                format::Pixel::YUV420P,
+                w,
+                h,
+                ffmpeg::software::scaling::Flags::AREA,
+            )
+            .ctx(|| "creating the measuring scaler".into())?,
+        ),
+    };
+    let mut small = frame::Video::empty();
+    scaler
+        .run(decoded, &mut small)
+        .ctx(|| "scaling a frame to measure".into())?;
+    let stride = small.stride(0);
+    Ok((0..h as usize)
+        .flat_map(|y| small.data(0)[y * stride..y * stride + w as usize].to_vec())
+        .collect())
 }
 
 #[cfg(test)]

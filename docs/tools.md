@@ -334,7 +334,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
 - On macOS, it tests the AI of macOS only.
 - The clips are in `tests/media-manifest.toml`. `scripts/fetch-test-media.sh NAME` gets each one.
 
-**GPU compute and Magic Mask** (`kernel_check` in `crates/vidcut-media/examples/`, `mask_bench` in `crates/vidcut-play/examples/`):
+**GPU compute and Magic Mask** (`kernel_check` in `crates/vidcut-media/examples/`, `mask_bench` in `crates/vidcut-analysis/examples/`):
 
 - `kernel_check` runs GPU compute and attention kernels against a 64-bit float CPU reference with NaN guard bands (`--features dev-tools`).
 - `mask_bench [tiny|large|all] [--download] [--frames N] [--subjects 1|2] [--models DIR] [--compare]` times Magic Mask tracking on a synthetic 1280×720 scene.

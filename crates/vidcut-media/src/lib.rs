@@ -1,6 +1,5 @@
 pub use ffmpeg_next as ffmpeg;
 
-pub mod analysis;
 pub(crate) mod barcode;
 pub(crate) mod beep;
 pub mod buffers;
@@ -39,7 +38,6 @@ pub(crate) mod sound_header;
 pub mod surface;
 pub mod testdata;
 pub mod turns;
-pub mod waveform;
 
 pub use error::{Error, Result};
 

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use vidcut_play::mask::{Click, Found, Size, Track, get_ready, needed};
+use vidcut_analysis::mask::{Click, Found, Size, Track, get_ready, needed};
 
 const SYNTH_W: u32 = 1280;
 const SYNTH_H: u32 = 720;

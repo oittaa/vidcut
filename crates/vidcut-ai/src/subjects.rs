@@ -307,11 +307,11 @@ pub(crate) struct Scenes {
 
 impl Scenes {
     pub(crate) fn score(&mut self, picture: &frame::Video) -> Result<f32> {
-        let luma = vidcut_media::analysis::small_luma(&mut self.measure, picture)?;
+        let luma = vidcut_media::decode::small_luma(&mut self.measure, picture)?;
         let (scene, moved) = match &self.before {
             Some((last, moved)) => {
-                let now = vidcut_media::analysis::mafd(last, &luma);
-                (vidcut_media::analysis::scene_score(now, *moved), now)
+                let now = vidcut_project::analysis::mafd(last, &luma);
+                (vidcut_project::analysis::scene_score(now, *moved), now)
             }
             None => (0.0, 0.0),
         };
@@ -457,7 +457,7 @@ pub(crate) fn looked<L: Looker>(
         .frame_rate()
         .map_or(0.04, |r| 1.0 / f64::from(r).max(1.0));
     let every = look.every.max(1e-9);
-    let seed = vidcut_media::analysis::SEED;
+    let seed = vidcut_project::analysis::SEED;
     reader.seek(((look.from - seed as f64 * every) / tick).floor() as i64)?;
     let turn = reader.rotation();
     let started = Instant::now();
