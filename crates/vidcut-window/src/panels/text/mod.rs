@@ -107,6 +107,10 @@ impl TextUi {
         self.speech.open(has_project)
     }
 
+    pub(crate) fn speech_open(&self) -> bool {
+        self.speech.is_open()
+    }
+
     pub(crate) fn open_transcribe(
         &mut self,
         has_project: bool,
