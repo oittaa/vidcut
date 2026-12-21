@@ -519,13 +519,7 @@ pub(crate) fn selected_strip_clips(
     position: i64,
     selected: &[ClipId],
 ) -> Vec<ClipId> {
-    let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
-    let clips = clip_filter::strip(p, sheet_id, filter, crate::now_ms());
-    let current = clip_filter::top_at(&clips, position);
-    (clips.iter().enumerate())
-        .filter(|(i, (_, c))| current == Some(*i) || selected.contains(&c.id))
-        .map(|(_, (_, c))| c.id)
-        .collect()
+    clip_filter::selected_strip_clips(p, sheet_id, position, selected, crate::now_ms())
 }
 
 pub(crate) fn current_strip_clip<'a>(

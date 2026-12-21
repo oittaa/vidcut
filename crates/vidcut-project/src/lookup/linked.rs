@@ -286,3 +286,178 @@ pub fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
                 .is_none_or(|x| x.end() <= start)
     })
 }
+
+pub fn has_sound(c: &Clip) -> bool {
+    c.audio.is_some() || c.is_sound_block()
+}
+
+fn kin<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    c: &Clip,
+    kind: TrackKind,
+) -> impl Iterator<Item = (crate::model::RowAt, Timed<&'a Clip>)> + use<'a> {
+    let tracks = p.tracks(sheet_id);
+    (c.link.into_iter())
+        .flat_map(move |l| tracks.linked(l))
+        .filter(move |(at, _)| at.layer == 0 && tracks.at(at.track).kind == kind)
+}
+
+pub fn sound_of<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    c: &Clip,
+) -> Option<(crate::model::TrackView<'a>, Timed<&'a Clip>)> {
+    kin(p, sheet_id, c, TrackKind::Audio)
+        .map(|(at, s)| (p.tracks(sheet_id).at(at.track), s))
+        .max_by_key(|(t, s)| (t.number(), std::cmp::Reverse(s.start)))
+}
+
+fn is_top(p: &Project, sheet_id: &SheetId, sound: &Clip) -> bool {
+    sound_of(p, sheet_id, sound).is_some_and(|(_, s)| s.id == sound.id)
+}
+
+pub fn heard_on<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    t: crate::model::TrackView<'_>,
+) -> Vec<crate::model::TrackView<'a>> {
+    p.tracks(sheet_id)
+        .iter()
+        .filter(|a| a.kind == TrackKind::Audio && t.kind == TrackKind::Video && a.linked_with(&t))
+        .collect()
+}
+
+pub struct Banded<'a> {
+    pub sound: Timed<&'a Clip>,
+    pub picture: Timed<&'a Clip>,
+}
+
+pub fn band<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    t: crate::model::TrackView<'a>,
+    (a, b): (i64, i64),
+) -> Vec<Banded<'a>> {
+    let mut out: Vec<Banded<'a>> = Vec::new();
+    for track in heard_on(p, sheet_id, t) {
+        for sound in track
+            .clips
+            .within(a, b)
+            .iter()
+            .filter(|s| is_top(p, sheet_id, s))
+        {
+            let on_t = kin(p, sheet_id, &sound, TrackKind::Video)
+                .filter(|(at, _)| p.tracks(sheet_id).at(at.track).id == t.id)
+                .map(|(_, picture)| Banded { sound, picture });
+            out.extend(on_t);
+        }
+    }
+    out.sort_by_key(|b| b.picture.start);
+    out
+}
+
+pub fn over(
+    p: &Project,
+    sheet_id: &SheetId,
+    t: crate::model::TrackView<'_>,
+) -> Option<crate::model::TrackId> {
+    let lowest = heard_on(p, sheet_id, t)
+        .into_iter()
+        .min_by_key(|a| a.number());
+    let first = || {
+        p.tracks(sheet_id)
+            .iter()
+            .filter(|a| a.kind == TrackKind::Audio && t.is_main())
+            .min_by_key(|a| a.number())
+    };
+    lowest.or_else(first).map(|a| a.id)
+}
+
+pub fn audio_edits(t: crate::model::TrackView<'_>) -> impl Iterator<Item = (i64, i64)> + '_ {
+    t.clips
+        .iter()
+        .filter(|c| has_sound(c))
+        .flat_map(|c| [(c.start, c.start), (c.end(), c.end())])
+}
+
+pub fn audio_points(
+    p: &Project,
+    sheet_id: &SheetId,
+    t: crate::model::TrackView<'_>,
+) -> Vec<(i64, i64)> {
+    if t.kind == TrackKind::Video {
+        return band(p, sheet_id, t, (i64::MIN, i64::MAX))
+            .iter()
+            .flat_map(|b| {
+                [
+                    (b.picture.start, b.sound.start),
+                    (b.picture.end(), b.sound.end()),
+                ]
+            })
+            .collect();
+    }
+    audio_edits(t).collect()
+}
+
+pub fn audio_at_cut(
+    p: &Project,
+    sheet_id: &SheetId,
+    t: crate::model::TrackView<'_>,
+    picture: i64,
+) -> i64 {
+    audio_points(p, sheet_id, t)
+        .into_iter()
+        .find(|&(cut, _)| cut == picture)
+        .map_or(picture, |(_, at)| at)
+}
+
+pub fn audio_edit_at(
+    p: &Project,
+    sheet_id: &SheetId,
+    t: crate::model::TrackView<'_>,
+    at: i64,
+) -> Option<(ClipId, crate::model::Edge)> {
+    let edges: Vec<(&Clip, i64, i64)> = if t.kind == TrackKind::Video {
+        band(p, sheet_id, t, (at - 1, at + 1))
+            .into_iter()
+            .map(|b| (b.picture.clip, b.sound.start, b.sound.end()))
+            .collect()
+    } else {
+        (t.clips.within(at - 1, at + 1).iter())
+            .filter(|c| has_sound(c))
+            .map(|c| (c.clip, c.start, c.end()))
+            .collect()
+    };
+    [crate::model::Edge::Tail, crate::model::Edge::Head]
+        .into_iter()
+        .find_map(|edge| {
+            edges
+                .iter()
+                .find(|&&(_, head, tail)| {
+                    at == if edge == crate::model::Edge::Tail {
+                        tail
+                    } else {
+                        head
+                    }
+                })
+                .map(|(c, ..)| (c.id, edge))
+        })
+}
+
+pub fn edit_exists(
+    p: &Project,
+    sheet_id: &SheetId,
+    track: crate::model::TrackId,
+    at: i64,
+    is_audio: bool,
+) -> bool {
+    let Some(t) = p.tracks(sheet_id).by_id(track) else {
+        return false;
+    };
+    if is_audio {
+        audio_edit_at(p, sheet_id, t, at).is_some()
+    } else {
+        t.clips.starting(at).is_some() || t.clips.ending(at).is_some()
+    }
+}

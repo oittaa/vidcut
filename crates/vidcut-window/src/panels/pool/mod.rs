@@ -424,12 +424,7 @@ fn bin_drop_to(from: &str, onto: &str) -> Option<String> {
     }
 }
 
-fn new_bin(p: &Project, bin: &str) -> String {
-    (1..)
-        .map(|n| join(bin, &format!("Bin {n}")))
-        .find(|b| !p.bins.contains(b))
-        .unwrap_or_default()
-}
+use vidcut_project::lookup::tracks::new_bin;
 
 fn bin_list(p: &Project) -> Vec<(String, usize)> {
     std::iter::once((String::new(), 0))
@@ -611,9 +606,7 @@ fn font_template(m: &Media) -> Option<crate::controls::title::Template> {
     })
 }
 
-fn subtitle_frames(p: &Project, m: &Media) -> i64 {
-    ((m.info.duration - m.info.start_time).max(0.0) * p.fps().as_f64()).round() as i64
-}
+use vidcut_project::lookup::tracks::subtitle_frames;
 
 fn marks(
     painter: &egui::Painter,

@@ -29,6 +29,22 @@ pub fn strip<'a>(
     strip_at(p, sheet_id, f, now_ms)
 }
 
+pub fn selected_strip_clips(
+    p: &Project,
+    sheet_id: &SheetId,
+    position: i64,
+    selected: &[ClipId],
+    now_ms: u64,
+) -> Vec<ClipId> {
+    let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
+    let clips = strip(p, sheet_id, filter, now_ms);
+    let current = top_at(&clips, position);
+    (clips.iter().enumerate())
+        .filter(|(i, (_, c))| current == Some(*i) || selected.contains(&c.id))
+        .map(|(_, (_, c))| c.id)
+        .collect()
+}
+
 pub fn strip_at<'a>(
     p: &'a Project,
     sheet_id: &SheetId,

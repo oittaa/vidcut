@@ -112,29 +112,7 @@ fn select_bus_row(
     *anchor = Some(clicked);
 }
 
-fn bus_in_use(p: &Project, sheet_id: &SheetId, bus: BusId) -> bool {
-    if p.timeline().and_then(|t| t.monitor?.bus()) == Some(bus) {
-        return true;
-    }
-    if p.compound_path.is_empty()
-        && p.tracks(sheet_id)
-            .iter()
-            .filter(|t| t.kind == vidcut_project::model::TrackKind::Audio)
-            .any(|t| {
-                t.outputs.contains(&bus)
-                    || t.sends.iter().any(|s| s.targets(bus))
-                    || t.dynamics.as_ref().and_then(|d| d.sidechain.source?.bus()) == Some(bus)
-            })
-    {
-        return true;
-    }
-    p.buses().iter().any(|b| {
-        b.id != bus
-            && (b.outputs.contains(&bus)
-                || b.sends.iter().any(|s| s.targets(bus))
-                || b.dynamics.as_ref().and_then(|d| d.sidechain.source?.bus()) == Some(bus))
-    })
-}
+use vidcut_project::lookup::buses::bus_in_use;
 
 fn remove_command(ids: &[BusId]) -> Option<Request> {
     match ids {

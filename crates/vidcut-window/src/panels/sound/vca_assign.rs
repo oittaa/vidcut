@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, vec2};
 use vidcut_commands::{ProjectCommand, Request, SoundCommand, StripRef};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{FIRST_VCA, Project, Strip, TrackView, VCAS_MOST, VcaId};
+use vidcut_project::model::{FIRST_VCA, Project, Strip, TrackView, VcaId};
 
 use crate::controls::dialog;
 use crate::controls::theme;
@@ -35,28 +35,7 @@ impl Default for VcaAssign {
     }
 }
 
-pub(super) fn can_assign_vca_strip(p: &Project, strip: &Strip, target: Option<VcaId>) -> bool {
-    let Some(target_id) = target else {
-        return true;
-    };
-    let Some(strip_id) = strip.vca() else {
-        return true;
-    };
-    if strip_id == target_id {
-        return false;
-    }
-    let mut cur = p.vca(target_id).and_then(|v| v.vca);
-    for _ in 0..=VCAS_MOST {
-        let Some(id) = cur else {
-            return true;
-        };
-        if id == strip_id {
-            return false;
-        }
-        cur = p.vca(id).and_then(|v| v.vca);
-    }
-    false
-}
+pub(super) use vidcut_project::lookup::buses::can_assign_vca_strip;
 
 pub(super) fn toggle_vca_command(
     p: &Project,

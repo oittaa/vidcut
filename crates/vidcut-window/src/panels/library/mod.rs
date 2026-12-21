@@ -10,7 +10,6 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, pos2, vec2};
 use vidcut_commands::{EditDissolve, GeneratorSettings, Page, Request};
-use vidcut_project::lookup;
 use vidcut_project::model::{
     AudioTransition, ClipId, EffectType, FadeGain, GeneratorKind, PictureTransition, PluginFormat,
     Project,
@@ -226,36 +225,7 @@ impl LibraryEnv<'_> {
     }
 }
 
-pub(crate) fn pictured_selection(
-    p: &Project,
-    sheet_id: &SheetId,
-    selection: &[ClipId],
-) -> Vec<ClipId> {
-    selection
-        .iter()
-        .copied()
-        .filter(|&id| {
-            p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
-                lookup::picture::takes_effects(&p.tracks(sheet_id).at(ti).clips.at(ci))
-            })
-        })
-        .collect()
-}
-
-pub(crate) fn audio_selection(
-    p: &Project,
-    sheet_id: &SheetId,
-    selection: &[ClipId],
-) -> Vec<ClipId> {
-    selection
-        .iter()
-        .copied()
-        .filter(|&id| {
-            p.find_clip(sheet_id, id)
-                .is_some_and(|(ti, ci)| p.tracks(sheet_id).at(ti).clips[ci].audio.is_some())
-        })
-        .collect()
-}
+pub(crate) use vidcut_project::lookup::tracks::{audio_selection, pictured_selection};
 
 pub(crate) enum LibraryDrag {
     Adjustment(i64, Pos2),

@@ -19,3 +19,26 @@ pub enum Shape {
     Length(i64, Align),
     Sides(i64, i64),
 }
+
+pub fn track_transition<'a>(
+    p: &Project,
+    track: crate::model::TrackView<'a>,
+    at: i64,
+) -> Option<&'a crate::model::Transition> {
+    if !matches!(
+        track.kind,
+        crate::model::TrackKind::Video | crate::model::TrackKind::Audio
+    ) {
+        return None;
+    }
+    let mut near = crate::transitions::placed_in(p, track, (at, at)).into_iter();
+    near.find(|x| x.0 == at).map(|x| x.1)
+}
+
+pub fn transition_span(
+    p: &Project,
+    track: crate::model::TrackView<'_>,
+    at: i64,
+) -> Option<(i64, i64)> {
+    track_transition(p, track, at).map(|x| (at - x.before, at + x.after))
+}

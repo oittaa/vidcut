@@ -92,3 +92,114 @@ pub fn holes(p: &Project, sheet_id: &SheetId) -> Vec<(i64, i64)> {
     }
     out
 }
+
+pub fn unlocked_clips(
+    p: &Project,
+    sheet_id: &SheetId,
+    clips: &[crate::model::ClipId],
+    at: Option<i64>,
+) -> Vec<crate::model::ClipId> {
+    clips
+        .iter()
+        .copied()
+        .filter(|&id| {
+            p.find_clip(sheet_id, id).is_some_and(|(t, c)| {
+                let clip = p.tracks(sheet_id).at(t).clips.at(c);
+                !p.tracks(sheet_id).at(t).locked
+                    && at.is_none_or(|at| clip.start < at && at < clip.end())
+            })
+        })
+        .collect()
+}
+
+pub fn picture_track(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: crate::model::ClipId,
+) -> Option<crate::model::TrackId> {
+    let id = track_of_clip(p, sheet_id, clip)?;
+    p.tracks(sheet_id)
+        .by_id(id)
+        .filter(|t| t.kind == TrackKind::Video)
+        .map(|t| t.id)
+}
+
+pub fn heard_files(
+    p: &Project,
+    sheet_id: &SheetId,
+    heard: &[crate::model::TrackId],
+    (a, b): (i64, i64),
+    skip: &std::collections::HashSet<crate::model::MediaId>,
+) -> Vec<crate::model::MediaId> {
+    let mut out: Vec<crate::model::MediaId> = Vec::new();
+    for t in p.tracks(sheet_id).iter().filter(|t| heard.contains(&t.id)) {
+        for (layer, at, from, to) in crate::layers::showing(t) {
+            let c = t.row(layer).expect("a layer of the track").at(at);
+            let Some(sound) = &c.audio else {
+                continue;
+            };
+            if let Some(media) = c.media()
+                && c.enabled
+                && !sound.muted
+                && !c.is_block()
+                && p.pooled(media).is_some()
+                && to > a
+                && from < b
+                && !skip.contains(&media)
+                && !out.contains(&media)
+            {
+                out.push(media);
+            }
+        }
+    }
+    out
+}
+
+pub fn pictured_selection(
+    p: &Project,
+    sheet_id: &SheetId,
+    selection: &[crate::model::ClipId],
+) -> Vec<crate::model::ClipId> {
+    selection
+        .iter()
+        .copied()
+        .filter(|&id| {
+            p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
+                crate::lookup::picture::takes_effects(&p.tracks(sheet_id).at(ti).clips.at(ci))
+            })
+        })
+        .collect()
+}
+
+pub fn audio_selection(
+    p: &Project,
+    sheet_id: &SheetId,
+    selection: &[crate::model::ClipId],
+) -> Vec<crate::model::ClipId> {
+    selection
+        .iter()
+        .copied()
+        .filter(|&id| {
+            p.find_clip(sheet_id, id)
+                .is_some_and(|(ti, ci)| p.tracks(sheet_id).at(ti).clips[ci].audio.is_some())
+        })
+        .collect()
+}
+
+pub fn subtitle_frames(p: &Project, m: &crate::model::Media) -> i64 {
+    ((m.info.duration - m.info.start_time).max(0.0) * p.fps().as_f64()).round() as i64
+}
+
+pub fn new_bin(p: &Project, bin: &str) -> String {
+    (1..)
+        .map(|n| {
+            let name = format!("Bin {n}");
+            if bin.is_empty() {
+                name
+            } else {
+                format!("{bin}/{name}")
+            }
+        })
+        .find(|b| !p.bins.contains(b))
+        .unwrap_or_default()
+}

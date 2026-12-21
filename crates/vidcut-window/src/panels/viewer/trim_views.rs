@@ -1,6 +1,5 @@
 use eframe::egui::{self, CursorIcon, Rect, RichText, Sense, pos2, vec2};
-use vidcut_project::lookup::tracks::track_of_clip;
-use vidcut_project::model::{Clip, ClipId, Project, SheetId, Timed, TrackId, TrackKind};
+use vidcut_project::model::{Clip, Project, SheetId, Timed, TrackId};
 
 use crate::controls::edit_sel::{EditSel, Ends, Held, ROLL_GRAB, Side, ends, shift_of};
 use crate::panels::viewer::ViewerUi;
@@ -32,13 +31,7 @@ pub(crate) fn four(c: Timed<&Clip>) -> Vec<(i64, &'static str)> {
     ]
 }
 
-pub(crate) fn picture_track(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<TrackId> {
-    let id = track_of_clip(p, sheet_id, clip)?;
-    p.tracks(sheet_id)
-        .by_id(id)
-        .filter(|t| t.kind == TrackKind::Video)
-        .map(|t| t.id)
-}
+pub(crate) use vidcut_project::lookup::tracks::picture_track;
 
 pub(crate) fn at_edit(track: Option<TrackId>, at: i64) -> MultiviewView {
     match track {

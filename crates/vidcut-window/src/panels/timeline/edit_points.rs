@@ -3,7 +3,7 @@ use super::gesture::Gesture;
 use eframe::egui::Pos2;
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project, TrackKind, TrackView};
+use vidcut_project::model::{ClipId, Project, TrackView};
 
 use super::{geometry, track_of_clip};
 use vidcut_project::lookup;
@@ -145,30 +145,7 @@ pub(super) fn audio_edge(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge
     Some(if edge == Edge::Tail { s.end() } else { s.start })
 }
 
-pub(super) fn audio_edit_at(
-    p: &Project,
-    sheet_id: &SheetId,
-    t: TrackView<'_>,
-    at: i64,
-) -> Option<(ClipId, Edge)> {
-    let edges: Vec<(&Clip, i64, i64)> = if t.kind == TrackKind::Video {
-        geometry::band(p, sheet_id, t, (at - 1, at + 1))
-            .into_iter()
-            .map(|b| (b.picture.clip, b.sound.start, b.sound.end()))
-            .collect()
-    } else {
-        (t.clips.within(at - 1, at + 1).iter())
-            .filter(|c| geometry::sounds(c))
-            .map(|c| (c.clip, c.start, c.end()))
-            .collect()
-    };
-    [Edge::Tail, Edge::Head].into_iter().find_map(|edge| {
-        edges
-            .iter()
-            .find(|&&(_, head, tail)| at == if edge == Edge::Tail { tail } else { head })
-            .map(|(c, ..)| (c.id, edge))
-    })
-}
+pub(super) use vidcut_project::lookup::linked::audio_edit_at;
 
 #[derive(Debug)]
 pub(super) struct SentTrim {
@@ -178,43 +155,11 @@ pub(super) struct SentTrim {
 }
 
 pub(super) fn edit_exists(p: &Project, sheet_id: &SheetId, e: &EditSel) -> bool {
-    let Some(t) = p.tracks(sheet_id).by_id(e.track) else {
-        return false;
-    };
-    match e.side {
-        Side::Audio => audio_edit_at(p, sheet_id, t, e.at).is_some(),
-        _ => t.clips.starting(e.at).is_some() || t.clips.ending(e.at).is_some(),
-    }
+    vidcut_project::lookup::linked::edit_exists(p, sheet_id, e.track, e.at, e.side == Side::Audio)
 }
 
-pub(crate) fn audio_at_cut(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, picture: i64) -> i64 {
-    audio_points(p, sheet_id, t)
-        .into_iter()
-        .find(|&(cut, _)| cut == picture)
-        .map_or(picture, |(_, at)| at)
-}
-
-pub(super) fn audio_points(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Vec<(i64, i64)> {
-    if t.kind == TrackKind::Video {
-        return geometry::band(p, sheet_id, t, geometry::ALL)
-            .iter()
-            .flat_map(|b| {
-                [
-                    (b.picture.start, b.sound.start),
-                    (b.picture.end(), b.sound.end()),
-                ]
-            })
-            .collect();
-    }
-    audio_edits(t).collect()
-}
-
-pub(super) fn audio_edits(t: TrackView<'_>) -> impl Iterator<Item = (i64, i64)> + '_ {
-    t.clips
-        .iter()
-        .filter(|c| geometry::sounds(c))
-        .flat_map(|c| [(c.start, c.start), (c.end(), c.end())])
-}
+pub(crate) use vidcut_project::lookup::linked::audio_at_cut;
+pub(super) use vidcut_project::lookup::linked::{audio_edits, audio_points};
 
 pub(super) fn nearest_edit(t: TrackView<'_>, near: i64, side: Side) -> Option<i64> {
     let points: Vec<(i64, i64)> = match side {
