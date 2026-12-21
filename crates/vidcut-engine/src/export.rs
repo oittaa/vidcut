@@ -3194,7 +3194,7 @@ pub(crate) fn run(
             match engine::loudness_tracks(&o.plan, &o.settings).and_then(|tracks| match tracks {
                 Some((heard, declick)) => {
                     vidcut_render::audio::check_voice_isolation(&o.plan)?;
-                    engine::loudness::tracks_loudness(
+                    vidcut_analysis::loudness::tracks_loudness(
                         &o.plan,
                         &heard,
                         declick,

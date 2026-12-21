@@ -1,6 +1,5 @@
 pub(crate) mod bypass;
 pub mod encode;
-pub mod loudness;
 pub(crate) mod openexr;
 #[cfg(feature = "dev-tools")]
 pub use openexr::round_trip_still;
@@ -2742,10 +2741,12 @@ fn about(path: &Path, e: Error) -> Error {
     }
 }
 
+pub type LoudnessTracks = (Vec<(usize, u16)>, u32);
+
 pub fn loudness_tracks(
     plan: &RenderPlan,
     settings: &ExportSettings,
-) -> Result<Option<(Vec<(usize, u16)>, u32)>> {
+) -> Result<Option<LoudnessTracks>> {
     validate(settings).map_err(|e| Error::Invalid(e.message))?;
     let Some(a) = &settings.audio else {
         return Ok(None);
