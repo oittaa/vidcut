@@ -439,9 +439,7 @@ impl super::model::Editor {
         }
         req
     }
-}
 
-impl crate::panels::keyframe_editor::Editor {
     pub(super) fn strength_field(
         &mut self,
         ui: &mut egui::Ui,

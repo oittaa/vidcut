@@ -105,9 +105,11 @@ impl Recorder {
     }
 }
 
+type OwnerRef<'a> = (&'a std::path::Path, Option<TimelineId>, &'a [OpenCompound]);
+
 pub(crate) struct PassEnv<'a> {
     pub(crate) project: Option<&'a Project>,
-    pub(crate) owner: Option<Owner>,
+    pub(crate) owner: Option<OwnerRef<'a>>,
     pub(crate) sheet_id: &'a SheetId,
     pub(crate) playing: bool,
     pub(crate) speed: f64,
@@ -122,14 +124,23 @@ pub(crate) fn pass_frame(playing: bool, speed: f64, position: i64) -> Option<i64
 impl crate::panels::sound::SoundUi {
     pub(crate) fn follow_pass(&mut self, env: &PassEnv<'_>) -> Vec<Request> {
         let mut out = Vec::new();
-        let owner = env.owner.clone();
-        if self.recording.moves.is_empty() {
-            self.recording.owner = owner;
-        } else if self.recording.owner != owner {
-            self.recording = Recorder {
-                owner,
-                ..Default::default()
-            };
+        let cur = self
+            .recording
+            .owner
+            .as_ref()
+            .map(|(path, tl, cmp)| (path.as_path(), *tl, cmp.as_slice()));
+        if cur != env.owner {
+            let owner = env
+                .owner
+                .map(|(path, tl, cmp)| (path.to_path_buf(), tl, cmp.to_vec()));
+            if self.recording.moves.is_empty() {
+                self.recording.owner = owner;
+            } else {
+                self.recording = Recorder {
+                    owner,
+                    ..Default::default()
+                };
+            }
         }
         let now = pass_frame(env.playing, env.speed, env.position);
         match (now, self.recording.last) {
