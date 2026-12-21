@@ -10,7 +10,6 @@ use crate::bridge::{TileKey, Tiled};
 use crate::controls::theme;
 use crate::controls::theme::fit;
 use crate::controls::tiles;
-use crate::frame::workspace::Workspace;
 use crate::panels::timeline::{EditSel, Side};
 use vidcut_project::lookup::filmstrip;
 use vidcut_project::model::{Edge, Media};
@@ -99,7 +98,7 @@ fn beside_roll(cut: f32, at: f32, toward: f32) -> f32 {
 
 pub(crate) type Ends<'a> = (Option<Timed<&'a Clip>>, Option<Timed<&'a Clip>>);
 
-pub(super) type Held = Option<(Side, i64, bool)>;
+pub(crate) type Held = Option<(Side, i64, bool)>;
 
 pub(crate) fn ends<'a>(p: &'a Project, sheet_id: &SheetId, e: EditSel) -> Ends<'a> {
     p.tracks(sheet_id).by_id(e.track).map_or((None, None), |t| {
@@ -114,44 +113,52 @@ pub(crate) fn shift_of(held: Held, side: Side) -> i64 {
     }
 }
 
-impl Workspace {
-    fn reach(
-        &self,
-        p: &Project,
-        sheet_id: &SheetId,
-        side: Side,
-        (out, inc): Ends,
-    ) -> Option<(i64, i64)> {
-        let alone = !self.linked_selection();
-        let trim = |c: &Clip, edge| {
-            let ripple = self.trim_ripple().rippling(p, sheet_id, c.id);
-            filmstrip::trim_reach(p, sheet_id, &[c.id], edge, alone, ripple)
-        };
-        match (side, out, inc) {
-            (Side::Out, Some(o), _) => Some(trim(&o, Edge::Tail)),
-            (Side::In, _, Some(i)) => Some(trim(&i, Edge::Head)),
-            (Side::Both, Some(o), Some(_)) => {
-                Some(bridge::ask().roll_reach(p, sheet_id, o.id, alone))
-            }
-            _ => None,
-        }
-    }
+pub(crate) struct TrimStripsEnv<'a> {
+    pub(crate) alone: bool,
+    pub(crate) ripple: &'a dyn Fn(ClipId) -> bool,
+    pub(crate) fade: Option<vidcut_project::model::Transition>,
+    pub(crate) tiles: Option<&'a dyn bridge::Strips>,
+}
 
+#[derive(Default)]
+pub(crate) struct TrimStripsOut {
+    pub(crate) send: Option<Request>,
+    pub(crate) nudge: Option<(Side, i64)>,
+}
+
+fn reach_of(
+    p: &Project,
+    sheet_id: &SheetId,
+    side: Side,
+    (out, inc): Ends,
+    alone: bool,
+    ripple: &dyn Fn(ClipId) -> bool,
+) -> Option<(i64, i64)> {
+    let trim =
+        |c: &Clip, edge| filmstrip::trim_reach(p, sheet_id, &[c.id], edge, alone, ripple(c.id));
+    match (side, out, inc) {
+        (Side::Out, Some(o), _) => Some(trim(&o, Edge::Tail)),
+        (Side::In, _, Some(i)) => Some(trim(&i, Edge::Head)),
+        (Side::Both, Some(o), Some(_)) => Some(bridge::ask().roll_reach(p, sheet_id, o.id, alone)),
+        _ => None,
+    }
+}
+
+impl crate::panels::timeline::TimelineView {
     pub(crate) fn anchored(&mut self, track: TrackId, (out, inc): Ends) -> (i64, i64) {
         if !self
-            .timeline
             .trim_anchor
             .as_ref()
             .is_some_and(|a| a.holds(track, out, inc))
         {
-            self.timeline.trim_anchor = Some(TrimAnchor::of(track, out, inc));
+            self.trim_anchor = Some(TrimAnchor::of(track, out, inc));
         }
-        self.timeline
-            .trim_anchor
+        self.trim_anchor
             .as_ref()
             .map_or((0, 0), |a| a.moved(out, inc))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn trim_held(
         &mut self,
         ui: &egui::Ui,
@@ -159,11 +166,13 @@ impl Workspace {
         sheet_id: &SheetId,
         e: EditSel,
         handles: &[(Side, Option<egui::Response>)],
+        alone: bool,
+        ripple: &dyn Fn(ClipId) -> bool,
     ) -> Held {
-        let ppf = self.timeline.options.ppf.max(0.01) as f32;
+        let ppf = self.options.ppf.max(0.01) as f32;
         let held = handles.iter().find_map(|(side, r)| {
             let r = r.as_ref().filter(|r| r.dragged() || r.drag_stopped())?;
-            let (lo, hi) = self.reach(p, sheet_id, *side, ends(p, sheet_id, e))?;
+            let (lo, hi) = reach_of(p, sheet_id, *side, ends(p, sheet_id, e), alone, ripple)?;
             let by = match r.total_drag_delta() {
                 Some(d) => {
                     let by = ((d.x / ppf).round() as i64).clamp(lo, hi);
@@ -174,24 +183,25 @@ impl Workspace {
             };
             Some((*side, by, r.drag_stopped()))
         });
-        self.timeline.strip_drag = match held {
+        self.strip_drag = match held {
             Some((side, by, false)) if by != 0 => Some((EditSel { side, ..e }, by)),
             _ => None,
         };
         held
     }
 
-    pub(crate) fn trim_dropped(&mut self, sheet_id: &SheetId, e: EditSel, held: Held) {
+    pub(crate) fn trim_dropped(&mut self, e: EditSel, held: Held) -> Option<(Side, i64)> {
         if let Some((side, by, true)) = held
             && by != 0
         {
-            self.timeline.edit = Some(EditSel {
+            self.edit = Some(EditSel {
                 at: e.at,
                 side,
                 track: e.track,
             });
-            self.nudge_edit(sheet_id, side, by);
+            return Some((side, by));
         }
+        None
     }
 
     pub(crate) fn trim_strips(
@@ -201,11 +211,13 @@ impl Workspace {
         p: &Project,
         sheet_id: &SheetId,
         e: EditSel,
-    ) {
+        env: TrimStripsEnv<'_>,
+    ) -> TrimStripsOut {
+        let mut out_act = TrimStripsOut::default();
         ui.allocate_rect(band, Sense::hover());
         let (out, inc) = ends(p, sheet_id, e);
         if p.tracks(sheet_id).by_id(e.track).is_none() {
-            return;
+            return out_act;
         }
         let (out_moved, in_moved) = self.anchored(e.track, (out, inc));
         let row = (band.height() - GAP) / 2.0;
@@ -213,8 +225,8 @@ impl Workspace {
         let aspect = p.width() as f32 / p.height().max(1) as f32;
         let w = (h * aspect).max(8.0);
         let cut = band.center().x.round();
-        let fade = self.trim_transition(p, sheet_id, e);
-        let step = fade
+        let step = env
+            .fade
             .as_ref()
             .map_or(1, |x| fade_step(x.before + x.after, band.width() / w));
         let fx = |d: i64| cut + d as f32 / step as f32 * w;
@@ -240,8 +252,8 @@ impl Workspace {
                 out.and(inc).map(|_| grab(gap, ROLL_GRAB, "Roll the edit")),
             ),
         ];
-        let active = self.trim_held(ui, p, sheet_id, e, &handles);
-        let reach = |side: Side| self.reach(p, sheet_id, side, (out, inc));
+        let active = self.trim_held(ui, p, sheet_id, e, &handles, env.alone, env.ripple);
+        let reach = |side: Side| reach_of(p, sheet_id, side, (out, inc), env.alone, env.ripple);
         let shift = |side: Side| shift_of(active, side);
         let painter = ui.painter_at(band);
         let ppp = ui.ctx().pixels_per_point();
@@ -266,7 +278,7 @@ impl Workspace {
         .into_iter()
         .flatten()
         {
-            self.paint_strip(&painter, p, &strip, cut, w, ppp);
+            paint_strip(env.tiles, &painter, p, &strip, cut, w, ppp);
         }
         let (ok, stop) = (theme::colors().ok, theme::colors().error);
         let mark = |rect: Rect, width: f32, color: Color32| {
@@ -279,7 +291,7 @@ impl Workspace {
         if let Some((lo, _)) = reach(Side::In) {
             mark(bottom, 3.0, if shift(Side::In) <= lo { stop } else { ok });
         }
-        if let Some(x) = &fade {
+        if let Some(x) = &env.fade {
             let sound = bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
             let room = bridge::ask()
                 .dissolve_room(p, sheet_id, e.track, e.at)
@@ -291,183 +303,192 @@ impl Workspace {
                 roll: out.is_some() && inc.is_some(),
                 ppf: w / step as f32,
             };
-            self.fade_bar(ui, &painter, [gap, top, bottom], e, &bar, &fx);
+            out_act.send = fade_bar(ui, &painter, [gap, top, bottom], e, &bar, &fx);
         }
         if out.is_some() && inc.is_some() {
             mark(gap.shrink2(vec2(0.0, 4.0)), 3.0, Color32::WHITE);
         }
-        self.trim_dropped(sheet_id, e, active);
+        out_act.nudge = self.trim_dropped(e, active);
+        out_act
     }
+}
 
-    fn fade_bar(
-        &mut self,
-        ui: &mut egui::Ui,
-        painter: &Painter,
-        [gap, top, bottom]: [Rect; 3],
-        e: EditSel,
-        bar: &FadeBar,
-        fx: &dyn Fn(i64) -> f32,
-    ) {
-        let FadeBar {
-            x,
-            sound,
-            room,
-            roll,
-            ppf,
-        } = *bar;
-        let edges = [
-            (false, "The dissolve's start"),
-            (true, "The dissolve's end"),
-        ]
-        .map(|(end, label)| {
-            let (at, toward) = match (end, x.before, x.after) {
-                (false, 0, _) => (fx(0), 1.0),
-                (false, b, _) => (fx(-b), -1.0),
-                (true, _, 0) => (fx(0), -1.0),
-                (true, _, a) => (fx(a), 1.0),
-            };
-            let at = if roll {
-                beside_roll(fx(0), at, toward)
-            } else {
-                at
-            };
-            let r = ui
-                .interact(
-                    Rect::from_center_size(pos2(at, gap.center().y), vec2(FADE_GRAB, gap.height())),
-                    ui.scope_id().with(("trim-fade", end)),
-                    Sense::drag(),
-                )
-                .on_hover_cursor(CursorIcon::ResizeHorizontal);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, label));
-            (end, r)
-        });
-        let grow = edges.iter().find_map(|(end, r)| {
-            if !(r.dragged() || r.drag_stopped()) {
-                return None;
-            }
-            let grow = match r.total_drag_delta() {
-                Some(d) => {
-                    let frames = (d.x / ppf).round() as i64;
-                    let grow = if *end { frames } else { -frames };
-                    ui.data_mut(|m| m.insert_temp(r.id, grow));
-                    grow
-                }
-                None => ui.data_mut(|m| m.remove_temp::<i64>(r.id)).unwrap_or(0),
-            };
-            Some((grow, r.drag_stopped()))
-        });
-        let (before, after) = grow.map_or((x.before, x.after), |(g, _)| {
-            grown(x.before, x.after, g, room)
-        });
-        let bar = Rect::from_x_y_ranges(
-            fx(-before)..=fx(after),
-            gap.shrink2(vec2(0.0, 2.0)).y_range(),
-        );
-        painter.rect_filled(bar, CornerRadius::same(2), Color32::from_white_alpha(40));
-        painter.rect_stroke(
-            bar,
-            CornerRadius::same(2),
-            Stroke::new(1.0, Color32::from_white_alpha(190)),
-            StrokeKind::Inside,
-        );
-        let name = if x.name.is_empty() {
-            "Cross Dissolve"
-        } else {
-            &x.name
+fn fade_bar(
+    ui: &mut egui::Ui,
+    painter: &Painter,
+    [gap, top, bottom]: [Rect; 3],
+    e: EditSel,
+    bar: &FadeBar,
+    fx: &dyn Fn(i64) -> f32,
+) -> Option<Request> {
+    let FadeBar {
+        x,
+        sound,
+        room,
+        roll,
+        ppf,
+    } = *bar;
+    let edges = [
+        (false, "The dissolve's start"),
+        (true, "The dissolve's end"),
+    ]
+    .map(|(end, label)| {
+        let (at, toward) = match (end, x.before, x.after) {
+            (false, 0, _) => (fx(0), 1.0),
+            (false, b, _) => (fx(-b), -1.0),
+            (true, _, 0) => (fx(0), -1.0),
+            (true, _, a) => (fx(a), 1.0),
         };
-        painter.text(
-            bar.left_center() + vec2(4.0, 0.0),
-            Align2::LEFT_CENTER,
-            name,
-            FontId::proportional(11.0),
-            Color32::WHITE,
-        );
-        for (at, row) in [(fx(-before), top), (fx(after), bottom)] {
-            let r = Rect::from_center_size(pos2(at, row.bottom() - BAR / 2.0), vec2(2.0, BAR));
-            painter.rect_filled(r, CornerRadius::ZERO, Color32::WHITE);
+        let at = if roll {
+            beside_roll(fx(0), at, toward)
+        } else {
+            at
+        };
+        let r = ui
+            .interact(
+                Rect::from_center_size(pos2(at, gap.center().y), vec2(FADE_GRAB, gap.height())),
+                ui.scope_id().with(("trim-fade", end)),
+                Sense::drag(),
+            )
+            .on_hover_cursor(CursorIcon::ResizeHorizontal);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, label));
+        (end, r)
+    });
+    let grow = edges.iter().find_map(|(end, r)| {
+        if !(r.dragged() || r.drag_stopped()) {
+            return None;
         }
-        if let Some((_, true)) = grow
-            && (before, after) != (x.before, x.after)
-        {
-            self.send_request(Request::Edit(EditCommand::EditDissolve(
-                crate::panels::timeline::fades::resized(
-                    e.track,
-                    e.at,
-                    (before, after),
-                    sound,
-                    &crate::panels::timeline::fades::kind(x),
-                ),
-            )));
-        }
+        let grow = match r.total_drag_delta() {
+            Some(d) => {
+                let frames = (d.x / ppf).round() as i64;
+                let grow = if *end { frames } else { -frames };
+                ui.data_mut(|m| m.insert_temp(r.id, grow));
+                grow
+            }
+            None => ui.data_mut(|m| m.remove_temp::<i64>(r.id)).unwrap_or(0),
+        };
+        Some((grow, r.drag_stopped()))
+    });
+    let (before, after) = grow.map_or((x.before, x.after), |(g, _)| {
+        grown(x.before, x.after, g, room)
+    });
+    let bar = Rect::from_x_y_ranges(
+        fx(-before)..=fx(after),
+        gap.shrink2(vec2(0.0, 2.0)).y_range(),
+    );
+    painter.rect_filled(bar, CornerRadius::same(2), Color32::from_white_alpha(40));
+    painter.rect_stroke(
+        bar,
+        CornerRadius::same(2),
+        Stroke::new(1.0, Color32::from_white_alpha(190)),
+        StrokeKind::Inside,
+    );
+    let name = if x.name.is_empty() {
+        "Cross Dissolve"
+    } else {
+        &x.name
+    };
+    painter.text(
+        bar.left_center() + vec2(4.0, 0.0),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(11.0),
+        Color32::WHITE,
+    );
+    for (at, row) in [(fx(-before), top), (fx(after), bottom)] {
+        let r = Rect::from_center_size(pos2(at, row.bottom() - BAR / 2.0), vec2(2.0, BAR));
+        painter.rect_filled(r, CornerRadius::ZERO, Color32::WHITE);
     }
+    if let Some((_, true)) = grow
+        && (before, after) != (x.before, x.after)
+    {
+        return Some(Request::Edit(EditCommand::EditDissolve(
+            crate::panels::timeline::fades::resized(
+                e.track,
+                e.at,
+                (before, after),
+                sound,
+                &crate::panels::timeline::fades::kind(x),
+            ),
+        )));
+    }
+    None
+}
 
-    fn paint_strip(&self, painter: &Painter, p: &Project, s: &Strip, cut: f32, w: f32, ppp: f32) {
-        let c = s.clip;
-        let step = s.step.max(1);
-        let h = (s.rect.height() - BAR).max(8.0);
-        let left = ((cut - s.rect.left()) / w).ceil() as i64 + 1;
-        let right = ((s.rect.right() - cut) / w).ceil() as i64 + 1;
-        let middle = (s.shift as f32 / step as f32).round() as i64;
-        let media = p
-            .clip_media(&c)
-            .filter(|m| m.info.video.is_some() && c.video);
-        let aspect = media.and_then(Media::aspect).unwrap_or(w / h);
-        let height = tiles::tile_height(h * ppp);
-        let width = (height as f32 * aspect).round().max(1.0) as u32;
-        let (first, last) = if s.outgoing {
-            (1 - c.duration, s.shift)
-        } else {
-            (s.shift, c.duration - 1)
-        };
-        let tint = c
-            .shown_color(p.clip_media(&c))
-            .and_then(theme::clip_color)
-            .unwrap_or(theme::colors().clip);
-        let base = if s.outgoing { 1.0 } else { 0.0 };
-        let numbers = ((middle - left)..=(middle + right)).map(|k| k * step);
-        for f in filmstrip::strip(p, c, s.outgoing, numbers) {
-            let inside = (first..=last).contains(&f.number);
-            if f.source.is_none() && !inside {
-                continue;
-            }
-            let x = cut + ((f.number - s.shift) as f32 / step as f32 - base) * w;
-            let cell = Rect::from_min_size(pos2(x, s.rect.top()), vec2(w, h));
-            painter.rect_filled(cell.shrink(0.5), CornerRadius::ZERO, Color32::from_gray(18));
-            let texture = media.zip(f.source).and_then(|(m, frame)| {
-                let key = TileKey {
-                    of: Tiled::Media(m.id),
-                    frame,
-                    height,
-                };
-                let t = self.desk.tiles.as_ref()?;
-                t.want(p, m, &key, width)
-                    .or_else(|| t.nearest(m.id, height, frame, 2))
-            });
-            if let Some(texture) = texture {
-                let rect = fit(cell.shrink(1.0), aspect);
-                tiles::paint(&texture, painter, rect, Color32::WHITE);
-            }
-            let bar = Rect::from_min_size(pos2(x, cell.bottom()), vec2(w, BAR));
-            let color = if inside { tint } else { Color32::from_gray(90) };
-            painter.rect_filled(bar.shrink2(vec2(0.0, 1.0)), CornerRadius::ZERO, color);
-            let number = f.number + s.moved;
-            let label = if number == 0 {
-                "0".to_string()
-            } else {
-                format!("{number:+}")
+fn paint_strip(
+    tiles: Option<&dyn bridge::Strips>,
+    painter: &Painter,
+    p: &Project,
+    s: &Strip,
+    cut: f32,
+    w: f32,
+    ppp: f32,
+) {
+    let c = s.clip;
+    let step = s.step.max(1);
+    let h = (s.rect.height() - BAR).max(8.0);
+    let left = ((cut - s.rect.left()) / w).ceil() as i64 + 1;
+    let right = ((s.rect.right() - cut) / w).ceil() as i64 + 1;
+    let middle = (s.shift as f32 / step as f32).round() as i64;
+    let media = p
+        .clip_media(&c)
+        .filter(|m| m.info.video.is_some() && c.video);
+    let aspect = media.and_then(Media::aspect).unwrap_or(w / h);
+    let height = tiles::tile_height(h * ppp);
+    let width = (height as f32 * aspect).round().max(1.0) as u32;
+    let (first, last) = if s.outgoing {
+        (1 - c.duration, s.shift)
+    } else {
+        (s.shift, c.duration - 1)
+    };
+    let tint = c
+        .shown_color(p.clip_media(&c))
+        .and_then(theme::clip_color)
+        .unwrap_or(theme::colors().clip);
+    let base = if s.outgoing { 1.0 } else { 0.0 };
+    let numbers = ((middle - left)..=(middle + right)).map(|k| k * step);
+    for f in filmstrip::strip(p, c, s.outgoing, numbers) {
+        let inside = (first..=last).contains(&f.number);
+        if f.source.is_none() && !inside {
+            continue;
+        }
+        let x = cut + ((f.number - s.shift) as f32 / step as f32 - base) * w;
+        let cell = Rect::from_min_size(pos2(x, s.rect.top()), vec2(w, h));
+        painter.rect_filled(cell.shrink(0.5), CornerRadius::ZERO, Color32::from_gray(18));
+        let texture = media.zip(f.source).and_then(|(m, frame)| {
+            let key = TileKey {
+                of: Tiled::Media(m.id),
+                frame,
+                height,
             };
-            for (offset, color) in [
-                (vec2(1.0, 1.0), Color32::BLACK),
-                (vec2(0.0, 0.0), Color32::WHITE),
-            ] {
-                painter.text(
-                    cell.center() + offset,
-                    Align2::CENTER_CENTER,
-                    &label,
-                    FontId::proportional(11.0),
-                    color,
-                );
-            }
+            let t = tiles?;
+            t.want(p, m, &key, width)
+                .or_else(|| t.nearest(m.id, height, frame, 2))
+        });
+        if let Some(texture) = texture {
+            let rect = fit(cell.shrink(1.0), aspect);
+            tiles::paint(&texture, painter, rect, Color32::WHITE);
+        }
+        let bar = Rect::from_min_size(pos2(x, cell.bottom()), vec2(w, BAR));
+        let color = if inside { tint } else { Color32::from_gray(90) };
+        painter.rect_filled(bar.shrink2(vec2(0.0, 1.0)), CornerRadius::ZERO, color);
+        let number = f.number + s.moved;
+        let label = if number == 0 {
+            "0".to_string()
+        } else {
+            format!("{number:+}")
+        };
+        for (offset, color) in [
+            (vec2(1.0, 1.0), Color32::BLACK),
+            (vec2(0.0, 0.0), Color32::WHITE),
+        ] {
+            painter.text(
+                cell.center() + offset,
+                Align2::CENTER_CENTER,
+                &label,
+                FontId::proportional(11.0),
+                color,
+            );
         }
     }
 }

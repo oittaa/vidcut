@@ -69,7 +69,7 @@ impl Default for Wave {
     }
 }
 
-pub(super) struct Assets<'a> {
+pub(crate) struct Assets<'a> {
     pub(super) tiles: Option<&'a dyn Strips>,
     pub(super) missing: &'a HashSet<MediaId>,
     pub(super) transcribed: &'a HashSet<MediaId>,

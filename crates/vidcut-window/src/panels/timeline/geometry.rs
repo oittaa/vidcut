@@ -11,7 +11,7 @@ use vidcut_project::model::{
 use vidcut_project::transitions::placed_in;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Scale {
+pub(crate) struct Scale {
     pub(super) origin: f64,
     pub(super) ppf: f64,
 }

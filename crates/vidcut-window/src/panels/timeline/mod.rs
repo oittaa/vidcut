@@ -1,5 +1,5 @@
 mod actions;
-mod attributes;
+pub(crate) mod attributes;
 pub(crate) mod batch_fades;
 pub(crate) mod clipboard;
 pub(crate) mod edit_index;
@@ -26,10 +26,10 @@ mod headers;
 mod menus;
 pub(crate) mod paint;
 mod pane;
-mod scrollbar;
+pub(crate) mod scrollbar;
 mod smart;
 pub(crate) mod stacked;
-mod takes;
+pub(crate) mod takes;
 mod tests;
 pub(crate) mod tools;
 mod view;
@@ -495,7 +495,7 @@ struct MarkerDialog {
 }
 
 #[derive(Debug, Clone)]
-struct Layout {
+pub(crate) struct Layout {
     upper_ruler: Rect,
     upper: Rows,
     upper_scale: Scale,

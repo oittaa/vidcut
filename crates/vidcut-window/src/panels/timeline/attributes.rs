@@ -5,7 +5,6 @@ use vidcut_commands::{
 use vidcut_project::model::{ClipId, SheetId};
 
 use crate::controls::dialog;
-use crate::frame::workspace::Workspace;
 
 type A = ClipAttribute;
 
@@ -182,15 +181,31 @@ fn audio(ui: &mut egui::Ui, items: &[A], picked: &mut Vec<A>) {
     indented(ui, |ui| items.iter().for_each(|a| item(ui, *a, picked)));
 }
 
-impl Workspace {
-    pub(crate) fn open_paste_attributes(&mut self, clips: Vec<ClipId>) {
-        let Some(copied) = self.snap.copied_clip.clone() else {
-            return;
-        };
-        let last = self.timeline.paste_last.clone();
+fn clips_text(
+    project: Option<&vidcut_project::Project>,
+    sheet_id: &SheetId,
+    clips: &[ClipId],
+) -> String {
+    let Some(p) = project else {
+        return String::new();
+    };
+    let shown = clips.iter().filter_map(|&id| p.clip(sheet_id, id));
+    let (video, audio) = shown.fold((0, 0), |(v, a), c| {
+        (v + usize::from(c.video), a + usize::from(c.audio.is_some()))
+    });
+    format!("{video} Video and {audio} Audio Clips")
+}
+
+impl crate::panels::timeline::TimelineView {
+    pub(crate) fn open_paste_attributes(
+        &mut self,
+        copied: Option<&crate::bridge::CopiedClip>,
+        clips: Vec<ClipId>,
+    ) -> Option<Request> {
+        let copied = copied?;
+        let last = self.paste_last.clone();
         if let Some(params) = instant_paste(last.as_ref(), copied.copy, &clips) {
-            self.send_request(Request::Edit(EditCommand::ClipPasteAttributes(params)));
-            return;
+            return Some(Request::Edit(EditCommand::ClipPasteAttributes(params)));
         }
         let d = match last.filter(|l| l.copy == copied.copy) {
             Some(l) => AttributesDialog {
@@ -210,29 +225,23 @@ impl Workspace {
                 hide: false,
             },
         };
-        self.timeline.attributes = Some(d);
+        self.attributes = Some(d);
+        None
     }
 
-    fn clips_text(&self, sheet_id: &SheetId, clips: &[ClipId]) -> String {
-        let Some(p) = self.project() else {
-            return String::new();
-        };
-        let shown = clips.iter().filter_map(|&id| p.clip(sheet_id, id));
-        let (video, audio) = shown.fold((0, 0), |(v, a), c| {
-            (v + usize::from(c.video), a + usize::from(c.audio.is_some()))
-        });
-        format!("{video} Video and {audio} Audio Clips")
-    }
-
-    pub(crate) fn attributes_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.timeline.attributes.take() else {
-            return;
-        };
-        let from = (self.snap.copied_clip.as_ref()).map(|c| (c.name.clone(), c.copy));
+    pub(crate) fn attributes_window(
+        &mut self,
+        project: Option<&vidcut_project::Project>,
+        copied: Option<&crate::bridge::CopiedClip>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Option<Request> {
+        let mut d = self.attributes.take()?;
+        let from = copied.map(|c| (c.name.clone(), c.copy));
         if d.paste && from.is_none() {
-            return;
+            return None;
         }
-        let to = self.clips_text(sheet_id, &d.clips);
+        let to = clips_text(project, sheet_id, &d.clips);
         let name = if d.paste {
             "Paste Attributes"
         } else {
@@ -295,21 +304,21 @@ impl Workspace {
         if apply {
             match d.paste {
                 true => {
-                    self.send_request(Request::Edit(EditCommand::ClipPasteAttributes(
-                        paste_request(&d.clips, &d.picked, d.timing, d.ripple),
-                    )));
-                    self.timeline.paste_last = from.map(|(_, copy)| PasteChoice {
+                    self.paste_last = from.map(|(_, copy)| PasteChoice {
                         copy,
                         picked: d.picked.clone(),
                         timing: d.timing,
                         ripple: d.ripple,
                         hide: d.hide,
                     });
+                    return Some(Request::Edit(EditCommand::ClipPasteAttributes(
+                        paste_request(&d.clips, &d.picked, d.timing, d.ripple),
+                    )));
                 }
                 false => {
                     let ripple = d.ripple && d.picked.contains(&A::Speed);
                     let clips = d.clips.iter().copied().map(ClipRef::Id).collect();
-                    self.send_request(Request::Edit(EditCommand::ClipRemoveAttributes {
+                    return Some(Request::Edit(EditCommand::ClipRemoveAttributes {
                         clips: OneOrMany::Many(clips),
                         attributes: d.picked.clone(),
                         ripple,
@@ -317,9 +326,10 @@ impl Workspace {
                 }
             }
         }
-        if open && !done && !apply {
-            self.timeline.attributes = Some(d);
+        if open && !done {
+            self.attributes = Some(d);
         }
+        None
     }
 }
 

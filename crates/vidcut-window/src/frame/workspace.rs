@@ -5840,6 +5840,147 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    pub(crate) fn open_paste_attributes(&mut self, clips: Vec<ClipId>) {
+        if let Some(req) = self
+            .timeline
+            .open_paste_attributes(self.snap.copied_clip.as_deref(), clips)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn attributes_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        if let Some(req) = self.timeline.attributes_window(
+            project.as_deref(),
+            self.snap.copied_clip.as_deref(),
+            sheet_id,
+            ctx,
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn scrollbar_height(&self) -> f32 {
+        self.timeline.scrollbar_height(self.desk.page)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn horizontal_scrollbar(
+        &mut self,
+        ui: &egui::Ui,
+        rects: (egui::Rect, egui::Rect),
+        scale: &crate::panels::timeline::geometry::Scale,
+        p: &Project,
+        sheet_id: &SheetId,
+        playhead: f64,
+        assets: &crate::panels::timeline::paint::Assets,
+    ) {
+        if let Some(target) = self.timeline.horizontal_scrollbar(
+            self.desk.page,
+            ui,
+            rects,
+            scale,
+            p,
+            sheet_id,
+            playhead,
+            assets,
+        ) {
+            self.seek(PlayerId::Timeline, target, true);
+        }
+    }
+
+    pub(crate) fn open_takes(&mut self, c: &vidcut_project::model::Clip) {
+        if let Some(req) = self.timeline.open_takes(c) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn take_clip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let project = self.project_shared();
+        if let Some(req) = self.timeline.take_clip_menu(
+            self.desk.page,
+            project.as_deref(),
+            &self.snap.selection.clips,
+            sheet_id,
+            ui,
+        ) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn take_panel(
+        &mut self,
+        ui: &egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        layout: &crate::panels::timeline::Layout,
+    ) {
+        for req in self.timeline.take_panel(ui, p, sheet_id, layout) {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn anchored(
+        &mut self,
+        track: TrackId,
+        ends: crate::panels::timeline::trim_strips::Ends,
+    ) -> (i64, i64) {
+        self.timeline.anchored(track, ends)
+    }
+
+    pub(crate) fn trim_held(
+        &mut self,
+        ui: &egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        e: crate::panels::timeline::EditSel,
+        handles: &[(crate::panels::timeline::Side, Option<egui::Response>)],
+    ) -> crate::panels::timeline::trim_strips::Held {
+        let alone = !self.linked_selection();
+        let ripple = self.trim_ripple();
+        let ripple_fn = |id| ripple.rippling(p, sheet_id, id);
+        self.timeline
+            .trim_held(ui, p, sheet_id, e, handles, alone, &ripple_fn)
+    }
+
+    pub(crate) fn trim_dropped(
+        &mut self,
+        sheet_id: &SheetId,
+        e: crate::panels::timeline::EditSel,
+        held: crate::panels::timeline::trim_strips::Held,
+    ) {
+        if let Some((side, by)) = self.timeline.trim_dropped(e, held) {
+            self.nudge_edit(sheet_id, side, by);
+        }
+    }
+
+    pub(crate) fn trim_strips(
+        &mut self,
+        ui: &mut egui::Ui,
+        band: egui::Rect,
+        p: &Project,
+        sheet_id: &SheetId,
+        e: crate::panels::timeline::EditSel,
+    ) {
+        let alone = !self.linked_selection();
+        let ripple = self.trim_ripple();
+        let ripple_fn = |id| ripple.rippling(p, sheet_id, id);
+        let env = crate::panels::timeline::trim_strips::TrimStripsEnv {
+            alone,
+            ripple: &ripple_fn,
+            fade: self.trim_transition(p, sheet_id, e),
+            tiles: self.desk.tiles.as_deref(),
+        };
+        let out = self.timeline.trim_strips(ui, band, p, sheet_id, e, env);
+        if let Some(req) = out.send {
+            self.send_request(req);
+        }
+        if let Some((side, by)) = out.nudge {
+            self.nudge_edit(sheet_id, side, by);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
