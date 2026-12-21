@@ -439,11 +439,9 @@ impl Workspace {
             .collect()
     }
 
-    pub(super) const METER_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
-
     pub(crate) fn keep_meters_live(&self, ctx: &egui::Context, levels: &[f32]) {
         if self.sound.meters_live(levels, self.snap.timeline.playing) {
-            ctx.request_repaint_after(Self::METER_FRAME);
+            ctx.request_repaint_after(super::METER_FRAME);
         }
     }
 
@@ -730,7 +728,7 @@ impl Workspace {
             .sound
             .meters_live(&meters.mix, self.snap.timeline.playing)
         {
-            ui.ctx().request_repaint_after(Self::METER_FRAME);
+            ui.ctx().request_repaint_after(super::METER_FRAME);
         }
     }
 
@@ -872,7 +870,7 @@ impl Workspace {
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
             self.isolation_controls(sheet_id, ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);
-            if let Some(req) = self.sound.ducking_controls(ui, p, sheet_id, t) {
+            for req in self.sound.ducking_controls(ui, p, sheet_id, t) {
                 self.send_request(req);
             }
             let trim_active = t.polarity || t.trim_db != 0.0;
@@ -1563,7 +1561,7 @@ impl Workspace {
         }
         let playing = self.snap.active().playing;
         if self.sound.meters_live(&level, playing) {
-            ui.ctx().request_repaint_after(Self::METER_FRAME);
+            ui.ctx().request_repaint_after(super::METER_FRAME);
         }
     }
 }

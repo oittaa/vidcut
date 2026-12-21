@@ -224,7 +224,7 @@ impl crate::panels::pool::PoolUi {
     fn import_dropped(
         &mut self,
         has_project: bool,
-        bin: Option<String>,
+        bin: &str,
         live: &crate::bridge::Bridge,
         paths: Vec<PathBuf>,
     ) {
@@ -234,6 +234,7 @@ impl crate::panels::pool::PoolUi {
         let Some(ctx) = self.import.ctx.clone() else {
             return;
         };
+        let bin = (!bin.is_empty()).then(|| bin.to_string());
         let pending = live.scan_dropped(paths, crate::controls::video::wake(&ctx));
         self.import.scanning_drop.push((bin, pending));
     }
@@ -241,7 +242,7 @@ impl crate::panels::pool::PoolUi {
     pub(crate) fn take_dropped(
         &mut self,
         has_project: bool,
-        bin: Option<String>,
+        bin: &str,
         live: &crate::bridge::Bridge,
         ctx: &egui::Context,
     ) {
@@ -356,7 +357,7 @@ impl crate::panels::pool::PoolUi {
 
     pub(crate) fn import_window(
         &mut self,
-        bin: Option<String>,
+        bin: &str,
         env: ImportEnv<'_>,
         ctx: &egui::Context,
     ) -> Vec<Request> {
