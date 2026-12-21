@@ -118,26 +118,7 @@ struct Card {
     fraction: f64,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum LeftTab {
-    #[default]
-    Pool,
-    SyncBin,
-    Transitions,
-    Titles,
-    Effects,
-    Inspector,
-    Keyframes,
-    Hidden,
-}
-
-pub(crate) fn tab_after_click(open: LeftTab, clicked: LeftTab) -> LeftTab {
-    if open == LeftTab::Pool && clicked == LeftTab::Pool {
-        LeftTab::Hidden
-    } else {
-        clicked
-    }
-}
+pub(crate) use crate::controls::labels::tab_after_click;
 
 pub(super) struct Browser {
     pub(super) hover_scrub: bool,

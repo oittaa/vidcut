@@ -3,6 +3,8 @@ use vidcut_project::model::{MediaId, Project};
 
 use crate::controls::theme::fit;
 
+pub(crate) const SNAP_PX: f32 = 8.0;
+
 pub(crate) struct GridCell {
     pub(crate) number: Option<usize>,
     pub(crate) label: Option<String>,

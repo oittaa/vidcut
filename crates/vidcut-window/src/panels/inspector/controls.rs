@@ -73,15 +73,6 @@ pub(super) fn rate(p: &Project, c: &Clip) -> f64 {
         .as_f64()
 }
 
-pub(crate) fn plain_shape(p: &Project) -> Shape {
-    let frame = [f64::from(p.width().max(1)), f64::from(p.height().max(1))];
-    Shape {
-        frame,
-        mapped: frame,
-        crop: frame,
-    }
-}
-
 pub(crate) use crate::controls::keyframe::shape;
 
 pub(super) fn name(p: &Project, c: &Clip) -> String {

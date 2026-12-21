@@ -3,10 +3,10 @@ use vidcut_commands::{GuiPanel, LayoutPreset, MediaCommand, PoolSet, Request, Wi
 use vidcut_project::model::SheetId;
 
 use crate::bridge;
+use crate::controls::labels::LeftTab;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
 use crate::pages::edit_page::EditLeft;
-use crate::panels::library::title_browser::LeftTab;
 
 pub(crate) const KNOWN_PANELS: [&str; 27] = [
     "primaries",

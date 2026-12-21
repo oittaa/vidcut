@@ -207,8 +207,7 @@ impl Workspace {
         let list = &*self.snap.luts;
         let cleared = group(ui, "LUT", header, |ui| {
             label(ui, "Input LUT", any);
-            pick =
-                crate::panels::library::luts::combo(ui, "inspector-input-lut", list, now, 170.0).1;
+            pick = crate::controls::luts::combo(ui, "inspector-input-lut", list, now, 170.0).1;
             ui.end_row();
         });
         if cleared {

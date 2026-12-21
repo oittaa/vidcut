@@ -177,10 +177,7 @@ fn explained_by(s: &Shortcut, query: &str, bindings: &Bindings) -> bool {
 fn choices(query: &str) -> Vec<Choices> {
     [
         ("Upscaler", crate::controls::upscale::choices()),
-        (
-            "Retime Process",
-            crate::panels::timeline::retime_process::choices(),
-        ),
+        ("Retime Process", crate::controls::upscale::retime_choices()),
     ]
     .into_iter()
     .map(|(title, rows)| {
