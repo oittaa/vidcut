@@ -5,8 +5,8 @@ use vidcut_commands::{
 };
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    AudioTransition, Clip, ClipId, EffectType, GeneratorKind, GradeTool, PictureTransition,
-    PluginFormat, TrackKind,
+    AudioTransition, Clip, ClipId, EffectType, GeneratorKind, PictureTransition, PluginFormat,
+    Project, TrackKind,
 };
 use vidcut_project::plugins::PluginInfo;
 use vidcut_project::sound_sets::{NoiseReductionSet, ReverbSet};
@@ -19,12 +19,11 @@ use super::transition_browser::{
 };
 use crate::controls::dialog;
 use crate::controls::theme;
-use crate::frame::workspace::Workspace;
 use crate::panels::library::{
-    ADJUSTMENT_KEY, AUDIO_NR_KEY, AUDIO_REVERB_KEY, audio_transition_key, effect_key,
-    generator_key, plugin_key, transition_key,
+    ADJUSTMENT_KEY, AUDIO_NR_KEY, AUDIO_REVERB_KEY, LibraryAction, LibraryUi, audio_selection,
+    audio_transition_key, effect_key, generator_key, pictured_selection, plugin_key,
+    transition_key,
 };
-use crate::panels::timeline::Side;
 use vidcut_project::lookup;
 use vidcut_project::lookup::grade::GradeOf;
 
@@ -179,135 +178,148 @@ fn search_allowed(page: Page) -> bool {
     matches!(page, Page::Cut | Page::Edit | Page::Color | Page::Audio)
 }
 
-impl Workspace {
-    pub(crate) fn open_effects_search(&mut self) {
-        if !search_allowed(self.desk.page) {
+pub(crate) struct SearchEnv<'a> {
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) sheet_id: &'a SheetId,
+    pub(crate) page: Page,
+    pub(crate) position: i64,
+    pub(crate) selection: &'a [ClipId],
+    pub(crate) color_clip: Option<ClipId>,
+    pub(crate) color_target: Option<(GradeOf, u32)>,
+    pub(crate) favorites: &'a [String],
+    pub(crate) enabled_plugins: &'a [PluginInfo],
+    pub(crate) audio_only_edit: bool,
+    pub(crate) transition_params: &'a dyn Fn(&PictureTransition) -> Option<EditDissolve>,
+    pub(crate) audio_transition_params: &'a dyn Fn(AudioTransition) -> Option<EditDissolve>,
+}
+
+fn effects_search_clips(env: &SearchEnv<'_>) -> Vec<ClipId> {
+    let under = || {
+        let p = env.project?;
+        lookup::gallery::color_clip(p, env.sheet_id, env.position)
+    };
+    match env.page {
+        Page::Color => env.color_clip.into_iter().collect(),
+        Page::Cut | Page::Edit if env.selection.is_empty() => under().into_iter().collect(),
+        Page::Cut | Page::Edit => env.project.map_or_else(Vec::new, |p| {
+            pictured_selection(p, env.sheet_id, env.selection)
+        }),
+        Page::Audio | Page::Effects | Page::Export => Vec::new(),
+    }
+}
+
+fn audio_search_clips(env: &SearchEnv<'_>) -> Vec<ClipId> {
+    let Some(p) = env.project else {
+        return Vec::new();
+    };
+    let selected = audio_selection(p, env.sheet_id, env.selection);
+    if !selected.is_empty() {
+        return selected;
+    }
+    if !env.selection.is_empty() {
+        return Vec::new();
+    }
+    p.tracks(env.sheet_id)
+        .iter()
+        .filter(|t| t.kind == TrackKind::Audio && !t.locked)
+        .filter_map(|t| t.clips.under(env.position))
+        .find(|c| c.audio.is_some())
+        .map(|c| vec![c.id])
+        .unwrap_or_default()
+}
+
+fn reverb_clips(env: &SearchEnv<'_>, audio_clips: &[ClipId]) -> Vec<ClipId> {
+    let Some(p) = env.project else {
+        return Vec::new();
+    };
+    audio_clips
+        .iter()
+        .copied()
+        .filter(|&id| {
+            p.find_clip(env.sheet_id, id).is_some_and(|(ti, _)| {
+                p.tracks(env.sheet_id).at(ti).format.channels()
+                    <= vidcut_project::reverb::MOST_CHANNELS
+            })
+        })
+        .collect()
+}
+
+fn audio_dissolve_params(
+    position: i64,
+    audio_clips: &[ClipId],
+    kind: AudioTransition,
+) -> EditDissolve {
+    EditDissolve {
+        at: Some(TimeSpec::Frames(position)),
+        clips: audio_clips.iter().copied().map(ClipRef::Id).collect(),
+        picture: false,
+        sound: true,
+        audio_transition: Some(kind),
+        ..EditDissolve::default()
+    }
+}
+
+impl LibraryUi {
+    pub(crate) fn open_effects_search(&mut self, page: Page) {
+        if !search_allowed(page) {
             return;
         }
-        let s = &mut self.library.effects_search;
+        let s = &mut self.effects_search;
         s.open = true;
         s.focus = true;
         s.at = 0;
     }
 
-    fn color_effect_target(&self, sheet_id: &SheetId) -> Option<(GradeOf, u32)> {
-        if self.desk.page != Page::Color {
-            return None;
+    pub(crate) fn effects_search_window(
+        &mut self,
+        ctx: &egui::Context,
+        env: &SearchEnv<'_>,
+    ) -> Vec<LibraryAction> {
+        let mut out = Vec::new();
+        if !self.effects_search.open {
+            return out;
         }
-        let (of, _, stored) = self.grade_shown(sheet_id)?;
-        let n = self.color.current_grade_node(&stored).or(Some(1))?;
-        let d = stored.node(n)?;
-        (!d.locked && matches!(d.tool, GradeTool::Corrector(_))).then_some((of, n))
-    }
-
-    fn effects_search_clips(&self, sheet_id: &SheetId) -> Vec<ClipId> {
-        let under = || {
-            let p = self.project()?;
-            lookup::gallery::color_clip(p, sheet_id, self.snap.timeline.position)
-        };
-        match self.desk.page {
-            Page::Color => self.color_clip().into_iter().collect(),
-            Page::Cut | Page::Edit if self.snap.selection.clips.is_empty() => {
-                under().into_iter().collect()
-            }
-            Page::Cut | Page::Edit => self.pictured_selection(sheet_id),
-            Page::Audio | Page::Effects | Page::Export => Vec::new(),
-        }
-    }
-
-    fn audio_search_clips(&self, sheet_id: &SheetId) -> Vec<ClipId> {
-        let selected = self.audio_selection(sheet_id);
-        if !selected.is_empty() {
-            return selected;
-        }
-        if !self.snap.selection.clips.is_empty() {
-            return Vec::new();
-        }
-        let Some(p) = self.project() else {
-            return Vec::new();
-        };
-        let at = self.snap.timeline.position;
-        p.tracks(sheet_id)
-            .iter()
-            .filter(|t| t.kind == TrackKind::Audio && !t.locked)
-            .filter_map(|t| t.clips.under(at))
-            .find(|c| c.audio.is_some())
-            .map(|c| vec![c.id])
-            .unwrap_or_default()
-    }
-
-    fn reverb_clips(&self, sheet_id: &SheetId, audio_clips: &[ClipId]) -> Vec<ClipId> {
-        let Some(p) = self.project() else {
-            return Vec::new();
-        };
-        audio_clips
-            .iter()
-            .copied()
-            .filter(|&id| {
-                p.find_clip(sheet_id, id).is_some_and(|(ti, _)| {
-                    p.tracks(sheet_id).at(ti).format.channels()
-                        <= vidcut_project::reverb::MOST_CHANNELS
-                })
-            })
-            .collect()
-    }
-
-    fn audio_dissolve_params(&self, audio_clips: &[ClipId], kind: AudioTransition) -> EditDissolve {
-        EditDissolve {
-            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
-            clips: audio_clips.iter().copied().map(ClipRef::Id).collect(),
-            picture: false,
-            sound: true,
-            audio_transition: Some(kind),
-            ..EditDissolve::default()
-        }
-    }
-
-    pub(crate) fn effects_search_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        if !self.library.effects_search.open {
-            return;
-        }
-        let page = self.desk.page;
+        let page = env.page;
         if !search_allowed(page) {
-            self.library.effects_search.open = false;
-            return;
+            self.effects_search.open = false;
+            return out;
         }
-        let color_target = self.color_effect_target(sheet_id);
-        let clips = self.effects_search_clips(sheet_id);
+        let color_target = env.color_target.clone();
+        let clips = effects_search_clips(env);
         let audio_clips = if page == Page::Color {
             Vec::new()
         } else {
-            self.audio_search_clips(sheet_id)
+            audio_search_clips(env)
         };
-        let reverb_clips = self.reverb_clips(sheet_id, &audio_clips);
-        let plugins = if audio_clips.is_empty() {
-            Vec::new()
+        let reverb_clips = reverb_clips(env, &audio_clips);
+        let plugins: &[PluginInfo] = if audio_clips.is_empty() {
+            &[]
         } else {
-            self.sound.enabled_plugins()
+            env.enabled_plugins
         };
-        let has_video_track = self.project().is_some_and(|p| {
-            p.tracks(sheet_id)
+        let has_video_track = env.project.is_some_and(|p| {
+            p.tracks(env.sheet_id)
                 .iter()
                 .any(|t| t.kind == TrackKind::Video && t.has_clips())
         });
-        let has_audio_track = self.project().is_some_and(|p| {
-            p.tracks(sheet_id)
+        let has_audio_track = env.project.is_some_and(|p| {
+            p.tracks(env.sheet_id)
                 .iter()
                 .any(|t| t.kind == TrackKind::Audio && t.has_clips())
         });
-        let audio_only_edit = self.timeline.edit().is_some_and(|e| e.side == Side::Audio);
-        let has_selection = !self.snap.selection.clips.is_empty();
+        let audio_only_edit = env.audio_only_edit;
+        let has_selection = !env.selection.is_empty();
         let scope = match page {
             Page::Color => SearchScope {
                 video_effects: color_target.is_some(),
-                favorites_only: self.library.effects_search.favorites,
+                favorites_only: self.effects_search.favorites,
                 ..SearchScope::default()
             },
             Page::Audio => SearchScope {
                 audio_transitions: !audio_clips.is_empty() || has_audio_track,
                 audio_nr: !audio_clips.is_empty(),
                 audio_reverb: !reverb_clips.is_empty(),
-                favorites_only: self.library.effects_search.favorites,
+                favorites_only: self.effects_search.favorites,
                 ..SearchScope::default()
             },
             Page::Cut | Page::Edit => SearchScope {
@@ -326,12 +338,12 @@ impl Workspace {
                 },
                 audio_nr: !audio_clips.is_empty(),
                 audio_reverb: !reverb_clips.is_empty(),
-                favorites_only: self.library.effects_search.favorites,
+                favorites_only: self.effects_search.favorites,
             },
             Page::Effects | Page::Export => SearchScope::default(),
         };
-        let favorites = self.snap.favorite_effects.clone();
-        let s = &mut self.library.effects_search;
+        let favorites = env.favorites;
+        let s = &mut self.effects_search;
         let mut open = true;
         let mut add: Option<SearchHit> = None;
         let mut toggle_fav: Option<String> = None;
@@ -361,7 +373,7 @@ impl Workspace {
                     });
                 });
             });
-            let found = found(&s.text, &scope, &plugins, &favorites);
+            let found = found(&s.text, &scope, plugins, favorites);
             let last = found.len().saturating_sub(1);
             if s.at > last {
                 s.at = last;
@@ -428,13 +440,13 @@ impl Workspace {
             });
         });
         if let Some(key) = toggle_fav {
-            self.toggle_favorite_effect(&key);
+            out.push(LibraryAction::ToggleFavorite(key));
         }
         if add.is_some() || cancel || !open {
-            self.library.effects_search.open = false;
+            self.effects_search.open = false;
         }
         let gap = page == Page::Edit;
-        let at = self.snap.timeline.position;
+        let at = env.position;
         match add {
             Some(SearchHit::Video(_, kind)) => {
                 if let Some((of, n)) = color_target {
@@ -454,49 +466,56 @@ impl Workspace {
                             ..GradeTarget::default()
                         },
                     };
-                    self.send_request(Request::Color(ColorCommand::GradeEffectAdd {
-                        target,
-                        node: Some(n),
-                        kind,
-                    }));
+                    out.push(LibraryAction::Send(Box::new(Request::Color(
+                        ColorCommand::GradeEffectAdd {
+                            target,
+                            node: Some(n),
+                            kind,
+                        },
+                    ))));
                 } else if !clips.is_empty() {
                     let clips = OneOrMany::Many(clips.into_iter().map(ClipRef::Id).collect());
-                    self.send_request(Request::Picture(PictureCommand::EffectsAdd { clips, kind }));
+                    out.push(LibraryAction::Send(Box::new(Request::Picture(
+                        PictureCommand::EffectsAdd { clips, kind },
+                    ))));
                 }
             }
             Some(SearchHit::Generator(_, kind)) => {
-                self.send_request(Request::Picture(PictureCommand::GeneratorsAdd(
-                    GeneratorsAdd {
+                out.push(LibraryAction::Send(Box::new(Request::Picture(
+                    PictureCommand::GeneratorsAdd(GeneratorsAdd {
                         at: Some(TimeSpec::Frames(at)),
                         gap,
                         ..GeneratorsAdd::new(kind)
-                    },
-                )));
+                    }),
+                ))));
             }
             Some(SearchHit::Adjustment(_)) => {
-                self.send_request(Request::Edit(EditCommand::AdjustmentAdd {
-                    at: Some(TimeSpec::Frames(at)),
-                    duration: None,
-                    track: None,
-                    gap,
-                }));
+                out.push(LibraryAction::Send(Box::new(Request::Edit(
+                    EditCommand::AdjustmentAdd {
+                        at: Some(TimeSpec::Frames(at)),
+                        duration: None,
+                        track: None,
+                        gap,
+                    },
+                ))));
             }
             Some(SearchHit::VideoTransition(_, kind)) => {
-                let p = self
-                    .selected_transition_params(&kind)
-                    .unwrap_or_else(|| EditDissolve {
-                        at: Some(TimeSpec::Frames(at)),
-                        transition: kind,
-                        sound: false,
-                        ..EditDissolve::default()
-                    });
-                self.send_asking_request(sheet_id, Request::Edit(EditCommand::EditDissolve(p)));
+                let p = (env.transition_params)(&kind).unwrap_or_else(|| EditDissolve {
+                    at: Some(TimeSpec::Frames(at)),
+                    transition: kind,
+                    sound: false,
+                    ..EditDissolve::default()
+                });
+                out.push(LibraryAction::SendAsking(Box::new(Request::Edit(
+                    EditCommand::EditDissolve(p),
+                ))));
             }
             Some(SearchHit::AudioTransition(_, kind)) => {
-                let p = self
-                    .selected_audio_transition_params(kind)
-                    .unwrap_or_else(|| self.audio_dissolve_params(&audio_clips, kind));
-                self.send_asking_request(sheet_id, Request::Edit(EditCommand::EditDissolve(p)));
+                let p = (env.audio_transition_params)(kind)
+                    .unwrap_or_else(|| audio_dissolve_params(at, &audio_clips, kind));
+                out.push(LibraryAction::SendAsking(Box::new(Request::Edit(
+                    EditCommand::EditDissolve(p),
+                ))));
             }
             Some(SearchHit::BuiltInAudio(_, "reverb")) if !reverb_clips.is_empty() => {
                 let mut set = ClipSet::new(OneOrMany::Many(
@@ -506,7 +525,9 @@ impl Workspace {
                     on: Some(true),
                     ..ReverbSet::default()
                 }));
-                self.send_request(Request::Edit(EditCommand::ClipSet(set)));
+                out.push(LibraryAction::Send(Box::new(Request::Edit(
+                    EditCommand::ClipSet(set),
+                ))));
             }
             Some(SearchHit::BuiltInAudio(_, field)) if !audio_clips.is_empty() => {
                 if field == "noise_reduction" {
@@ -517,18 +538,23 @@ impl Workspace {
                         on: Some(true),
                         ..NoiseReductionSet::default()
                     }));
-                    self.send_request(Request::Edit(EditCommand::ClipSet(set)));
+                    out.push(LibraryAction::Send(Box::new(Request::Edit(
+                        EditCommand::ClipSet(set),
+                    ))));
                 }
             }
             Some(SearchHit::AudioPlugin(_, format, id)) if !audio_clips.is_empty() => {
                 let clips = OneOrMany::Many(audio_clips.into_iter().map(ClipRef::Id).collect());
-                self.send_request(Request::Picture(PictureCommand::PluginsAdd(PluginsAdd {
-                    format: Some(format),
-                    ..PluginsAdd::new(clips, id)
-                })));
+                out.push(LibraryAction::Send(Box::new(Request::Picture(
+                    PictureCommand::PluginsAdd(PluginsAdd {
+                        format: Some(format),
+                        ..PluginsAdd::new(clips, id)
+                    }),
+                ))));
             }
             _ => {}
         }
+        out
     }
 }
 

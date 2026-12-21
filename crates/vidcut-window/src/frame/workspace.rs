@@ -3413,6 +3413,241 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    fn apply_library_actions(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        actions: Vec<crate::panels::library::LibraryAction>,
+    ) {
+        use crate::panels::library::{LibraryAction, LibraryDrag};
+        for act in actions {
+            match act {
+                LibraryAction::Send(req) => self.send_request(*req),
+                LibraryAction::SendAsking(req) => self.send_asking_request(sheet_id, *req),
+                LibraryAction::ToggleFavorite(key) => self.toggle_favorite_effect(&key),
+                LibraryAction::AddTitle(template) => self.add_title_template(ctx, &template),
+                LibraryAction::TitlePreview(shown) => self
+                    .live
+                    .preview(crate::bridge::Preview::FreeTitle(shown.map(|t| *t))),
+                LibraryAction::ShowBins(on) => self.pages.show_bins(on),
+                LibraryAction::SetBin(bin) => self.pages.set_bin(bin),
+                LibraryAction::StartDrag(drag) => match drag {
+                    LibraryDrag::Adjustment(len, press) => {
+                        self.timeline.start_adjustment_drag(len, press)
+                    }
+                    LibraryDrag::Effect(card, press) => {
+                        self.timeline.start_effect_drag(card, press)
+                    }
+                    LibraryDrag::AudioPlugin(format, id, label, press) => self
+                        .timeline
+                        .start_audio_plugin_drag(format, id, label, press),
+                    LibraryDrag::Generator(card, len, press) => {
+                        self.timeline.start_generator_drag(card, len, press)
+                    }
+                    LibraryDrag::Transition(card, press) => {
+                        self.timeline.start_transition_drag(card, press)
+                    }
+                    LibraryDrag::AudioTransition(card, press) => {
+                        self.timeline.start_audio_transition_drag(card, press)
+                    }
+                    LibraryDrag::Title(t, press) => {
+                        if let Some(p) = self.project_shared() {
+                            self.timeline.start_title_drag(&p, *t, press);
+                        }
+                    }
+                    LibraryDrag::Look(name, press) => self.timeline.start_look_drag(name, press),
+                },
+            }
+        }
+    }
+
+    fn with_library(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        run: impl FnOnce(
+            &mut crate::panels::library::LibraryUi,
+            &crate::panels::library::LibraryEnv<'_>,
+        ) -> Vec<crate::panels::library::LibraryAction>,
+    ) {
+        let plugins = self.sound.plugins_by_category();
+        let scanning_plugins = self.sound.scanning_plugins();
+        let title_looks = self
+            .inspector
+            .looks(vidcut_settings::looks::LookKind::Titles)
+            .to_vec();
+        let subtitle_looks = self
+            .inspector
+            .looks(vidcut_settings::looks::LookKind::Subtitles)
+            .to_vec();
+        let timeline_dragging = self.timeline.drag().is_some();
+        let mut library = std::mem::take(&mut self.library);
+        let transition_params =
+            |k: &vidcut_project::model::PictureTransition| self.selected_transition_params(k);
+        let audio_transition_params =
+            |k: vidcut_project::model::AudioTransition| self.selected_audio_transition_params(k);
+        let env = crate::panels::library::LibraryEnv {
+            project: self.snap.project(),
+            sheet_id,
+            page: self.desk.page,
+            position: self.snap.timeline.position,
+            selection: &self.snap.selection.clips,
+            favorites: &self.snap.favorite_effects,
+            audio_plugins: &plugins,
+            scanning_plugins,
+            title_looks: &title_looks,
+            subtitle_looks: &subtitle_looks,
+            timeline_dragging,
+            transition_params: &transition_params,
+            audio_transition_params: &audio_transition_params,
+        };
+        let actions = run(&mut library, &env);
+        self.library = library;
+        self.apply_library_actions(sheet_id, ctx, actions);
+    }
+
+    pub(crate) fn is_favorite_effect(&self, key: &str) -> bool {
+        self.snap.favorite_effects.iter().any(|k| k == key)
+    }
+
+    pub(crate) fn toggle_favorite_effect(&self, key: &str) {
+        self.send_request(Request::Picture(
+            vidcut_commands::PictureCommand::EffectsFavorites {
+                add: None,
+                remove: None,
+                toggle: Some(key.to_string()),
+            },
+        ));
+    }
+
+    pub(crate) fn library_titles_shown(&self) -> bool {
+        use crate::panels::library::Bin;
+        let e = self.pages.edit();
+        self.desk.page == Page::Edit
+            && e.visible(crate::pages::edit_page::EditLeft::Effects)
+            && (e.bin.parts().contains(&Bin::Titles) || e.bin == Bin::Favorites)
+    }
+
+    pub(crate) fn library_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        self.pool.unfocus();
+        let bins = self.pages.edit().bins;
+        let bin = self.pages.edit().bin;
+        let ctx = ui.ctx().clone();
+        self.with_library(sheet_id, &ctx, |lib, env| lib.panel(ui, env, bins, bin));
+    }
+
+    pub(crate) fn effects_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.with_library(sheet_id, &ctx, |lib, env| lib.effects_panel(ui, env));
+    }
+
+    pub(crate) fn transitions_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.with_library(sheet_id, &ctx, |lib, env| lib.transitions_panel(ui, env));
+    }
+
+    pub(crate) fn titles_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.with_library(sheet_id, &ctx, |lib, env| lib.titles_panel(ui, env));
+    }
+
+    pub(crate) fn open_effects_search(&mut self) {
+        self.library.open_effects_search(self.desk.page);
+    }
+
+    pub(crate) fn effects_search_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        if !self.library.effects_search_open() {
+            return;
+        }
+        let color_target = if self.desk.page == Page::Color {
+            self.grade_shown(sheet_id).and_then(|(of, _, stored)| {
+                let n = self.color.current_grade_node(&stored).or(Some(1))?;
+                let d = stored.node(n)?;
+                (!d.locked && matches!(d.tool, vidcut_project::model::GradeTool::Corrector(_)))
+                    .then_some((of, n))
+            })
+        } else {
+            None
+        };
+        let color_clip = self.color_clip();
+        let enabled_plugins = self.sound.enabled_plugins();
+        let audio_only_edit = self
+            .timeline
+            .edit()
+            .is_some_and(|e| e.side == crate::panels::timeline::Side::Audio);
+        let mut library = std::mem::take(&mut self.library);
+        let transition_params =
+            |k: &vidcut_project::model::PictureTransition| self.selected_transition_params(k);
+        let audio_transition_params =
+            |k: vidcut_project::model::AudioTransition| self.selected_audio_transition_params(k);
+        let env = crate::panels::library::SearchEnv {
+            project: self.snap.project(),
+            sheet_id,
+            page: self.desk.page,
+            position: self.snap.timeline.position,
+            selection: &self.snap.selection.clips,
+            color_clip,
+            color_target,
+            favorites: &self.snap.favorite_effects,
+            enabled_plugins: &enabled_plugins,
+            audio_only_edit,
+            transition_params: &transition_params,
+            audio_transition_params: &audio_transition_params,
+        };
+        let actions = library.effects_search_window(ctx, &env);
+        self.library = library;
+        self.apply_library_actions(sheet_id, ctx, actions);
+    }
+
+    pub(crate) fn left_tabs(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (tab, label) in [
+                (LeftTab::Pool, "Media"),
+                (LeftTab::SyncBin, "Sync Bin"),
+                (LeftTab::Transitions, "Transitions"),
+                (LeftTab::Titles, "Titles"),
+                (LeftTab::Effects, "Effects"),
+                (LeftTab::Inspector, "Inspector"),
+                (LeftTab::Keyframes, "Keyframes"),
+            ] {
+                if ui.selectable_label(self.desk.left == tab, label).clicked() {
+                    self.desk.left =
+                        crate::panels::library::title_browser::tab_after_click(self.desk.left, tab);
+                    ui.ctx().request_repaint();
+                    if tab == LeftTab::SyncBin {
+                        self.show_timeline();
+                    }
+                }
+            }
+        });
+    }
+
+    pub(crate) fn add_title_template(
+        &mut self,
+        ctx: &egui::Context,
+        template: &crate::panels::library::title_browser::Template,
+    ) {
+        let mut add = template.titles_add();
+        add.at = Some(vidcut_project::time::TimeSpec::Frames(
+            self.snap.timeline.position,
+        ));
+        if self.desk.page == Page::Edit {
+            add.gap = true;
+        }
+        self.inspector
+            .add_title_after(crate::controls::ask::Ask::send_request(
+                &self.live,
+                ctx,
+                Request::Picture(vidcut_commands::PictureCommand::TitlesAdd(add)),
+            ));
+    }
+
+    pub(crate) fn end_title_hover(&mut self) {
+        if self.library.end_title_hover() {
+            self.live.preview(crate::bridge::Preview::FreeTitle(None));
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

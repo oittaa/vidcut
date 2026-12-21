@@ -3,17 +3,19 @@ use eframe::egui::{
     TextStyle, pos2, vec2,
 };
 use vidcut_commands::{EditCommand, EditDissolve, Request, TrackRef};
+use vidcut_project::model::TrackSlot;
 use vidcut_project::model::{
     AudioTransition, Course, EdgeWipe, FadeGain, Motion, PictureTransition, PushPreset,
     SlidePreset, SmoothMode, SmoothProcess, TrackKind,
 };
-use vidcut_project::model::{SheetId, TrackSlot};
 use vidcut_project::time::TimeSpec;
 
 use crate::controls::theme;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
-use crate::panels::library::{audio_transition_key, cards_area, favorite_star, transition_key};
+use crate::panels::library::{
+    LibraryAction, LibraryDrag, LibraryEnv, LibraryUi, audio_transition_key, cards_area,
+    favorite_star, transition_key,
+};
 
 type Card = (&'static str, PictureTransition);
 
@@ -196,50 +198,61 @@ fn paint(painter: &Painter, rect: Rect, kind: &PictureTransition) {
     }
 }
 
-impl Workspace {
-    fn first_audio_track(&self, sheet_id: &SheetId) -> Option<TrackRef> {
-        self.project()
-            .and_then(|p| {
-                p.tracks(sheet_id)
-                    .iter()
-                    .find(|t| t.kind == TrackKind::Audio)
-                    .map(|t| TrackRef::Id(t.id))
-            })
-            .or_else(|| TrackSlot::new(TrackKind::Audio, 1).map(TrackRef::Slot))
-    }
+fn first_audio_track(env: &LibraryEnv<'_>) -> Option<TrackRef> {
+    env.project
+        .and_then(|p| {
+            p.tracks(env.sheet_id)
+                .iter()
+                .find(|t| t.kind == TrackKind::Audio)
+                .map(|t| TrackRef::Id(t.id))
+        })
+        .or_else(|| TrackSlot::new(TrackKind::Audio, 1).map(TrackRef::Slot))
+}
 
-    pub(crate) fn transitions_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        if self.project_shared().is_none() {
+impl LibraryUi {
+    pub(crate) fn transitions_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+    ) -> Vec<LibraryAction> {
+        let mut out = Vec::new();
+        if env.project.is_none() {
             ui.label(dim("Open a project to add transitions"));
-            return;
+            return out;
         }
         ui.horizontal(|ui| {
             for (fav, label) in [(false, "All"), (true, "Favorites")] {
                 if ui
-                    .selectable_label(self.library.transitions_favorites == fav, label)
+                    .selectable_label(self.transitions_favorites == fav, label)
                     .clicked()
                 {
-                    self.library.transitions_favorites = fav;
+                    self.transitions_favorites = fav;
                 }
             }
         });
-        if !self.transitions_cards_filtered(sheet_id, ui, false, self.library.transitions_favorites)
-            && self.library.transitions_favorites
+        if !Self::transitions_cards_filtered(ui, env, false, self.transitions_favorites, &mut out)
+            && self.transitions_favorites
         {
             ui.label(dim("No Favorites"));
         }
+        out
     }
 
-    pub(super) fn transitions_cards(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, flat: bool) {
-        self.transitions_cards_filtered(sheet_id, ui, flat, false);
+    pub(super) fn transitions_cards(
+        ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
+        flat: bool,
+        out: &mut Vec<LibraryAction>,
+    ) {
+        Self::transitions_cards_filtered(ui, env, flat, false, out);
     }
 
     pub(super) fn transitions_cards_filtered(
-        &mut self,
-        sheet_id: &SheetId,
         ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
         flat: bool,
         favorites_only: bool,
+        out: &mut Vec<LibraryAction>,
     ) -> bool {
         let cell = vec2(
             CARD_WIDTH,
@@ -250,14 +263,12 @@ impl Workspace {
         let mut to_selected = None;
         let mut toggle_fav: Option<String> = None;
         let mut shown = false;
-        let can_select = |kind| self.selected_transition_params(kind).is_some();
+        let can_select = |kind| (env.transition_params)(kind).is_some();
         cards_area(ui, flat, |ui| {
             for (group, cards) in GROUPS {
                 let items: Vec<_> = cards
                     .iter()
-                    .filter(|(_, kind)| {
-                        !favorites_only || self.is_favorite_effect(transition_key(kind))
-                    })
+                    .filter(|(_, kind)| !favorites_only || env.is_favorite(transition_key(kind)))
                     .collect();
                 if items.is_empty() {
                     continue;
@@ -267,7 +278,7 @@ impl Workspace {
                 ui.horizontal_wrapped(|ui| {
                     for (label, kind) in items {
                         let key = transition_key(kind);
-                        let is_fav = self.is_favorite_effect(key);
+                        let is_fav = env.is_favorite(key);
                         ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
                             let (rect, resp) = ui.allocate_exact_size(
                                 vec2(CARD_WIDTH, CARD_HEIGHT),
@@ -310,44 +321,46 @@ impl Workspace {
             }
         });
         if let Some(key) = toggle_fav {
-            self.toggle_favorite_effect(&key);
+            out.push(LibraryAction::ToggleFavorite(key));
         }
         if let Some((card, press)) = grabbed {
-            self.timeline.start_transition_drag(card, press);
+            out.push(LibraryAction::StartDrag(LibraryDrag::Transition(
+                card, press,
+            )));
         }
         if let Some(kind) = added {
-            let at = self.snap.timeline.position;
-            self.send_asking_request(
-                sheet_id,
-                Request::Edit(EditCommand::EditDissolve(EditDissolve {
-                    at: Some(TimeSpec::Frames(at)),
+            out.push(LibraryAction::SendAsking(Box::new(Request::Edit(
+                EditCommand::EditDissolve(EditDissolve {
+                    at: Some(TimeSpec::Frames(env.position)),
                     transition: kind,
                     sound: false,
                     ..EditDissolve::default()
-                })),
-            );
+                }),
+            ))));
         }
-        if let Some(params) = to_selected.and_then(|k| self.selected_transition_params(&k)) {
-            self.send_asking_request(sheet_id, Request::Edit(EditCommand::EditDissolve(params)));
+        if let Some(params) = to_selected.and_then(|k| (env.transition_params)(&k)) {
+            out.push(LibraryAction::SendAsking(Box::new(Request::Edit(
+                EditCommand::EditDissolve(params),
+            ))));
         }
         shown
     }
 
     pub(super) fn audio_transitions_cards(
-        &mut self,
-        sheet_id: &SheetId,
         ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
         flat: bool,
+        out: &mut Vec<LibraryAction>,
     ) {
-        self.audio_transitions_cards_filtered(sheet_id, ui, flat, false);
+        Self::audio_transitions_cards_filtered(ui, env, flat, false, out);
     }
 
     pub(super) fn audio_transitions_cards_filtered(
-        &mut self,
-        sheet_id: &SheetId,
         ui: &mut egui::Ui,
+        env: &LibraryEnv<'_>,
         flat: bool,
         favorites_only: bool,
+        out: &mut Vec<LibraryAction>,
     ) -> bool {
         let cell = vec2(
             CARD_WIDTH,
@@ -358,8 +371,8 @@ impl Workspace {
         let mut to_selected = None;
         let mut toggle_fav: Option<String> = None;
         let mut shown = false;
-        let can_select = |kind| self.selected_audio_transition_params(kind).is_some();
-        let groups = filtered_audio_groups(favorites_only, |k| self.is_favorite_effect(k));
+        let can_select = |kind| (env.audio_transition_params)(kind).is_some();
+        let groups = filtered_audio_groups(favorites_only, |k| env.is_favorite(k));
         cards_area(ui, flat, |ui| {
             for (group, items) in &groups {
                 shown = true;
@@ -367,7 +380,7 @@ impl Workspace {
                 ui.horizontal_wrapped(|ui| {
                     for &(label, kind) in items {
                         let key = audio_transition_key(kind);
-                        let is_fav = self.is_favorite_effect(key);
+                        let is_fav = env.is_favorite(key);
                         ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
                             let (rect, resp) = ui.allocate_exact_size(
                                 vec2(CARD_WIDTH, CARD_HEIGHT),
@@ -410,25 +423,30 @@ impl Workspace {
             }
         });
         if let Some(key) = toggle_fav {
-            self.toggle_favorite_effect(&key);
+            out.push(LibraryAction::ToggleFavorite(key));
         }
         if let Some((card, press)) = grabbed {
-            self.timeline.start_audio_transition_drag(card, press);
+            out.push(LibraryAction::StartDrag(LibraryDrag::AudioTransition(
+                card, press,
+            )));
         }
         if let Some(kind) = added {
-            let at = self.snap.timeline.position;
-            let track = self.first_audio_track(sheet_id);
-            self.send_request(Request::Edit(EditCommand::EditDissolve(EditDissolve {
-                at: Some(TimeSpec::Frames(at)),
-                track,
-                picture: false,
-                sound: true,
-                audio_transition: Some(kind),
-                ..EditDissolve::default()
-            })));
+            let track = first_audio_track(env);
+            out.push(LibraryAction::Send(Box::new(Request::Edit(
+                EditCommand::EditDissolve(EditDissolve {
+                    at: Some(TimeSpec::Frames(env.position)),
+                    track,
+                    picture: false,
+                    sound: true,
+                    audio_transition: Some(kind),
+                    ..EditDissolve::default()
+                }),
+            ))));
         }
-        if let Some(params) = to_selected.and_then(|k| self.selected_audio_transition_params(k)) {
-            self.send_request(Request::Edit(EditCommand::EditDissolve(params)));
+        if let Some(params) = to_selected.and_then(|k| (env.audio_transition_params)(k)) {
+            out.push(LibraryAction::Send(Box::new(Request::Edit(
+                EditCommand::EditDissolve(params),
+            ))));
         }
         shown
     }
