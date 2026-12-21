@@ -1,6 +1,5 @@
 use crate::bridge::{GuiChange, GuiState, Snapshot, Strips};
 use crate::controls::theme;
-use crate::frame::shortcuts::Fired;
 use crate::panels::timeline::Side;
 use crate::panels::timeline::edits::Ripple;
 use crate::panels::timeline::gesture::Gesture;
@@ -22,7 +21,7 @@ use vidcut_project::model::{
     TrackSlot,
 };
 use vidcut_project::time::TimeSpec;
-use vidcut_settings::shortcuts::{Action, Bindings};
+use vidcut_settings::shortcuts::Action;
 
 pub(crate) use crate::controls::edit_source::EditSource;
 
@@ -269,9 +268,9 @@ impl TimelineView {
         out
     }
 
-    pub(crate) fn undo_keys(&mut self, fired: &Fired) -> Vec<Request> {
+    pub(crate) fn undo_keys(&mut self, undo: bool, redo: bool) -> Vec<Request> {
         let mut send = Vec::new();
-        if fired.pressed(Action::Undo) {
+        if undo {
             match &mut self.silence {
                 Some(d) => d.undo(),
                 None => send.push(Request::Project(ProjectCommand::HistoryUndo(
@@ -279,7 +278,7 @@ impl TimelineView {
                 ))),
             }
         }
-        if fired.pressed(Action::Redo) {
+        if redo {
             match &mut self.silence {
                 Some(d) => d.redo(),
                 None => send.push(Request::Project(ProjectCommand::HistoryRedo(
@@ -642,15 +641,14 @@ impl TimelineView {
             .filter(|&id| p.tracks(sheet_id).by_id(id).is_some());
     }
 
-    fn hold_tools(&mut self, bindings: &Bindings, fired: &Fired, input: &egui::InputState) {
+    fn hold_tools(&mut self, keys: &ToolKeys) {
         if self.drag.is_none() {
-            for (action, tool) in [
-                (Action::SelectionTool, EditTool::Selection),
-                (Action::TrimTool, EditTool::Trim),
-                (Action::BladeTool, EditTool::Blade),
+            for (action, tool, struck) in [
+                (Action::SelectionTool, EditTool::Selection, keys.selection),
+                (Action::TrimTool, EditTool::Trim, keys.trim),
+                (Action::BladeTool, EditTool::Blade, keys.blade),
             ] {
-                if fired.struck(action) {
-                    let held = crate::frame::shortcuts::held_with_extras(bindings, input, action);
+                if let Some(held) = struck {
                     self.tool_hold = held.then(|| super::ToolHold {
                         action,
                         was: self.tool_hold.map_or(self.tool, |h| h.was),
@@ -663,25 +661,22 @@ impl TimelineView {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn tool_keys(
         &mut self,
-        bindings: &Bindings,
         edit_page: bool,
         active_tab_empty: bool,
         has_selected_clips: bool,
-        fired: &Fired,
-        input: &egui::InputState,
+        keys: &ToolKeys,
     ) -> bool {
         if edit_page {
-            self.hold_tools(bindings, fired, input);
+            self.hold_tools(keys);
         }
         if let Some(mut hold) = self.tool_hold {
             hold.acted = hold.acted || self.drag.is_some();
-            if input.key_pressed(egui::Key::Escape) {
+            if keys.escape {
                 self.tool = hold.was;
                 self.tool_hold = None;
-            } else if crate::frame::shortcuts::held_with_extras(bindings, input, hold.action) {
+            } else if keys.is_held(hold.action) {
                 self.tool_hold = Some(hold);
             } else {
                 if hold.should_revert(std::time::Instant::now()) {
@@ -691,8 +686,10 @@ impl TimelineView {
             }
         }
         let mut trigger_speed = false;
-        if fired.struck(Action::ChangeSpeed) && !active_tab_empty {
-            if crate::frame::shortcuts::held_with_extras(bindings, input, Action::ChangeSpeed) {
+        if let Some(held) = keys.speed_struck
+            && !active_tab_empty
+        {
+            if held {
                 self.rate_stretch_hold = Some((std::time::Instant::now(), false));
             } else if has_selected_clips {
                 trigger_speed = true;
@@ -704,13 +701,9 @@ impl TimelineView {
                     self.drag.as_ref().map(|d| &d.drag.gesture),
                     Some(crate::panels::timeline::gesture::Gesture::RateStretch { .. })
                 );
-            if input.key_pressed(egui::Key::Escape) {
+            if keys.escape {
                 self.rate_stretch_hold = None;
-            } else if crate::frame::shortcuts::held_with_extras(
-                bindings,
-                input,
-                Action::ChangeSpeed,
-            ) {
+            } else if keys.speed_held {
                 self.rate_stretch_hold = Some((pressed, acted));
             } else {
                 self.rate_stretch_hold = None;
@@ -723,6 +716,30 @@ impl TimelineView {
             }
         }
         trigger_speed
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ToolKeys {
+    pub(crate) escape: bool,
+    pub(crate) selection: Option<bool>,
+    pub(crate) trim: Option<bool>,
+    pub(crate) blade: Option<bool>,
+    pub(crate) held_selection: bool,
+    pub(crate) held_trim: bool,
+    pub(crate) held_blade: bool,
+    pub(crate) speed_struck: Option<bool>,
+    pub(crate) speed_held: bool,
+}
+
+impl ToolKeys {
+    fn is_held(self, action: Action) -> bool {
+        match action {
+            Action::SelectionTool => self.held_selection,
+            Action::TrimTool => self.held_trim,
+            Action::BladeTool => self.held_blade,
+            _ => false,
+        }
     }
 }
 

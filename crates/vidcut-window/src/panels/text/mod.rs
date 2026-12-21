@@ -6,7 +6,6 @@ mod voices;
 
 use eframe::egui;
 use vidcut_commands::GuiPanel;
-use vidcut_settings::shortcuts::Bindings;
 
 #[derive(Default)]
 pub(crate) struct TextUi {
@@ -62,10 +61,12 @@ impl TextUi {
         ui.toggle_value(&mut self.transcription.open, "Transcription")
     }
 
-    pub(crate) fn take_keys(&mut self, ctx: &egui::Context, bindings: &Bindings) {
-        if self.transcription.over {
-            self.transcription.take_keys(ctx, bindings);
-        }
+    pub(crate) fn transcription_key_state(&self) -> Option<(bool, bool)> {
+        self.transcription.key_state()
+    }
+
+    pub(crate) fn push_transcription_keys(&mut self, keys: Vec<transcription::Pressed>) {
+        self.transcription.push_keys(keys);
     }
 
     pub(crate) fn select_sentence(&mut self) {
@@ -80,10 +81,6 @@ impl TextUi {
 
     pub(crate) fn add_after(&mut self, ask: crate::controls::ask::Ask) {
         self.adding = Some(ask);
-    }
-
-    pub(crate) fn flush(&mut self) {
-        self.transcription.window.flush();
     }
 }
 

@@ -4706,7 +4706,10 @@ impl Workspace {
             self.timeline.release_tool_holds();
             return;
         }
-        self.text.take_keys(ctx, &bindings);
+        if let Some((picking, timeline)) = self.text.transcription_key_state() {
+            let keys = take_transcription_keys(ctx, &bindings, picking, timeline);
+            self.text.push_transcription_keys(keys);
+        }
         self.sync_clips_keys(ctx);
         self.color.registers_keys(ctx);
         if self.asking() {
@@ -4945,7 +4948,8 @@ impl Workspace {
         };
         let shuttle_step = self.snap.shuttle_step;
         let pace = (shuttle_speed, shuttle_step);
-        for jkl in (self.viewer).jkl((fired, &bindings), input, shuttle_ramp, pace) {
+        let shuttle_keys = crate::frame::shortcuts::shuttle_keys(fired, &bindings, input);
+        for jkl in (self.viewer).jkl(shuttle_keys, shuttle_ramp, pace) {
             if trimming {
                 self.dynamic_jkl(sheet_id, jkl, input.time);
                 continue;
@@ -5784,8 +5788,7 @@ impl Workspace {
 
     pub(crate) fn flush(&mut self) {
         self.timeline.flush_zoom();
-        self.text.flush();
-        self.export.flush();
+        self.desk.flush_windows();
     }
 
     pub(crate) fn dress(&mut self, ctx: &egui::Context) {
@@ -8463,7 +8466,8 @@ impl Workspace {
 
     pub(crate) fn flag_keys(&self, sheet_id: &SheetId, fired: &crate::frame::shortcuts::Fired) {
         let env = self.flag_env(sheet_id);
-        for req in self.timeline.flag_keys(&env, fired) {
+        let pressed = fired.actions();
+        for req in self.timeline.flag_keys(&env, &pressed) {
             self.send_request(req);
         }
     }
@@ -9307,15 +9311,52 @@ impl Workspace {
     }
 
     pub(crate) fn sync_clips_keys(&mut self, ctx: &egui::Context) {
-        if let Some(msg) =
-            self.pool
-                .sync_clips_keys(&self.snap, &self.live, self.desk.drawer.as_ref(), ctx)
-        {
+        let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let bindings = self.snap.bindings.clone();
+        let fast = i64::from(self.snap.fast_nudge_frames.max(1));
+        let nudge: i64 = ctx.input(|i| {
+            i.events
+                .iter()
+                .map(|e| {
+                    match crate::frame::shortcuts::owner(
+                        &bindings,
+                        vidcut_settings::shortcuts::Panel::App,
+                        e,
+                    ) {
+                        Some((vidcut_settings::shortcuts::Action::TrimLeft, _)) => -1,
+                        Some((vidcut_settings::shortcuts::Action::TrimRight, _)) => 1,
+                        Some((vidcut_settings::shortcuts::Action::TrimMultiLeft, _)) => -fast,
+                        Some((vidcut_settings::shortcuts::Action::TrimMultiRight, _)) => fast,
+                        _ => 0,
+                    }
+                })
+                .sum()
+        });
+        let play_or_stop = ctx.input_mut(|i| {
+            crate::frame::shortcuts::take(
+                &bindings,
+                i,
+                vidcut_settings::shortcuts::Action::PlayOrStop,
+            )
+        });
+        if let Some(msg) = self.pool.sync_clips_keys(
+            &self.snap,
+            &self.live,
+            self.desk.drawer.as_ref(),
+            escape,
+            nudge,
+            play_or_stop,
+        ) {
             self.say(msg);
         }
     }
 
     pub(crate) fn sync_clips_window(&mut self, ctx: &egui::Context) {
+        const WINDOW: crate::frame::window::Separate = crate::frame::window::Separate {
+            title: "Sync Clips",
+            file: "window-sync-clips.json",
+            size: [980.0, 700.0],
+        };
         let sync_env = crate::panels::pool::sync_bin::SyncBinEnv {
             snap: &self.snap,
             tiles: self.desk.tiles.as_deref(),
@@ -9328,28 +9369,54 @@ impl Workspace {
             drawer: self.desk.drawer.as_ref(),
             sync_env: &sync_env,
         };
-        let colors = self.timeline_colors();
-        let snap = &self.snap;
-        let drawer = self.desk.drawer.as_ref();
-        let cells = &mut self.desk.cells;
-        let mut camera_cells = |ui: &mut egui::Ui,
-                                pictures: &[egui::Rect],
-                                p: &Project,
-                                grid_cells: &[crate::controls::grid::GridCell],
-                                speed: f64| {
-            crate::panels::viewer::camera_cells_ui(
-                ui,
-                pictures,
-                p,
-                grid_cells,
-                speed,
-                colors,
-                &snap.missing,
-                drawer,
-                cells,
-            )
-        };
-        let out = self.pool.sync_clips_window(ctx, &env, &mut camera_cells);
+        let (is_open, mut out) = self.pool.sync_clips_prepare(ctx, &env);
+        if is_open {
+            let colors = self.timeline_colors();
+            let snap = &self.snap;
+            let drawer = self.desk.drawer.as_ref();
+            let cells = &mut self.desk.cells;
+            let mut camera_cells = |ui: &mut egui::Ui,
+                                    pictures: &[egui::Rect],
+                                    p: &Project,
+                                    grid_cells: &[crate::controls::grid::GridCell],
+                                    speed: f64| {
+                crate::panels::viewer::camera_cells_ui(
+                    ui,
+                    pictures,
+                    p,
+                    grid_cells,
+                    speed,
+                    colors,
+                    &snap.missing,
+                    drawer,
+                    cells,
+                )
+            };
+            let mut open = true;
+            let mut cancel = false;
+            let owner = env.main_window;
+            let mut window = std::mem::take(&mut self.desk.sync_clips_window);
+            crate::frame::window::separate_window(
+                ctx,
+                &mut window,
+                owner,
+                &WINDOW,
+                &mut open,
+                |ui| {
+                    cancel = self
+                        .pool
+                        .sync_clips_body(ui, &env, &mut camera_cells, &mut out);
+                },
+            );
+            self.desk.sync_clips_window = window;
+            self.pool
+                .sync_clips_finish(ctx, &self.live, !open || cancel);
+            if !open || cancel {
+                self.desk.sync_clips_window.close();
+            }
+        } else {
+            self.desk.sync_clips_window.close();
+        }
         for req in out.send {
             self.send_request(req);
         }
@@ -9832,6 +9899,13 @@ impl Workspace {
     ) {
         let edit_rows = self.desk.page == Page::Edit;
         let asking = self.asking();
+        let skim_held = ui.input(|i| {
+            crate::frame::shortcuts::held(
+                &self.snap.bindings,
+                i,
+                vidcut_settings::shortcuts::Action::Skim,
+            )
+        });
         let to = self.timeline.pointer_playhead(
             ui,
             p,
@@ -9839,7 +9913,7 @@ impl Workspace {
             layout,
             edit_rows,
             asking,
-            &self.snap.bindings,
+            skim_held,
             self.snap.timeline.position,
         );
         if let Some(to) = to {
@@ -10032,7 +10106,8 @@ impl Workspace {
     pub(crate) fn multicam_keys(&self, sheet_id: &SheetId, fired: &crate::frame::shortcuts::Fired) {
         let p = self.project();
         let env = self.multicam_env(p);
-        let out = self.timeline.multicam_keys(sheet_id, fired, &env);
+        let pressed = fired.actions();
+        let out = self.timeline.multicam_keys(sheet_id, &pressed, &env);
         for req in out.send {
             self.send_request(req);
         }
@@ -10295,7 +10370,9 @@ impl Workspace {
     }
 
     pub(crate) fn undo_keys(&mut self, fired: &crate::frame::shortcuts::Fired) {
-        for req in self.timeline.undo_keys(fired) {
+        let undo = fired.pressed(vidcut_settings::shortcuts::Action::Undo);
+        let redo = fired.pressed(vidcut_settings::shortcuts::Action::Redo);
+        for req in self.timeline.undo_keys(undo, redo) {
             self.send_request(req);
         }
     }
@@ -10369,13 +10446,25 @@ impl Workspace {
         input: &egui::InputState,
     ) {
         let active_empty = self.active_tab_empty();
+        let b = &self.snap.bindings;
+        let held = |a| crate::frame::shortcuts::held_with_extras(b, input, a);
+        let struck = |a| fired.struck(a).then(|| held(a));
+        let keys = crate::panels::timeline::actions::ToolKeys {
+            escape: input.key_pressed(egui::Key::Escape),
+            selection: struck(Action::SelectionTool),
+            trim: struck(Action::TrimTool),
+            blade: struck(Action::BladeTool),
+            held_selection: held(Action::SelectionTool),
+            held_trim: held(Action::TrimTool),
+            held_blade: held(Action::BladeTool),
+            speed_struck: struck(Action::ChangeSpeed),
+            speed_held: held(Action::ChangeSpeed),
+        };
         let trigger = self.timeline.tool_keys(
-            &self.snap.bindings,
             self.desk.page == Page::Edit,
             active_empty,
             !self.snap.selection.clips.is_empty(),
-            fired,
-            input,
+            &keys,
         );
         if trigger {
             self.trigger_change_speed(sheet_id);
@@ -11124,10 +11213,14 @@ impl Workspace {
     }
 
     pub(crate) fn transcription_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        const WINDOW: crate::frame::window::Separate = crate::frame::window::Separate {
+            title: "Transcription",
+            file: "window-transcription.json",
+            size: [560.0, 620.0],
+        };
         let project = self.project_shared();
         let source_position = |f: i64| self.snap.source_position(f);
         let env = crate::panels::text::transcription::TranscriptionEnv {
-            owner: self.desk.main_window,
             project: project.as_ref(),
             viewer: self.snap.viewer,
             transcribed: &self.snap.transcribed,
@@ -11136,15 +11229,36 @@ impl Workspace {
             timeline_pos: self.snap.timeline.position,
             timeline_playing: self.snap.timeline.playing,
             fillers: &self.snap.fillers,
-            bindings: &self.snap.bindings,
             clipboard: self.snap.clipboard,
             page: self.desk.page,
             pool_bin: &self.snap.pool.bin,
             source_position: &source_position,
         };
+        let owner = self.desk.main_window;
+        let bindings = self.snap.bindings.clone();
+        let mut window = std::mem::take(&mut self.desk.transcription_window);
+        let mut show = |open: &mut bool, body: &mut dyn FnMut(&mut egui::Ui)| {
+            crate::frame::window::separate_window(ctx, &mut window, owner, &WINDOW, open, body);
+        };
+        let mut closed = false;
+        let mut close = || closed = true;
+        let mut take_keys = |kctx: &egui::Context, picking: bool, timeline: bool| {
+            take_transcription_keys(kctx, &bindings, picking, timeline)
+        };
+        let mut host = crate::panels::text::transcription::TranscriptionHost {
+            show: &mut show,
+            close: &mut close,
+            take_keys: &mut take_keys,
+        };
         let out = self
             .text
-            .transcription_window(sheet_id, ctx, &self.live, &env);
+            .transcription_window(sheet_id, ctx, &self.live, &env, &mut host);
+        drop(show);
+        drop(close);
+        if closed {
+            window.close();
+        }
+        self.desk.transcription_window = window;
         for req in out.send {
             self.send_request(req);
         }
@@ -11182,7 +11296,6 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why,
         }
@@ -11253,7 +11366,6 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why: None,
         };
@@ -11277,7 +11389,6 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why: None,
         };
@@ -11299,11 +11410,33 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why: None,
         };
-        let out = self.keys.keyframe_keys(sheet_id, ctx, &env);
+        if env.project.is_none()
+            || !self.keys.focused()
+            || !crate::panels::keyframe_editor::Editor::keys_in_view(&env)
+        {
+            return;
+        }
+        let bindings = &self.snap.bindings;
+        let mut mine: Vec<Action> = Vec::new();
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                let Some((action, repeat)) = crate::frame::shortcuts::owner(
+                    bindings,
+                    vidcut_settings::shortcuts::Panel::Keyframes,
+                    e,
+                ) else {
+                    return true;
+                };
+                if !repeat {
+                    mine.push(action);
+                }
+                false
+            });
+        });
+        let out = self.keys.keyframe_actions(sheet_id, &mine, &env);
         self.apply_key_out(sheet_id, out);
     }
 
@@ -11325,7 +11458,6 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why: None,
         };
@@ -11347,7 +11479,6 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why: None,
         };
@@ -11368,7 +11499,6 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why: None,
         };
@@ -11393,7 +11523,6 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why: None,
         };
@@ -11449,7 +11578,6 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why: grade,
         };
@@ -11463,6 +11591,11 @@ impl Workspace {
     }
 
     pub(crate) fn key_own_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        const WINDOW: crate::frame::window::Separate = crate::frame::window::Separate {
+            title: "Keyframe Editor",
+            file: "window-keyframes.json",
+            size: [900.0, 420.0],
+        };
         let project = self.project_shared();
         let env = crate::panels::keyframe_editor::panel::KeyEnv {
             project: project.as_ref(),
@@ -11476,11 +11609,29 @@ impl Workspace {
             key_window: self.pages.edit().key_window,
             key_tray: self.pages.key_tray(),
             key_clipboard: self.snap.key_clipboard,
-            bindings: &self.snap.bindings,
             owner: self.desk.main_window,
             grade_key_cmd_why: None,
         };
-        let out = self.keys.key_own_window(sheet_id, ctx, &env);
+        let mut out = crate::panels::keyframe_editor::panel::KeyOut::default();
+        if crate::panels::keyframe_editor::Editor::key_own_window_shown(&env) {
+            let owner = env.owner;
+            let mut window = std::mem::take(&mut self.desk.key_window);
+            let mut open = true;
+            crate::frame::window::separate_window(
+                ctx,
+                &mut window,
+                owner,
+                &WINDOW,
+                &mut open,
+                |ui| out.merge(self.keys.key_own_window_body(sheet_id, ui, &env)),
+            );
+            self.desk.key_window = window;
+            if !open {
+                out.set_key_window = Some(false);
+            }
+        } else {
+            self.desk.key_window.close();
+        }
         self.apply_key_out(sheet_id, out);
     }
 
@@ -11532,6 +11683,11 @@ impl Workspace {
     }
 
     pub(crate) fn export_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        const JOBS: crate::frame::window::Separate = crate::frame::window::Separate {
+            title: "Jobs",
+            file: "window-jobs.json",
+            size: [460.0, 560.0],
+        };
         let project = self.project_shared();
         let env = crate::panels::export::ExportEnv {
             project: project.as_deref(),
@@ -11545,7 +11701,26 @@ impl Workspace {
             owner: self.desk.main_window,
             pickers: self.desk.pickers.as_ref(),
         };
-        let out = self.export.export_windows(sheet_id, ctx, &self.live, &env);
+        let mut out = self.export.export_windows(sheet_id, ctx, &self.live, &env);
+        if self.export.show_jobs() {
+            let mut open = true;
+            let owner = env.owner;
+            let mut window = std::mem::take(&mut self.desk.jobs_window);
+            let mut jobs_out = crate::panels::export::ExportOut::default();
+            crate::frame::window::separate_window(
+                ctx,
+                &mut window,
+                owner,
+                &JOBS,
+                &mut open,
+                |ui| jobs_out = self.export.jobs_body(ui, &self.live, &env),
+            );
+            self.desk.jobs_window = window;
+            self.export.set_show_jobs(open);
+            out.send.extend(jobs_out.send);
+        } else {
+            self.desk.jobs_window.close();
+        }
         self.apply_export_out(out);
     }
 
@@ -12135,6 +12310,77 @@ pub(crate) struct ViewState {
 }
 
 pub(crate) use crate::controls::dialog::escape_cancels;
+
+fn take_transcription_keys(
+    kctx: &egui::Context,
+    bindings: &vidcut_settings::shortcuts::Bindings,
+    picking: bool,
+    timeline: bool,
+) -> Vec<crate::panels::text::transcription::Pressed> {
+    use crate::panels::text::transcription::Pressed;
+    use vidcut_settings::shortcuts::Panel;
+    let digit = |key: egui::Key| {
+        [
+            egui::Key::Num1,
+            egui::Key::Num2,
+            egui::Key::Num3,
+            egui::Key::Num4,
+            egui::Key::Num5,
+            egui::Key::Num6,
+            egui::Key::Num7,
+            egui::Key::Num8,
+            egui::Key::Num9,
+        ]
+        .iter()
+        .position(|k| *k == key)
+    };
+    let mut found = Vec::new();
+    kctx.input_mut(|i| {
+        i.events.retain(|e| {
+            let pressed = match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if picking && !modifiers.any() && digit(*key).is_some() => {
+                    digit(*key).map(Pressed::Pick)
+                }
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if !modifiers.any() => Some(Pressed::Clear),
+                _ => match (
+                    crate::frame::shortcuts::owner(bindings, Panel::Transcription, e),
+                    crate::frame::shortcuts::owner(bindings, Panel::App, e),
+                ) {
+                    (Some((Action::SelectSentence, false)), _) => Some(Pressed::Sentence),
+                    (_, Some((Action::Delete | Action::DeleteSelected, false))) => {
+                        Some(Pressed::Delete)
+                    }
+                    (_, Some((Action::SelectAll, _))) => Some(Pressed::All),
+                    (_, Some((Action::Copy, _))) => Some(Pressed::Copy),
+                    (_, Some((Action::Cut, _))) if timeline => Some(Pressed::Cut),
+                    (_, Some((Action::Paste, _))) if timeline => Some(Pressed::Paste),
+                    _ => None,
+                },
+            };
+            match pressed {
+                Some(k) => {
+                    if !found.contains(&k) {
+                        found.push(k);
+                    }
+                    false
+                }
+                None => true,
+            }
+        });
+    });
+    found
+}
 
 #[cfg(test)]
 pub(crate) use crate::panels::timeline::actions::follow_selection;

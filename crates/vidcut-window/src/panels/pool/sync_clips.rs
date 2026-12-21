@@ -1,12 +1,11 @@
 use crate::bridge::{SyncSound, ask};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
 use vidcut_commands::{MulticamCreate, OneOrMany, Request, TimelineCommand, WindowCommand};
 use vidcut_project::model::{AngleSync, GroupClip, GroupRow, MediaId, Project, SyncGroupId};
 use vidcut_project::tape::visible;
 use vidcut_project::time::format_timecode;
-use vidcut_settings::shortcuts::{Action, Bindings, Panel};
 
 use super::sync_bin::Film;
 use crate::controls::ask::Ask;
@@ -18,16 +17,10 @@ use crate::controls::theme;
 use crate::controls::theme::ACTIVE_ANGLE;
 use crate::controls::theme::dim;
 use crate::controls::theme::fit;
-use crate::frame::shortcuts::{owner, take};
 use vidcut_project::lookup::multicam::{
     SyncOpen, drop_clip, lock_lined_up, row_camera, row_file_at, ruler_start, settle, shift_clip,
 };
 
-const WINDOW: crate::frame::window::Separate = crate::frame::window::Separate {
-    title: "Sync Clips",
-    file: "window-sync-clips.json",
-    size: [980.0, 700.0],
-};
 const RULER: f32 = 22.0;
 const RULER_LABEL: f32 = 70.0;
 const NUMBER: f32 = 26.0;
@@ -63,7 +56,6 @@ struct Lane {
 #[derive(Default)]
 pub(super) struct SyncClips {
     pub(super) open: bool,
-    window: crate::frame::window::Tool,
     group: Option<SyncGroupId>,
     bin: String,
     files: Vec<MediaId>,
@@ -198,16 +190,6 @@ impl SyncClips {
     }
 }
 
-fn nudge_of(b: &Bindings, event: &egui::Event, fast: i64) -> i64 {
-    match owner(b, Panel::App, event) {
-        Some((Action::TrimLeft, _)) => -1,
-        Some((Action::TrimRight, _)) => 1,
-        Some((Action::TrimMultiLeft, _)) => -fast,
-        Some((Action::TrimMultiRight, _)) => fast,
-        _ => 0,
-    }
-}
-
 pub(crate) struct SyncClipsEnv<'a> {
     pub(crate) live: &'a crate::bridge::Bridge,
     pub(crate) snap: &'a crate::bridge::Snapshot,
@@ -324,12 +306,14 @@ impl crate::panels::pool::PoolUi {
         snap: &crate::bridge::Snapshot,
         live: &crate::bridge::Bridge,
         drawer: Option<&crate::controls::video::Drawer>,
-        ctx: &egui::Context,
+        escape: bool,
+        nudge: i64,
+        play_or_stop: bool,
     ) -> Option<String> {
         if !self.sync_clips.open {
             return None;
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+        if escape {
             if self.sync_clips.failed.is_empty() {
                 self.close_sync_clips(live);
             } else {
@@ -337,15 +321,12 @@ impl crate::panels::pool::PoolUi {
             }
             return None;
         }
-        let bindings = snap.bindings.clone();
-        let fast = i64::from(snap.fast_nudge_frames.max(1));
-        let nudge: i64 = ctx.input(|i| i.events.iter().map(|e| nudge_of(&bindings, e, fast)).sum());
         if nudge != 0
             && let Some(p) = snap.project()
         {
             self.sync_clips.nudge(p, nudge);
         }
-        if ctx.input_mut(|i| take(&bindings, i, Action::PlayOrStop)) {
+        if play_or_stop {
             if self.sync_clips.playing {
                 self.sync_clips.stop();
             } else {
@@ -505,44 +486,55 @@ impl crate::panels::pool::PoolUi {
         self.sync_clips.waiting = Some((Waiting::Save, ask));
     }
 
-    pub(crate) fn sync_clips_window(
+    pub(crate) fn sync_clips_prepare(
         &mut self,
         ctx: &egui::Context,
         env: &SyncClipsEnv<'_>,
-        camera_cells: &mut CameraCellsDraw<'_>,
-    ) -> SyncClipsOut {
+    ) -> (bool, SyncClipsOut) {
         let mut out = SyncClipsOut::default();
         self.sync_clips_answer(env.live, env.snap.project(), &mut out);
         if !self.sync_clips.open {
-            return out;
+            return (false, out);
         }
         let Some(p) = env.snap.project() else {
             self.close_sync_clips(env.live);
-            return out;
+            return (false, out);
         };
         self.sync_clips_follow(ctx, p, &mut out);
-        let mut open = true;
-        let mut cancel = false;
-        let owner = env.main_window;
-        let mut window = std::mem::take(&mut self.sync_clips.window);
-        crate::frame::window::separate_window(ctx, &mut window, owner, &WINDOW, &mut open, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            self.sync_clips_pictures(ui, p, camera_cells);
-            self.sync_clips_bar(ui, p, env, &mut out);
-            let least = RULER + self.sync_clips.rows.len() as f32 * LEAST_ROW;
-            let height = (ui.available_height() - FOOTER).max(least);
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-            self.sync_clips_rows(ui, rect, p, env.sync_env);
-            cancel = self.sync_clips_footer(ui, env.live);
-        });
-        self.sync_clips.window = window;
-        if !open || cancel {
-            self.close_sync_clips(env.live);
-            return out;
+        (true, out)
+    }
+
+    pub(crate) fn sync_clips_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &SyncClipsEnv<'_>,
+        camera_cells: &mut CameraCellsDraw<'_>,
+        out: &mut SyncClipsOut,
+    ) -> bool {
+        let Some(p) = env.snap.project() else {
+            return true;
+        };
+        ui.spacing_mut().item_spacing.y = 8.0;
+        self.sync_clips_pictures(ui, p, camera_cells);
+        self.sync_clips_bar(ui, p, env, out);
+        let least = RULER + self.sync_clips.rows.len() as f32 * LEAST_ROW;
+        let height = (ui.available_height() - FOOTER).max(least);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        self.sync_clips_rows(ui, rect, p, env.sync_env);
+        self.sync_clips_footer(ui, env.live)
+    }
+
+    pub(crate) fn sync_clips_finish(
+        &mut self,
+        ctx: &egui::Context,
+        live: &crate::bridge::Bridge,
+        closed: bool,
+    ) {
+        if closed {
+            self.close_sync_clips(live);
+            return;
         }
         self.sync_clips_failed(ctx);
-        out
     }
 
     fn sync_clips_pictures(
@@ -876,11 +868,8 @@ impl crate::panels::pool::PoolUi {
         if let Some(sound) = s.sound.take() {
             live.release_sync_sound(sound);
         }
-        s.window.close();
-        let window = std::mem::take(&mut s.window);
         self.sync_clips = SyncClips {
             solo: s.solo,
-            window,
             ..SyncClips::default()
         };
     }

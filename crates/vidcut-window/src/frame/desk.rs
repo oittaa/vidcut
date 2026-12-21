@@ -15,6 +15,10 @@ pub(crate) struct Desk {
     pub(crate) tiles: Option<Box<dyn crate::bridge::Strips>>,
     pub(crate) page: vidcut_commands::Page,
     pub(crate) asked: bool,
+    pub(crate) jobs_window: crate::frame::window::Tool,
+    pub(crate) key_window: crate::frame::window::Tool,
+    pub(crate) sync_clips_window: crate::frame::window::Tool,
+    pub(crate) transcription_window: crate::frame::window::Tool,
 }
 
 impl Desk {
@@ -36,6 +40,15 @@ impl Desk {
             folders: crate::controls::folders::Folders::load(),
             tiles: Some(tiles),
             page: Default::default(),
+            jobs_window: Default::default(),
+            key_window: Default::default(),
+            sync_clips_window: Default::default(),
+            transcription_window: Default::default(),
         }
+    }
+
+    pub(crate) fn flush_windows(&mut self) {
+        self.jobs_window.flush();
+        self.transcription_window.flush();
     }
 }

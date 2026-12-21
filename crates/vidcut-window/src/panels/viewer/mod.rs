@@ -24,7 +24,7 @@ use vidcut_commands::{
 use vidcut_project::model::{MarkPart, Marks, Media, MediaId, Project, TrackKind, TrackSlot};
 use vidcut_project::time::{DurationSpec, Rational, TimeSpec, parse_frame_number};
 use vidcut_settings::preferences::GuidesPatch;
-use vidcut_settings::shortcuts::{Action, Bindings};
+use vidcut_settings::shortcuts::Action;
 
 use crate::bridge::CellLook;
 use crate::bridge::{PlayerId, seek_frame};
@@ -33,7 +33,6 @@ use crate::controls::text::elide;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::controls::theme::marker_color;
-use crate::frame::shortcuts::Fired;
 use vidcut_project::lookup::implied::{Implied, retimed};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2431,12 +2430,11 @@ impl ViewerUi {
 
     pub(crate) fn jkl(
         &mut self,
-        (fired, bindings): (&Fired, &Bindings),
-        input: &egui::InputState,
+        keys: shuttle::ShuttleKeys,
         ramp: bool,
         (speed, step): (f64, f64),
     ) -> Vec<shuttle::Jkl> {
-        (self.shuttle).input_with(fired, bindings, input, ramp, speed, step)
+        (self.shuttle).input_with(keys, ramp, speed, step)
     }
 
     pub(crate) fn repaint_for_jkl(&self, ctx: &egui::Context, now: f64) {

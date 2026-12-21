@@ -1,8 +1,19 @@
+#[cfg(test)]
 use eframe::egui;
 use vidcut_commands::{Request, WindowCommand};
+#[cfg(test)]
 use vidcut_settings::shortcuts::{Action, Bindings};
 
+#[cfg(test)]
 use crate::frame::shortcuts::{Fired, held};
+
+pub(crate) struct ShuttleKeys {
+    pub(crate) pressed: Vec<f64>,
+    pub(crate) stop: bool,
+    pub(crate) backward: bool,
+    pub(crate) forward: bool,
+    pub(crate) now: f64,
+}
 
 pub(super) const HOLD: f64 = 0.25;
 pub(super) const SLOW: f64 = 0.5;
@@ -117,30 +128,19 @@ impl Shuttle {
         out
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn input_with(
         &mut self,
-        fired: &Fired,
-        b: &Bindings,
-        input: &egui::InputState,
+        keys: ShuttleKeys,
         ramp_enabled: bool,
         current_speed: f64,
         step: f64,
     ) -> Vec<Jkl> {
-        let pressed: Vec<f64> = fired
-            .iter()
-            .filter_map(|(action, repeat)| match (action, repeat) {
-                (Action::PlayForward, false) => Some(1.0),
-                (Action::PlayBackward, false) => Some(-1.0),
-                _ => None,
-            })
-            .collect();
         self.keys_with(
-            &pressed,
-            held(b, input, Action::Stop),
-            held(b, input, Action::PlayBackward),
-            held(b, input, Action::PlayForward),
-            input.time,
+            &keys.pressed,
+            keys.stop,
+            keys.backward,
+            keys.forward,
+            keys.now,
             ramp_enabled,
             current_speed,
             step,
@@ -182,7 +182,26 @@ impl Shuttle {
 
     fn input(&mut self, b: &Bindings, input: &egui::InputState) -> Vec<Jkl> {
         let fired = Fired::of(b, input);
-        self.input_with(&fired, b, input, false, 0.0, 2.0)
+        let pressed: Vec<f64> = fired
+            .iter()
+            .filter_map(|(action, repeat)| match (action, repeat) {
+                (Action::PlayForward, false) => Some(1.0),
+                (Action::PlayBackward, false) => Some(-1.0),
+                _ => None,
+            })
+            .collect();
+        self.input_with(
+            ShuttleKeys {
+                pressed,
+                stop: held(b, input, Action::Stop),
+                backward: held(b, input, Action::PlayBackward),
+                forward: held(b, input, Action::PlayForward),
+                now: input.time,
+            },
+            false,
+            0.0,
+            2.0,
+        )
     }
 }
 

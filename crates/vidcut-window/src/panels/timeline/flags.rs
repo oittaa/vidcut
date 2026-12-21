@@ -7,7 +7,6 @@ use vidcut_project::model::{ClipId, MediaId, Project, SheetId};
 use vidcut_settings::shortcuts::Action;
 
 use crate::controls::theme;
-use crate::frame::shortcuts::Fired;
 use crate::panels::timeline::paint::marker_color;
 use vidcut_project::lookup::MARKER_COLORS;
 
@@ -151,15 +150,15 @@ impl crate::panels::timeline::TimelineView {
         (response, send)
     }
 
-    pub(crate) fn flag_keys(&self, env: &FlagEnv<'_>, fired: &Fired) -> Vec<Request> {
+    pub(crate) fn flag_keys(&self, env: &FlagEnv<'_>, pressed: &[Action]) -> Vec<Request> {
         let mut send = Vec::new();
-        if fired.pressed(Action::AddFlag)
+        if pressed.contains(&Action::AddFlag)
             && let Some(req) = add_flag_request(env, &self.options.flag_color)
         {
             send.push(req);
         }
         for (color, action) in MARKER_COLORS.iter().zip(Action::FLAGS) {
-            if fired.pressed(action)
+            if pressed.contains(&action)
                 && let Some(req) = add_flag_request(env, color)
             {
                 send.push(req);

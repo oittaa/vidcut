@@ -686,20 +686,6 @@ pages/layouts.rs upward
 pages/mod.rs upward
 pages/palette.rs upward
 pages/screens.rs upward
-panels/export/mod.rs upward
-panels/keyframe_editor/model.rs upward
-panels/keyframe_editor/panel.rs upward
-panels/pool/sync_clips.rs upward
-panels/pool/timelines.rs upward
-panels/text/transcription.rs upward
-panels/timeline/actions.rs upward
-panels/timeline/flags.rs upward
-panels/timeline/mod.rs upward
-panels/timeline/multicam.rs upward
-panels/timeline/paint.rs upward
-panels/timeline/view.rs upward
-panels/viewer/mod.rs upward
-panels/viewer/shuttle.rs upward
 STEP26_ALLOW
 win_layer_err=$(
   py=$(command -v python3 || command -v python); "$py" - "$tmp_check/step26_allow" <<'PY'
