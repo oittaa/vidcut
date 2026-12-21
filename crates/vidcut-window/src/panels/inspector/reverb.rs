@@ -1,8 +1,7 @@
-use std::ops::RangeInclusive;
-use vidcut_project::model::SheetId;
-
 use eframe::egui::{self, RichText};
-use vidcut_project::model::{ClipId, Reverb};
+use std::ops::RangeInclusive;
+use vidcut_commands::Request;
+use vidcut_project::model::{ClipId, Project, Reverb, SheetId};
 use vidcut_project::reverb::{
     self, BRIGHTNESS, DISTANCE_M, DRY_WET, HIGH_FREQ_HZ, LEVEL_DB, LEVEL_OFF, LOW_FREQ_HZ,
     MODULATION, PRE_DELAY_MS, REVERB_TIME_MS, ROOM_HEIGHT_M, ROOM_LENGTH_M, ROOM_WIDTH_M, TONE_DB,
@@ -10,9 +9,8 @@ use vidcut_project::reverb::{
 use vidcut_project::sound_sets::ReverbSet;
 
 use crate::controls::dialog;
-use crate::controls::inserts::{Applies, CopiedEffect};
+use crate::controls::inserts::Applies;
 use crate::controls::number::Number;
-use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone)]
 pub(super) struct ReverbDialog {
@@ -77,30 +75,36 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
-impl Workspace {
-    pub(super) fn open_reverb(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
-        let stored = self.project_shared().and_then(|p| {
+impl crate::panels::inspector::Inspector {
+    pub(crate) fn open_reverb(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        clips: Vec<ClipId>,
+    ) {
+        let stored = project.and_then(|p| {
             let clip = p.clip(sheet_id, *clips.first()?)?;
             clip.audio.as_ref()?.reverb
         });
         let settings = stored.unwrap_or_else(reverb::first);
-        self.inspector
-            .open_reverb_with(Applies::Clips(clips), settings);
+        self.open_reverb_with(Applies::Clips(clips), settings);
     }
 
-    pub(crate) fn reverb_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.inspector.reverb.take() else {
-            return;
+    pub(crate) fn reverb_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        pasted: Option<Reverb>,
+    ) -> (Option<Reverb>, Option<Request>) {
+        let Some(mut d) = self.reverb.take() else {
+            return (None, None);
         };
-        if d.applies.gone(sheet_id, self.project_shared().as_deref()) {
-            return;
+        if d.applies.gone(sheet_id, project) {
+            return (None, None);
         }
         let (mut open, mut done, mut apply) = (true, false, false);
         let mut copy_effect = false;
-        let pasted = match self.sound.copied_effect() {
-            Some(CopiedEffect::Reverb(s)) => Some(*s),
-            _ => None,
-        };
         dialog::window(ctx, "Reverb", &mut open, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(egui_phosphor::regular::DOTS_THREE, |ui| {
@@ -209,10 +213,8 @@ impl Workspace {
                 done = ui.button("Cancel").clicked();
             });
         });
-        if copy_effect {
-            self.sound.copy_effect(CopiedEffect::Reverb(d.settings));
-        }
-        if apply {
+        let copy = copy_effect.then_some(d.settings);
+        let send = apply.then(|| {
             let r = &d.settings;
             let set = ReverbSet {
                 on: Some(r.on),
@@ -237,15 +239,14 @@ impl Workspace {
                 early_db: Some(r.early_db),
                 late_db: Some(r.late_db),
             };
-            self.send_request(d.applies.reverb(set));
-        }
+            d.applies.reverb(set)
+        });
         if open && !done && !apply {
-            self.inspector.reverb = Some(d);
+            self.reverb = Some(d);
         }
+        (copy, send)
     }
-}
 
-impl crate::panels::inspector::Inspector {
     pub(crate) fn open_reverb_with(&mut self, applies: Applies, settings: Reverb) {
         self.reverb = Some(ReverbDialog { applies, settings });
     }

@@ -6193,6 +6193,126 @@ impl Workspace {
             self.send_request(req);
         }
     }
+
+    pub(crate) fn open_noise(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
+        let project = self.project_shared();
+        self.inspector
+            .open_noise(project.as_deref(), sheet_id, clips);
+    }
+
+    pub(crate) fn noise_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let pasted = match self.sound.copied_effect() {
+            Some(crate::controls::inserts::CopiedEffect::NoiseReduction(s)) => Some(*s),
+            _ => None,
+        };
+        let (copy, send) = self
+            .inspector
+            .noise_window(project.as_deref(), sheet_id, ctx, pasted);
+        if let Some(s) = copy {
+            self.sound
+                .copy_effect(crate::controls::inserts::CopiedEffect::NoiseReduction(s));
+        }
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn open_reverb(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
+        let project = self.project_shared();
+        self.inspector
+            .open_reverb(project.as_deref(), sheet_id, clips);
+    }
+
+    pub(crate) fn reverb_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        let pasted = match self.sound.copied_effect() {
+            Some(crate::controls::inserts::CopiedEffect::Reverb(s)) => Some(*s),
+            _ => None,
+        };
+        let (copy, send) = self
+            .inspector
+            .reverb_window(project.as_deref(), sheet_id, ctx, pasted);
+        if let Some(s) = copy {
+            self.sound
+                .copy_effect(crate::controls::inserts::CopiedEffect::Reverb(s));
+        }
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn open_path_settings(&mut self, id: TrackId) -> Result<(), String> {
+        let project = self.project_shared();
+        self.inspector.open_path_settings(project.as_deref(), id)
+    }
+
+    pub(crate) fn path_settings_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let project = self.project_shared();
+        for req in self
+            .inspector
+            .path_settings_window(project.as_deref(), sheet_id, ctx)
+        {
+            self.send_request(req);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn text_plus_typing(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: egui::Rect,
+        (clip, comp): (
+            vidcut_project::model::Timed<&vidcut_project::model::Clip>,
+            &vidcut_project::model::Composition,
+        ),
+        size: (u32, u32),
+    ) {
+        let project = self.project_shared();
+        let env = crate::panels::inspector::text_plus_text::TextPlusEnv {
+            project: project.as_deref(),
+            at: self.page_at(sheet_id),
+            fonts: self.fonts(),
+            nodes: self.color.nodes(),
+        };
+        for req in
+            self.inspector
+                .text_plus_typing(env, sheet_id, ui, resp, picture, (clip, comp), size)
+        {
+            self.send_request(req);
+        }
+    }
+
+    pub(crate) fn type_text_plus_text(&mut self, sheet_id: &SheetId) -> Result<(), String> {
+        let project = self.project_shared();
+        let at = self.page_at(sheet_id);
+        let page_clip = self.page_clip(sheet_id);
+        let nodes = self.color.nodes().to_vec();
+        let send = self.inspector.type_text_plus_text(
+            project.as_deref(),
+            sheet_id,
+            at,
+            page_clip,
+            &nodes,
+        )?;
+        for req in send {
+            self.send_request(req);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop_text_plus_text(&mut self, sheet_id: &SheetId) {
+        let project = self.project_shared();
+        let at = self.page_at(sheet_id);
+        for req in self
+            .inspector
+            .stop_text_plus_text(project.as_deref(), sheet_id, at)
+        {
+            self.send_request(req);
+        }
+    }
 }
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;

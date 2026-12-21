@@ -1,5 +1,5 @@
 use std::time::Instant;
-use vidcut_project::model::{SheetId, TrackId};
+use vidcut_project::model::{Project, SheetId, TrackId};
 
 use eframe::egui;
 use vidcut_commands::{AnyTrackRef, Request, TimelineCommand, TrackSet};
@@ -9,7 +9,6 @@ use crate::controls::dialog;
 use crate::controls::equalizer::Draft;
 use crate::controls::kept::landing;
 use crate::controls::number::Number;
-use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct PathSettingsUi {
@@ -17,9 +16,13 @@ pub(super) struct PathSettingsUi {
     trim: Option<Draft<f64, TrackId>>,
 }
 
-impl Workspace {
-    pub(crate) fn open_path_settings(&mut self, id: TrackId) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
+impl crate::panels::inspector::Inspector {
+    pub(crate) fn open_path_settings(
+        &mut self,
+        project: Option<&Project>,
+        id: TrackId,
+    ) -> Result<(), String> {
+        let p = project.ok_or("Open a project first")?;
         let t = p
             .tracks(&p.open_sheet())
             .by_id(id)
@@ -27,27 +30,33 @@ impl Workspace {
         if !t.has_sound() {
             return Err(format!("{} has no sound", t.place()));
         }
-        self.inspector.path_settings = PathSettingsUi {
+        self.path_settings = PathSettingsUi {
             open: Some(id),
             trim: None,
         };
         Ok(())
     }
 
-    pub(crate) fn path_settings_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.inspector.path_settings.open else {
-            return;
+    pub(crate) fn path_settings_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+    ) -> Vec<Request> {
+        let mut send = Vec::new();
+        let Some(id) = self.path_settings.open else {
+            return send;
         };
-        let Some(p) = self.project_shared() else {
-            return;
+        let Some(p) = project else {
+            return send;
         };
         let Some(t) = p.tracks(sheet_id).by_id(id).filter(|t| t.has_sound()) else {
-            self.inspector.path_settings = PathSettingsUi::default();
-            return;
+            self.path_settings = PathSettingsUi::default();
+            return send;
         };
         let place = t.place();
         let name = t.name.clone().unwrap_or(place);
-        let draft = self.inspector.path_settings.trim.take().filter(|d| {
+        let draft = self.path_settings.trim.take().filter(|d| {
             d.owners == [id]
                 && d.since
                     .is_none_or(|s| landing(d.to, s.elapsed(), d.from, t.trim_db).is_some())
@@ -110,27 +119,27 @@ impl Workspace {
             since,
         };
         if reset {
-            self.inspector.path_settings.trim =
+            self.path_settings.trim =
                 (t.trim_db != 0.0).then(|| draft_of(t.trim_db, 0.0, Some(Instant::now())));
             let mut cmd = TrackSet::new(AnyTrackRef::Id(id.into()));
             cmd.polarity = Some(false);
             cmd.trim_db = Some(0.0);
             cmd.effects_in = Some(true);
-            self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
+            send.push(Request::Timeline(TimelineCommand::TrackSet(cmd)));
         } else {
             if polarity != t.polarity {
                 let mut cmd = TrackSet::new(AnyTrackRef::Id(id.into()));
                 cmd.polarity = Some(polarity);
-                self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
+                send.push(Request::Timeline(TimelineCommand::TrackSet(cmd)));
             }
             if insert_on != t.effects_in {
                 let mut cmd = TrackSet::new(AnyTrackRef::Id(id.into()));
                 cmd.effects_in = Some(insert_on);
-                self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
+                send.push(Request::Timeline(TimelineCommand::TrackSet(cmd)));
             }
             let rounded = (trim * 10.0).round() / 10.0;
             let rounded = if rounded == 0.0 { 0.0 } else { rounded };
-            self.inspector.path_settings.trim = if held_trim {
+            self.path_settings.trim = if held_trim {
                 Some(draft_of(t.trim_db, rounded, None))
             } else if commit_trim
                 && (rounded != shown || draft.as_ref().is_some_and(|d| d.since.is_none()))
@@ -138,7 +147,7 @@ impl Workspace {
                 if rounded != t.trim_db {
                     let mut cmd = TrackSet::new(AnyTrackRef::Id(id.into()));
                     cmd.trim_db = Some(rounded);
-                    self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
+                    send.push(Request::Timeline(TimelineCommand::TrackSet(cmd)));
                     Some(draft_of(t.trim_db, rounded, Some(Instant::now())))
                 } else {
                     None
@@ -148,12 +157,11 @@ impl Workspace {
             };
         }
         if !open || close {
-            self.inspector.path_settings = PathSettingsUi::default();
+            self.path_settings = PathSettingsUi::default();
         }
+        send
     }
-}
 
-impl crate::panels::inspector::Inspector {
     pub(crate) fn close_path_settings(&mut self) {
         self.path_settings = PathSettingsUi::default();
     }

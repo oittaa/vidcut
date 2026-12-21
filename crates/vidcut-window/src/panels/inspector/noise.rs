@@ -1,16 +1,14 @@
 use eframe::egui;
 use vidcut_commands::Request;
-use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, NoiseReduction};
+use vidcut_project::model::{ClipId, NoiseReduction, Project, SheetId};
 use vidcut_project::noise_reduction::{
     self, ATTACK_MS, DRY_WET, FREQUENCY_SMOOTHING, LEVEL_DB, RATIO, SENSITIVITY_DB, THRESHOLD_DB,
 };
 use vidcut_project::sound_sets::NoiseReductionSet;
 
 use crate::controls::dialog;
-use crate::controls::inserts::{Applies, CopiedEffect};
+use crate::controls::inserts::Applies;
 use crate::controls::number::Number;
-use crate::frame::workspace::Workspace;
 
 #[derive(Debug, Clone)]
 pub(super) struct NoiseDialog {
@@ -61,30 +59,36 @@ fn number(
     });
 }
 
-impl Workspace {
-    pub(super) fn open_noise(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
-        let stored = self.project_shared().and_then(|p| {
+impl crate::panels::inspector::Inspector {
+    pub(crate) fn open_noise(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        clips: Vec<ClipId>,
+    ) {
+        let stored = project.and_then(|p| {
             let clip = p.clip(sheet_id, *clips.first()?)?;
             clip.audio.as_ref()?.noise_reduction
         });
         let settings = stored.unwrap_or_else(noise_reduction::first);
-        self.inspector
-            .open_noise_with(Applies::Clips(clips), settings);
+        self.open_noise_with(Applies::Clips(clips), settings);
     }
 
-    pub(crate) fn noise_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(mut d) = self.inspector.noise.take() else {
-            return;
+    pub(crate) fn noise_window(
+        &mut self,
+        project: Option<&Project>,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        pasted: Option<NoiseReduction>,
+    ) -> (Option<NoiseReduction>, Option<Request>) {
+        let Some(mut d) = self.noise.take() else {
+            return (None, None);
         };
-        if d.applies.gone(sheet_id, self.project_shared().as_deref()) {
-            return;
+        if d.applies.gone(sheet_id, project) {
+            return (None, None);
         }
         let (mut open, mut done, mut apply) = (true, false, false);
         let mut copy_effect = false;
-        let pasted = match self.sound.copied_effect() {
-            Some(CopiedEffect::NoiseReduction(s)) => Some(*s),
-            _ => None,
-        };
         dialog::window(ctx, "Noise Reduction", &mut open, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(egui_phosphor::regular::DOTS_THREE, |ui| {
@@ -138,20 +142,14 @@ impl Workspace {
                 done = ui.button("Cancel").clicked();
             });
         });
-        if copy_effect {
-            self.sound
-                .copy_effect(CopiedEffect::NoiseReduction(d.settings));
-        }
-        if apply {
-            self.send_request(d.request());
-        }
+        let copy = copy_effect.then_some(d.settings);
+        let send = apply.then(|| d.request());
         if open && !done && !apply {
-            self.inspector.noise = Some(d);
+            self.noise = Some(d);
         }
+        (copy, send)
     }
-}
 
-impl crate::panels::inspector::Inspector {
     pub(crate) fn open_noise_with(&mut self, applies: Applies, settings: NoiseReduction) {
         self.noise = Some(NoiseDialog { applies, settings });
     }
