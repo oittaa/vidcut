@@ -1,6 +1,5 @@
 pub(crate) mod bypass;
 pub mod encode;
-pub mod loudness;
 pub(crate) mod openexr;
 #[cfg(feature = "dev-tools")]
 pub use openexr::round_trip_still;
@@ -593,6 +592,7 @@ pub fn run(
         },
         shots.as_deref(),
         &[],
+        &[],
         available,
         None,
         &none,
@@ -756,6 +756,7 @@ pub fn run_controlled(
     numbering: Numbering,
     hdr10plus_shots: Option<&[ShotHdr10Plus]>,
     more: &[More],
+    measured_loudness: &[vidcut_project::analysis::Loudness],
     available: &Availability,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     subtitles: &Subtitles,
@@ -836,6 +837,7 @@ pub fn run_controlled(
         &plan,
         first,
         &targets,
+        measured_loudness,
         available,
         decoder,
         subtitles,
@@ -2017,6 +2019,7 @@ fn encode(
     plan: &RenderPlan,
     first: Target,
     more: &[Target],
+    measured_loudness: &[vidcut_project::analysis::Loudness],
     available: &Availability,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     subs: &Subtitles,
@@ -2328,7 +2331,7 @@ fn encode(
                 .map(|(t, o)| (t.0, o.spec.channels))
                 .collect();
             let declick = if settings.declick { DECLICK_MS } else { 0 };
-            vidcut_ai::isolate::check(plan)?;
+            vidcut_render::audio::check_voice_isolation(plan)?;
             let mut mix = AudioMix::planned_cached(
                 plan,
                 plan.sample_rate,
@@ -2341,15 +2344,17 @@ fn encode(
             mix.skip_lead(plan)?;
             let any_normalized = tracks.iter().any(|t| t.2);
             let measured = match a.loudness.filter(|_| any_normalized) {
-                Some(_) => loudness::tracks_loudness(
-                    plan,
-                    &heard,
-                    declick,
-                    Some(control),
-                    plugins,
-                    caches,
-                )?,
-                None => Vec::new(),
+                Some(_) => {
+                    if measured_loudness.len() != heard.len() {
+                        return Err(Error::Invalid(format!(
+                            "{} loudness measurements for {} audio tracks",
+                            measured_loudness.len(),
+                            heard.len()
+                        )));
+                    }
+                    measured_loudness
+                }
+                None => &[],
             };
             for (k, (o, &(bus, _))) in outs.iter().zip(&heard).enumerate() {
                 let loudness = track_loudness(a.loudness, tracks[k].2, measured.get(k));
@@ -2734,6 +2739,35 @@ fn about(path: &Path, e: Error) -> Error {
         },
         Error::Io(e) => Error::Invalid(at(e.to_string())),
     }
+}
+
+pub type LoudnessTracks = (Vec<(usize, u16)>, u32);
+
+pub fn loudness_tracks(
+    plan: &RenderPlan,
+    settings: &ExportSettings,
+) -> Result<Option<LoudnessTracks>> {
+    validate(settings).map_err(|e| Error::Invalid(e.message))?;
+    let Some(a) = &settings.audio else {
+        return Ok(None);
+    };
+    let tracks = output_tracks(plan, a)?;
+    if a.loudness.is_none() || !tracks.iter().any(|t| t.2) {
+        return Ok(None);
+    }
+    let mut heard = Vec::with_capacity(tracks.len());
+    for &(bus, channels, _) in &tracks {
+        let spec = encode::resolve_audio(a, plan.sample_rate, channels)?;
+        if spec.rate != plan.sample_rate {
+            return Err(Error::Invalid(format!(
+                "plan is at {} Hz but the audio encoder runs at {} Hz",
+                plan.sample_rate, spec.rate
+            )));
+        }
+        heard.push((bus, spec.channels));
+    }
+    let declick = if settings.declick { DECLICK_MS } else { 0 };
+    Ok(Some((heard, declick)))
 }
 
 fn output_tracks(plan: &RenderPlan, a: &AudioSettings) -> Result<Vec<(usize, u16, bool)>> {

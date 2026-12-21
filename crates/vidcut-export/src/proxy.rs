@@ -705,7 +705,7 @@ pub(crate) fn encode_plan(
     tmp: &Path,
     (decoder, kept): (
         Option<&vidcut_media::hw::GpuDecoder>,
-        Option<&vidcut_play::player::Kept>,
+        Option<&dyn crate::render_cache::KeptPictures>,
     ),
     caches: &vidcut_render::Caches,
     cancel: &std::sync::atomic::AtomicBool,

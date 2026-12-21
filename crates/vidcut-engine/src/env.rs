@@ -1449,9 +1449,8 @@ impl AvEnv {
             return Ok(*l);
         }
         let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
-        let l =
-            vidcut_export::export::loudness::loudness_cached(plan, &plugins, &self.caches.render)
-                .map_err(av_error)?;
+        let l = vidcut_analysis::loudness::loudness_cached(plan, &plugins, &self.caches.render)
+            .map_err(av_error)?;
         lock().insert(key, l);
         Ok(l)
     }

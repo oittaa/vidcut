@@ -27,7 +27,7 @@ fn go_on(control: Option<&RenderControl>) -> Result<()> {
     control.map_or(Ok(()), RenderControl::wait_if_paused)
 }
 
-pub(crate) fn tracks_loudness(
+pub fn tracks_loudness(
     plan: &RenderPlan,
     tracks: &[(usize, u16)],
     declick_ms: u32,

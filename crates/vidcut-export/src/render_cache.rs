@@ -74,13 +74,23 @@ pub struct Written {
     pub encoder: String,
 }
 
+pub trait KeptPictures {
+    fn fits(&self, job: &RenderPlan, layer: Option<usize>) -> bool;
+    fn at(
+        &self,
+        t: i64,
+        layer: Option<usize>,
+        size: (u32, u32),
+    ) -> Option<std::sync::Arc<vidcut_render::screen::Picture>>;
+}
+
 pub fn write(
     (plan, start, layer, alpha): (&RenderPlan, i64, Option<usize>, bool),
     keys: &[Key],
     encoders: &[(ProxyEncoder, Option<CacheCodec>)],
     (decoder, kept): (
         Option<&vidcut_media::hw::GpuDecoder>,
-        Option<&vidcut_play::player::Kept>,
+        Option<&dyn KeptPictures>,
     ),
     dir: &Path,
     caches: &vidcut_render::Caches,
