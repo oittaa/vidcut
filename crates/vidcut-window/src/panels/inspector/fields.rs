@@ -59,7 +59,7 @@ pub(super) const FIND_VALUES: [(&str, &str, &str); 7] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Field {
+pub(crate) enum Field {
     Zoom,
     ZoomX,
     ZoomY,
@@ -87,7 +87,7 @@ pub(super) enum Field {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Key {
+pub(crate) enum Key {
     Picture(Field),
     Effect(usize, EffectValue, usize),
     Node(usize, EffectValue, usize),
@@ -101,7 +101,7 @@ pub(super) enum Key {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Part {
+pub(crate) enum Part {
     Element(u8),
     Modifier(u32),
     ModifierElement(u32, u8),
@@ -312,7 +312,7 @@ pub(super) fn effect_key_times(c: Timed<&Clip>, n: usize) -> Vec<i64> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Direction {
+pub(crate) enum Direction {
     Forward,
     Reverse,
     Freeze,

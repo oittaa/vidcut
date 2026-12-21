@@ -1,21 +1,19 @@
 use crate::bridge;
 use crate::bridge::Model;
-use crate::bridge::PlayerId;
 use crate::controls::dialog;
 use crate::controls::isolation::{Isolate, heard};
 use crate::controls::kept::landing;
 use crate::controls::picture::{Overlay, target};
 use crate::controls::speed::SpeedDialog;
 use crate::controls::theme::dim;
-use crate::frame::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText};
 use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, ARROW_DOWN, ARROW_UP, TRASH};
 use std::time::Instant;
 use vidcut_commands::{
-    ClipRef, ClipSet, EditCommand, EffectChange, ExportCommand, GeneratorSettings, GuiPanel,
-    HolderRef, JobId, JobKind, KeyframesPick, MediaCommand, MediaSet, OneOrMany, PictureCommand,
-    PluginsAdd, Request, SidecarAction, WindowCommand,
+    ClipRef, ClipSet, EditCommand, EffectChange, ExportCommand, GeneratorSettings, HolderRef,
+    JobId, JobKind, KeyframesPick, MediaCommand, MediaSet, OneOrMany, PictureCommand, PluginsAdd,
+    Request, SidecarAction, WindowCommand,
 };
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::{Axis, CENTER};
@@ -27,11 +25,12 @@ use vidcut_project::model::{
 use vidcut_project::sound_sets::{AudioPluginSet, CompressorSet, NoiseReductionSet, ReverbSet};
 use vidcut_project::time::TimeSpec;
 
+use super::actions::{ActionsEnv, ActionsOut};
 use super::controls::{
-    Act, Chosen, Finding, GeneratorColor, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab,
-    Tinted, audio_group_mark, color_rows, composite, crop, dynamic_zoom, ebu_level_label,
-    ebu_level_of, field, field_rest, follow_section, gradient_of, group, key_buttons, keyed_look,
-    label, lens_correction, mark, name, scaling, shut_group, transform,
+    Act, Chosen, Finding, GeneratorColor, Held, Inspector, KeyClick, Lists, Paced, Recolored,
+    Sound, Tab, Tinted, audio_group_mark, color_rows, composite, crop, dynamic_zoom,
+    ebu_level_label, ebu_level_of, field, field_rest, follow_section, gradient_of, group,
+    key_buttons, keyed_look, label, lens_correction, mark, name, scaling, shut_group, transform,
 };
 use super::effects::{effects, speed_section, tab_has, tint_bytes};
 use super::fields::{Direction, Key};
@@ -59,13 +58,45 @@ pub(super) fn next_audio_track(
     added.filter(|&id| is_audio(id))
 }
 
-impl Workspace {
+pub(crate) struct SectionsEnv<'a> {
+    pub(crate) actions: ActionsEnv<'a>,
+    pub(crate) luts: &'a vidcut_project::luts::LutList,
+    pub(crate) jobs: &'a [crate::bridge::JobInfo],
+    pub(crate) timeline_colors: vidcut_project::model::TimelineSpace,
+    pub(crate) zoom_tool: bool,
+    pub(crate) plugin_groups: &'a [(String, Vec<vidcut_project::plugins::PluginInfo>)],
+    pub(crate) selected_tracks: &'a [vidcut_project::model::Strip],
+    pub(crate) picked_track: Option<TrackId>,
+    pub(crate) track_dialog_open: bool,
+}
+
+pub(crate) struct InspectorPanelState {
+    pub(crate) chosen: Vec<Chosen>,
+    pub(crate) sounds: Vec<Sound>,
+    pub(crate) paced: Vec<Paced>,
+    pub(crate) ripple: bool,
+    pub(crate) dropped: i64,
+    pub(crate) first: Option<ClipId>,
+    pub(crate) clip_audio_track: Option<TrackId>,
+    pub(crate) audio_tracks: Vec<(TrackId, String)>,
+    pub(crate) acts: Vec<Act>,
+}
+
+impl InspectorPanelState {
+    pub(crate) fn needs_plugin_groups(&self, tab: Tab) -> bool {
+        tab == Tab::Audio && !self.sounds.is_empty()
+    }
+}
+
+impl Inspector {
     pub(super) fn generator_section(
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         c: Timed<&Clip>,
         acts: &mut Vec<Act>,
+        env: &SectionsEnv<'_>,
+        out: &mut ActionsOut,
     ) {
         let rows = color_rows(&c);
         let gradient = gradient_of(&c);
@@ -76,15 +107,15 @@ impl Workspace {
         let mut new_level = None;
         let stored_of =
             |param: GeneratorColor| rows.iter().find(|r| r.param == param).map(|r| r.stored);
-        let mut held = self.inspector.recolored.take().filter(|r| {
+        let mut held = self.recolored.take().filter(|r| {
             r.clip == c.id
                 && stored_of(r.param).is_some_and(|stored| {
                     r.since
                         .is_none_or(|s| landing(r.to, s.elapsed(), r.from, stored).is_some())
                 })
         });
-        let at = self.snap.timeline.position;
-        let inspector = &self.inspector;
+        let at = env.actions.timeline_pos;
+        let inspector = &*self;
         group(
             ui,
             "Generator",
@@ -155,32 +186,36 @@ impl Workspace {
                 GeneratorColor::LowerLeft => settings.lower_left = Some(hex),
                 GeneratorColor::LowerRight => settings.lower_right = Some(hex),
             }
-            self.send_request(Request::Picture(PictureCommand::GeneratorsSet {
-                clip: ClipRef::Id(c.id),
-                settings,
-                at: None,
-            }));
+            out.send
+                .push(Request::Picture(PictureCommand::GeneratorsSet {
+                    clip: ClipRef::Id(c.id),
+                    settings,
+                    at: None,
+                }));
             r.since = Some(Instant::now());
         }
-        self.inspector.recolored = held;
+        self.recolored = held;
         if let Some(l) = new_level {
-            self.send_request(Request::Picture(PictureCommand::GeneratorsSet {
-                clip: ClipRef::Id(c.id),
-                settings: GeneratorSettings {
-                    level: Some(l),
-                    ..GeneratorSettings::default()
-                },
-                at: None,
-            }));
+            out.send
+                .push(Request::Picture(PictureCommand::GeneratorsSet {
+                    clip: ClipRef::Id(c.id),
+                    settings: GeneratorSettings {
+                        level: Some(l),
+                        ..GeneratorSettings::default()
+                    },
+                    at: None,
+                }));
         }
     }
 
     pub(super) fn input_lut_section(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
         chosen: &[Chosen],
+        env: &SectionsEnv<'_>,
+        out: &mut ActionsOut,
     ) {
         let mut media: Vec<MediaId> = chosen
             .iter()
@@ -204,7 +239,7 @@ impl Workspace {
             })
             .inner
         };
-        let list = &*self.snap.luts;
+        let list = env.luts;
         let cleared = group(ui, "LUT", header, |ui| {
             label(ui, "Input LUT", any);
             pick = crate::controls::luts::combo(ui, "inspector-input-lut", list, now, 170.0).1;
@@ -216,30 +251,36 @@ impl Workspace {
         if let Some(path) = pick {
             let mut set = MediaSet::new(OneOrMany::Many(media));
             set.input_lut = Some(path.unwrap_or_default());
-            self.send_request(Request::Media(MediaCommand::MediaSet(set)));
+            out.send.push(Request::Media(MediaCommand::MediaSet(set)));
         }
     }
 
-    pub(crate) fn tracks_running(&self) -> Vec<JobId> {
-        let jobs = self.snap.jobs.iter();
-        let tracks = jobs.filter(|j| j.unfinished() && j.kind == JobKind::Track);
+    pub(crate) fn tracks_running(jobs: &[crate::bridge::JobInfo]) -> Vec<JobId> {
+        let tracks = jobs
+            .iter()
+            .filter(|j| j.unfinished() && j.kind == JobKind::Track);
         tracks.map(|j| j.id).collect()
     }
 
-    pub(crate) fn stop_tracks(&mut self) {
-        for id in self.tracks_running() {
-            self.send_request(Request::Export(ExportCommand::JobsCancel { job: id }));
-        }
+    pub(crate) fn stop_tracks(jobs: &[crate::bridge::JobInfo]) -> Vec<Request> {
+        Self::tracks_running(jobs)
+            .into_iter()
+            .map(|id| Request::Export(ExportCommand::JobsCancel { job: id }))
+            .collect()
     }
 
-    pub(crate) fn stop_tracks_window(&mut self, ctx: &egui::Context) {
-        let Some(fresh) = self.inspector.stopping.as_mut() else {
-            return;
+    pub(crate) fn stop_tracks_window(
+        &mut self,
+        ctx: &egui::Context,
+        jobs: &[crate::bridge::JobInfo],
+    ) -> Vec<Request> {
+        let Some(fresh) = self.stopping.as_mut() else {
+            return Vec::new();
         };
         let fresh = std::mem::replace(fresh, false);
-        if self.tracks_running().is_empty() {
-            self.inspector.stopping = None;
-            return;
+        if Self::tracks_running(jobs).is_empty() {
+            self.stopping = None;
+            return Vec::new();
         }
         let mut done = None;
         let modal = egui::Modal::new(egui::Id::unique("stop-tracking")).show(ctx, |ui| {
@@ -262,27 +303,32 @@ impl Workspace {
             done = Some(false);
         }
         let Some(stop) = done else {
-            return;
+            return Vec::new();
         };
-        self.inspector.stopping = None;
+        self.stopping = None;
         if stop {
-            self.stop_tracks();
-        }
-    }
-
-    pub(crate) fn ask_request(&mut self, asks: Vec<vidcut_commands::Request>, wanted: Model) {
-        if bridge::ask().missing(wanted).is_empty() {
-            for request in asks {
-                self.send_request(request);
-            }
+            Self::stop_tracks(jobs)
         } else {
-            self.inspector.finding = Some(Finding { asks, wanted });
+            Vec::new()
         }
     }
 
-    pub(crate) fn motion_prompt(&mut self, ctx: &egui::Context) {
-        let Some(finding) = self.inspector.finding.clone() else {
-            return;
+    pub(crate) fn ask_request(
+        &mut self,
+        asks: Vec<vidcut_commands::Request>,
+        wanted: Model,
+    ) -> Vec<Request> {
+        if bridge::ask().missing(wanted).is_empty() {
+            asks
+        } else {
+            self.finding = Some(Finding { asks, wanted });
+            Vec::new()
+        }
+    }
+
+    pub(crate) fn motion_prompt(&mut self, ctx: &egui::Context) -> Vec<Request> {
+        let Some(finding) = self.finding.clone() else {
+            return Vec::new();
         };
         let needs = bridge::ask().missing(finding.wanted);
         let download = match needs.is_empty() {
@@ -292,23 +338,27 @@ impl Workspace {
                 {
                     Some(true) => Some(true),
                     Some(false) => {
-                        self.inspector.finding = None;
-                        return;
+                        self.finding = None;
+                        return Vec::new();
                     }
                     None => None,
                 }
             }
         };
         let Some(download) = download else {
-            return;
+            return Vec::new();
         };
-        self.inspector.finding = None;
-        for mut request in finding.asks {
-            if download {
-                crate::controls::upscale::with_download_request(&mut request);
-            }
-            self.send_request(request);
-        }
+        self.finding = None;
+        finding
+            .asks
+            .into_iter()
+            .map(|mut request| {
+                if download {
+                    crate::controls::upscale::with_download_request(&mut request);
+                }
+                request
+            })
+            .collect()
     }
 
     pub(super) fn upscale_section(
@@ -317,6 +367,8 @@ impl Workspace {
         p: &Project,
         sheet_id: &SheetId,
         chosen: &[Chosen],
+        env: &SectionsEnv<'_>,
+        out: &mut ActionsOut,
     ) {
         use crate::controls::upscale::{SHARPNESS, UPSCALERS, label_of, unfit, upscaler_text};
         let Some(mut media) = chosen
@@ -384,7 +436,7 @@ impl Workspace {
                 ui.end_row();
             };
             let files = media.iter().filter_map(|&id| p.media(id));
-            if let Some(text) = unfit(shown, files, self.timeline_colors()) {
+            if let Some(text) = unfit(shown, files, env.timeline_colors) {
                 ui.label("");
                 dialog::warn(ui, text);
                 ui.end_row();
@@ -407,11 +459,14 @@ impl Workspace {
             s.upscale = Some(false);
             put = Some(s);
         }
-        if let Some(set) = put {
-            self.set_upscale_request(sheet_id, &media, set);
+        if let Some(set) = put
+            && let Some(req) = self.set_upscale_request(Some(p), sheet_id, &media, set)
+        {
+            out.send.push(req);
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn audio_section(
         &mut self,
         ui: &mut egui::Ui,
@@ -419,9 +474,11 @@ impl Workspace {
         sheet_id: &SheetId,
         sounds: &[Sound],
         acts: &mut Vec<Act>,
+        env: &SectionsEnv<'_>,
+        out: &mut ActionsOut,
     ) {
         let count = sounds.len();
-        let audio_keys = audio_group_mark(p, sheet_id, self.snap.timeline.position, sounds);
+        let audio_keys = audio_group_mark(p, sheet_id, env.actions.timeline_pos, sounds);
         let volume_pan_set = sounds.iter().any(|s| {
             s.keyed || s.gain != Key::Volume.usual() || s.pan_keyed || s.pan != Key::Pan.usual()
         });
@@ -460,13 +517,13 @@ impl Workspace {
                 .and_then(|c| {
                     c.audio
                         .as_ref()
-                        .map(|a| mark(c, &a.gain_keys, self.snap.timeline.position))
+                        .map(|a| mark(c, &a.gain_keys, env.actions.timeline_pos))
                 });
             field(
                 sheet_id,
                 ui,
                 Key::Volume,
-                &self.inspector,
+                self,
                 volume,
                 keyed_look(off),
                 keys,
@@ -491,13 +548,13 @@ impl Workspace {
                 .and_then(|c| {
                     c.audio
                         .as_ref()
-                        .map(|a| mark(c, &a.pan_keys, self.snap.timeline.position))
+                        .map(|a| mark(c, &a.pan_keys, env.actions.timeline_pos))
                 });
             field_rest(
                 sheet_id,
                 ui,
                 Key::Pan,
-                &self.inspector,
+                self,
                 pan,
                 keyed_look(pan_off),
                 pan_keys,
@@ -566,13 +623,15 @@ impl Workspace {
             label(ui, "Voice Isolation", isolated);
             ui.horizontal(|ui| {
                 let on = Isolate::Clips(sounds.iter().map(|s| s.id).collect());
-                self.isolation_controls(
+                let (_, send) = self.isolation_mut().controls(
+                    Some(p),
                     sheet_id,
                     ui,
                     on,
                     heard(p, sheet_id, first.id).flatten(),
                     "",
                 );
+                out.send.extend(send);
             });
             ui.end_row();
         });
@@ -591,14 +650,14 @@ impl Workspace {
             .and_then(|c| c.clip.audio.as_ref())
             .map(|a| a.plugins.clone())
             .unwrap_or_default();
-        let plugin_groups = self.sound.plugins_by_category();
+        let plugin_groups = env.plugin_groups;
         let mut plugin_req: Option<Request> = None;
         let mut open_plugin_idx: Option<usize> = None;
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Audio Plugins").strong());
             ui.menu_button("Add…", |ui| {
-                crate::controls::plugin_menu::plugin_category_menu(ui, &plugin_groups, |info| {
+                crate::controls::plugin_menu::plugin_category_menu(ui, plugin_groups, |info| {
                     let ids: Vec<ClipRef> = sounds.iter().map(|s| ClipRef::Id(s.id)).collect();
                     let mut cmd = PluginsAdd::new(OneOrMany::Many(ids), info.id.clone());
                     cmd.format = Some(info.format);
@@ -662,52 +721,64 @@ impl Workspace {
             });
         }
         if let Some(req) = plugin_req {
-            self.send_request(req);
+            out.send.push(req);
         }
         if let Some(idx) = open_plugin_idx {
-            let _ = self.open_clip_plugin(first_id, idx, None);
+            out.open_clip_plugin = Some((first_id, idx));
         }
         if normalize {
-            self.timeline
-                .open_normalize(sounds.iter().map(|s| s.id).collect());
+            out.open_normalize = Some(sounds.iter().map(|s| s.id).collect());
         }
         if edit_compressor {
-            self.open_compressor(sheet_id, sounds.iter().map(|s| s.id).collect());
+            out.open_compressor = Some(sounds.iter().map(|s| s.id).collect());
         }
         if edit_noise {
-            self.open_noise(sheet_id, sounds.iter().map(|s| s.id).collect());
+            out.open_noise = Some(sounds.iter().map(|s| s.id).collect());
         }
         if edit_reverb {
-            self.open_reverb(sheet_id, sounds.iter().map(|s| s.id).collect());
+            out.open_reverb = Some(sounds.iter().map(|s| s.id).collect());
         }
     }
 
-    pub(super) fn show_boxes(&mut self, sheet_id: &SheetId, chosen: &[Chosen]) {
-        let boxes = Overlay::Tool(PictureTool::DynamicZoom);
-        self.viewer.show_tool(boxes);
-        let Some(p) = self.project_shared() else {
+    pub(super) fn show_boxes(
+        &self,
+        sheet_id: &SheetId,
+        chosen: &[Chosen],
+        env: &ActionsEnv<'_>,
+        out: &mut ActionsOut,
+    ) {
+        out.show_tool = Some(Overlay::Tool(PictureTool::DynamicZoom));
+        let Some(p) = env.project else {
             return;
         };
-        let at = self.snap.player(PlayerId::Timeline).position;
+        let at = env.timeline_pos;
         let ids: Vec<ClipId> = chosen.iter().map(|c| c.id).collect();
-        if target(&p, sheet_id, &ids, at).is_none()
+        if target(p, sheet_id, &ids, at).is_none()
             && let Some(c) = chosen.first().and_then(|c| p.clip(sheet_id, c.id))
         {
-            self.seek(PlayerId::Timeline, c.start, false);
+            out.seek = Some(c.start);
         }
     }
 
-    pub(super) fn inspect(&mut self, sheet_id: &SheetId, act: Act, lists: Lists<'_>) {
-        self.inspect_from(sheet_id, act, lists, false);
+    pub(crate) fn inspect(
+        &mut self,
+        sheet_id: &SheetId,
+        act: Act,
+        lists: Lists<'_>,
+        env: &ActionsEnv<'_>,
+    ) -> ActionsOut {
+        self.inspect_from(sheet_id, act, lists, false, env)
     }
 
-    pub(super) fn inspect_from(
+    pub(crate) fn inspect_from(
         &mut self,
         sheet_id: &SheetId,
         act: Act,
         (chosen, sounds, paced): Lists<'_>,
         from_tools: bool,
-    ) {
+        env: &ActionsEnv<'_>,
+    ) -> ActionsOut {
+        let mut out = ActionsOut::default();
         let held_on = |i: &Inspector, owner: egui::Id, f: Key| {
             i.held
                 .as_ref()
@@ -727,7 +798,7 @@ impl Workspace {
                     on: Some(on),
                     ..NoiseReductionSet::default()
                 }));
-                self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
+                out.send.push(Request::Edit(EditCommand::ClipSet(cmd)));
             }
             Act::Reverb(on) => {
                 let clips = OneOrMany::Many(sounds.iter().map(|s| ClipRef::Id(s.id)).collect());
@@ -736,7 +807,7 @@ impl Workspace {
                     on: Some(on),
                     ..ReverbSet::default()
                 }));
-                self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
+                out.send.push(Request::Edit(EditCommand::ClipSet(cmd)));
             }
             Act::Compress(on) => {
                 let clips = OneOrMany::Many(sounds.iter().map(|s| ClipRef::Id(s.id)).collect());
@@ -745,10 +816,10 @@ impl Workspace {
                     on: Some(on),
                     ..CompressorSet::default()
                 }));
-                self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
+                out.send.push(Request::Edit(EditCommand::ClipSet(cmd)));
             }
             Act::Hold(owner, field, value) => {
-                self.inspector.held = Some(Held {
+                self.held = Some(Held {
                     owner,
                     field,
                     value,
@@ -760,7 +831,6 @@ impl Workspace {
             }
             Act::Drag(owner, field, value) => {
                 if let Some(h) = self
-                    .inspector
                     .held
                     .as_mut()
                     .filter(|h| h.field == field && h.owner == owner)
@@ -773,30 +843,24 @@ impl Workspace {
             }
             Act::Land(owner, field) => {
                 let Some(h) = self
-                    .inspector
                     .held
                     .take_if(|h| h.field == field && h.owner == owner && h.dragging)
                 else {
-                    return;
+                    return out;
                 };
                 if h.value != h.from {
-                    self.put(sheet_id, field, h.value, (&h.start, sounds, paced));
+                    out.merge(self.put(field, h.value, (&h.start, sounds, paced), env));
                 }
             }
             Act::Put(field, value) => {
-                if self
-                    .inspector
-                    .held
-                    .as_ref()
-                    .is_some_and(|h| h.field == field)
-                {
-                    self.inspector.held = None;
+                if self.held.as_ref().is_some_and(|h| h.field == field) {
+                    self.held = None;
                 }
-                self.put(sheet_id, field, value, (chosen, sounds, paced));
+                out.merge(self.put(field, value, (chosen, sounds, paced), env));
             }
             Act::Edit(owner, field, value) => {
-                if !held_on(&self.inspector, owner, field) {
-                    self.inspector.held = Some(Held {
+                if !held_on(self, owner, field) {
+                    self.held = Some(Held {
                         owner,
                         field,
                         value,
@@ -809,43 +873,42 @@ impl Workspace {
             }
             Act::Release(owner, field) => {
                 if self
-                    .inspector
                     .held
                     .as_ref()
                     .is_some_and(|h| h.field == field && h.owner == owner && !h.dragging)
                 {
-                    self.inspector.held = None;
+                    self.held = None;
                 }
             }
             Act::Direction(to) => {
-                self.send_speeds(sheet_id, (paced, false), None, |d, _| to.turn(d))
+                out.merge(self.send_speeds(env, (paced, false), None, |d, _| to.turn(d)))
             }
-            Act::SpeedEase(ease) => self.ease_sections(paced, ease),
-            Act::Ripple(on) => self.inspector.ripple = Some(on),
+            Act::SpeedEase(ease) => out.push_batch(self.ease_sections(paced, ease)),
+            Act::Ripple(on) => self.ripple = Some(on),
             Act::Retime(r) => {
                 let ids: Vec<ClipId> = paced.iter().map(|c| c.id).collect();
-                self.set_retime(sheet_id, &ids, r);
+                out.set_retime = Some((ids, r));
             }
-            Act::FullSpeed => self.send_speeds(sheet_id, (paced, true), None, |d, _| {
+            Act::FullSpeed => out.merge(self.send_speeds(env, (paced, true), None, |d, _| {
                 Direction::Forward.turn(d);
                 d.set_percent(Key::Speed.usual());
-            }),
-            Act::Link(on) => self.send_pictures(sheet_id, chosen, |c| {
+            })),
+            Act::Link(on) => out.merge(self.send_pictures(chosen, env, |c| {
                 let [zx, zy] = c.shown.scale();
                 Some(Picture {
                     zoom: (on && zx != zy).then_some([zx, zx]).or(c.shown.zoom),
                     zoom_link: (!on).then_some(false),
                     ..c.shown.clone()
                 })
-            }),
-            Act::Flips([across, down]) => self.send_pictures(sheet_id, chosen, |c| {
+            })),
+            Act::Flips([across, down]) => out.merge(self.send_pictures(chosen, env, |c| {
                 Some(Picture {
                     flip_horizontal: across.unwrap_or(c.shown.flip_horizontal),
                     flip_vertical: down.unwrap_or(c.shown.flip_vertical),
                     ..c.shown.clone()
                 })
-            }),
-            Act::Switch(tool, on) => self.send_pictures(sheet_id, chosen, |c| {
+            })),
+            Act::Switch(tool, on) => out.merge(self.send_pictures(chosen, env, |c| {
                 let mut p = c.shown.clone();
                 match tool {
                     PictureTool::Transform => p.transform_off = !on,
@@ -857,9 +920,9 @@ impl Workspace {
                     | PictureTool::Stabilization => return None,
                 }
                 Some(p)
-            }),
+            })),
             Act::Zooming(on) => {
-                self.send_pictures(sheet_id, chosen, |c| {
+                out.merge(self.send_pictures(chosen, env, |c| {
                     let z = c.shown.dynamic_zoom;
                     Some(Picture {
                         dynamic_zoom: if on {
@@ -869,72 +932,73 @@ impl Workspace {
                         },
                         ..c.shown.clone()
                     })
-                });
+                }));
                 if on {
-                    self.show_boxes(sheet_id, chosen);
+                    self.show_boxes(sheet_id, chosen, env, &mut out);
                 }
             }
             Act::Boxes => {
-                if self.viewer.zoom_tool() {
-                    self.viewer.close(GuiPanel::DynamicZoom);
+                if env.zoom_tool {
+                    out.close_dynamic_zoom = true;
                 } else {
-                    self.show_boxes(sheet_id, chosen);
+                    self.show_boxes(sheet_id, chosen, env, &mut out);
                 }
             }
-            Act::Ease(ease) => self.send_pictures(sheet_id, chosen, |c| {
+            Act::Ease(ease) => out.merge(self.send_pictures(chosen, env, |c| {
                 let z = c.shown.dynamic_zoom?;
                 Some(Picture {
                     dynamic_zoom: Some(DynamicZoom { ease, ..z }),
                     ..c.shown.clone()
                 })
-            }),
-            Act::Mode(mode) => self.send_pictures(sheet_id, chosen, |c| {
+            })),
+            Act::Mode(mode) => out.merge(self.send_pictures(chosen, env, |c| {
                 Some(Picture {
                     composite_mode: Some(mode).filter(|m| *m != CompositeMode::Normal),
                     ..c.shown.clone()
                 })
-            }),
-            Act::Scaling(scaling) => self.send_pictures(sheet_id, chosen, |c| {
+            })),
+            Act::Scaling(scaling) => out.merge(self.send_pictures(chosen, env, |c| {
                 Some(Picture {
                     scaling,
                     ..c.shown.clone()
                 })
-            }),
-            Act::ResizeFilter(resize_filter) => self.send_pictures(sheet_id, chosen, |c| {
+            })),
+            Act::ResizeFilter(resize_filter) => out.merge(self.send_pictures(chosen, env, |c| {
                 Some(Picture {
                     resize_filter,
                     ..c.shown.clone()
                 })
-            }),
-            Act::ResetScaling => self.send_pictures(sheet_id, chosen, |c| {
+            })),
+            Act::ResetScaling => out.merge(self.send_pictures(chosen, env, |c| {
                 Some(Picture {
                     scaling: ClipScaling::Project,
                     resize_filter: ClipResizeFilter::Project,
                     ..c.shown.clone()
                 })
-            }),
-            Act::Follow(follow) => self.send_pictures(sheet_id, chosen, |c| {
+            })),
+            Act::Follow(follow) => out.merge(self.send_pictures(chosen, env, |c| {
                 Some(Picture {
                     follow: follow.clone(),
                     ..c.shown.clone()
                 })
-            }),
-            Act::Swap => self.send_pictures(sheet_id, chosen, |c| {
+            })),
+            Act::Swap => out.merge(self.send_pictures(chosen, env, |c| {
                 let z = c.shown.dynamic_zoom?;
                 Some(Picture {
                     dynamic_zoom: Some(z.swapped()),
                     ..c.shown.clone()
                 })
-            }),
-            Act::Clear(tool) => self.clear_pictures(sheet_id, chosen, tool),
+            })),
+            Act::Clear(tool) => out.merge(self.clear_pictures(chosen, tool)),
             Act::AnalyzeLens(ids) => {
                 if !ids.is_empty() {
-                    let at = self.snap.timeline.position;
+                    let at = env.timeline_pos;
                     let clips = OneOrMany::Many(ids.into_iter().map(ClipRef::Id).collect());
-                    self.send_request(Request::Picture(PictureCommand::PictureAnalyzeLens {
-                        clips,
-                        at: Some(TimeSpec::Frames(at)),
-                    }));
+                    out.send
+                        .push(Request::Picture(PictureCommand::PictureAnalyzeLens {
+                            clips,
+                            at: Some(TimeSpec::Frames(at)),
+                        }));
                 }
             }
             Act::PanOn(on) => {
@@ -946,7 +1010,7 @@ impl Workspace {
                 if !ids.is_empty() {
                     let mut cmd = ClipSet::new(OneOrMany::Many(ids));
                     cmd.pan_on = Some(on);
-                    self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
+                    out.send.push(Request::Edit(EditCommand::ClipSet(cmd)));
                 }
             }
             Act::Mute(on) => {
@@ -958,41 +1022,72 @@ impl Workspace {
                 if !ids.is_empty() {
                     let mut cmd = ClipSet::new(OneOrMany::Many(ids));
                     cmd.muted = Some(on);
-                    self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
+                    out.send.push(Request::Edit(EditCommand::ClipSet(cmd)));
                 }
             }
-            Act::Step(key, dir) => self.step_key(sheet_id, key, dir, (chosen, sounds, paced)),
-            Act::Toggle(key) => self.toggle_key(sheet_id, key, (chosen, sounds, paced)),
-            Act::KeyEase(key, ease) => self.ease_key(sheet_id, key, ease, chosen, sounds),
-            Act::ResetChannel(field) => self.reset_channel(field, chosen),
-            Act::ResetCenter(axis) => self.reset_center(sheet_id, axis, chosen),
-            Act::EffectSet(n, change) => self.send_effect_set(chosen, n, *change),
-            Act::EffectStep(n, dir) => self.step_effect(sheet_id, n, dir, chosen),
-            Act::EffectKey(n, ease) => self.key_effect(n, ease, chosen),
-            Act::GroupStep(tool, dir) => self.step_group(sheet_id, tool, dir, chosen),
-            Act::GroupKey(tool, ease) => self.key_group(sheet_id, tool, ease, chosen),
-            Act::AudioGroupStep(dir) => self.step_audio_group(sheet_id, dir, sounds),
-            Act::AudioGroupKey(ease) => self.key_audio_group(sheet_id, ease, sounds),
-            Act::AudioGroupReset => self.reset_audio_group(sounds),
+            Act::Step(key, dir) => {
+                if let Some(t) = self.step_key(sheet_id, key, dir, (chosen, sounds, paced), env) {
+                    out.seek = Some(t);
+                }
+            }
+            Act::Toggle(key) => {
+                out.send
+                    .extend(self.toggle_key(sheet_id, key, (chosen, sounds, paced), env))
+            }
+            Act::KeyEase(key, ease) => out
+                .send
+                .extend(self.ease_key(sheet_id, key, ease, chosen, sounds, env)),
+            Act::ResetChannel(field) => out.push_batch(self.reset_channel(field, chosen, env)),
+            Act::ResetCenter(axis) => {
+                out.push_batch(self.reset_center(sheet_id, axis, chosen, env))
+            }
+            Act::EffectSet(n, change) => out
+                .send
+                .extend(self.send_effect_set(chosen, n, *change, env)),
+            Act::EffectStep(n, dir) => {
+                if let Some(t) = self.step_effect(sheet_id, n, dir, chosen, env) {
+                    out.seek = Some(t);
+                }
+            }
+            Act::EffectKey(n, ease) => out.send.extend(self.key_effect(n, ease, chosen, env)),
+            Act::GroupStep(tool, dir) => {
+                if let Some(t) = self.step_group(sheet_id, tool, dir, chosen, env) {
+                    out.seek = Some(t);
+                }
+            }
+            Act::GroupKey(tool, ease) => {
+                out.push_batch(self.key_group(sheet_id, tool, ease, chosen, env))
+            }
+            Act::AudioGroupStep(dir) => {
+                if let Some(t) = self.step_audio_group(sheet_id, dir, sounds, env) {
+                    out.seek = Some(t);
+                }
+            }
+            Act::AudioGroupKey(ease) => {
+                out.push_batch(self.key_audio_group(sheet_id, ease, sounds, env))
+            }
+            Act::AudioGroupReset => out.push_batch(self.reset_audio_group(sounds)),
             Act::EffectReset(n) => {
                 if let Some(c) = chosen.first() {
-                    self.send_request(Request::Picture(PictureCommand::EffectsReset {
-                        clip: ClipRef::Id(c.id),
-                        effect: n,
-                    }));
+                    out.send
+                        .push(Request::Picture(PictureCommand::EffectsReset {
+                            clip: ClipRef::Id(c.id),
+                            effect: n,
+                        }));
                 }
             }
             Act::EffectRemove(n) => {
                 if let Some(c) = chosen.first() {
-                    self.send_request(Request::Picture(PictureCommand::EffectsRemove {
-                        clip: ClipRef::Id(c.id),
-                        effect: n,
-                    }));
+                    out.send
+                        .push(Request::Picture(PictureCommand::EffectsRemove {
+                            clip: ClipRef::Id(c.id),
+                            effect: n,
+                        }));
                 }
             }
             Act::EffectMove(n, to) => {
                 if let Some(c) = chosen.first() {
-                    self.send_request(Request::Picture(PictureCommand::EffectsMove {
+                    out.send.push(Request::Picture(PictureCommand::EffectsMove {
                         clip: ClipRef::Id(c.id),
                         effect: n,
                         to,
@@ -1000,14 +1095,13 @@ impl Workspace {
                 }
             }
             Act::EffectOpen(n) => {
-                let i = &mut self.inspector;
-                i.effect_shut = i.effect_picked == Some(n) && !i.effect_shut;
-                i.effect_picked = Some(n);
+                self.effect_shut = self.effect_picked == Some(n) && !self.effect_shut;
+                self.effect_picked = Some(n);
             }
-            Act::Tab(tab) => self.inspector.tab = tab,
+            Act::Tab(tab) => self.tab = tab,
             Act::Tint(effect, from, to) => {
                 if let Some(c) = chosen.first() {
-                    self.inspector.tinted = Some(Tinted {
+                    self.tinted = Some(Tinted {
                         clip: Some(c.id),
                         effect,
                         from,
@@ -1025,10 +1119,14 @@ impl Workspace {
                     .collect();
                 if keyed.is_empty() {
                     match key {
-                        Key::Pan => self.send_pan(sounds, Key::Pan.usual()),
-                        _ => self.send_volume(sounds, Key::Volume.usual()),
+                        Key::Pan => out
+                            .send
+                            .extend(self.send_pan(sounds, Key::Pan.usual(), env)),
+                        _ => out
+                            .send
+                            .extend(self.send_volume(sounds, Key::Volume.usual(), env)),
                     }
-                    return;
+                    return out;
                 }
                 let clips = OneOrMany::Many(sounds.iter().map(|s| ClipRef::Id(s.id)).collect());
                 let holders = OneOrMany::Many(
@@ -1045,21 +1143,22 @@ impl Workspace {
                 } else {
                     set.gain_db = Some(0.0);
                 }
-                self.send_requests(
-                    vec![
-                        Request::Picture(PictureCommand::KeyframesRemove { target }),
-                        Request::Edit(EditCommand::ClipSet(set)),
-                    ],
-                    None,
-                );
+                out.push_batch([
+                    Request::Picture(PictureCommand::KeyframesRemove { target }),
+                    Request::Edit(EditCommand::ClipSet(set)),
+                ]);
             }
         }
+        out
     }
 
-    pub(super) fn settle_tint(&mut self, chosen: &[Chosen], held: bool) {
-        let Some(t) = self.inspector.tinted.as_mut() else {
-            return;
-        };
+    pub(crate) fn settle_tint(
+        &mut self,
+        chosen: &[Chosen],
+        held: bool,
+        env: &ActionsEnv<'_>,
+    ) -> Option<Request> {
+        let t = self.tinted.as_mut()?;
         let stored = chosen
             .first()
             .filter(|c| Some(c.id) == t.clip)
@@ -1069,12 +1168,13 @@ impl Workspace {
                 _ => None,
             });
         let Some(stored) = stored else {
-            self.inspector.tinted = None;
-            return;
+            self.tinted = None;
+            return None;
         };
         match t.since {
             Some(since) if landing(t.to, since.elapsed(), t.from, stored).is_none() => {
-                self.inspector.tinted = None;
+                self.tinted = None;
+                None
             }
             None if !held => {
                 t.since = Some(Instant::now());
@@ -1082,28 +1182,29 @@ impl Workspace {
                 let color = to.map(|c| f64::from(c) / 255.0);
                 let mut change = EffectChange::default();
                 change.values.color = Some(color.to_vec());
-                self.send_effect_set(chosen, n, change);
+                self.send_effect_set(chosen, n, change, env)
             }
-            _ => {}
+            _ => None,
         }
     }
 
-    pub(crate) fn inspector_saw_selection(&mut self, sheet_id: &SheetId) {
-        self.inspector.seen = Some(self.inspector_selection(sheet_id));
+    pub(crate) fn inspector_saw_selection(&mut self, sheet_id: &SheetId, env: &ActionsEnv<'_>) {
+        self.seen = Some(self.inspector_selection(sheet_id, env));
     }
 
     pub(crate) fn inspect_audio_track(
         &mut self,
         sheet_id: &SheetId,
         id: Option<TrackId>,
-        ctx: &egui::Context,
-    ) -> Result<(), String> {
+        env: &SectionsEnv<'_>,
+    ) -> Result<ActionsOut, String> {
+        let mut out = ActionsOut::default();
         let next = match id {
             Some(id) => {
-                if self.inspector.pinned.is_some() {
+                if self.pinned.is_some() {
                     return Err("Inspector is pinned to a clip; unpin it first".into());
                 }
-                let p = self.project_shared().ok_or("Open a project first")?;
+                let p = env.actions.project.ok_or("Open a project first")?;
                 let t = p
                     .tracks(sheet_id)
                     .by_id(id)
@@ -1115,42 +1216,41 @@ impl Workspace {
             }
             None => None,
         };
-        self.close_track_form();
-        self.inspector.audio_track = next;
-        self.inspector.mixer_seen = self.sound.selected_tracks().to_vec();
-        self.sound.take_picked_track();
-        self.show_panel(sheet_id, vidcut_commands::GuiPanel::Inspector, ctx);
-        Ok(())
+        out.close_track_form = true;
+        self.audio_track = next;
+        self.mixer_seen = env.selected_tracks.to_vec();
+        out.show_panel_inspector = true;
+        Ok(out)
     }
 
-    pub(super) fn follow_selection(&mut self, sheet_id: &SheetId) {
-        self.prune_pinned(sheet_id);
-        let pinned = self.inspector.pinned.is_some();
-        let picked = self.sound.take_picked_track();
-        let next = next_audio_track(
-            picked,
-            self.sound.selected_tracks(),
-            &mut self.inspector.mixer_seen,
-            |id| {
-                self.snap
-                    .project()
-                    .is_some_and(|p| p.tracks(sheet_id).by_id(id).is_some_and(|t| t.has_sound()))
-            },
-        );
+    pub(crate) fn follow_selection(
+        &mut self,
+        sheet_id: &SheetId,
+        env: &SectionsEnv<'_>,
+    ) -> ActionsOut {
+        let mut out = ActionsOut::default();
+        self.prune_pinned(sheet_id, &env.actions);
+        let pinned = self.pinned.is_some();
+        let picked = env.picked_track;
+        let next = next_audio_track(picked, env.selected_tracks, &mut self.mixer_seen, |id| {
+            env.actions
+                .project
+                .is_some_and(|p| p.tracks(sheet_id).by_id(id).is_some_and(|t| t.has_sound()))
+        });
         if let Some(id) = next
             && !pinned
         {
-            self.inspector.audio_track = Some(id);
-            self.close_track_form();
+            self.audio_track = Some(id);
+            out.close_track_form = true;
         }
-        let now = self.inspector_selection(sheet_id);
-        if self.inspector.seen.as_ref() == Some(&now) {
-            return;
+        let now = self.inspector_selection(sheet_id, &env.actions);
+        if self.seen.as_ref() == Some(&now) {
+            return out;
         }
-        if !pinned && self.inspector.seen.is_some() && (!now.0.is_empty() || !now.1.is_empty()) {
-            self.inspector.audio_track = None;
+        if !pinned && self.seen.is_some() && (!now.0.is_empty() || !now.1.is_empty()) {
+            self.audio_track = None;
         }
-        let title = self.project_shared().and_then(|p| {
+        let title = env.actions.project.and_then(|p| {
             let is_title = |&id: &ClipId| p.clip(sheet_id, id).is_some_and(|c| c.title().is_some());
             let several = now.0.len() > 1 && now.1.is_empty() && now.0.iter().all(is_title);
             now.0
@@ -1160,36 +1260,41 @@ impl Workspace {
                 .copied()
         });
         if let Some(id) = title {
-            self.inspect_title(sheet_id, id, false);
+            out.inspect_title = Some(id);
         } else if !pinned && let Some(&id) = now.1.first() {
-            self.inspect_cue(sheet_id, id, false);
+            out.inspect_cue = Some(id);
         } else {
-            self.close_forms(sheet_id);
+            out.close_forms = true;
         }
-        self.inspector.seen = Some(now);
+        self.seen = Some(now);
+        out
     }
 
-    pub(crate) fn inspector_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+    pub(crate) fn inspector_panel_begin(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        env: &SectionsEnv<'_>,
+    ) -> (InspectorPanelState, ActionsOut) {
         profiling::function_scope!();
         let focus = ui.ctx().memory(|m| m.focused());
-        self.inspector.timeline = self.timeline_colors();
-        let i = &mut self.inspector;
-        i.moved |= focus != i.focus;
-        i.focus = focus;
-        i.commit = (focus.is_none() || i.moved) && !ui.input(|i| i.pointer.any_down());
-        i.moved &= !i.commit;
-        self.follow_selection(sheet_id);
-        let chosen = self.chosen(sheet_id);
-        let sounds = self.sounds(sheet_id);
+        self.timeline = env.timeline_colors;
+        self.moved |= focus != self.focus;
+        self.focus = focus;
+        self.commit = (focus.is_none() || self.moved) && !ui.input(|i| i.pointer.any_down());
+        self.moved &= !self.commit;
+        let out = self.follow_selection(sheet_id, env);
+        let chosen = self.chosen(sheet_id, &env.actions);
+        let sounds = self.sounds(sheet_id, &env.actions);
         if sounds.iter().all(|s| s.gain == s.stored) {
-            self.inspector.gained = None;
+            self.gained = None;
         }
-        let paced = self.paced(sheet_id);
+        let paced = self.paced(sheet_id, &env.actions);
         if paced.iter().all(|c| c.shown == c.stored) {
-            self.inspector.retimed = None;
+            self.retimed = None;
         }
-        let ripple = self.ripple();
-        let dropped = self.dropped();
+        let ripple = self.ripple(&env.actions);
+        let dropped = env.actions.dropped;
         let gone = |k: Key| match k {
             Key::Picture(_) | Key::Center(_) => chosen.is_empty(),
             Key::Effect(n, ..) => chosen.first().is_none_or(|c| c.shown.effects.len() <= n),
@@ -1198,44 +1303,37 @@ impl Workspace {
             Key::Speed | Key::Rate | Key::Length => paced.is_empty(),
         };
         if self
-            .inspector
             .held
             .as_ref()
             .is_some_and(|h| !h.from_tools && gone(h.field))
         {
-            self.inspector.held = None;
+            self.held = None;
         }
-        let mut acts = Vec::new();
-        self.inspector.settle_tabs(&chosen, &sounds);
-        let shared = self.project_shared();
-        if self.text.track_dialog_open() || self.inspector.pinned.is_some() {
-            self.inspector.audio_track = None;
+        self.settle_tabs(&chosen, &sounds);
+        let shared = env.actions.project;
+        let track_open = env.track_dialog_open && !out.close_track_form && !out.close_forms;
+        if track_open || self.pinned.is_some() {
+            self.audio_track = None;
         }
-        if let Some(id) = self.inspector.audio_track
-            && !shared
-                .as_ref()
-                .is_some_and(|p| p.tracks(sheet_id).by_id(id).is_some_and(|t| t.has_sound()))
+        if let Some(id) = self.audio_track
+            && !shared.is_some_and(|p| p.tracks(sheet_id).by_id(id).is_some_and(|t| t.has_sound()))
         {
-            self.inspector.audio_track = None;
+            self.audio_track = None;
         }
-        let first = shared.as_ref().and_then(|p| {
+        let first = shared.and_then(|p| {
             let top = chosen.first().map(|c| c.id);
             let id = top
                 .or(sounds.first().map(|s| s.id))
                 .or(paced.first().map(|c| c.id))?;
-            p.clip(sheet_id, id)
+            p.clip(sheet_id, id).map(|c| c.id)
         });
-        let clip_audio_track = shared.as_ref().and_then(|p| {
-            let id = sounds
-                .first()
-                .map(|s| s.id)
-                .or_else(|| first.map(|c| c.id))?;
+        let clip_audio_track = shared.and_then(|p| {
+            let id = sounds.first().map(|s| s.id).or(first)?;
             let (ti, _) = p.find_clip(sheet_id, id)?;
             let t = p.tracks(sheet_id).at(ti);
             t.has_sound().then_some(t.id)
         });
         let audio_tracks: Vec<(TrackId, String)> = shared
-            .as_ref()
             .map(|p| {
                 p.tracks(sheet_id)
                     .iter()
@@ -1244,61 +1342,88 @@ impl Workspace {
                     .collect()
             })
             .unwrap_or_default();
-        if let (Some(p), Some(tid)) = (&shared, self.inspector.audio_track)
-            && let Some(track) = p.tracks(sheet_id).by_id(tid)
-        {
-            let mut next_track: Option<Option<TrackId>> = None;
-            ui.horizontal(|ui| {
-                dialog::switch(ui, |ui| {
-                    if ui
-                        .add_enabled(first.is_some(), egui::Button::selectable(false, "Clip"))
-                        .clicked()
-                    {
-                        next_track = Some(None);
-                    }
-                    let _ = ui.add(egui::Button::selectable(true, "Track"));
-                });
-                let shown_name = track.name.clone().unwrap_or_else(|| track.place());
-                egui::ComboBox::from_id_salt("inspector-audio-track-pick")
-                    .selected_text(format!("{shown_name} · {}", track.format.title()))
-                    .show_ui(ui, |ui| {
-                        for (id, label) in &audio_tracks {
-                            if ui.selectable_label(*id == tid, label).clicked() && *id != tid {
-                                next_track = Some(Some(*id));
-                            }
-                        }
-                    });
+        (
+            InspectorPanelState {
+                chosen,
+                sounds,
+                paced,
+                ripple,
+                dropped,
+                first,
+                clip_audio_track,
+                audio_tracks,
+                acts: Vec::new(),
+            },
+            out,
+        )
+    }
+
+    pub(crate) fn audio_track_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        state: &InspectorPanelState,
+    ) -> Option<TrackId> {
+        let tid = self.audio_track?;
+        let track = p.tracks(sheet_id).by_id(tid)?;
+        let mut next_track: Option<Option<TrackId>> = None;
+        ui.horizontal(|ui| {
+            dialog::switch(ui, |ui| {
+                if ui
+                    .add_enabled(
+                        state.first.is_some(),
+                        egui::Button::selectable(false, "Clip"),
+                    )
+                    .clicked()
+                {
+                    next_track = Some(None);
+                }
+                let _ = ui.add(egui::Button::selectable(true, "Track"));
             });
-            if let Some(target) = next_track {
-                self.inspector.audio_track = target;
-            }
-            egui::ScrollArea::vertical()
-                .id_salt("inspector-audio-track")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.set_max_width(ui.available_width() - dialog::scroll_room(ui));
-                    self.audio_track_inspector(ui, p, sheet_id, track);
+            let shown_name = track.name.clone().unwrap_or_else(|| track.place());
+            egui::ComboBox::from_id_salt("inspector-audio-track-pick")
+                .selected_text(format!("{shown_name} · {}", track.format.title()))
+                .show_ui(ui, |ui| {
+                    for (id, label) in &state.audio_tracks {
+                        if ui.selectable_label(*id == tid, label).clicked() && *id != tid {
+                            next_track = Some(Some(*id));
+                        }
+                    }
                 });
-            return;
+        });
+        if let Some(target) = next_track {
+            self.audio_track = target;
         }
-        let has = |t: Tab| tab_has(t, &chosen, &sounds);
-        let tab = Some(self.inspector.tab)
-            .filter(|t| has(*t))
-            .unwrap_or(Tab::Video);
-        if let (Some(p), Some(first)) = (&shared, first) {
+        Some(tid)
+    }
+
+    pub(crate) fn clip_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: Option<&Project>,
+        sheet_id: &SheetId,
+        state: &mut InspectorPanelState,
+        out: &mut ActionsOut,
+    ) -> Tab {
+        let has = |t: Tab| tab_has(t, &state.chosen, &state.sounds);
+        let tab = Some(self.tab).filter(|t| has(*t)).unwrap_or(Tab::Video);
+        if let (Some(p), Some(first_id)) = (p, state.first)
+            && let Some(first) = p.clip(sheet_id, first_id)
+        {
             ui.horizontal(|ui| {
-                if let Some(tid) = clip_audio_track
-                    && self.inspector.pinned.is_none()
+                if let Some(tid) = state.clip_audio_track
+                    && self.pinned.is_none()
                 {
                     dialog::switch(ui, |ui| {
                         let _ = ui.add(egui::Button::selectable(true, "Clip"));
                         if ui.add(egui::Button::selectable(false, "Track")).clicked() {
-                            self.inspector.audio_track = Some(tid);
+                            self.audio_track = Some(tid);
                         }
                     });
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let pinned = self.inspector.pinned.is_some();
+                    let pinned = self.pinned.is_some();
                     if ui
                         .add(egui::Button::selectable(
                             pinned,
@@ -1311,13 +1436,14 @@ impl Workspace {
                         })
                         .clicked()
                     {
-                        self.send_request(Request::Window(WindowCommand::GuiInspectorPin {
-                            clip: (!pinned).then_some(ClipRef::Id(first.id)),
-                            pinned: Some(!pinned),
-                        }));
+                        out.send
+                            .push(Request::Window(WindowCommand::GuiInspectorPin {
+                                clip: (!pinned).then_some(ClipRef::Id(first.id)),
+                                pinned: Some(!pinned),
+                            }));
                     }
-                    if chosen.len() > 1 {
-                        ui.label(dim(format!("{} clips selected", chosen.len())));
+                    if state.chosen.len() > 1 {
+                        ui.label(dim(format!("{} clips selected", state.chosen.len())));
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let text = RichText::new(name(p, &first)).strong();
@@ -1330,119 +1456,156 @@ impl Workspace {
                     for t in Tab::ALL {
                         let button = egui::Button::selectable(t == tab, t.name());
                         if ui.add_enabled(has(t), button).clicked() {
-                            acts.push(Act::Tab(t));
+                            state.acts.push(Act::Tab(t));
                         }
                     }
                 });
             }
         }
-        egui::ScrollArea::vertical()
-            .id_salt(tab)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.set_max_width(ui.available_width() - dialog::scroll_room(ui));
-                let pinned = self.inspector.pinned.is_some();
-                let show_title = !pinned
-                    || (self.inspector.title_dialog.as_ref())
-                        .is_some_and(|d| Some(d.clip()) == self.inspector.pinned);
-                let titled = show_title
-                    && (first.is_none() || tab == Tab::Video)
-                    && self.title_form(sheet_id, ui);
-                let forms = if pinned {
-                    titled
-                } else {
-                    titled
-                        | self.cue_form(sheet_id, ui)
-                        | self.track_form(sheet_id, ui)
-                        | self.transition_form(sheet_id, ui)
-                };
-                let (Some(p), Some(first)) = (&shared, first) else {
-                    if shared.is_some() && !forms {
-                        ui.label(dim("Select a clip or audio track"));
-                        if !audio_tracks.is_empty() {
-                            ui.add_space(4.0);
-                            ui.menu_button("Inspect Audio Track", |ui| {
-                                for (id, label) in &audio_tracks {
-                                    if ui.button(label).clicked() {
-                                        self.inspector.audio_track = Some(*id);
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                    }
-                    return;
-                };
-                if tab == Tab::Video {
-                    self.generator_section(sheet_id, ui, first, &mut acts);
-                }
-                if tab == Tab::Video && !chosen.is_empty() {
-                    let boxes = self.viewer.zoom_tool();
-                    let at = self.snap.timeline.position;
-                    transform(ui, &self.inspector, p, sheet_id, at, &chosen, &mut acts);
-                    follow_section(ui, p, sheet_id, &chosen, &mut acts);
-                    let ids: Vec<ClipId> = chosen.iter().map(|c| c.id).collect();
-                    self.reframe_section(ui, p, sheet_id, &ids);
-                    let i = &self.inspector;
-                    crop(ui, i, p, sheet_id, at, &chosen, &mut acts);
-                    dynamic_zoom(ui, i, p, sheet_id, at, &chosen, boxes, &mut acts);
-                    composite(ui, i, p, sheet_id, at, &chosen, &mut acts);
-                    scaling(ui, &chosen, &mut acts);
-                    self.input_lut_section(ui, p, sheet_id, &chosen);
-                    self.upscale_section(ui, p, sheet_id, &chosen);
-                }
-                if tab == Tab::Effects && !chosen.is_empty() {
-                    effects(ui, &self.inspector, p, sheet_id, &chosen[0], &mut acts);
-                }
-                if tab == Tab::Audio && !sounds.is_empty() {
-                    self.audio_section(ui, p, sheet_id, &sounds, &mut acts);
-                }
-                if tab != Tab::Effects && !paced.is_empty() {
-                    let state = (&self.inspector, &**p, dropped);
-                    let at = self.snap.timeline.position;
-                    speed_section(sheet_id, ui, state, (&paced, at), ripple, &mut acts);
-                } else if tab == Tab::Video
-                    && !crate::controls::keyframe::takes_speed(Some(p), &first)
-                {
-                    shut_group(ui, "Speed");
-                }
-                if tab == Tab::Video && !chosen.is_empty() {
-                    let ids: Vec<ClipId> = chosen.iter().map(|c| c.id).collect();
-                    self.camera_raw_section(ui, p, sheet_id, &ids);
-                    self.stabilization_section(ui, p, sheet_id, &ids);
-                    let running =
-                        (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == JobKind::Lens);
-                    let at = self.snap.timeline.position;
-                    lens_correction(
-                        ui,
-                        &self.inspector,
-                        p,
-                        sheet_id,
-                        at,
-                        &chosen,
-                        running,
-                        &mut acts,
-                    );
-                }
-                if tab == Tab::Audio && !sounds.is_empty() {
-                    let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
-                    self.equalizer_section(ui, p, sheet_id, &ids);
-                    self.leveler_section(ui, p, sheet_id, &ids);
-                }
-            });
-        for act in acts {
-            self.inspect(sheet_id, act, (&chosen, &sounds, &paced));
-        }
-        self.settle_tint(&chosen, ui.input(|i| i.pointer.any_down()));
-        self.sync_picture_preview(sheet_id);
+        tab
     }
 
-    pub(super) fn camera_raw_section(
+    pub(crate) fn show_title_form_in_scroll(&self, has_first: bool, tab: Tab) -> bool {
+        let pinned = self.pinned.is_some();
+        (!pinned
+            || self
+                .title_dialog
+                .as_ref()
+                .is_some_and(|d| Some(d.clip()) == self.pinned))
+            && (!has_first || tab == Tab::Video)
+    }
+
+    pub(crate) fn set_audio_track(&mut self, id: Option<TrackId>) {
+        self.audio_track = id;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn clip_sections(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
+        first_id: ClipId,
+        tab: Tab,
+        state: &mut InspectorPanelState,
+        env: &SectionsEnv<'_>,
+        out: &mut ActionsOut,
+        reframe_fn: &mut dyn FnMut(&mut egui::Ui, &Project, &[ClipId]),
+        equalizer_fn: &mut dyn FnMut(&mut egui::Ui, &Project, &[ClipId]),
+    ) {
+        let Some(first) = p.clip(sheet_id, first_id) else {
+            return;
+        };
+        if tab == Tab::Video {
+            self.generator_section(sheet_id, ui, first, &mut state.acts, env, out);
+        }
+        if tab == Tab::Video && !state.chosen.is_empty() {
+            let boxes = env.zoom_tool;
+            let at = env.actions.timeline_pos;
+            transform(ui, self, p, sheet_id, at, &state.chosen, &mut state.acts);
+            follow_section(ui, p, sheet_id, &state.chosen, &mut state.acts);
+            let ids: Vec<ClipId> = state.chosen.iter().map(|c| c.id).collect();
+            reframe_fn(ui, p, &ids);
+            let i = &*self;
+            crop(ui, i, p, sheet_id, at, &state.chosen, &mut state.acts);
+            dynamic_zoom(
+                ui,
+                i,
+                p,
+                sheet_id,
+                at,
+                &state.chosen,
+                boxes,
+                &mut state.acts,
+            );
+            composite(ui, i, p, sheet_id, at, &state.chosen, &mut state.acts);
+            scaling(ui, &state.chosen, &mut state.acts);
+            self.input_lut_section(ui, p, sheet_id, &state.chosen, env, out);
+            self.upscale_section(ui, p, sheet_id, &state.chosen, env, out);
+        }
+        if tab == Tab::Effects && !state.chosen.is_empty() {
+            effects(ui, self, p, sheet_id, &state.chosen[0], &mut state.acts);
+        }
+        if tab == Tab::Audio && !state.sounds.is_empty() {
+            self.audio_section(ui, p, sheet_id, &state.sounds, &mut state.acts, env, out);
+        }
+        if tab != Tab::Effects && !state.paced.is_empty() {
+            let speed_state = (&*self, p, state.dropped);
+            let at = env.actions.timeline_pos;
+            speed_section(
+                sheet_id,
+                ui,
+                speed_state,
+                (&state.paced, at),
+                state.ripple,
+                &mut state.acts,
+            );
+        } else if tab == Tab::Video && !crate::controls::keyframe::takes_speed(Some(p), &first) {
+            shut_group(ui, "Speed");
+        }
+        if tab == Tab::Video && !state.chosen.is_empty() {
+            let ids: Vec<ClipId> = state.chosen.iter().map(|c| c.id).collect();
+            self.camera_raw_section(ui, p, sheet_id, &ids, out);
+            let running = env
+                .jobs
+                .iter()
+                .any(|j| j.unfinished() && j.kind == JobKind::Stabilize);
+            out.send
+                .extend(self.stabilization_section(ui, p, sheet_id, &ids, running));
+            let running = env
+                .jobs
+                .iter()
+                .any(|j| j.unfinished() && j.kind == JobKind::Lens);
+            let at = env.actions.timeline_pos;
+            lens_correction(
+                ui,
+                self,
+                p,
+                sheet_id,
+                at,
+                &state.chosen,
+                running,
+                &mut state.acts,
+            );
+        }
+        if tab == Tab::Audio && !state.sounds.is_empty() {
+            let ids: Vec<ClipId> = state.sounds.iter().map(|s| s.id).collect();
+            equalizer_fn(ui, p, &ids);
+            if let Some(req) = self.leveler_section(ui, p, sheet_id, &ids) {
+                out.send.push(req);
+            }
+        }
+    }
+
+    pub(crate) fn inspector_panel_finish(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        state: InspectorPanelState,
+        env: &ActionsEnv<'_>,
+        out: &mut ActionsOut,
+    ) {
+        for act in state.acts {
+            out.merge(self.inspect(
+                sheet_id,
+                act,
+                (&state.chosen, &state.sounds, &state.paced),
+                env,
+            ));
+        }
+        if let Some(req) = self.settle_tint(&state.chosen, ui.input(|i| i.pointer.any_down()), env)
+        {
+            out.send.push(req);
+        }
+    }
+
+    pub(super) fn camera_raw_section(
+        &self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
         ids: &[ClipId],
+        out: &mut ActionsOut,
     ) {
         let Some(&id) = ids.first() else {
             return;
@@ -1472,31 +1635,29 @@ impl Workspace {
             });
         let refs: Vec<ClipRef> = ids.iter().copied().map(ClipRef::Id).collect();
         if action.reset {
-            self.send_request(Request::Media(MediaCommand::RawReset {
+            out.send.push(Request::Media(MediaCommand::RawReset {
                 clips: Some(OneOrMany::Many(refs)),
             }));
         } else if let Some(raw) = action.changed {
-            self.send_request(Request::Media(MediaCommand::RawSet {
+            out.send.push(Request::Media(MediaCommand::RawSet {
                 clips: Some(OneOrMany::Many(refs)),
                 raw: Box::new(raw),
             }));
         }
         if action.save_sidecar {
-            self.send_request(Request::Media(MediaCommand::RawSidecar {
+            out.send.push(Request::Media(MediaCommand::RawSidecar {
                 clip: Some(ClipRef::Id(id)),
                 action: SidecarAction::Save,
             }));
         }
         if action.reload_sidecar {
-            self.send_request(Request::Media(MediaCommand::RawSidecar {
+            out.send.push(Request::Media(MediaCommand::RawSidecar {
                 clip: Some(ClipRef::Id(id)),
                 action: SidecarAction::Reload,
             }));
         }
     }
-}
 
-impl crate::panels::inspector::Inspector {
     pub(crate) fn inspector_commits(&self) -> bool {
         self.commit
     }

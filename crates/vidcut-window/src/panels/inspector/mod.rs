@@ -1,5 +1,5 @@
 mod leveler;
-pub(crate) mod looks;
+pub(crate) use crate::controls::looks;
 mod noise;
 mod path_settings;
 mod reverb;
@@ -9,13 +9,13 @@ pub(crate) use crate::controls::title_text;
 pub(crate) mod titles;
 pub(crate) mod upscale;
 
-mod actions;
+pub(crate) mod actions;
 mod controls;
 mod effects;
-mod fields;
+pub(crate) mod fields;
 pub(crate) mod node_panel;
 mod nodes;
-mod sections;
+pub(crate) mod sections;
 mod tests;
 mod text_modifiers;
 

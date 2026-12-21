@@ -110,7 +110,7 @@ pub(super) fn merged_picture(at: i64, changes: Vec<(ClipId, PictureChange)>) -> 
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct Chosen {
+pub(crate) struct Chosen {
     pub(super) id: ClipId,
     pub(super) stored: Picture,
     pub(super) shown: Picture,
@@ -126,7 +126,7 @@ pub(super) struct Finding {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct Sound {
+pub(crate) struct Sound {
     pub(super) id: ClipId,
     pub(super) stored: f64,
     pub(super) gain: f64,
@@ -137,12 +137,12 @@ pub(super) struct Sound {
     pub(super) pan_keyed: bool,
 }
 
-pub(super) type Lists<'a> = (&'a [Chosen], &'a [Sound], &'a [Paced]);
+pub(crate) type Lists<'a> = (&'a [Chosen], &'a [Sound], &'a [Paced]);
 
 pub(super) type Pace = (f64, i64);
 
 #[derive(Debug, Clone)]
-pub(super) struct Paced {
+pub(crate) struct Paced {
     pub(super) id: ClipId,
     pub(super) stored: Pace,
     pub(super) shown: Pace,
@@ -296,6 +296,10 @@ impl Inspector {
         self.pinned
     }
 
+    pub(crate) fn looks_mut(&mut self) -> &mut crate::controls::looks::Looks {
+        &mut self.looks
+    }
+
     pub(crate) fn title_placed(&mut self, clip: ClipId, now: &vidcut_project::model::Title) {
         if let Some(d) = self.title_dialog.as_mut().filter(|d| d.clip() == clip) {
             d.placed(now);
@@ -318,7 +322,7 @@ impl Inspector {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub(super) enum Tab {
+pub(crate) enum Tab {
     #[default]
     Video,
     Audio,
@@ -421,7 +425,7 @@ pub(super) fn color_rows(c: &Clip) -> Vec<ColorRow> {
     }
 }
 
-pub(super) enum Act {
+pub(crate) enum Act {
     Hold(egui::Id, Key, f64),
     Drag(egui::Id, Key, f64),
     Land(egui::Id, Key),
