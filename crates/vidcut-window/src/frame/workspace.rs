@@ -5679,7 +5679,7 @@ impl Workspace {
 
     pub(crate) fn batch_fades_window(&mut self, ctx: &egui::Context) {
         if let Some(text) = self.timeline.batch_fades_window(&self.live, ctx) {
-            self.desk.flash = Some((text, std::time::Instant::now()));
+            self.say(text);
         }
     }
 
@@ -5688,7 +5688,7 @@ impl Workspace {
             .timeline
             .normalize_window(self.desk.asked, &self.live, ctx)
         {
-            self.desk.flash = Some((text, std::time::Instant::now()));
+            self.say(text);
         }
     }
 
@@ -5786,18 +5786,17 @@ impl Workspace {
             project: self.project(),
             sheet_id,
             viewer: self.snap.viewer,
-            source_media: self.snap.source_at().map(|(m, _)| m),
+            source_media: self.snap.source_media,
             selected_clips: &self.snap.selection.clips,
         }
     }
 
     pub(crate) fn flag_tool(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> egui::Response {
-        let project = self.project_shared();
         let env = crate::panels::timeline::flags::FlagEnv {
-            project: project.as_deref(),
+            project: self.snap.project(),
             sheet_id,
             viewer: self.snap.viewer,
-            source_media: self.snap.source_at().map(|(m, _)| m),
+            source_media: None,
             selected_clips: &self.snap.selection.clips,
         };
         let (resp, send) = self.timeline.flag_tool(&env, &self.snap.bindings, ui);
