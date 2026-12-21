@@ -345,10 +345,13 @@ pub trait System {
     fn recent_projects(&self) -> Vec<PathBuf>;
 }
 
+pub use vidcut_project::plugins::PluginSlot as PluginTarget;
+
 pub trait Plugins {
     fn plugin_catalog(&self) -> PluginCatalog;
     fn open_plugin(
         &self,
+        target: PluginTarget,
         info: PluginInfo,
         initial: AudioPlugin,
         format: (u32, u16),

@@ -48,7 +48,7 @@ mod native_ui;
 mod vst3;
 pub(crate) mod worker;
 
-use instance::{Facts, Instance, Settings, Setup};
+use instance::{Facts, Settings};
 pub use worker::{HOST_FLAG, SCAN_FLAG, run_host_worker, run_scan_command};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl ScanConfig {
         }
     }
 
-    fn disabled_reason(&self, spec: &AudioPlugin) -> Option<String> {
+    pub fn disabled_reason(&self, spec: &AudioPlugin) -> Option<String> {
         if !self.format_enabled(spec.format) {
             return Some(format!(
                 "Audio plugin '{}' ({}) is disabled in Preferences.",
@@ -431,7 +431,6 @@ const RESTARTS_MOST: u32 = 8;
 
 enum Backend {
     Remote(Box<worker::RemotePlugin>),
-    Local(Box<Instance>),
     #[cfg(any(test, feature = "test-support"))]
     Delay(std::collections::VecDeque<f32>, Facts),
     #[cfg(any(test, feature = "test-support"))]
@@ -538,27 +537,16 @@ impl HostedPlugin {
         let max_block = max_block.max(64);
         let channels = channels.max(1);
         let settings = settings_of(spec);
-        let opened = if worker::worker_exe().is_some() {
-            worker::RemotePlugin::open(
-                info.format,
-                &info.path,
-                &info.id,
-                f64::from(sample_rate),
-                channels,
-                max_block,
-                settings,
-            )
-            .map(|r| Backend::Remote(Box::new(r)))
-        } else {
-            let setup = Setup {
-                rate: f64::from(sample_rate),
-                channels: usize::from(channels),
-                max_block,
-            };
-            Instance::open(info.format, &info.path, &info.id, setup, &settings)
-                .map(|l| Backend::Local(Box::new(l)))
-                .map_err(|e| e.to_string())
-        };
+        let opened = worker::RemotePlugin::open(
+            info.format,
+            &info.path,
+            &info.id,
+            f64::from(sample_rate),
+            channels,
+            max_block,
+            settings,
+        )
+        .map(|r| Backend::Remote(Box::new(r)));
         match opened {
             Ok(backend) => Self::running(name, spec.clone(), channels, max_block, backend),
             Err(why) => {
@@ -643,11 +631,15 @@ impl HostedPlugin {
         )
     }
 
+    pub fn is_same_plugin(&self, next: &AudioPlugin) -> bool {
+        self.spec.format == next.format && self.spec.id.eq_ignore_ascii_case(&next.id)
+    }
+
     pub fn can_update(&self, next: &AudioPlugin) -> bool {
         if self.backend.is_none() {
-            return self.spec.format == next.format && self.spec.id.eq_ignore_ascii_case(&next.id);
+            return self.is_same_plugin(next);
         }
-        if self.spec.format != next.format || !self.spec.id.eq_ignore_ascii_case(&next.id) {
+        if !self.is_same_plugin(next) {
             return false;
         }
         if self.spec.state.is_some() && next.state.is_none() {
@@ -657,6 +649,9 @@ impl HostedPlugin {
     }
 
     pub fn update(&mut self, next: &AudioPlugin) -> bool {
+        if self.spec == *next {
+            return true;
+        }
         if !self.can_update(next) {
             return false;
         }
@@ -672,7 +667,6 @@ impl HostedPlugin {
     fn apply(&mut self, settings: &Settings) -> Vec<(u32, f64, String)> {
         let values = match self.backend.as_mut() {
             Some(Backend::Remote(r)) => r.apply(settings),
-            Some(Backend::Local(l)) => l.apply(settings).map_err(|e| e.to_string()),
             _ => Ok(Vec::new()),
         };
         self.answered(values).unwrap_or_default()
@@ -685,7 +679,6 @@ impl HostedPlugin {
     fn facts(&self) -> Option<&Facts> {
         match self.backend.as_ref()? {
             Backend::Remote(r) => Some(r.facts()),
-            Backend::Local(l) => Some(l.facts()),
             #[cfg(any(test, feature = "test-support"))]
             Backend::Delay(_, facts) => Some(facts),
             #[cfg(any(test, feature = "test-support"))]
@@ -713,6 +706,10 @@ impl HostedPlugin {
         self.fed = 0;
     }
 
+    pub fn adc(&self) -> bool {
+        self.adc
+    }
+
     pub fn has_editor(&self) -> bool {
         matches!(&self.backend, Some(Backend::Remote(r)) if r.facts().has_editor)
     }
@@ -729,6 +726,10 @@ impl HostedPlugin {
         self.faulted.is_some()
     }
 
+    pub fn fault_reason(&self) -> Option<&str> {
+        self.faulted.as_deref()
+    }
+
     pub fn set_params(&mut self, pairs: &[(u32, f64)]) -> Vec<(u32, f64, String)> {
         self.spec.params.extend(pairs.iter().copied());
         self.apply(&Settings {
@@ -740,7 +741,6 @@ impl HostedPlugin {
     pub fn get_params(&mut self) -> Vec<(u32, f64, String)> {
         let values = match self.backend.as_mut() {
             Some(Backend::Remote(r)) => r.values(),
-            Some(Backend::Local(l)) => Ok(l.values()),
             _ => Ok(Vec::new()),
         };
         self.answered(values).unwrap_or_default()
@@ -749,7 +749,6 @@ impl HostedPlugin {
     pub fn get_state(&mut self) -> Option<String> {
         let state = match self.backend.as_mut() {
             Some(Backend::Remote(r)) => r.state(),
-            Some(Backend::Local(l)) => Ok(l.state()),
             _ => Ok(Vec::new()),
         };
         let state = self.answered(state).filter(|raw| !raw.is_empty())?;
@@ -765,7 +764,6 @@ impl HostedPlugin {
         };
         let cleared = match backend {
             Backend::Remote(r) => r.reset(),
-            Backend::Local(l) => l.clear().map_err(|e| e.to_string()),
             #[cfg(any(test, feature = "test-support"))]
             Backend::Delay(q, _) => {
                 q.iter_mut().for_each(|s| *s = 0.0);
@@ -846,12 +844,6 @@ impl HostedPlugin {
                 Backend::Remote(r) => {
                     if let Err(e) = r.process(chunk) {
                         self.fail(e);
-                        return;
-                    }
-                }
-                Backend::Local(l) => {
-                    if let Err(e) = l.process(chunk) {
-                        self.fail(e.to_string());
                         return;
                     }
                 }

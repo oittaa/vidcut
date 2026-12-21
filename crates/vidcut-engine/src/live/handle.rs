@@ -167,6 +167,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             settings.audio_plugin_scan_config(),
             settings.shuttle_audio(),
             caches.render.clone(),
+            config.live_plugins,
         )
     };
     let instance = config.socket.clone().map(|socket| Instance {

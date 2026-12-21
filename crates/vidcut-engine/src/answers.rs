@@ -38,6 +38,7 @@ use crate::env::AvEnv;
 pub(crate) struct Answers {
     prefs: crate::system::SharedPrefs,
     caches: std::sync::Arc<crate::caches::EngineCaches>,
+    live_plugins: vidcut_render::audio::LivePlugins,
     laid: std::sync::Mutex<titles::Laid>,
 }
 
@@ -47,17 +48,20 @@ pub fn ready() {
     ready_with(
         crate::system::SharedPrefs::default(),
         std::sync::Arc::default(),
+        vidcut_render::audio::LivePlugins::default(),
     );
 }
 
 pub(crate) fn ready_with(
     prefs: crate::system::SharedPrefs,
     caches: std::sync::Arc<crate::caches::EngineCaches>,
+    live_plugins: vidcut_render::audio::LivePlugins,
 ) {
     crate::cache_store::ready();
     let answers = Box::leak(Box::new(Answers {
         prefs,
         caches,
+        live_plugins,
         laid: std::sync::Mutex::new(vidcut_base::lru::Lru::new()),
     }));
     vidcut_bridge::answer_with(answers);

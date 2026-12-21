@@ -291,7 +291,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 22 | One method to run slow work | no | done |
 | 23 | Parts get their settings and do not read them | no | done |
 | | **Picture and sound** | | |
-| 24 | One renderer, and a dedicated part for audio plugins | no | open |
+| 24 | One renderer, and a dedicated part for audio plugins | no | done |
 | 25 | Player, export and analysis are different parts | no | open |
 | | **The window and the edges** | | |
 | 26 | No panel uses a different panel | no | open |
@@ -783,15 +783,15 @@ Checks:
 
 Before this step, the code that makes the picture and mixes the sound is in the export code. The player uses it from there, and the export uses some code of the player.
 
-- [ ] The renderer gives the completed picture and sound of a moment. It does not know the player or the export.
-- [ ] The renderer does titles, subtitles, grades, retime, upscaling, scopes and reverb.
-- [ ] The viewer, stills, thumbnails of graded clips, rendered video and export all use it.
-- [ ] The renderer is not the owner of project state or app state. It can always make again open decoders, reverb tails and plugins that run.
-- [ ] Only the renderer uses drawing.
-- [ ] Audio plugins are a dedicated part. That part finds them, runs them in a dedicated process and shows their windows.
-- [ ] The renderer gives sound to a plugin and gets sound back. The window of a plugin comes from the same plugin instance that makes the sound.
-- [ ] The media part does not know the drawing plan. It gets files, times and sizes.
-- [ ] The caches of drawing, the media part, masks and audio plugins are not values that all of the process uses. The renderer and the audio plugins part keep them.
+- [x] The renderer gives the completed picture and sound of a moment. It does not know the player or the export.
+- [x] The renderer does titles, subtitles, grades, retime, upscaling, scopes and reverb.
+- [x] The viewer, stills, thumbnails of graded clips, rendered video and export all use it.
+- [x] The renderer is not the owner of project state or app state. It can always make again open decoders, reverb tails and plugins that run.
+- [x] Only the renderer uses drawing.
+- [x] Audio plugins are a dedicated part. That part finds them, runs them in a dedicated process and shows their windows.
+- [x] The renderer gives sound to a plugin and gets sound back. The window of a plugin comes from the same plugin instance that makes the sound.
+- [x] The media part does not know the drawing plan. It gets files, times and sizes.
+- [x] The caches of drawing, the media part, masks and audio plugins are not values that all of the process uses. The renderer and the audio plugins part keep them.
 
 Checks:
 

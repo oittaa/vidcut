@@ -387,10 +387,6 @@ impl Instance {
         self.settle()
     }
 
-    pub(crate) fn facts(&self) -> &Facts {
-        &self.facts
-    }
-
     pub(crate) fn new_facts(&mut self) -> Option<&Facts> {
         std::mem::take(&mut self.facts_new).then_some(&self.facts)
     }

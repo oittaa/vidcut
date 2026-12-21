@@ -42,6 +42,8 @@ pub struct Strip {
     /// clips. Left out when there are none, and while Effects In is off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inserts: Vec<vidcut_project::model::Insert>,
+    #[serde(skip)]
+    pub insert_slots: Vec<usize>,
     /// The Dynamics of its track. Left out when they are not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamics: Option<vidcut_project::model::TrackDynamics>,
@@ -133,6 +135,7 @@ impl Default for Strip {
             lanes: Vec::new(),
             leveler: None,
             inserts: Vec::new(),
+            insert_slots: Vec::new(),
             dynamics: None,
             key: None,
             equalizer: None,
@@ -220,6 +223,8 @@ pub struct BusMix {
     /// when there are none, and while Effects In is off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inserts: Vec<vidcut_project::model::Insert>,
+    #[serde(skip)]
+    pub insert_slots: Vec<usize>,
     /// The order of its inserts and its Dynamics. Left out for `fx_dy_eq`,
     /// the usual order.
     #[serde(
@@ -253,6 +258,7 @@ impl Default for BusMix {
             vca_faders: Vec::new(),
             vca_mutes: Vec::new(),
             inserts: Vec::new(),
+            insert_slots: Vec::new(),
             effects_order: vidcut_project::model::EffectsOrder::default(),
             dynamics: None,
             key: None,
@@ -467,6 +473,10 @@ pub enum AudioPiece {
             skip_serializing_if = "<[vidcut_project::model::AudioPlugin]>::is_empty"
         )]
         plugins: Box<[vidcut_project::model::AudioPlugin]>,
+        #[serde(skip)]
+        clip: Option<vidcut_project::model::ClipId>,
+        #[serde(skip)]
+        plugin_slots: Box<[usize]>,
     },
     Silence {
         samples: i64,
@@ -930,6 +940,8 @@ pub(super) fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 noise_reduction,
                 reverb,
                 plugins,
+                clip,
+                plugin_slots,
                 ..
             }),
             AudioPiece::Source {
@@ -950,6 +962,8 @@ pub(super) fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 noise_reduction: nr2,
                 reverb: rv2,
                 plugins: pl2,
+                clip: cl2,
+                plugin_slots: ps2,
                 opens: o2,
                 ..
             },
@@ -962,6 +976,7 @@ pub(super) fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
             && noise_reduction == nr2
             && reverb == rv2
             && plugins == pl2
+            && (plugins.is_empty() || (clip == cl2 && plugin_slots == ps2))
             && !(*o2 && (rv2.is_some() || !pl2.is_empty()))
             && keyed
                 .as_ref()
@@ -1523,6 +1538,13 @@ pub(super) fn planned_buses(
                 })
             })
             .collect();
+        let (inserts, insert_slots): (Vec<_>, Vec<_>) = b
+            .inserts
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| b.effects_in && i.heard())
+            .map(|(idx, i)| (i.clone(), idx + 1))
+            .unzip();
         out.push(BusMix {
             id: BusOrTrack::Bus(b.id),
             format: b.format,
@@ -1535,10 +1557,8 @@ pub(super) fn planned_buses(
             pan: b.pan,
             vca_faders,
             vca_mutes,
-            inserts: (b.inserts.iter())
-                .filter(|i| b.effects_in && i.heard())
-                .cloned()
-                .collect(),
+            inserts,
+            insert_slots,
             effects_order: b.effects_order,
             dynamics,
             key,
@@ -1572,6 +1592,7 @@ fn sidechain_of(
         law: PanLaw::Stereo,
         gain_db: 0.0,
         format: None,
+        insert_slots: Vec::new(),
         ..strip_for(p, p.tracks(sheet_id).at(ti))
     };
     Ok(SoundMix {
@@ -1607,16 +1628,21 @@ pub fn levelled_tracks(
 }
 
 fn strip_for(p: &Project, t: TrackView<'_>) -> Strip {
+    let (inserts, insert_slots): (Vec<_>, Vec<_>) = t
+        .inserts
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| t.effects_in && i.heard())
+        .map(|(idx, i)| (i.clone(), idx + 1))
+        .unzip();
     Strip {
         track: Some(t.id),
         leveler: t
             .dialogue_leveler
             .filter(vidcut_project::model::DialogueLeveler::heard)
             .filter(|_| vidcut_project::leveler::fits(t.format)),
-        inserts: (t.inserts.iter())
-            .filter(|i| t.effects_in && i.heard())
-            .cloned()
-            .collect(),
+        inserts,
+        insert_slots,
         dynamics: (t.dynamics.as_ref()).filter(|d| d.heard()).cloned(),
         equalizer: t.equalizer.clone().filter(|e| e.heard()),
         effects_order: t.effects_order,
@@ -1699,6 +1725,13 @@ impl ClipSound<'_> {
                 at: keyed_at,
             })
         });
+        let (plugins, plugin_slots): (Vec<_>, Vec<_>) = audio
+            .plugins
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.heard())
+            .map(|(idx, x)| (x.clone(), idx))
+            .unzip();
         AudioPiece::Source {
             from: self.from.clone(),
             source_sample: source_sample(p, c, x) - self.zero,
@@ -1740,12 +1773,9 @@ impl ClipSound<'_> {
                 .reverb
                 .filter(vidcut_project::model::Reverb::heard)
                 .map(Box::new),
-            plugins: audio
-                .plugins
-                .iter()
-                .filter(|x| x.heard())
-                .cloned()
-                .collect(),
+            plugins: plugins.into_boxed_slice(),
+            clip: Some(c.id),
+            plugin_slots: plugin_slots.into_boxed_slice(),
         }
     }
 }

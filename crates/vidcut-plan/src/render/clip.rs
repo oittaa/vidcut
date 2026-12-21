@@ -695,6 +695,8 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         noise_reduction: None,
         reverb: None,
         plugins: Box::default(),
+        clip: None,
+        plugin_slots: Box::default(),
     }
 }
 

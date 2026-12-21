@@ -1049,6 +1049,7 @@ mod shutdown_tests {
             registers_dir: None,
             bridge_prefs: None,
             caches: None,
+            live_plugins: None,
         });
         handle.shutdown();
         thread.join().unwrap();

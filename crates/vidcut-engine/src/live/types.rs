@@ -27,6 +27,7 @@ pub struct Config {
     pub registers_dir: Option<PathBuf>,
     pub bridge_prefs: Option<crate::system::SharedPrefs>,
     pub caches: Option<Arc<crate::caches::EngineCaches>>,
+    pub live_plugins: Option<vidcut_render::audio::LivePlugins>,
 }
 
 pub(crate) struct Reply {
