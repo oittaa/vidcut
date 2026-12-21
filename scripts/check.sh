@@ -742,17 +742,10 @@ panels/pool/compound.rs impl_workspace
 panels/pool/compound.rs upward
 panels/pool/import.rs impl_workspace
 panels/pool/import.rs upward
-panels/pool/marks.rs cross:timeline
-panels/pool/marks.rs impl_workspace
-panels/pool/marks.rs upward
 panels/pool/mod.rs cross:library
 panels/pool/mod.rs cross:timeline
 panels/pool/mod.rs impl_workspace
 panels/pool/mod.rs upward
-panels/pool/relink.rs impl_workspace
-panels/pool/relink.rs upward
-panels/pool/subclip.rs impl_workspace
-panels/pool/subclip.rs upward
 panels/pool/sync_bin.rs impl_workspace
 panels/pool/sync_bin.rs upward
 panels/pool/sync_clips.rs impl_workspace

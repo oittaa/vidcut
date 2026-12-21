@@ -4,8 +4,8 @@ pub(crate) mod clip_info;
 pub(crate) mod compound;
 mod import;
 pub(crate) mod input_sizing;
-mod marks;
-mod relink;
+pub(crate) mod marks;
+pub(crate) mod relink;
 pub(crate) mod subclip;
 pub(crate) mod sync_bin;
 mod sync_clips;
@@ -86,6 +86,68 @@ impl PoolUi {
             metadata_strip: strip_kept(),
             ..Default::default()
         }
+    }
+
+    pub(crate) fn hover(&self) -> Option<&PoolHover> {
+        self.hover.as_ref()
+    }
+
+    pub(crate) fn relink_missing(
+        &mut self,
+        ctx: &egui::Context,
+        pickers: &dyn crate::controls::ask::Dialogs,
+        folders: &crate::controls::folders::Folders,
+        project_folder: Option<std::path::PathBuf>,
+    ) {
+        self.relink
+            .relink_missing(ctx, pickers, folders, project_folder);
+    }
+
+    pub(crate) fn relink_one(
+        &mut self,
+        ctx: &egui::Context,
+        pickers: &dyn crate::controls::ask::Dialogs,
+        folders: &crate::controls::folders::Folders,
+        project_folder: Option<std::path::PathBuf>,
+        media: MediaId,
+    ) {
+        self.relink
+            .relink_one(ctx, pickers, folders, project_folder, media);
+    }
+
+    pub(crate) fn relink_window(
+        &mut self,
+        ctx: &egui::Context,
+        env: &mut crate::panels::pool::relink::RelinkEnv<'_>,
+    ) -> crate::panels::pool::relink::RelinkOut {
+        self.relink.relink_window(ctx, env)
+    }
+
+    pub(crate) fn set_new_subclip(&mut self, media: MediaId, range: (i64, i64)) {
+        self.new_subclip = Some(crate::panels::pool::subclip::NewSubclip::new(media, range));
+    }
+
+    pub(crate) fn set_edit_subclip(&mut self, edit: crate::panels::pool::subclip::EditSubclip) {
+        self.edit_subclip = Some(edit);
+    }
+
+    pub(crate) fn subclip_windows_tick(&mut self, ctx: &egui::Context, bin: &str) -> Vec<Request> {
+        let mut out = Vec::new();
+        if let Some(req) = crate::panels::pool::subclip::subclip_window(
+            ctx,
+            "New Subclip",
+            true,
+            bin,
+            &mut self.new_subclip,
+        ) {
+            out.push(req);
+        }
+        if let Some(req) =
+            crate::panels::pool::subclip::edit_subclip_window(ctx, &mut self.edit_subclip)
+        {
+            out.push(req);
+        }
+        out
     }
 }
 
