@@ -8962,21 +8962,19 @@ impl Workspace {
         sheet_id: &SheetId,
     ) -> Vec<(ClipId, vidcut_project::model::Picture)> {
         let project = self.project_shared();
-        let wanted = self.picture_wanted(sheet_id);
-        let env = self.inspector_actions_env(project.as_ref(), &wanted);
+        let env = self.inspector_actions_env(project.as_ref(), &[]);
         self.inspector.inspector_wanted(sheet_id, &env)
     }
 
     pub(crate) fn settle_inspector(&mut self, sheet_id: &SheetId) {
         let project = self.project_shared();
-        let wanted = self.picture_wanted(sheet_id);
         let env = crate::panels::inspector::actions::ActionsEnv {
             project: project.as_ref(),
             page: self.desk.page,
             timeline_pos: self.snap.timeline.position,
             selected_clips: &self.snap.selection.clips,
             selected_cues: &self.snap.selection.cues,
-            wanted: &wanted,
+            wanted: &[],
             dropped: self.dropped(),
             zoom_tool: self.viewer.zoom_tool(),
         };
@@ -9250,27 +9248,20 @@ impl Workspace {
         at: usize,
         t: &vidcut_project::model::SubtitleTrack,
     ) {
+        if self.inspector.is_pinned() {
+            return;
+        }
+        self.open_inspector();
+        self.close_forms(sheet_id);
+        self.inspector_saw_selection(sheet_id);
+        self.inspector.reread_looks();
         let project = self.project_shared();
-        let pinned = self.inspector.is_pinned();
         let looks = self
             .inspector
             .looks(vidcut_settings::looks::LookKind::Subtitles)
             .to_vec();
-        let out = self
-            .text
-            .open_track_dialog(project.as_deref(), at, t, pinned, &looks);
-        if out.open_inspector {
-            self.open_inspector();
-        }
-        if out.close_forms {
-            self.close_forms(sheet_id);
-        }
-        if out.inspector_saw_selection {
-            self.inspector_saw_selection(sheet_id);
-        }
-        if out.reread_looks {
-            self.inspector.reread_looks();
-        }
+        self.text
+            .open_track_dialog(project.as_deref(), at, t, &looks);
     }
 
     pub(crate) fn sync_subtitles(&mut self, sheet_id: &SheetId) {
@@ -9283,19 +9274,12 @@ impl Workspace {
         let project = self.project_shared();
         let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
         let project_folder = self.project_folder();
-        let media_folder = self.desk.folders.get(crate::controls::folders::Kind::Media);
-        let exports_folder = self
-            .desk
-            .folders
-            .get(crate::controls::folders::Kind::Exports);
-        let (import_bin, _) = self.import_from();
         let env = crate::panels::text::subtitles::SubtitlesEnv {
             project: project.as_ref(),
             project_path,
             project_folder,
-            media_folder,
-            exports_folder,
-            import_bin,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -9324,19 +9308,12 @@ impl Workspace {
         let project = self.project_shared();
         let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
         let project_folder = self.project_folder();
-        let media_folder = self.desk.folders.get(crate::controls::folders::Kind::Media);
-        let exports_folder = self
-            .desk
-            .folders
-            .get(crate::controls::folders::Kind::Exports);
-        let (import_bin, _) = self.import_from();
         let env = crate::panels::text::subtitles::SubtitlesEnv {
             project: project.as_ref(),
             project_path,
             project_folder,
-            media_folder,
-            exports_folder,
-            import_bin,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -9366,19 +9343,12 @@ impl Workspace {
         let project = self.project_shared();
         let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
         let project_folder = self.project_folder();
-        let media_folder = self.desk.folders.get(crate::controls::folders::Kind::Media);
-        let exports_folder = self
-            .desk
-            .folders
-            .get(crate::controls::folders::Kind::Exports);
-        let (import_bin, _) = self.import_from();
         let env = crate::panels::text::subtitles::SubtitlesEnv {
             project: project.as_ref(),
             project_path,
             project_folder,
-            media_folder,
-            exports_folder,
-            import_bin,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -9398,12 +9368,8 @@ impl Workspace {
             project: project.as_ref(),
             project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
             project_folder: self.project_folder(),
-            media_folder: self.desk.folders.get(crate::controls::folders::Kind::Media),
-            exports_folder: self
-                .desk
-                .folders
-                .get(crate::controls::folders::Kind::Exports),
-            import_bin: None,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -9424,12 +9390,8 @@ impl Workspace {
             project: project.as_ref(),
             project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
             project_folder: self.project_folder(),
-            media_folder: self.desk.folders.get(crate::controls::folders::Kind::Media),
-            exports_folder: self
-                .desk
-                .folders
-                .get(crate::controls::folders::Kind::Exports),
-            import_bin: None,
+            folders: &self.desk.folders,
+            pool_bin: &self.snap.pool.bin,
             timeline_pos: self.snap.timeline.position,
             dropped: self.dropped(),
             inspector_pinned: self.inspector.is_pinned(),
@@ -9776,9 +9738,8 @@ impl Workspace {
     }
 
     pub(crate) fn delete_all_window(&mut self, ctx: &egui::Context) {
-        for req in self.keys.delete_all_window(ctx) {
-            self.send_request(req);
-        }
+        let reqs = self.keys.delete_all_window(ctx);
+        self.send_requests(reqs, None);
     }
 
     pub(crate) fn key_own_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
@@ -9811,7 +9772,7 @@ impl Workspace {
             project,
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9824,6 +9785,9 @@ impl Workspace {
     fn apply_export_out(&mut self, out: crate::panels::export::ExportOut) {
         for req in out.send {
             self.send_request(req);
+        }
+        if let Some(ctx) = out.refresh_presets {
+            self.export.refresh_presets(&ctx, &self.live);
         }
         if let Some(path) = out.remember_exports {
             self.desk
@@ -9853,7 +9817,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9874,7 +9838,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9891,7 +9855,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9912,7 +9876,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9929,7 +9893,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9946,7 +9910,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -9974,25 +9938,25 @@ impl Workspace {
     pub(crate) fn export_mark(&self, is_in: bool) {
         let project = self.project_shared();
         let env = self.export_env(project.as_deref());
-        for req in self.export.export_mark(is_in, &env) {
-            self.send_request(req);
-        }
+        self.send_requests(self.export.export_mark(is_in, &env), None);
     }
 
     pub(crate) fn mark_in_out_frame(&self, is_in: bool, value: i64) {
         let project = self.project_shared();
         let env = self.export_env(project.as_deref());
-        for req in crate::panels::export::ExportUi::mark_in_out_frame(is_in, value, &env) {
-            self.send_request(req);
-        }
+        self.send_requests(
+            crate::panels::export::ExportUi::mark_in_out_frame(is_in, value, &env),
+            None,
+        );
     }
 
     pub(crate) fn set_marks_request(&self, marks: vidcut_commands::TimelineCommand) {
         let project = self.project_shared();
         let env = self.export_env(project.as_deref());
-        for req in crate::panels::export::ExportUi::set_marks_request(&env, marks) {
-            self.send_request(req);
-        }
+        self.send_requests(
+            crate::panels::export::ExportUi::set_marks_request(&env, marks),
+            None,
+        );
     }
 
     pub(crate) fn export_clear_marks(&self, sheet_id: &SheetId) {
@@ -10009,7 +9973,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -10038,7 +10002,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -10058,7 +10022,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -10080,7 +10044,7 @@ impl Workspace {
             project: project.as_deref(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             project_folder: self.project_folder(),
-            exports_folder: self.export_folder(),
+            folders: &self.desk.folders,
             jobs: &self.snap.jobs,
             viewer: self.snap.viewer,
             timeline_pos: self.snap.timeline.position,
@@ -10112,7 +10076,7 @@ impl Workspace {
                         project: project.as_deref(),
                         project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
                         project_folder: self.project_folder(),
-                        exports_folder: self.export_folder(),
+                        folders: &self.desk.folders,
                         jobs: &self.snap.jobs,
                         viewer: self.snap.viewer,
                         timeline_pos: self.snap.timeline.position,
@@ -10185,7 +10149,7 @@ impl Workspace {
                         project: project.as_deref(),
                         project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
                         project_folder: self.project_folder(),
-                        exports_folder: self.export_folder(),
+                        folders: &self.desk.folders,
                         jobs: &self.snap.jobs,
                         viewer: self.snap.viewer,
                         timeline_pos: self.snap.timeline.position,

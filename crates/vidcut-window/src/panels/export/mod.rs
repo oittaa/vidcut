@@ -1049,7 +1049,7 @@ pub(crate) struct ExportEnv<'a> {
     pub(crate) project: Option<&'a vidcut_project::model::Project>,
     pub(crate) project_path: Option<&'a Path>,
     pub(crate) project_folder: Option<PathBuf>,
-    pub(crate) exports_folder: PathBuf,
+    pub(crate) folders: &'a crate::controls::folders::Folders,
     pub(crate) jobs: &'a [JobInfo],
     pub(crate) viewer: vidcut_commands::ViewerMode,
     pub(crate) timeline_pos: i64,
@@ -1058,11 +1058,39 @@ pub(crate) struct ExportEnv<'a> {
     pub(crate) pickers: &'a dyn Dialogs,
 }
 
+impl ExportEnv<'_> {
+    pub(super) fn exports_folder(&self) -> PathBuf {
+        self.folders
+            .get(crate::controls::folders::Kind::Exports)
+            .or_else(|| self.project_folder.clone())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ExportOut {
     pub(crate) send: Vec<Request>,
     pub(crate) say: Option<String>,
     pub(crate) remember_exports: Option<PathBuf>,
+    pub(crate) refresh_presets: Option<egui::Context>,
+}
+
+impl ExportOut {
+    pub(crate) fn push_batch(&mut self, commands: Vec<Request>) {
+        let mut iter = commands.into_iter();
+        let Some(first) = iter.next() else {
+            return;
+        };
+        if iter.len() == 0 {
+            self.send.push(first);
+        } else {
+            let commands = std::iter::once(first).chain(iter).collect();
+            self.send.push(Request::Project(ProjectCommand::Apply {
+                commands,
+                label: None,
+            }));
+        }
+    }
 }
 
 impl ExportUi {
@@ -1083,7 +1111,7 @@ impl ExportUi {
         }
     }
 
-    pub(super) fn refresh_presets(&mut self, ctx: &egui::Context, live: &bridge::Bridge) {
+    pub(crate) fn refresh_presets(&mut self, ctx: &egui::Context, live: &bridge::Bridge) {
         self.presets_ask = Some(Ask::send_request(
             live,
             ctx,
@@ -1095,8 +1123,6 @@ impl ExportUi {
             Request::Project(ProjectCommand::EncodersList { refresh: false }),
         ));
     }
-
-    pub(super) fn _unused_export_folder() {}
 
     pub(super) fn project_stem(env: &ExportEnv<'_>) -> String {
         env.project_path
@@ -1167,7 +1193,7 @@ impl ExportUi {
                 .find(|p| p.name == "h265-master")
                 .unwrap_or(&self.presets[0])
                 .clone();
-            let folder = env.exports_folder.clone().display().to_string();
+            let folder = env.exports_folder().display().to_string();
             let size = env
                 .project
                 .map_or((1920, 1080), |p| (p.width(), p.height()));
@@ -1208,8 +1234,8 @@ impl ExportUi {
         if std::mem::take(&mut self.refresh_wanted) {
             self.refresh_render_queue(ctx, live, env);
         }
-        self.quick_window(ctx, live, env);
-        self.starting(sheet_id, ctx, live, env);
+        self.quick_window(ctx, env);
+        self.starting(sheet_id, ctx, live, env, &mut out);
         self.jobs_window(ctx, live, env, &mut out);
         self.review_window(ctx, live, env);
         self.media_storage_window(ctx, live, env, &mut out);
@@ -1249,7 +1275,7 @@ impl ExportUi {
             let dir = path
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty())
-                .map_or_else(|| env.exports_folder.clone(), Path::to_path_buf);
+                .map_or_else(|| env.exports_folder(), Path::to_path_buf);
             (dir, Some(path.to_path_buf()))
         };
         self.open_media_storage(folder, selected);
@@ -1469,7 +1495,7 @@ impl ExportUi {
         }
     }
 
-    fn quick_window(&mut self, ctx: &egui::Context, _live: &bridge::Bridge, env: &ExportEnv<'_>) {
+    fn quick_window(&mut self, ctx: &egui::Context, env: &ExportEnv<'_>) {
         let Some(mut q) = self.quick.take() else {
             return;
         };
@@ -1603,7 +1629,7 @@ impl ExportUi {
                 .find(|p| p.name == name)
                 .map_or("mp4", |p| p.settings.container.extension());
             let file = format!("{}.{ext}", Self::project_stem(env));
-            let (dialogs, folder) = (env.pickers, env.exports_folder.clone());
+            let (dialogs, folder) = (env.pickers, env.exports_folder());
             let picking = Picked::ask(
                 ctx,
                 dialogs.save_file("Quick Export", &folder, &file, &[ext]),
@@ -1640,6 +1666,7 @@ impl ExportUi {
         ctx: &egui::Context,
         live: &bridge::Bridge,
         env: &ExportEnv<'_>,
+        out: &mut ExportOut,
     ) {
         let Some(mut s) = self.starting.take() else {
             return;
@@ -1651,6 +1678,7 @@ impl ExportUi {
             match choice {
                 None => return,
                 Some(path) => {
+                    out.remember_exports = Some(path.clone());
                     s.params.output = path;
                     self.send_start(sheet_id, ctx, live, env, &mut s);
                 }
@@ -1778,7 +1806,7 @@ impl ExportUi {
                         }
                         self.editing = None;
                         if let Some(job) = s.update.and_then(|u| u.next)
-                            && let Err(e) = self.edit_job(job, env, &mut ExportOut::default())
+                            && let Err(e) = self.edit_job(job, env, out)
                             && let Some(d) = &mut self.render
                         {
                             d.error = Some(e);
@@ -2346,7 +2374,7 @@ impl ExportUi {
         env: &ExportEnv<'_>,
     ) {
         self.flatten = flatten;
-        let (dialogs, folder) = (env.pickers, env.exports_folder.clone());
+        let (dialogs, folder) = (env.pickers, env.exports_folder());
         self.otio = Some(Otio::PickImport(Picked::ask(
             ctx,
             dialogs.pick_file("Import Timeline", &folder, &["otio", "otioz"]),
@@ -2359,7 +2387,7 @@ impl ExportUi {
         bundle: bool,
         env: &ExportEnv<'_>,
     ) {
-        let (dialogs, folder) = (env.pickers, env.exports_folder.clone());
+        let (dialogs, folder) = (env.pickers, env.exports_folder());
         let ext = if bundle { "otioz" } else { "otio" };
         let stem = if let Some(c) = env.project.and_then(|p| p.open_compound()) {
             c.name.replace(['/', '\\'], "-")
@@ -2533,7 +2561,7 @@ impl ExportUi {
                     }),
                     Some(false) => None,
                     Some(true) => {
-                        let (dialogs, folder) = (env.pickers, env.exports_folder.clone());
+                        let (dialogs, folder) = (env.pickers, env.exports_folder());
                         Some(Otio::PickSearch {
                             picked: Picked::ask(
                                 ctx,
