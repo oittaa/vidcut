@@ -225,10 +225,6 @@ pub(crate) struct SyncClipsOut {
 type CameraCellsDraw<'a> =
     dyn FnMut(&mut egui::Ui, &[Rect], &Project, &[GridCell], f64) -> Option<usize> + 'a;
 
-fn media_name_of(p: &Project, id: MediaId) -> String {
-    p.media(id).map_or_else(String::new, |m| m.name.clone())
-}
-
 impl crate::panels::pool::PoolUi {
     pub(crate) fn open_sync_clips(
         &mut self,
@@ -472,7 +468,7 @@ impl crate::panels::pool::PoolUi {
             self.sync_clips.failed = layout
                 .unmatched
                 .iter()
-                .map(|&m| media_name_of(p, m))
+                .map(|&m| super::relink::media_name(Some(p), m))
                 .collect();
         }
     }
@@ -589,7 +585,8 @@ impl crate::panels::pool::PoolUi {
                 pos2((middle + rect.right()) / 2.0, title),
                 Align2::CENTER_TOP,
                 elide(
-                    &big.media.map_or_else(String::new, |m| media_name_of(p, m)),
+                    &big.media
+                        .map_or_else(String::new, |m| super::relink::media_name(Some(p), m)),
                     60,
                 ),
                 FontId::proportional(12.0),
