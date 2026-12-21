@@ -500,7 +500,9 @@ impl crate::panels::viewer::ViewerUi {
         if let Some(id) = open_id {
             ui.separator();
             ui.menu_button("Link Offline Reference", |ui| {
-                out.send = link_offline_items(ui, project, id);
+                if let Some(req) = link_offline_items(ui, project, id) {
+                    out.send = Some(req);
+                }
             });
         }
         out
@@ -533,10 +535,11 @@ fn link_offline_items(
         .into_iter()
         .map(|m| (m.id, m.name.clone()))
         .collect();
+    let mut send = None;
     if ui.selectable_label(current.is_none(), "None").clicked() {
         ui.close();
         if current.is_some() {
-            return Some(Request::Timeline(TimelineCommand::TimelineSet(
+            send = Some(Request::Timeline(TimelineCommand::TimelineSet(
                 TimelineSet {
                     timeline: Some(TimelineRef::Id(timeline_id)),
                     offline_ref: Some(None),
@@ -544,14 +547,12 @@ fn link_offline_items(
                 },
             )));
         }
-        return None;
     }
     if choices.is_empty() {
         ui.label(RichText::new("No video clips").color(theme::colors().text_dim));
-        return None;
+        return send;
     }
     ui.separator();
-    let mut send = None;
     for (id, name) in choices {
         let on = current == Some(id);
         if ui.selectable_label(on, name).clicked() {
