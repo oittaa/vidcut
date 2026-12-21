@@ -3,8 +3,10 @@ use std::f64::consts::TAU;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Response, Shape, Stroke, Vec2};
-use vidcut_commands::{GradePalette, Page};
-use vidcut_project::model::{CurvePoint, Grade, GradeNode, GradeWindow, WindowMove, WindowShape};
+use vidcut_commands::GradePalette;
+use vidcut_project::model::{
+    CurvePoint, Grade, GradeNode, GradeWindow, Project, WindowMove, WindowShape,
+};
 use vidcut_project::motion::{POLYGON_LEAST, POLYGON_MOST};
 use vidcut_project::place::{ahead, apply};
 use vidcut_project::stabilize::{Matrix, SAME, inverse};
@@ -14,7 +16,6 @@ use vidcut_project::window_key::{
 };
 
 use super::grade_windows::{PERCENT, TURN};
-use crate::frame::workspace::Workspace;
 use vidcut_project::lookup::grade::GradeOf;
 
 const GRIP: f32 = 9.0;
@@ -1032,535 +1033,543 @@ fn with_points(grade: &Grade, n: u32, at: (i64, usize), points: Vec<CurvePoint>)
     })
 }
 
-impl Workspace {
-    pub(crate) fn window_controls(
-        &mut self,
-        sheet_id: &SheetId,
-        ui: &egui::Ui,
-        resp: &Response,
-        picture: egui::Rect,
-    ) -> bool {
-        if !ui.input(|i| i.pointer.primary_down()) {
-            self.color.window_grab = None;
-        }
-        if self.desk.page != Page::Color || !on_palette(self.color.palette) {
-            self.color.window_drawing = None;
-            self.color.window_points = None;
-            return false;
-        }
-        let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
-            return true;
-        };
-        let Some(n) = self.color.current_grade_node(&stored) else {
-            return true;
-        };
-        let grade = self.color.held_grade(&of, n).cloned().unwrap_or(stored);
-        let Some(node) = grade.node(n) else {
-            return true;
-        };
-        let Some(base) = self.window_framing(sheet_id, &of, picture) else {
-            return true;
-        };
-        let keyed = self.grade_frame(sheet_id, &of);
-        let placed = placed_windows(node, keyed);
-        let windows: Vec<GradeWindow> = placed.iter().map(|(w, _)| w.bounded()).collect();
-        let locked = node.locked;
-        let current = self.color.window.min(windows.len().saturating_sub(1));
-        let frame = base.frame;
-        let curve = windows
-            .get(current)
-            .filter(|w| w.on)
-            .and_then(|w| match &w.shape {
-                WindowShape::Curve { points, .. } => Some(points.len()),
-                _ => None,
+pub(crate) struct OverlayState<'a> {
+    pub(crate) grab: &'a mut Option<WindowGrab>,
+    pub(crate) drawing: &'a mut Option<Drawing>,
+    pub(crate) points: &'a mut Option<PointPick>,
+    pub(crate) window: &'a mut usize,
+}
+
+pub(crate) struct OverlayEnv<'a> {
+    pub(crate) open: bool,
+    pub(crate) sheet_id: &'a SheetId,
+    pub(crate) project: Option<&'a Project>,
+    pub(crate) playhead: i64,
+    pub(crate) shown: Option<(GradeOf, Grade, u32)>,
+    pub(crate) keyed: i64,
+    pub(crate) base: Option<Framing>,
+    pub(crate) unsent: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct OverlayOut {
+    pub(crate) handled: bool,
+    pub(crate) holds: Vec<(GradeOf, u32, Grade)>,
+    pub(crate) sync_preview: bool,
+}
+
+pub(crate) fn on_window_palette(palette: GradePalette) -> bool {
+    on_palette(palette)
+}
+
+pub(crate) fn window_controls(
+    state: &mut OverlayState<'_>,
+    env: &OverlayEnv<'_>,
+    ui: &egui::Ui,
+    resp: &Response,
+) -> OverlayOut {
+    let mut out = OverlayOut::default();
+    if !ui.input(|i| i.pointer.primary_down()) {
+        *state.grab = None;
+    }
+    if !env.open {
+        *state.drawing = None;
+        *state.points = None;
+        return out;
+    }
+    out.handled = true;
+    let Some((of, grade, n)) = &env.shown else {
+        return out;
+    };
+    let n = *n;
+    let Some(node) = grade.node(n) else {
+        return out;
+    };
+    let Some(base) = &env.base else {
+        return out;
+    };
+    let (sheet_id, keyed, playhead) = (env.sheet_id, env.keyed, env.playhead);
+    let placed = placed_windows(node, keyed);
+    let windows: Vec<GradeWindow> = placed.iter().map(|(w, _)| w.bounded()).collect();
+    let locked = node.locked;
+    let current = (*state.window).min(windows.len().saturating_sub(1));
+    let frame = base.frame;
+    let curve = windows
+        .get(current)
+        .filter(|w| w.on)
+        .and_then(|w| match &w.shape {
+            WindowShape::Curve { points, .. } => Some(points.len()),
+            _ => None,
+        });
+    let drawing = curve.is_some()
+        && (state.drawing.as_ref())
+            .is_some_and(|d| d.of == *of && d.node == n && d.index == current);
+    if !drawing {
+        *state.drawing = None;
+    }
+    let adding = !locked && (drawing || curve == Some(0));
+    let mut seen: Vec<Seen> = (windows.iter().enumerate())
+        .filter(|(_, w)| w.on)
+        .map(|(index, w)| {
+            let followed = env.project.and_then(|p| {
+                let clip = of.clip().and_then(|id| p.clip(sheet_id, id));
+                bridge::ask().window_follow(p, sheet_id, clip, w, playhead)
             });
-        let drawing = curve.is_some()
-            && (self.color.window_drawing.as_ref())
-                .is_some_and(|d| d.of == of && d.node == n && d.index == current);
-        if !drawing {
-            self.color.window_drawing = None;
-        }
-        let adding = !locked && (drawing || curve == Some(0));
-        let shared = self.project_shared();
-        let playhead = self.snap.timeline.position;
-        let mut seen: Vec<Seen> = (windows.iter().enumerate())
-            .filter(|(_, w)| w.on)
-            .map(|(index, w)| {
-                let followed = shared.as_deref().and_then(|p| {
-                    let clip = of.clip().and_then(|id| p.clip(sheet_id, id));
-                    bridge::ask().window_follow(p, sheet_id, clip, w, playhead)
-                });
-                let framing =
-                    base.tracked(followed.or_else(|| w.track.as_ref().and_then(|t| t.at(keyed))));
-                let shaped = shaped(w, frame);
-                let gap = SOFT_GAP * framing.per_screen(shaped.middle);
-                let open = drawing && index == current;
-                let drawn = drawn(w, &shaped, (frame, gap, open));
-                Seen {
-                    index,
-                    shaped,
-                    drawn,
-                    framing,
+            let framing =
+                base.tracked(followed.or_else(|| w.track.as_ref().and_then(|t| t.at(keyed))));
+            let shaped = shaped(w, frame);
+            let gap = SOFT_GAP * framing.per_screen(shaped.middle);
+            let open = drawing && index == current;
+            let drawn = drawn(w, &shaped, (frame, gap, open));
+            Seen {
+                index,
+                shaped,
+                drawn,
+                framing,
+            }
+        })
+        .collect();
+    seen.sort_by_key(|s| s.index == current);
+    let framing = (seen.iter().find(|s| s.index == current))
+        .map_or_else(|| base.clone(), |s| s.framing.clone());
+    let painter = ui.painter_at(resp.rect);
+    for s in &seen {
+        paint(&painter, s, s.index == current);
+    }
+    let controls: Vec<CurvePoint> = match seen.iter().find(|s| s.index == current) {
+        Some(Seen {
+            shaped:
+                Shaped {
+                    outline: Outline::Curve { controls, .. },
+                    ..
+                },
+            ..
+        }) if !adding => controls.clone(),
+        _ => Vec::new(),
+    };
+    if state.points.is_some()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        *state.points = None;
+    }
+    let (picks, bound): (Vec<usize>, _) = (state.points.as_ref())
+        .filter(|k| k.of == *of && k.node == n && k.index == current)
+        .map(|k| {
+            let kept = k.points.iter().copied().filter(|i| *i < controls.len());
+            (kept.collect(), k.bound)
+        })
+        .unwrap_or_default();
+    if picks.is_empty() {
+        *state.points = None;
+    }
+    let grips = (seen.iter().find(|s| s.index == current))
+        .map(|s| s.drawn.grips.as_slice())
+        .unwrap_or_default();
+    paint_picks(&painter, &framing, (&controls, grips), (&picks, bound));
+    let own = |p: Pos2| grips_at(seen.iter().filter(|s| s.index == current), p);
+    let framing_of =
+        |index: usize| (seen.iter().find(|s| s.index == index)).map_or(&framing, |s| &s.framing);
+    let hover = ui
+        .input(|i| i.pointer.hover_pos())
+        .filter(|p| resp.rect.contains(*p));
+    if let Some(g) = &*state.grab
+        && g.grip == Grip::Band
+        && let Some(p) = hover
+    {
+        let band = egui::Rect::from_two_pos(framing.screen(g.from), p);
+        let corners = [
+            band.left_top(),
+            band.right_top(),
+            band.right_bottom(),
+            band.left_bottom(),
+        ];
+        dashed(&painter, corners, SELECTED);
+    }
+    let grabbed = state.grab.is_some();
+    let on_picks = |p: Pos2| bound_hit(&framing, &controls, (&picks, bound), p);
+    let hovered = match adding {
+        true => hover.map(|p| own(p).map(|(_, g)| g)),
+        false => hover
+            .and_then(|p| (on_picks(p).map(|g| (current, g))).or_else(|| target(&seen, current, p)))
+            .map(|(_, g)| Some(g)),
+    };
+    if let Some(grip) = hovered {
+        ui.ctx().set_cursor_icon(match (grip, grabbed) {
+            (_, true) => CursorIcon::Grabbing,
+            (None, false) => CursorIcon::Crosshair,
+            (Some(Grip::Move), false) => CursorIcon::Move,
+            (Some(_), false) => CursorIcon::Grab,
+        });
+    }
+    let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
+    let press = ui.input(|i| i.pointer.press_origin());
+    let pointer = ui.input(|i| i.pointer.interact_pos());
+    let started = (press.filter(|_| resp.drag_started_by(PointerButton::Primary))).and_then(|p| {
+        let band = shift && !controls.is_empty();
+        (on_picks(p).or(band.then_some(Grip::Band))).map(|g| (p, g))
+    });
+    if let Some((p, grip)) = started {
+        match grip {
+            Grip::Band => *state.points = None,
+            _ => {
+                if let Some(k) = state.points.as_mut() {
+                    k.held = k.bound;
                 }
-            })
-            .collect();
-        seen.sort_by_key(|s| s.index == current);
-        let framing = (seen.iter().find(|s| s.index == current))
-            .map_or_else(|| base.clone(), |s| s.framing.clone());
-        let painter = ui.painter_at(resp.rect);
-        for s in &seen {
-            paint(&painter, s, s.index == current);
+            }
         }
-        let controls: Vec<CurvePoint> = match seen.iter().find(|s| s.index == current) {
-            Some(Seen {
-                shaped:
-                    Shaped {
-                        outline: Outline::Curve { controls, .. },
-                        ..
-                    },
-                ..
-            }) if !adding => controls.clone(),
-            _ => Vec::new(),
+        *state.grab = (!locked).then(|| WindowGrab {
+            of: of.clone(),
+            node: n,
+            index: current,
+            grip,
+            grade: grade.clone(),
+            from: framing.window(p),
+        });
+    }
+    if resp.drag_started_by(PointerButton::Primary)
+        && started.is_none()
+        && let Some(p) = press
+    {
+        *state.points = None;
+        let hit = match adding {
+            true => own(p),
+            false => target(&seen, current, p),
         };
-        if self.color.window_points.is_some()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            self.color.window_points = None;
-        }
-        let (picks, bound): (Vec<usize>, _) = (self.color.window_points.as_ref())
-            .filter(|k| k.of == of && k.node == n && k.index == current)
-            .map(|k| {
-                let kept = k.points.iter().copied().filter(|i| *i < controls.len());
-                (kept.collect(), k.bound)
-            })
-            .unwrap_or_default();
-        if picks.is_empty() {
-            self.color.window_points = None;
-        }
-        let grips = (seen.iter().find(|s| s.index == current))
-            .map(|s| s.drawn.grips.as_slice())
-            .unwrap_or_default();
-        paint_picks(&painter, &framing, (&controls, grips), (&picks, bound));
-        let own = |p: Pos2| grips_at(seen.iter().filter(|s| s.index == current), p);
-        let framing_of = |index: usize| {
-            (seen.iter().find(|s| s.index == index)).map_or(&framing, |s| &s.framing)
+        let corner = |index: usize, i: usize| {
+            matches!(windows.get(index).map(|w| &w.shape),
+                Some(WindowShape::Curve { points, .. })
+                    if points.get(i).is_some_and(|t| t[0] == t[1] && t[2] == t[1]))
         };
-        let hover = ui
-            .input(|i| i.pointer.hover_pos())
-            .filter(|p| resp.rect.contains(*p));
-        if let Some(g) = &self.color.window_grab
-            && g.grip == Grip::Band
-            && let Some(p) = hover
-        {
-            let band = egui::Rect::from_two_pos(framing.screen(g.from), p);
-            let corners = [
-                band.left_top(),
-                band.right_top(),
-                band.right_bottom(),
-                band.left_bottom(),
-            ];
-            dashed(&painter, corners, SELECTED);
-        }
-        let grabbed = self.color.window_grab.is_some();
-        let on_picks = |p: Pos2| bound_hit(&framing, &controls, (&picks, bound), p);
-        let hovered = match adding {
-            true => hover.map(|p| own(p).map(|(_, g)| g)),
-            false => hover
-                .and_then(|p| {
-                    (on_picks(p).map(|g| (current, g))).or_else(|| target(&seen, current, p))
-                })
-                .map(|(_, g)| Some(g)),
-        };
-        if let Some(grip) = hovered {
-            ui.ctx().set_cursor_icon(match (grip, grabbed) {
-                (_, true) => CursorIcon::Grabbing,
-                (None, false) => CursorIcon::Crosshair,
-                (Some(Grip::Move), false) => CursorIcon::Move,
-                (Some(_), false) => CursorIcon::Grab,
-            });
-        }
-        let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
-        let press = ui.input(|i| i.pointer.press_origin());
-        let pointer = ui.input(|i| i.pointer.interact_pos());
-        let started =
-            (press.filter(|_| resp.drag_started_by(PointerButton::Primary))).and_then(|p| {
-                let band = shift && !controls.is_empty();
-                (on_picks(p).or(band.then_some(Grip::Band))).map(|g| (p, g))
-            });
-        if let Some((p, grip)) = started {
-            match grip {
-                Grip::Band => self.color.window_points = None,
-                _ => {
-                    if let Some(k) = self.color.window_points.as_mut() {
-                        k.held = k.bound;
+        let (index, grip, start) = match hit {
+            Some((index, Grip::Point(0))) if drawing && curve.unwrap_or(0) >= 2 => {
+                *state.drawing = None;
+                (index, Grip::Pull(0), grade.clone())
+            }
+            Some((index, Grip::Point(i))) if alt && corner(index, i) => {
+                (index, Grip::Pull(i), grade.clone())
+            }
+            Some((index, Grip::Tangent(i, side, _))) => {
+                (index, Grip::Tangent(i, side, alt), grade.clone())
+            }
+            Some((index, grip)) => (index, grip, grade.clone()),
+            None if adding => {
+                let w = &windows[current];
+                let point = model_point(w, &shaped(w, frame), frame, framing.window(p));
+                let mut made = 0;
+                let next = with_window(grade, n, (keyed, current), |w| {
+                    if let WindowShape::Curve { points, .. } = &mut w.shape {
+                        points.push([point; 3]);
+                        made = points.len() - 1;
                     }
-                }
-            }
-            self.color.window_grab = (!locked).then(|| WindowGrab {
-                of: of.clone(),
-                node: n,
-                index: current,
-                grip,
-                grade: grade.clone(),
-                from: framing.window(p),
-            });
-        }
-        if resp.drag_started_by(PointerButton::Primary)
-            && started.is_none()
-            && let Some(p) = press
-        {
-            self.color.window_points = None;
-            let hit = match adding {
-                true => own(p),
-                false => target(&seen, current, p),
-            };
-            let corner = |index: usize, i: usize| {
-                matches!(windows.get(index).map(|w| &w.shape),
-                    Some(WindowShape::Curve { points, .. })
-                        if points.get(i).is_some_and(|t| t[0] == t[1] && t[2] == t[1]))
-            };
-            let (index, grip, start) = match hit {
-                Some((index, Grip::Point(0))) if drawing && curve.unwrap_or(0) >= 2 => {
-                    self.color.window_drawing = None;
-                    (index, Grip::Pull(0), grade.clone())
-                }
-                Some((index, Grip::Point(i))) if alt && corner(index, i) => {
-                    (index, Grip::Pull(i), grade.clone())
-                }
-                Some((index, Grip::Tangent(i, side, _))) => {
-                    (index, Grip::Tangent(i, side, alt), grade.clone())
-                }
-                Some((index, grip)) => (index, grip, grade.clone()),
-                None if adding => {
-                    let w = &windows[current];
-                    let point = model_point(w, &shaped(w, frame), frame, framing.window(p));
-                    let mut made = 0;
-                    let next = with_window(&grade, n, (keyed, current), |w| {
-                        if let WindowShape::Curve { points, .. } = &mut w.shape {
-                            points.push([point; 3]);
-                            made = points.len() - 1;
-                        }
-                    });
-                    self.color.window_drawing = Some(Drawing {
-                        of: of.clone(),
-                        node: n,
-                        index: current,
-                    });
-                    self.hold_grade(sheet_id, &of, n, next.clone());
-                    (current, Grip::Pull(made), next)
-                }
-                None => (current, Grip::Move, grade.clone()),
-            };
-            if hit.is_some() || adding {
-                self.color.window = index;
-                self.color.window_grab = (!locked).then(|| WindowGrab {
-                    of: of.clone(),
-                    node: n,
-                    index,
-                    grip,
-                    grade: start,
-                    from: framing_of(index).window(p),
                 });
-            }
-        }
-        if resp.dragged_by(PointerButton::Primary)
-            && let Some(to) = pointer
-            && let Some(g) = &self.color.window_grab
-            && g.of == of
-            && g.node == n
-            && let Some((start, off)) =
-                (g.grade.node(n)).and_then(|d| placed_windows(d, keyed).into_iter().nth(g.index))
-        {
-            let moved = (g.from, framing.window(to));
-            let held = (self.color.window_points.as_ref()).and_then(|k| k.held);
-            let next_window = match g.grip {
-                Grip::Band => None,
-                Grip::Picked | Grip::Bound(_) => {
-                    if let (Some(held), Some(k)) = (held, self.color.window_points.as_mut()) {
-                        let map = bound_map(g.grip, held, moved);
-                        k.bound = Some(ordered([map(held[0]), map(held[1])]));
-                    }
-                    let held = held.unwrap_or_default();
-                    Some(picks_moved(&start, &picks, g.grip, moved, (frame, held)))
-                }
-                grip => Some(dragged(&start, grip, moved, frame)),
-            };
-            let band = (g.grip == Grip::Band)
-                .then(|| egui::Rect::from_two_pos(framing.screen(g.from), to));
-            let next = next_window.map(|next| {
-                with_window(&g.grade, n, (keyed, g.index), |w| {
-                    *w = unplaced(next, off.as_ref());
-                })
-            });
-            if let Some(next) = next {
-                self.hold_grade(sheet_id, &of, n, next);
-            }
-            if let Some(band) = band {
-                let bound = ordered([framing.window(band.min), framing.window(band.max)]);
-                self.color.window_points = Some(PointPick {
+                *state.drawing = Some(Drawing {
                     of: of.clone(),
                     node: n,
                     index: current,
-                    points: picked_in(&controls, &framing, band),
-                    bound: Some(bound),
-                    held: Some(bound),
                 });
+                out.holds.push((of.clone(), n, next.clone()));
+                (current, Grip::Pull(made), next)
             }
-        }
-        if resp.drag_stopped() {
-            self.color.window_grab = None;
-        }
-        let clicked = pointer.filter(|_| resp.clicked_by(PointerButton::Primary));
-        if clicked.is_some_and(|p| on_picks(p).is_none()) {
-            self.color.window_points = None;
-        }
-        if let Some(p) = clicked.filter(|p| on_picks(*p).is_none()) {
-            match adding {
-                true => {
-                    self.curve_click(sheet_id, &of, n, (&grade, current), (own(p), p, &framing))
-                }
-                false => self.window_click(
-                    sheet_id,
-                    &of,
-                    n,
-                    (&grade, current, locked),
-                    (&seen, p, &framing),
-                ),
-            }
-            if adding && self.color.window_drawing.is_none() {
-                ui.ctx().request_repaint();
-            }
-        }
-        if !adding
-            && !controls.is_empty()
-            && let Some(p) = clicked.filter(|p| on_picks(*p).is_none())
-            && let Some((index, Grip::Point(i))) = target(&seen, current, p)
-            && index == current
-        {
-            self.color.window_points = Some(PointPick {
+            None => (current, Grip::Move, grade.clone()),
+        };
+        if hit.is_some() || adding {
+            *state.window = index;
+            *state.grab = (!locked).then(|| WindowGrab {
                 of: of.clone(),
                 node: n,
                 index,
-                points: vec![i],
-                bound: None,
-                held: None,
+                grip,
+                grade: start,
+                from: framing_of(index).window(p),
             });
         }
-        if resp.double_clicked()
-            && alt
-            && !locked
-            && let Some(p) = pointer
-            && let Some((index, Grip::Point(i))) = target(&seen, current, p)
-            && let Some(WindowShape::Curve { points, .. }) = windows.get(index).map(|w| &w.shape)
-            && let Some(t) = points.get(i)
-        {
-            let mut next = points.clone();
-            next[i] = [t[1]; 3];
-            self.color.window = index;
-            self.hold_grade(
-                sheet_id,
-                &of,
-                n,
-                with_points(&grade, n, (keyed, index), next),
-            );
-        }
-        if resp.clicked_by(PointerButton::Middle)
-            && !locked
-            && let Some(p) = pointer
-            && let Some((index, Grip::Point(i))) = target(&seen, current, p)
-        {
-            let mut removed = false;
-            let next = with_window(&grade, n, (keyed, index), |w| {
-                removed = match &mut w.shape {
-                    WindowShape::Polygon { points, .. } if points.len() > POLYGON_LEAST => {
-                        points.remove(i);
-                        true
-                    }
-                    WindowShape::Curve {
-                        points,
-                        inner,
-                        outer,
-                        ..
-                    } if i < points.len() => {
-                        points.remove(i);
-                        for moves in [inner, outer].into_iter().flatten() {
-                            if i < moves.len() {
-                                moves.remove(i);
-                            }
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            });
-            if removed {
-                self.color.window = index;
-                self.color.window_points = None;
-                self.hold_grade(sheet_id, &of, n, next);
-            }
-        }
-        if self.color.grade_unsent() {
-            self.sync_picture_preview(sheet_id);
-            if !ui.input(|i| i.pointer.any_down()) {
-                ui.ctx().request_repaint();
-            }
-        }
-        true
     }
-
-    pub(crate) fn delete_window_points(&mut self, sheet_id: &SheetId) -> bool {
-        if !on_palette(self.color.palette) {
-            return false;
-        }
-        let Some(pick) = self.color.window_points.take() else {
-            return false;
+    if resp.dragged_by(PointerButton::Primary)
+        && let Some(to) = pointer
+        && let Some(g) = &*state.grab
+        && g.of == *of
+        && g.node == n
+        && let Some((start, off)) =
+            (g.grade.node(n)).and_then(|d| placed_windows(d, keyed).into_iter().nth(g.index))
+    {
+        let moved = (g.from, framing.window(to));
+        let held = (state.points.as_ref()).and_then(|k| k.held);
+        let next_window = match g.grip {
+            Grip::Band => None,
+            Grip::Picked | Grip::Bound(_) => {
+                if let (Some(held), Some(k)) = (held, state.points.as_mut()) {
+                    let map = bound_map(g.grip, held, moved);
+                    k.bound = Some(ordered([map(held[0]), map(held[1])]));
+                }
+                let held = held.unwrap_or_default();
+                Some(picks_moved(&start, &picks, g.grip, moved, (frame, held)))
+            }
+            grip => Some(dragged(&start, grip, moved, frame)),
         };
-        let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
-            return false;
-        };
-        let n = pick.node;
-        if pick.of != of || self.color.current_grade_node(&stored) != Some(n) {
-            return false;
+        let band =
+            (g.grip == Grip::Band).then(|| egui::Rect::from_two_pos(framing.screen(g.from), to));
+        let next = next_window.map(|next| {
+            with_window(&g.grade, n, (keyed, g.index), |w| {
+                *w = unplaced(next, off.as_ref());
+            })
+        });
+        if let Some(next) = next {
+            out.holds.push((of.clone(), n, next));
         }
-        let grade = self.color.held_grade(&of, n).cloned().unwrap_or(stored);
-        let Some(node) = grade.node(n) else {
-            return false;
-        };
-        if node.locked {
-            return true;
+        if let Some(band) = band {
+            let bound = ordered([framing.window(band.min), framing.window(band.max)]);
+            *state.points = Some(PointPick {
+                of: of.clone(),
+                node: n,
+                index: current,
+                points: picked_in(&controls, &framing, band),
+                bound: Some(bound),
+                held: Some(bound),
+            });
         }
-        let keyed = self.grade_frame(sheet_id, &of);
-        let mut gone = pick.points;
-        gone.sort_unstable_by(|a, b| b.cmp(a));
-        gone.dedup();
+    }
+    if resp.drag_stopped() {
+        *state.grab = None;
+    }
+    let clicked = pointer.filter(|_| resp.clicked_by(PointerButton::Primary));
+    if clicked.is_some_and(|p| on_picks(p).is_none()) {
+        *state.points = None;
+    }
+    if let Some(p) = clicked.filter(|p| on_picks(*p).is_none()) {
+        match adding {
+            true => curve_click(
+                state,
+                (of, n, keyed),
+                (grade, current),
+                (own(p), p, &framing),
+                &mut out,
+            ),
+            false => window_click(
+                state,
+                (of, n, keyed),
+                (grade, current, locked),
+                (&seen, p, &framing),
+                &mut out,
+            ),
+        }
+        if adding && state.drawing.is_none() {
+            ui.ctx().request_repaint();
+        }
+    }
+    if !adding
+        && !controls.is_empty()
+        && let Some(p) = clicked.filter(|p| on_picks(*p).is_none())
+        && let Some((index, Grip::Point(i))) = target(&seen, current, p)
+        && index == current
+    {
+        *state.points = Some(PointPick {
+            of: of.clone(),
+            node: n,
+            index,
+            points: vec![i],
+            bound: None,
+            held: None,
+        });
+    }
+    if resp.double_clicked()
+        && alt
+        && !locked
+        && let Some(p) = pointer
+        && let Some((index, Grip::Point(i))) = target(&seen, current, p)
+        && let Some(WindowShape::Curve { points, .. }) = windows.get(index).map(|w| &w.shape)
+        && let Some(t) = points.get(i)
+    {
+        let mut next = points.clone();
+        next[i] = [t[1]; 3];
+        *state.window = index;
+        out.holds
+            .push((of.clone(), n, with_points(grade, n, (keyed, index), next)));
+    }
+    if resp.clicked_by(PointerButton::Middle)
+        && !locked
+        && let Some(p) = pointer
+        && let Some((index, Grip::Point(i))) = target(&seen, current, p)
+    {
         let mut removed = false;
-        let next = with_window(&grade, n, (keyed, pick.index), |w| {
-            if let WindowShape::Curve {
-                points,
-                inner,
-                outer,
-                ..
-            } = &mut w.shape
-            {
-                let had = points.len();
-                for &i in gone.iter().filter(|i| **i < had) {
+        let next = with_window(grade, n, (keyed, index), |w| {
+            removed = match &mut w.shape {
+                WindowShape::Polygon { points, .. } if points.len() > POLYGON_LEAST => {
                     points.remove(i);
-                    for moves in [&mut *inner, &mut *outer].into_iter().flatten() {
+                    true
+                }
+                WindowShape::Curve {
+                    points,
+                    inner,
+                    outer,
+                    ..
+                } if i < points.len() => {
+                    points.remove(i);
+                    for moves in [inner, outer].into_iter().flatten() {
                         if i < moves.len() {
                             moves.remove(i);
                         }
                     }
-                    removed = true;
+                    true
                 }
+                _ => false,
             }
         });
         if removed {
-            self.hold_grade(sheet_id, &of, n, next);
-        }
-        removed
-    }
-
-    fn curve_click(
-        &mut self,
-        sheet_id: &SheetId,
-        of: &GradeOf,
-        n: u32,
-        (grade, current): (&Grade, usize),
-        (hit, p, framing): (Option<(usize, Grip)>, Pos2, &Framing),
-    ) {
-        let keyed = self.grade_frame(sheet_id, of);
-        let Some((w, _)) =
-            (grade.node(n)).and_then(|d| placed_windows(d, keyed).into_iter().nth(current))
-        else {
-            return;
-        };
-        let WindowShape::Curve { points, .. } = &w.shape else {
-            return;
-        };
-        match hit {
-            Some((_, Grip::Point(0))) if points.len() >= 2 => {
-                self.color.window_drawing = None;
-            }
-            Some(_) => {}
-            None => {
-                let frame = framing.frame;
-                let point = model_point(&w, &shaped(&w, frame), frame, framing.window(p));
-                let mut next = points.clone();
-                next.push([point; 3]);
-                self.color.window_drawing = Some(Drawing {
-                    of: of.clone(),
-                    node: n,
-                    index: current,
-                });
-                self.hold_grade(
-                    sheet_id,
-                    of,
-                    n,
-                    with_points(grade, n, (keyed, current), next),
-                );
-            }
+            *state.window = index;
+            *state.points = None;
+            out.holds.push((of.clone(), n, next));
         }
     }
+    if env.unsent || !out.holds.is_empty() {
+        out.sync_preview = true;
+        if !ui.input(|i| i.pointer.any_down()) {
+            ui.ctx().request_repaint();
+        }
+    }
+    out
+}
 
-    fn window_click(
-        &mut self,
-        sheet_id: &SheetId,
-        of: &GradeOf,
-        n: u32,
-        (grade, current, locked): (&Grade, usize, bool),
-        (seen, p, framing): (&[Seen], Pos2, &Framing),
-    ) {
-        let frame = framing.frame;
-        let keyed = self.grade_frame(sheet_id, of);
-        let windows: Vec<GradeWindow> = (grade.node(n))
-            .map_or_else(Vec::new, |d| placed_windows(d, keyed))
-            .into_iter()
-            .map(|(w, _)| w.bounded())
-            .collect();
-        let on_grip = target(seen, current, p).filter(|(_, g)| *g != Grip::Move);
-        let mine = seen
-            .iter()
-            .find(|s| s.index == current)
-            .filter(|_| on_grip.is_none() && !locked);
-        if let Some(s) = mine
-            && let Some(w) = windows.get(s.index)
+pub(crate) fn delete_window_points(
+    points: &mut Option<PointPick>,
+    open: bool,
+    shown: Option<(&GradeOf, &Grade, u32)>,
+    keyed: i64,
+) -> (bool, Option<(GradeOf, u32, Grade)>) {
+    if !open {
+        return (false, None);
+    }
+    let Some(pick) = points.take() else {
+        return (false, None);
+    };
+    let Some((of, grade, n)) = shown else {
+        return (false, None);
+    };
+    if pick.of != *of || n != pick.node {
+        return (false, None);
+    }
+    let Some(node) = grade.node(n) else {
+        return (false, None);
+    };
+    if node.locked {
+        return (true, None);
+    }
+    let mut gone = pick.points;
+    gone.sort_unstable_by(|a, b| b.cmp(a));
+    gone.dedup();
+    let mut removed = false;
+    let next = with_window(grade, n, (keyed, pick.index), |w| {
+        if let WindowShape::Curve {
+            points,
+            inner,
+            outer,
+            ..
+        } = &mut w.shape
         {
-            match (&s.shaped.outline, &w.shape) {
-                (Outline::Polygon { .. }, WindowShape::Polygon { points, .. })
-                    if points.len() < POLYGON_MOST =>
-                {
-                    let shown: Vec<Pos2> =
-                        s.drawn.outline.iter().map(|q| framing.screen(*q)).collect();
-                    if let Some(i) = near_edge(&shown, p) {
-                        let point = model_point(w, &s.shaped, frame, framing.window(p));
-                        let next = with_window(grade, n, (keyed, s.index), |w| {
-                            if let WindowShape::Polygon { points, .. } = &mut w.shape {
-                                points.insert(i + 1, point);
-                            }
-                        });
-                        self.hold_grade(sheet_id, of, n, next);
-                        return;
+            let had = points.len();
+            for &i in gone.iter().filter(|i| **i < had) {
+                points.remove(i);
+                for moves in [&mut *inner, &mut *outer].into_iter().flatten() {
+                    if i < moves.len() {
+                        moves.remove(i);
                     }
                 }
-                (Outline::Curve { controls, .. }, WindowShape::Curve { .. }) => {
-                    if let Some(at) = curve_split(controls, framing, p)
-                        && let Some(next) = curve_inserted(w, &s.shaped, frame, at)
-                    {
-                        self.hold_grade(
-                            sheet_id,
-                            of,
-                            n,
-                            with_shape(grade, n, (keyed, s.index), next),
-                        );
-                        return;
-                    }
-                }
-                _ => {}
+                removed = true;
             }
         }
-        if let Some((index, _)) = target(seen, current, p) {
-            self.color.window = index;
+    });
+    match removed {
+        true => (true, Some((of.clone(), n, next))),
+        false => (false, None),
+    }
+}
+
+fn curve_click(
+    state: &mut OverlayState<'_>,
+    (of, n, keyed): (&GradeOf, u32, i64),
+    (grade, current): (&Grade, usize),
+    (hit, p, framing): (Option<(usize, Grip)>, Pos2, &Framing),
+    out: &mut OverlayOut,
+) {
+    let Some((w, _)) =
+        (grade.node(n)).and_then(|d| placed_windows(d, keyed).into_iter().nth(current))
+    else {
+        return;
+    };
+    let WindowShape::Curve { points, .. } = &w.shape else {
+        return;
+    };
+    match hit {
+        Some((_, Grip::Point(0))) if points.len() >= 2 => {
+            *state.drawing = None;
         }
+        Some(_) => {}
+        None => {
+            let frame = framing.frame;
+            let point = model_point(&w, &shaped(&w, frame), frame, framing.window(p));
+            let mut next = points.clone();
+            next.push([point; 3]);
+            *state.drawing = Some(Drawing {
+                of: of.clone(),
+                node: n,
+                index: current,
+            });
+            out.holds
+                .push((of.clone(), n, with_points(grade, n, (keyed, current), next)));
+        }
+    }
+}
+
+fn window_click(
+    state: &mut OverlayState<'_>,
+    (of, n, keyed): (&GradeOf, u32, i64),
+    (grade, current, locked): (&Grade, usize, bool),
+    (seen, p, framing): (&[Seen], Pos2, &Framing),
+    out: &mut OverlayOut,
+) {
+    let frame = framing.frame;
+    let windows: Vec<GradeWindow> = (grade.node(n))
+        .map_or_else(Vec::new, |d| placed_windows(d, keyed))
+        .into_iter()
+        .map(|(w, _)| w.bounded())
+        .collect();
+    let on_grip = target(seen, current, p).filter(|(_, g)| *g != Grip::Move);
+    let mine = seen
+        .iter()
+        .find(|s| s.index == current)
+        .filter(|_| on_grip.is_none() && !locked);
+    if let Some(s) = mine
+        && let Some(w) = windows.get(s.index)
+    {
+        match (&s.shaped.outline, &w.shape) {
+            (Outline::Polygon { .. }, WindowShape::Polygon { points, .. })
+                if points.len() < POLYGON_MOST =>
+            {
+                let shown: Vec<Pos2> = s.drawn.outline.iter().map(|q| framing.screen(*q)).collect();
+                if let Some(i) = near_edge(&shown, p) {
+                    let point = model_point(w, &s.shaped, frame, framing.window(p));
+                    let next = with_window(grade, n, (keyed, s.index), |w| {
+                        if let WindowShape::Polygon { points, .. } = &mut w.shape {
+                            points.insert(i + 1, point);
+                        }
+                    });
+                    out.holds.push((of.clone(), n, next));
+                    return;
+                }
+            }
+            (Outline::Curve { controls, .. }, WindowShape::Curve { .. }) => {
+                if let Some(at) = curve_split(controls, framing, p)
+                    && let Some(next) = curve_inserted(w, &s.shaped, frame, at)
+                {
+                    out.holds
+                        .push((of.clone(), n, with_shape(grade, n, (keyed, s.index), next)));
+                    return;
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some((index, _)) = target(seen, current, p) {
+        *state.window = index;
     }
 }
 

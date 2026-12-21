@@ -686,10 +686,6 @@ pages/layouts.rs upward
 pages/mod.rs upward
 pages/palette.rs upward
 pages/screens.rs upward
-panels/color/magic_mask.rs impl_workspace
-panels/color/magic_mask.rs upward
-panels/color/window_overlay.rs impl_workspace
-panels/color/window_overlay.rs upward
 panels/export/export_page.rs impl_workspace
 panels/export/export_page.rs upward
 panels/export/mod.rs cross:inspector
