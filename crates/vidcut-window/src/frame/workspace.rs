@@ -3662,9 +3662,6 @@ impl Workspace {
     }
 
     fn apply_speech_reply(&mut self, reply: crate::panels::text::speech::SpeechReply) {
-        if reply.reread_looks {
-            self.inspector.reread_looks();
-        }
         for req in reply.send {
             self.send_request(req);
         }
@@ -3710,15 +3707,17 @@ impl Workspace {
     }
 
     pub(crate) fn speech_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let looks = self
-            .inspector
-            .looks(vidcut_settings::looks::LookKind::Subtitles)
-            .to_vec();
+        let looks = match self.text.speech_open() && self.snap.project.is_some() {
+            true => self
+                .inspector
+                .looks(vidcut_settings::looks::LookKind::Subtitles),
+            false => &[],
+        };
         let reply = self.text.speech_window(
             self.snap.project(),
             sheet_id,
             &self.snap.transcribed,
-            &looks,
+            looks,
             ctx,
         );
         self.apply_speech_reply(reply);
