@@ -501,15 +501,38 @@ pub(super) fn track(
         stage.part_outlines(spread, t);
     }
     if t.locked {
-        let mut x = rect.left() - rect.height();
-        while x < rect.right() {
-            painter.line_segment(
-                [pos2(x, rect.bottom()), pos2(x + rect.height(), rect.top())],
-                Stroke::new(1.0, Color32::from_black_alpha(90)),
-            );
-            x += 8.0;
-        }
+        hatch(painter, rect);
     }
+}
+
+pub(super) fn hatch(painter: &Painter, rect: Rect) {
+    let mut x = rect.left() - rect.height();
+    while x < rect.right() {
+        painter.line_segment(
+            [pos2(x, rect.bottom()), pos2(x + rect.height(), rect.top())],
+            Stroke::new(1.0, Color32::from_black_alpha(90)),
+        );
+        x += 8.0;
+    }
+}
+
+pub(super) fn trim_highlight(painter: &Painter, ys: egui::Rangef, x: f32, side: f32) {
+    let green = Color32::from_rgb(90, 220, 120);
+    let span = |w: f32| {
+        let far = x + side * w;
+        Rect::from_x_y_ranges(x.min(far)..=x.max(far), ys)
+    };
+    painter.rect_filled(span(18.0), 0.0, green.gamma_multiply(0.25));
+    painter.rect_filled(span(4.0), 0.0, green);
+}
+
+pub(super) fn show_trim_pointer(ui: &egui::Ui, pos: Pos2, kind: TrimPointer) {
+    ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("timeline-pointer"),
+    ));
+    trim_pointer(&painter, pos, kind);
 }
 
 fn least(scale: &Scale, look: Look) -> i32 {

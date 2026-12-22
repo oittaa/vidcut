@@ -1133,7 +1133,6 @@ impl crate::panels::timeline::TimelineView {
                         ink,
                     );
                 }
-                let green = Color32::from_rgb(90, 220, 120);
                 let ends: Vec<(f32, f32)> = match what {
                     Hit::Edge(id, edge) if !on_transition => p
                         .clip(sheet_id, id)
@@ -1152,13 +1151,7 @@ impl crate::panels::timeline::TimelineView {
                 if let Some(row) = track.and_then(|t| rows.get(t)) {
                     let ys = row.rect.rect.y_range();
                     for (x, side) in &ends {
-                        let span = |w: f32| {
-                            let far = x + side * w;
-                            Rect::from_x_y_ranges(x.min(far)..=x.max(far), ys)
-                        };
-                        ui.painter()
-                            .rect_filled(span(18.0), 0.0, green.gamma_multiply(0.25));
-                        ui.painter().rect_filled(span(4.0), 0.0, green);
+                        paint::trim_highlight(ui.painter(), ys, *x, *side);
                     }
                 }
                 let on_fade = rows
@@ -1188,12 +1181,7 @@ impl crate::panels::timeline::TimelineView {
                 } else if on_volume {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                 } else if let Some(kind) = pointer {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-                    let painter = ui.ctx().layer_painter(egui::LayerId::new(
-                        egui::Order::Tooltip,
-                        egui::Id::unique("timeline-pointer"),
-                    ));
-                    paint::trim_pointer(&painter, pos, kind);
+                    paint::show_trim_pointer(ui, pos, kind);
                 } else if let Hit::Slip(_) = what {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 } else if let (Some(EditTool::Trim), Hit::Clip(_)) = (tool, &what) {
