@@ -638,7 +638,7 @@ When each part has one task, it is easier to find code that no other code uses o
 - [ ] This step examines each part. The window comes first, because it is the largest.
 - [ ] vidcut operates the same as before this step.
 - [ ] A smaller number of lines is good, but it is not a goal.
-- [ ] This step removes the plan file, moves the rules for each PR that stay true to `docs/architecture.md`, and moves the list of speed work to `docs/todo`.
+- [ ] This step removes the plan file. The rules for each PR that stay true move to `docs/architecture.md`, and the speed work moves to `docs/todo`.
 
 No program can do a check of this step. Each PR tells which code it removed and how its author did the check of that.
 
