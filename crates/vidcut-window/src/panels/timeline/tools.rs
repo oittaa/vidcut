@@ -665,12 +665,14 @@ pub(crate) struct ToolsEnv<'a> {
     pub(crate) drawn_playhead: i64,
 }
 
-impl ToolsEnv<'_> {
-    fn src_tc(&self, frame: i64) -> String {
-        match self.project {
-            Some(p) => p.length_timecode(frame),
-            None => vidcut_project::time::format_timecode(frame, self.fps, 0, false),
-        }
+pub(super) fn src_tc(
+    project: Option<&Project>,
+    fps: vidcut_project::time::Rational,
+    frame: i64,
+) -> String {
+    match project {
+        Some(p) => p.length_timecode(frame),
+        None => vidcut_project::time::format_timecode(frame, fps, 0, false),
     }
 }
 
@@ -911,7 +913,7 @@ impl crate::panels::timeline::TimelineView {
                         };
                         ui.label(format!(
                             "Removes {n}{of} parts, {}: the red stripes.",
-                            env.src_tc(frames),
+                            src_tc(env.project, env.fps, frames),
                         ));
                     }
                 }

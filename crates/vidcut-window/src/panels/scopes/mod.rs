@@ -34,16 +34,6 @@ fn options_name(scope: Scope) -> String {
     format!("{} Options", scope.name())
 }
 
-fn field(scope: Scope) -> &'static str {
-    match scope {
-        Scope::Waveform => "waveform",
-        Scope::Parade => "parade",
-        Scope::Vectorscope => "vectorscope",
-        Scope::Histogram => "histogram",
-        Scope::Chromaticity => "chromaticity",
-    }
-}
-
 fn side(v: f32) -> Align {
     if v <= 0.0 {
         Align::Min
@@ -413,7 +403,7 @@ fn options_button(
     scope: Scope,
     button: Rect,
 ) {
-    let id = ui.scope_id().with(("scope options", field(scope)));
+    let id = ui.scope_id().with(("scope options", scope.id()));
     let response = ui
         .interact(button, id, Sense::click())
         .on_hover_text(options_name(scope));

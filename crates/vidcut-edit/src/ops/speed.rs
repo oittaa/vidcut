@@ -5,6 +5,7 @@ use super::repace::{
 use super::{Refit, change_speed, plain_speed_edit, split_clip, stretch_clip_keys};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{KeyTiming, PasteKeyTiming};
+use vidcut_project::keyframes::sides;
 use vidcut_project::lookup::speed::{Stretch, changeable, paced, speed_leads};
 use vidcut_project::lookup::{check_trimmed, linked, locate};
 use vidcut_project::model::SheetId;
@@ -420,15 +421,6 @@ pub fn reverse(
 
 fn takes(map: &[Section], i: usize) -> bool {
     i > 0 && i < map.len()
-}
-
-fn sides(ease: Ease) -> (bool, bool) {
-    match ease {
-        Ease::Linear => (false, false),
-        Ease::EaseIn => (true, false),
-        Ease::EaseOut => (false, true),
-        Ease::EaseInOut => (true, true),
-    }
 }
 
 pub fn section_eases(c: Timed<&Clip>, t: i64) -> Option<(Ease, Vec<Ease>)> {

@@ -6,13 +6,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use vidcut_base::{Error, Result};
-
-fn number(text: &str, prefix: &str) -> Option<u64> {
-    text.strip_prefix(prefix)
-        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        .filter(|n| *n == "0" || !n.starts_with('0'))
-        .and_then(|n| n.parse().ok())
-}
+use vidcut_project::model::number;
 
 struct Either;
 

@@ -1,3 +1,4 @@
+use super::grade_versions::named;
 use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::group_versions::{FIRST, fresh_name, listed};
 use vidcut_project::model::{ColorGroup, ColorGroupId, GroupVersion, GroupVersions, Project};
@@ -20,13 +21,6 @@ fn index(g: &ColorGroup, v: &GroupVersions, n: usize) -> Result<usize> {
             "{} has no version {n}: its versions are 1 to {len}",
             g.id
         ))),
-    }
-}
-
-fn named(name: &str) -> Result<String> {
-    match name.trim() {
-        "" => Err(Error::usage("give the version a name")),
-        n => Ok(n.to_string()),
     }
 }
 

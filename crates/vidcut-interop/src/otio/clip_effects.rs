@@ -663,7 +663,7 @@ fn move_keys(list: &mut [Value], f: &dyn Fn(f64) -> f64) {
     }
 }
 
-fn frame_key(at: f64) -> String {
+pub(super) fn frame_key(at: f64) -> String {
     if at.fract() == 0.0 {
         format!("{}", at as i64)
     } else {

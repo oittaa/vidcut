@@ -21,13 +21,6 @@ fn off(files: &str) -> Error {
     ))
 }
 
-fn refused(upscaler: Upscaler, files: &str) -> Error {
-    Error::Invalid(format!(
-        "{} can't take {files}: set their Upscaler to Classic, or their Upscale to Off",
-        upscaler.model_name()
-    ))
-}
-
 fn listed(files: impl Iterator<Item = String>) -> String {
     let mut files: Vec<String> = files.collect();
     files.sort();
@@ -130,7 +123,7 @@ pub(crate) fn check_upscale<'a>(
                 }),
         );
         if !files.is_empty() {
-            return Err(refused(upscaler, &files));
+            return Err(upscale::refused(upscaler, &files));
         }
     }
     let mut fast_sizes: Vec<(u32, u32)> = work

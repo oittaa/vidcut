@@ -242,7 +242,7 @@ fn print_metadata(m: Option<&MetadataChoice>) {
     }
 }
 
-fn print_copies(c: &Copied) {
+pub(super) fn print_copies(c: &Copied) {
     let mb = |n: u64| n as f64 / f64::from(1 << 20);
     let down = format!("{} ({:.0} MB)", c.down, mb(c.down_bytes));
     let up = format!("{} ({:.0} MB)", c.up, mb(c.up_bytes));

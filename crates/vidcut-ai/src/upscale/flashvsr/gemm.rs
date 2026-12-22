@@ -83,7 +83,9 @@ fn unpack_pairs(w: vec4<u32>) -> array<vec4<f32>, 2> {
     let v = unpack2x16float(w.w);
     return array<vec4<f32>, 2>(vec4<f32>(x.x, y.x, z.x, v.x), vec4<f32>(x.y, y.y, z.y, v.y));
 }
+"#;
 
+const BIAS4: &str = r#"
 fn bias4(n: u32) -> vec4<f32> {
     var b = vec4<f32>(0.0);
     for (var i = 0u; i < 4u; i++) {
@@ -130,6 +132,15 @@ fn bindings(load: Load, store: Store) -> String {
     s
 }
 
+fn head(load: Load) -> &'static str {
+    match load {
+        Load::Rows => "",
+        Load::Patch => PATCH_HEAD,
+        Load::Causal => CAUSAL_HEAD,
+        Load::Plane { .. } => PLANE_HEAD,
+    }
+}
+
 fn loader(load: Load) -> &'static str {
     match load {
         Load::Rows => {
@@ -148,24 +159,6 @@ fn a_word(r: vec4<u32>, k2: u32, tap: u32, ci: u32) -> u32 {
         }
         Load::Patch => {
             r#"
-fn a_row(m: u32) -> vec4<u32> {
-    if (m >= shape.m) {
-        return vec4<u32>(0u);
-    }
-    let w8 = par(0u);
-    let h8 = par(1u);
-    let nh = par(2u);
-    let nw = par(3u);
-    let b = m / 128u;
-    let l = m % 128u;
-    let s = nh * nw;
-    let f = (b / s) * 2u + l / 64u;
-    let sb = b % s;
-    let ht = (sb / nw) * 8u + (l / 8u) % 8u;
-    let wt = (sb % nw) * 8u + l % 8u;
-    return vec4<u32>(1u, f * (h8 * w8) + ht * 2u * w8 + wt * 2u, 0u, 0u);
-}
-
 fn a_get(r: vec4<u32>, k2: u32, tap: u32, ci: u32) -> vec2<f32> {
     if (r.x == 0u) {
         return vec2<f32>(0.0);
@@ -182,16 +175,6 @@ fn a_get(r: vec4<u32>, k2: u32, tap: u32, ci: u32) -> vec2<f32> {
         }
         Load::Causal => {
             r#"
-fn a_row(m: u32) -> vec4<u32> {
-    if (m >= shape.m) {
-        return vec4<u32>(0u);
-    }
-    let pp = par(0u);
-    let wt = par(1u);
-    let p = m % pp;
-    return vec4<u32>(1u, m / pp, p / wt, p % wt);
-}
-
 fn a_word(r: vec4<u32>, k2: u32, tap: u32, ci: u32) -> u32 {
     if (r.x == 0u) {
         return 0u;
@@ -219,6 +202,38 @@ fn a_word(r: vec4<u32>, k2: u32, tap: u32, ci: u32) -> u32 {
         }
     }
 }
+
+const PATCH_HEAD: &str = r#"
+fn a_row(m: u32) -> vec4<u32> {
+    if (m >= shape.m) {
+        return vec4<u32>(0u);
+    }
+    let w8 = par(0u);
+    let h8 = par(1u);
+    let nh = par(2u);
+    let nw = par(3u);
+    let b = m / 128u;
+    let l = m % 128u;
+    let s = nh * nw;
+    let f = (b / s) * 2u + l / 64u;
+    let sb = b % s;
+    let ht = (sb / nw) * 8u + (l / 8u) % 8u;
+    let wt = (sb % nw) * 8u + l % 8u;
+    return vec4<u32>(1u, f * (h8 * w8) + ht * 2u * w8 + wt * 2u, 0u, 0u);
+}
+"#;
+
+const CAUSAL_HEAD: &str = r#"
+fn a_row(m: u32) -> vec4<u32> {
+    if (m >= shape.m) {
+        return vec4<u32>(0u);
+    }
+    let pp = par(0u);
+    let wt = par(1u);
+    let p = m % pp;
+    return vec4<u32>(1u, m / pp, p / wt, p % wt);
+}
+"#;
 
 const PLANE_HEAD: &str = r#"
 fn a_row(m: u32) -> vec4<u32> {
@@ -489,10 +504,9 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: vec3
 
 fn source(load: Load, store: Store) -> String {
     let mut s = String::from(HEADER);
+    s += BIAS4;
     s += &bindings(load, store);
-    if matches!(load, Load::Plane { .. }) {
-        s += PLANE_HEAD;
-    }
+    s += head(load);
     s += loader(load);
     s += &storer(store);
     s += &main_source(load);
@@ -515,16 +529,6 @@ fn b_vec4(n: u32, k: u32) -> vec4<f16> {
         return vec4<f16>(0.0h);
     }
     return wts[n * (shape.k / 4u) + k / 4u];
-}
-
-fn bias4(n: u32) -> vec4<f32> {
-    var b = vec4<f32>(0.0);
-    for (var i = 0u; i < 4u; i++) {
-        if (n + i < shape.n) {
-            b[i] = bias[n + i];
-        }
-    }
-    return b;
 }
 "#;
 
@@ -581,24 +585,6 @@ fn a_vec4(r: vec4<u32>, k: u32, tap: u32, ci: u32) -> vec4<f16> {
         }
         Load::Patch => {
             r#"
-fn a_row(m: u32) -> vec4<u32> {
-    if (m >= shape.m) {
-        return vec4<u32>(0u);
-    }
-    let w8 = par(0u);
-    let h8 = par(1u);
-    let nh = par(2u);
-    let nw = par(3u);
-    let b = m / 128u;
-    let l = m % 128u;
-    let s = nh * nw;
-    let f = (b / s) * 2u + l / 64u;
-    let sb = b % s;
-    let ht = (sb / nw) * 8u + (l / 8u) % 8u;
-    let wt = (sb % nw) * 8u + l % 8u;
-    return vec4<u32>(1u, f * (h8 * w8) + ht * 2u * w8 + wt * 2u, 0u, 0u);
-}
-
 fn a_vec4(r: vec4<u32>, k: u32, tap: u32, ci: u32) -> vec4<f16> {
     if (r.x == 0u || k >= shape.k) {
         return vec4<f16>(0.0h);
@@ -615,16 +601,6 @@ fn a_vec4(r: vec4<u32>, k: u32, tap: u32, ci: u32) -> vec4<f16> {
         }
         Load::Causal => {
             r#"
-fn a_row(m: u32) -> vec4<u32> {
-    if (m >= shape.m) {
-        return vec4<u32>(0u);
-    }
-    let pp = par(0u);
-    let wt = par(1u);
-    let p = m % pp;
-    return vec4<u32>(1u, m / pp, p / wt, p % wt);
-}
-
 fn a_vec4(r: vec4<u32>, k: u32, kt: u32, ky: u32, kx: u32, ci: u32) -> vec4<f16> {
     if (r.x == 0u || k >= shape.k) {
         return vec4<f16>(0.0h);
@@ -850,10 +826,9 @@ fn main(
 
 fn coop_source(tile: u32, load: Load, store: Store) -> String {
     let mut s = String::from(COOP_HEADER);
+    s += BIAS4;
     s += &coop_bindings(load, store);
-    if matches!(load, Load::Plane { .. }) {
-        s += PLANE_HEAD;
-    }
+    s += head(load);
     s += coop_loader(load);
     s += &storer(store);
     s += &coop_main_source(tile, load);

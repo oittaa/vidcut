@@ -5,8 +5,9 @@ use vidcut_commands::{
     ProxyGenerateAnswer, ProxyRemoveAnswer, Response, StoryboardRenderAnswer, VoicesListAnswer,
     VoicesRemoveAnswer, VoicesRenameAnswer, VoicesSaveAnswer,
 };
-use vidcut_project::export::Copied;
 use vidcut_project::model::{ClipId, MediaId, TrackId};
+
+use super::export::print_copies;
 
 pub(super) fn print(method: &str, r: &Response, answer: &MediaAnswer) {
     for w in &r.warnings {
@@ -236,18 +237,6 @@ fn storyboard_render(a: &StoryboardRenderAnswer) {
     );
 }
 
-fn print_copied(c: &Copied) {
-    let mb = |n: u64| n as f64 / f64::from(1 << 20);
-    let down = format!("{} ({:.0} MB)", c.down, mb(c.down_bytes));
-    let up = format!("{} ({:.0} MB)", c.up, mb(c.up_bytes));
-    match (c.down > 0, c.up > 0) {
-        (true, true) => println!("  frames copied down from the GPU: {down}, up to it: {up}"),
-        (true, false) => println!("  frames copied down from the GPU: {down}"),
-        (false, true) => println!("  frames copied up to the GPU: {up}"),
-        (false, false) => {}
-    }
-}
-
 fn proxy_generate(r: &Response, a: &ProxyGenerateAnswer) {
     let verb = if r.dry_run { "would write" } else { "proxy" };
     if a.proxies.is_empty() {
@@ -266,7 +255,7 @@ fn proxy_generate(r: &Response, a: &ProxyGenerateAnswer) {
             println!("  {how}");
         }
         if let Some(copies) = &p.copies {
-            print_copied(copies);
+            print_copies(copies);
         }
     }
 }

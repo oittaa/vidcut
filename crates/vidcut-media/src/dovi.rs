@@ -5,7 +5,7 @@ use vidcut_project::model::{DolbyVision, Hdr, MasteringDisplay};
 
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, codec, ffi, format, frame};
-use crate::hdr::FrameLight;
+use crate::hdr::{FrameLight, q2f};
 
 use ffi::AVFrameSideDataType as Sd;
 
@@ -417,14 +417,6 @@ unsafe fn dovi_ext_mut(m: *mut AvDoviMetadata, idx: usize) -> *mut AvDoviDmData 
         m.cast::<u8>()
             .add((*m).ext_block_offset + (*m).ext_block_size * idx)
             .cast()
-    }
-}
-
-fn q2f(q: ffi::AVRational) -> f64 {
-    if q.den == 0 {
-        0.0
-    } else {
-        f64::from(q.num) / f64::from(q.den)
     }
 }
 

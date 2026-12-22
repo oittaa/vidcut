@@ -110,7 +110,7 @@ fn index(
     }
 }
 
-fn named(name: &str) -> Result<String> {
+pub(super) fn named(name: &str) -> Result<String> {
     match name.trim() {
         "" => Err(Error::usage("give the version a name")),
         n => Ok(n.to_string()),

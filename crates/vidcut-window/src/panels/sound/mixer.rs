@@ -16,6 +16,7 @@ use vidcut_project::model::{
 };
 use vidcut_settings::window::MixerOptions;
 
+use super::bus_assign::toggled_outputs;
 use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_menu_bus_rows};
 use super::vca_assign::can_assign_vca_strip;
 use crate::controls::number::{Number, slider};
@@ -1417,7 +1418,7 @@ impl crate::panels::sound::SoundUi {
                     }
                     let mut on = outputs.contains(&id);
                     if ui.checkbox(&mut on, format!("{id} {}", b.name)).clicked() {
-                        chosen = Some(toggled(outputs, id, on));
+                        chosen = Some(toggled_outputs(outputs, id, on));
                     }
                 }
                 ui.separator();
@@ -1857,15 +1858,6 @@ pub(super) fn select_strip(
         selected.push(*id);
     }
     *last = Some(*id);
-}
-
-fn toggled(outputs: &[BusId], bus: BusId, on: bool) -> Vec<BusId> {
-    let mut out: Vec<BusId> = outputs.iter().copied().filter(|&o| o != bus).collect();
-    if on {
-        out.push(bus);
-        out.sort_unstable();
-    }
-    out
 }
 
 fn fader_number(ui: &mut egui::Ui, number: Rect, fader: Rect, value: f64, color: Option<Color32>) {

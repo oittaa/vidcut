@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 
 use super::clip_effects::{
-    effect, group, handle_point, handle_value, keyed, plain, ranged, rounded,
+    effect, frame_key, group, handle_point, handle_value, keyed, plain, ranged, rounded,
 };
 use crate::otio_json::EDITOR;
 use vidcut_project::model::{
@@ -741,17 +741,9 @@ pub(super) fn file_curve(
         if let Some(h) = k.out_handle {
             v[after] = bez(after, h);
         }
-        out.insert(key_name(at), v);
+        out.insert(frame_key(at), v);
     }
     Some(Value::Object(out))
-}
-
-fn key_name(at: f64) -> String {
-    if at.fract() == 0.0 {
-        format!("{}", at as i64)
-    } else {
-        at.to_string()
-    }
 }
 
 fn point_curve(keys: &[Keyframe], y: &[Keyframe], source: i64) -> Option<Value> {
@@ -763,7 +755,7 @@ fn point_curve(keys: &[Keyframe], y: &[Keyframe], source: i64) -> Option<Value> 
         let at = (k.frame - source) as f64;
         let value = [rounded(k.value - 0.5), rounded(0.5 - ay.value)];
         out.insert(
-            key_name(at),
+            frame_key(at),
             json!({ "Value": value, "Variant Type": "POINTF" }),
         );
     }

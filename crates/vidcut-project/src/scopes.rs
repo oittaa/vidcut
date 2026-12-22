@@ -402,6 +402,16 @@ impl Scope {
         Self::Chromaticity,
     ];
 
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Waveform => "waveform",
+            Self::Parade => "parade",
+            Self::Vectorscope => "vectorscope",
+            Self::Histogram => "histogram",
+            Self::Chromaticity => "chromaticity",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Waveform => "Waveform",

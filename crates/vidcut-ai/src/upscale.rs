@@ -54,7 +54,7 @@ fn off(files: &str) -> Error {
     ))
 }
 
-fn refused(upscaler: Upscaler, files: &str) -> Error {
+pub fn refused(upscaler: Upscaler, files: &str) -> Error {
     Error::Invalid(format!(
         "{} can't take {files}: set their Upscaler to Classic, or their Upscale to Off",
         upscaler.model_name()

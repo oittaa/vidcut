@@ -3,6 +3,7 @@ use crate::bridge::Picked;
 use crate::controls::dialog;
 use crate::controls::labels::ease_label;
 use crate::controls::labels::mode_label;
+use crate::controls::labels::path_option_label;
 use crate::controls::number::Number;
 use crate::controls::timecode::timecode_input;
 use eframe::egui;
@@ -1069,14 +1070,6 @@ pub(super) fn transform(
             ui.end_row();
         },
     );
-}
-
-pub(super) fn path_option_label(o: &PathOption) -> String {
-    let base = format!("{} - {} - {}", o.clip_name, o.node, o.pattern_name);
-    match o.has_path {
-        true => base,
-        false => format!("{base} (Empty)"),
-    }
 }
 
 pub(super) fn mask_set(m: &EffectMask) -> EffectMaskSet {

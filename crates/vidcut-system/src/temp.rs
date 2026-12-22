@@ -90,6 +90,15 @@ pub fn write(target: &Path, bytes: &[u8]) -> Result<()> {
     temp.keep(target)
 }
 
+pub fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", parent.display())))?;
+    }
+    write(path, bytes)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+}
+
 impl Temp {
     pub fn path(&self) -> &Path {
         &self.path

@@ -1,3 +1,4 @@
+use vidcut_project::lookup::motion::PathOption;
 use vidcut_project::model::{CompositeMode, Ease};
 
 pub(crate) fn ease_label(e: Ease) -> &'static str {
@@ -58,6 +59,14 @@ pub(crate) enum LeftTab {
     Inspector,
     Keyframes,
     Hidden,
+}
+
+pub(crate) fn path_option_label(o: &PathOption) -> String {
+    let base = format!("{} - {} - {}", o.clip_name, o.node, o.pattern_name);
+    match o.has_path {
+        true => base,
+        false => format!("{base} (Empty)"),
+    }
 }
 
 pub(crate) fn tab_after_click(open: LeftTab, clicked: LeftTab) -> LeftTab {
