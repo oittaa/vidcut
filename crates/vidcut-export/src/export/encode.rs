@@ -525,6 +525,16 @@ fn nvenc_options(
             options.push(opt("b", 0));
         }
     }
+    push_hw_profile(v, ten, c, &mut options);
+    options
+}
+
+fn push_hw_profile(
+    v: &VideoSettings,
+    ten: bool,
+    c: &mut Chosen,
+    options: &mut Vec<(String, String)>,
+) {
     match v.codec {
         VideoCodec::Hevc => options.push(c.profile("profile", if ten { "main10" } else { "main" })),
         VideoCodec::H264 => {
@@ -532,7 +542,6 @@ fn nvenc_options(
         }
         _ => {}
     }
-    options
 }
 
 fn vaapi_options(v: &VideoSettings, q: u32) -> Vec<(String, String)> {
@@ -599,13 +608,7 @@ fn videotoolbox_options(
             options.push(opt("global_quality", percent * ffi::FF_QP2LAMBDA as u32));
         }
     }
-    match v.codec {
-        VideoCodec::Hevc => options.push(c.profile("profile", if ten { "main10" } else { "main" })),
-        VideoCodec::H264 => {
-            options.push(c.profile("profile", v.profile.as_deref().unwrap_or("high")))
-        }
-        _ => {}
-    }
+    push_hw_profile(v, ten, c, &mut options);
     options
 }
 
@@ -618,13 +621,7 @@ fn qsv_options(v: &VideoSettings, q: u32, ten: bool, c: &mut Chosen) -> Vec<(Str
         }
         None => options.push(opt("global_quality", icq(v.codec, q))),
     }
-    match v.codec {
-        VideoCodec::Hevc => options.push(c.profile("profile", if ten { "main10" } else { "main" })),
-        VideoCodec::H264 => {
-            options.push(c.profile("profile", v.profile.as_deref().unwrap_or("high")))
-        }
-        _ => {}
-    }
+    push_hw_profile(v, ten, c, &mut options);
     options
 }
 
