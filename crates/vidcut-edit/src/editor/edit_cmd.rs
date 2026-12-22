@@ -1,19 +1,17 @@
 use std::borrow::Cow;
 
-use serde_json::json;
-
 use crate::ops::{self, ClipProps, Source};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     BatchFadeSkippedAnswer, BatchFadesAnswer, ClipIdAnswer, ClipRef, ClipsAnswer,
-    ClipsWarningsAnswer, CompoundCloseAnswer, CompoundPathAnswer, CompoundSetAnswer, CopiedAnswer,
-    CopiedClipsAnswer, CopiedCuesAnswer, CutAnswer, CutClipsAnswer, DetectSceneCutsAnswer,
-    DetectedSceneCut, EditAnswer, EditCommand, FrameRange, JoinedAnswer, MadeTransitionAnswer,
-    MoveMode, NormalizeAnswer, NormalizedClipAnswer, PasteAnswer, PlaceOnTopAnswer,
-    PlacedClipTrackAnswer, PlacedClipsAnswer, PlacedEditAnswer, PlayheadAnswer, RemovedSilencePart,
-    RemovedTransitionsAnswer, Request, RippleDeleteSilenceAnswer, RippleDeleteWordsAnswer,
-    SmartInsertAnswer, SourceParams, SplitAnswer, TakeAddAnswer, TimelineRef, TrackAnswer,
-    TrackNames, TrackRef, TracksAnswer, TransitionAnswer, TransitionsAnswer,
+    ClipsWarningsAnswer, CopiedAnswer, CopiedClipsAnswer, CopiedCuesAnswer, CutAnswer,
+    CutClipsAnswer, DetectSceneCutsAnswer, DetectedSceneCut, EditAnswer, EditCommand, FrameRange,
+    JoinedAnswer, MadeTransitionAnswer, MoveMode, NormalizeAnswer, NormalizedClipAnswer,
+    PasteAnswer, PlaceOnTopAnswer, PlacedClipTrackAnswer, PlacedClipsAnswer, PlacedEditAnswer,
+    PlayheadAnswer, RemovedSilencePart, RemovedTransitionsAnswer, Request,
+    RippleDeleteSilenceAnswer, RippleDeleteWordsAnswer, SmartInsertAnswer, SourceParams,
+    SplitAnswer, TakeAddAnswer, TimelineRef, TrackAnswer, TrackNames, TrackRef, TracksAnswer,
+    TransitionAnswer, TransitionsAnswer,
 };
 use vidcut_project::lookup;
 use vidcut_project::model::{
@@ -449,7 +447,7 @@ fn compound_open(
     calc: &CalcCtx<'_>,
     playhead: Option<i64>,
 ) -> Ask<(EditAnswer, TrackNames)> {
-    let v = match (clip, compound) {
+    let ans = match (clip, compound) {
         (Some(clip), None) => {
             let id = resolve_any_clip(p, sheet_id, clip, playhead)?;
             if let Some(cid) = p.any_clip(sheet_id, id).and_then(|c| c.compound())
@@ -472,15 +470,11 @@ fn compound_open(
             return Err(Error::usage("give `clip` or `compound`, not both").into());
         }
     };
-    let ans: CompoundPathAnswer =
-        serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?;
     Ok(plain(EditAnswer::CompoundOpen(Box::new(ans))))
 }
 
 fn compound_close(p: &mut Project, to: Option<usize>) -> Result<(EditAnswer, TrackNames)> {
-    let v = ops::compound::close(p, to)?;
-    let ans: CompoundCloseAnswer =
-        serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?;
+    let ans = ops::compound::close(p, to)?;
     Ok(plain(EditAnswer::CompoundClose(Box::new(ans))))
 }
 
@@ -505,9 +499,7 @@ fn compound_set(
         (None, Some(compound)) => ops::compound::SetTarget::Pooled(compound),
         (None, None) => ops::compound::SetTarget::Open,
     };
-    let v = ops::compound::set(p, sheet_id, target, name, start_tc)?;
-    let ans: CompoundSetAnswer =
-        serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?;
+    let ans = ops::compound::set(p, sheet_id, target, name, start_tc)?;
     Ok(plain(EditAnswer::CompoundSet(ans)))
 }
 
@@ -1477,13 +1469,13 @@ fn take_add(
         range,
     } = params;
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
-    let params: SourceParams = serde_json::from_value(json!({
-        "media": media,
-        "compound": compound,
-        "timeline": timeline,
-        "range": range,
-    }))
-    .map_err(|e| Error::usage(e.to_string()))?;
+    let params = SourceParams {
+        media: *media,
+        compound: compound.clone(),
+        timeline: timeline.clone(),
+        range: range.clone(),
+        ..Default::default()
+    };
     let src = source(p, sheet_id, &params)?;
     let take = ops::takes::add(p, sheet_id, id, &src)?;
     Ok(plain(EditAnswer::TakeAdd(TakeAddAnswer { take })))

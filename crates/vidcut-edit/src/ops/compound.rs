@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use vidcut_commands::{
+    BreadcrumbAnswer, CompoundCloseAnswer, CompoundPathAnswer, CompoundSetAnswer,
+};
 use vidcut_project::model::SheetId;
-
-use serde_json::{Value, json};
 
 use super::{Source, clear_range, linked, split_at, tracks};
 use vidcut_base::error::{Error, Result};
@@ -406,16 +407,8 @@ fn build(
     whole.append(lift(p, sheet_id, ids, TrackKind::Audio, span.0));
     let (picture, sound) = (picture_tracks(&whole), sound_tracks(&whole));
     let cid = p.alloc_compound_id();
-    let seq_id = vidcut_project::fingerprint::uuid_like(
-        json!({
-            "id": cid,
-            "name": name,
-            "frames": frames,
-            "tracks": whole,
-        })
-        .to_string()
-        .as_bytes(),
-    );
+    let bytes = rmp_serde::to_vec_named(&(cid, &name, frames, &whole)).unwrap_or_default();
+    let seq_id = vidcut_project::fingerprint::uuid_like(&bytes);
     let mut clips = Vec::new();
     let link = (!picture.is_empty() && !sound.is_empty()).then(|| p.free_link(sheet_id));
     let mut put = |p: &mut Project, ti: usize, video: bool| {
@@ -1153,30 +1146,39 @@ pub fn restore_copied(
     Ok(())
 }
 
-pub fn breadcrumbs(p: &Project) -> Vec<Value> {
+pub fn breadcrumbs(p: &Project) -> Vec<BreadcrumbAnswer> {
     let mut out = Vec::new();
     if let Some(t) = p.timeline() {
-        out.push(json!({ "kind": "timeline", "id": t.id, "name": t.name }));
+        out.push(BreadcrumbAnswer::Timeline {
+            id: t.id,
+            name: t.name.clone(),
+        });
     }
     for (i, oc) in p.compound_path.iter().enumerate() {
-        let name = p.played(oc.compound).map_or("", |k| k.name());
-        let mut entry = json!({ "kind": "compound", "depth": i, "name": name });
-        match &oc.target {
-            CompoundTarget::Clip { clip } => entry["clip"] = json!(clip),
-            CompoundTarget::Pooled { compound } => entry["compound"] = json!(compound),
-        }
-        out.push(entry);
+        let name = p.played(oc.compound).map_or("", |k| k.name()).to_string();
+        let (clip, compound) = match &oc.target {
+            CompoundTarget::Clip { clip } => (Some(*clip), None),
+            CompoundTarget::Pooled { compound } => (None, Some(*compound)),
+        };
+        out.push(BreadcrumbAnswer::Compound {
+            depth: i,
+            name,
+            clip,
+            compound,
+        });
     }
     out
 }
 
-fn path_json(p: &Project) -> Value {
-    json!({
-        "name": p.open_compound().map_or("", |k| k.name.as_str()),
-        "fps": p.fps(),
-        "start_tc": p.timecode(0),
-        "path": breadcrumbs(p),
-    })
+fn path_answer(p: &Project) -> CompoundPathAnswer {
+    CompoundPathAnswer {
+        name: p
+            .open_compound()
+            .map_or_else(String::new, |k| k.name.clone()),
+        fps: p.fps(),
+        start_tc: p.timecode(0),
+        path: breadcrumbs(p),
+    }
 }
 
 fn collect_ids(
@@ -1275,7 +1277,7 @@ fn push_open(
     cid: TimelineId,
     target: CompoundTarget,
     missing: impl std::fmt::Display,
-) -> Result<Value> {
+) -> Result<CompoundPathAnswer> {
     if p.compound_path.iter().any(|oc| oc.compound == cid) {
         return Err(Error::invalid("that compound clip is already open"));
     }
@@ -1298,10 +1300,10 @@ fn push_open(
         compound: cid,
         target,
     });
-    Ok(path_json(p))
+    Ok(path_answer(p))
 }
 
-pub fn open_clip(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<Value> {
+pub fn open_clip(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<CompoundPathAnswer> {
     let clip = p
         .any_clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -1310,7 +1312,7 @@ pub fn open_clip(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<Valu
     };
     if vidcut_project::nesting::is_nested(p, held) {
         super::timelines::open_id(p, held)?;
-        return Ok(path_json(p));
+        return Ok(path_answer(p));
     }
     let lead_id = block_of(p, sheet_id, id)
         .into_iter()
@@ -1319,7 +1321,7 @@ pub fn open_clip(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<Valu
     push_open(p, held, CompoundTarget::Clip { clip: lead_id }, lead_id)
 }
 
-pub fn open_alone(p: &mut Project, id: TimelineId) -> Result<Value> {
+pub fn open_alone(p: &mut Project, id: TimelineId) -> Result<CompoundPathAnswer> {
     if !p.compound_path.is_empty() {
         close_all(p)?;
     }
@@ -1327,18 +1329,18 @@ pub fn open_alone(p: &mut Project, id: TimelineId) -> Result<Value> {
     push_open(p, id, target, id)
 }
 
-pub fn open_pooled(p: &mut Project, query: &TimelineRef) -> Result<Value> {
+pub fn open_pooled(p: &mut Project, query: &TimelineRef) -> Result<CompoundPathAnswer> {
     let id = pooled_id(p, query)?;
     open_pooled_id(p, id)
 }
 
-pub fn open_pooled_id(p: &mut Project, id: TimelineId) -> Result<Value> {
+pub fn open_pooled_id(p: &mut Project, id: TimelineId) -> Result<CompoundPathAnswer> {
     let name = p
         .played(id)
         .map_or_else(|| id.to_string(), |k| k.name().to_string());
     let target = CompoundTarget::Pooled { compound: id };
     if p.compound_path.len() == 1 && p.compound_path[0].target == target {
-        return Ok(path_json(p));
+        return Ok(path_answer(p));
     }
     if !p.compound_path.is_empty() {
         close_all(p)?;
@@ -1346,7 +1348,7 @@ pub fn open_pooled_id(p: &mut Project, id: TimelineId) -> Result<Value> {
     push_open(p, id, target, &name)
 }
 
-pub fn close(p: &mut Project, to: Option<usize>) -> Result<Value> {
+pub fn close(p: &mut Project, to: Option<usize>) -> Result<CompoundCloseAnswer> {
     if p.compound_path.is_empty() {
         return Err(Error::invalid("no compound clip is open"));
     }
@@ -1359,13 +1361,13 @@ pub fn close(p: &mut Project, to: Option<usize>) -> Result<Value> {
     }
     let name = p
         .open_compound()
-        .map(|k| k.name.as_str())
-        .or_else(|| p.timeline().map(|t| t.name.as_str()));
-    Ok(json!({
-        "open": p.open_id(),
-        "name": name,
-        "path": breadcrumbs(p),
-    }))
+        .map(|k| k.name.clone())
+        .or_else(|| p.timeline().map(|t| t.name.clone()));
+    Ok(CompoundCloseAnswer {
+        open: p.open_id(),
+        name,
+        path: breadcrumbs(p),
+    })
 }
 
 pub fn close_all(p: &mut Project) -> Result<()> {
@@ -1431,7 +1433,7 @@ pub fn set(
     target: SetTarget<'_>,
     name: Option<&str>,
     tc: Option<&TimeSpec>,
-) -> Result<Value> {
+) -> Result<CompoundSetAnswer> {
     if name.is_none() && tc.is_none() {
         return Err(Error::usage("give `name` or `start_tc`"));
     }
@@ -1468,9 +1470,9 @@ pub fn set(
     if let Some(n) = name {
         k.name = n.to_string();
     }
-    Ok(json!({
-        "name": k.name,
-        "start_tc": format_timecode(0, fmt.fps, frames, fmt.counts_drop_frame()),
-        "frames": frames,
-    }))
+    Ok(CompoundSetAnswer {
+        name: k.name.clone(),
+        start_tc: format_timecode(0, fmt.fps, frames, fmt.counts_drop_frame()),
+        frames,
+    })
 }

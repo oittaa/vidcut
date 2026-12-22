@@ -524,13 +524,9 @@ impl Editor {
                 playhead,
             ),
         };
-        let result_json = result.to_public_json(&track_names);
-        let moved = playhead.filter(|_| settings.follows_edits).zip(moved_to(
-            &request,
-            &result_json,
-            &working,
-            sheet_id,
-        ));
+        let moved = playhead
+            .filter(|_| settings.follows_edits)
+            .zip(moved_to(&request, &result, &working, sheet_id));
         let step = Step {
             label,
             kind: Some(request.method()),

@@ -1,4 +1,3 @@
-use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
@@ -30,56 +29,6 @@ pub fn free_name(p: &Project, name: &str, but: Option<TimelineId>) -> Result<()>
         true => Err(Error::invalid(format!("a timeline is named {name:?}"))),
         false => Ok(()),
     }
-}
-
-pub fn list(p: &Project) -> Value {
-    let rows: Vec<Value> = (p.timeline_contents())
-        .map(|(t, s)| {
-            let f = t.format(&p.settings);
-            let frames = s.end();
-            let tc = vidcut_project::time::format_timecode(
-                0,
-                f.fps,
-                t.sheet.start_tc,
-                f.counts_drop_frame(),
-            );
-            let mut v = json!({
-                "id": t.id,
-                "name": t.name,
-                "bin": t.bin,
-                "start": tc,
-                "fps": f.fps,
-                "width": f.width,
-                "height": f.height,
-                "frames": frames,
-            });
-            if t.own.is_some() {
-                v["own"] = json!(true);
-            }
-            if !t.render.is_entire() {
-                v["render"] = json!(t.render);
-            }
-            if let Some(m) = t
-                .monitor
-                .as_ref()
-                .and_then(|m| t.sheet.tracks.write_strip(m))
-            {
-                v["monitor"] = json!(m);
-            }
-            if t.automation {
-                v["automation"] = json!(true);
-            }
-            if let Some(r) = &t.offline_ref {
-                v["offline_ref"] = json!(r);
-            }
-            v
-        })
-        .collect();
-    let mut out = json!({ "timelines": rows, "open": p.open_id(), "recent": p.recent });
-    if !p.compound_path.is_empty() {
-        out["compound_path"] = json!(super::compound::breadcrumbs(p));
-    }
-    out
 }
 
 fn own_of(base: TimelineSettings, f: &TimelineFormat) -> Result<TimelineSettings> {

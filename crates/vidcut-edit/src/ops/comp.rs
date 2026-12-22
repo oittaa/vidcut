@@ -1,10 +1,10 @@
-use serde_json::{Value, json};
-use vidcut_project::model::SheetId;
-
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{NodeChange, PatternTrim};
+use vidcut_commands::{
+    CompAddAnswer, CompKeyAnswer, CompNodeAnswer, CompPasteAnswer, NodeChange, PatternTrim,
+};
 use vidcut_project::composition::{Corner, Frames, NodeInput, cleaned, gradient_stops_at};
 use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Background, BackgroundFill, CharacterShading, CharacterStyle, CharacterStyleKey, ClipId,
     Composition, Connect, DaySky, Ease, EffectValue, FastNoise, GradientKey, GradientStop,
@@ -158,7 +158,7 @@ pub fn add(
     id: ClipId,
     tool: ToolType,
     after: Option<&str>,
-) -> Result<Value> {
+) -> Result<CompAddAnswer> {
     let c = comp_of(p, sheet_id, id)?;
     let made = tool.made();
     one_of(c, &made, id)?;
@@ -172,7 +172,12 @@ pub fn add(
     let answer = match merged {
         false => {
             insert(c, node, after, id)?;
-            json!({ "clip": id, "node": name })
+            CompAddAnswer {
+                clip: id,
+                node: name,
+                merge: None,
+                nodes: None,
+            }
         }
         true => {
             let merge = c.free_name(ToolType::Merge.made().base());
@@ -182,7 +187,12 @@ pub fn add(
             let place = c.node(&merge).map_or([0.0, 0.0], |m| m.place);
             node.place = above(c, place);
             c.nodes.push(node);
-            json!({ "clip": id, "node": name, "merge": merge, "nodes": [merge] })
+            CompAddAnswer {
+                clip: id,
+                node: name,
+                merge: Some(merge.clone()),
+                nodes: Some(vec![merge]),
+            }
         }
     };
     tidied(p, sheet_id, id)?;
@@ -273,7 +283,7 @@ pub fn paste(
     id: ClipId,
     nodes: Vec<Node>,
     to: Landing,
-) -> Result<Value> {
+) -> Result<CompPasteAnswer> {
     let nodes = nodes.iter().map(node_checked).collect::<Result<Vec<_>>>()?;
     let takes = p
         .clip(sheet_id, id)
@@ -356,7 +366,11 @@ pub fn paste(
     }
     *c = d;
     tidied(p, sheet_id, id)?;
-    Ok(json!({ "clip": id, "node": last, "nodes": names }))
+    Ok(CompPasteAnswer {
+        clip: id,
+        node: last,
+        nodes: names,
+    })
 }
 
 pub fn connect(
@@ -401,7 +415,7 @@ pub fn rename(
     id: ClipId,
     name: &str,
     to: &str,
-) -> Result<Value> {
+) -> Result<CompNodeAnswer> {
     let c = kept(p, sheet_id, id)?;
     let i = found(c, id, name)?;
     let next = cleaned(to);
@@ -430,7 +444,10 @@ pub fn rename(
     }
     c.nodes[i].name = next.clone();
     super::motion::tracker_renamed(p, id, name, &next);
-    Ok(json!({ "clip": id, "node": next }))
+    Ok(CompNodeAnswer {
+        clip: id,
+        node: next,
+    })
 }
 
 pub fn remove(p: &mut Project, sheet_id: &SheetId, id: ClipId, name: &str) -> Result<()> {
@@ -1638,7 +1655,7 @@ pub fn key(
     (name, part): (&str, KeyPart),
     frame: i64,
     (value, ease): (Option<EffectValue>, Option<Ease>),
-) -> Result<Value> {
+) -> Result<CompKeyAnswer> {
     let c = kept(p, sheet_id, id)?;
     let i = found(c, id, name)?;
     let n = &mut c.nodes[i];
@@ -1758,18 +1775,22 @@ pub fn key(
         }
     };
     *n = node_checked(n)?;
-    let mut answer = json!({ "clip": id, "node": name, "frame": frame, "keyed": keyed });
-    match part {
-        KeyPart::Node => {}
-        KeyPart::Element(k) => answer["element"] = json!(k),
-        KeyPart::Modifier(m) => answer["modifier"] = json!(m),
-        KeyPart::ModifierElement(m, k) => {
-            answer["modifier"] = json!(m);
-            answer["element"] = json!(k);
-        }
-        KeyPart::Pattern(k) => answer["pattern"] = json!(k),
-    }
-    Ok(answer)
+    let (element, modifier, pattern) = match part {
+        KeyPart::Node => (None, None, None),
+        KeyPart::Element(k) => (Some(k), None, None),
+        KeyPart::Modifier(m) => (None, Some(m), None),
+        KeyPart::ModifierElement(m, k) => (Some(k), Some(m), None),
+        KeyPart::Pattern(k) => (None, None, Some(k)),
+    };
+    Ok(CompKeyAnswer {
+        clip: id,
+        node: name.to_string(),
+        frame,
+        keyed,
+        element,
+        modifier,
+        pattern,
+    })
 }
 
 fn gradient_keys_parts(tool: &mut Tool) -> Option<(&mut Vec<GradientKey>, Vec<GradientStop>)> {

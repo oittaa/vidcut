@@ -1,21 +1,19 @@
 use crate::ops;
-use serde_json::Value;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    ClipOnTrackAnswer, CompAddAnswer, CompKey, CompKeyAnswer, CompNodeAnswer, CompPaste,
-    CompPasteAnswer, EffectChange, GeneratorListRow, GeneratorSettings, GeneratorsAdd, HolderRef,
-    KeyPicks, KeyframesAdd, KeyframesAddedAnswer, KeyframesCopiedAnswer, KeyframesListAnswer,
+    ClipOnTrackAnswer, CompKey, CompPaste, EffectChange, GeneratorListRow, GeneratorSettings,
+    GeneratorsAdd, HolderRef, KeyPicks, KeyframesAdd, KeyframesAddedAnswer, KeyframesCopiedAnswer,
     KeyframesPastedAnswer, KeyframesPick, KeyframesPlacedAnswer, KeyframesScale, KeyframesSet,
-    LoopType, MotionAddAnswer, MotionFind, MotionFindAnswer, MotionListAnswer, MotionSet,
-    MotionTrack, MotionTrackAnswer, NodeChange, OneOrMany, PictureAnalyzeLensAnswer, PictureAnswer,
-    PictureChange, PictureCommand, PictureReframe, PictureReframeAnswer, PictureStabilize,
-    PluginsAdd, Request, StepType, TitleListRow, TitlesAdd, TitlesChange, TrackNames, TrackRef,
+    LoopType, MotionFind, MotionSet, MotionTrack, NodeChange, OneOrMany, PictureAnalyzeLensAnswer,
+    PictureAnswer, PictureChange, PictureCommand, PictureReframe, PictureReframeAnswer,
+    PictureStabilize, PluginsAdd, Request, StepType, TitleListRow, TitlesAdd, TitlesChange,
+    TrackNames, TrackRef,
 };
 use vidcut_project::composition::NodeInput;
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    AnyTrackId, Clip, ClipId, Copied, Ease, EffectType, KeyHolder, PathSample, PictureTool,
-    Project, SheetId, SubtitleTrack, Title, ToolType, TrackId, TrackKind,
+    Clip, ClipId, Copied, Ease, EffectType, KeyHolder, PathSample, PictureTool, Project, SheetId,
+    Title, ToolType, TrackId, TrackKind,
 };
 use vidcut_project::sound_sets::AudioPluginSet;
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
@@ -26,85 +24,10 @@ use super::looks::*;
 use super::resolve::*;
 use super::{Ask, CalcCtx, EditSettings, Missing};
 
-fn err_json(e: serde_json::Error) -> Error {
-    Error::internal(e.to_string())
-}
-
 fn note_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackId) {
     if let Some(t) = p.tracks(sheet_id).by_id(id) {
         names.tracks.insert(id, t.place());
     }
-}
-
-fn resolve_any_track_place(
-    p: &Project,
-    sheet_id: &SheetId,
-    place: &str,
-    names: &mut TrackNames,
-) -> Result<AnyTrackId> {
-    if let Some(t) = p.tracks(sheet_id).iter().find(|t| t.place() == place) {
-        names.tracks.insert(t.id, t.place());
-        return Ok(AnyTrackId::Track(t.id));
-    }
-    if let Some((i, t)) = p
-        .subtitles(sheet_id)
-        .iter()
-        .enumerate()
-        .find(|(i, _)| SubtitleTrack::place(*i) == place)
-    {
-        names.subtitles.insert(t.id, SubtitleTrack::place(i));
-        return Ok(AnyTrackId::Subtitle(t.id));
-    }
-    Err(Error::internal(format!("unknown track place {place}")))
-}
-
-fn resolve_track_place(
-    p: &Project,
-    sheet_id: &SheetId,
-    place: &str,
-    names: &mut TrackNames,
-) -> Result<TrackId> {
-    let t = p
-        .tracks(sheet_id)
-        .iter()
-        .find(|t| t.place() == place)
-        .ok_or_else(|| Error::internal(format!("unknown track place {place}")))?;
-    names.tracks.insert(t.id, t.place());
-    Ok(t.id)
-}
-
-fn keyframes_list_answer(
-    p: &Project,
-    sheet_id: &SheetId,
-    mut v: Value,
-) -> Result<(KeyframesListAnswer, TrackNames)> {
-    let mut names = TrackNames::default();
-    if let Some(clips) = v.get_mut("clips").and_then(Value::as_array_mut) {
-        for row in clips {
-            let place = row["track"].as_str().unwrap_or_default().to_string();
-            let id = resolve_any_track_place(p, sheet_id, &place, &mut names)?;
-            row["track"] = serde_json::to_value(id).map_err(err_json)?;
-        }
-    }
-    let answer = serde_json::from_value(v).map_err(err_json)?;
-    Ok((answer, names))
-}
-
-fn motion_list_answer(
-    p: &Project,
-    sheet_id: &SheetId,
-    mut v: Value,
-) -> Result<(MotionListAnswer, TrackNames)> {
-    let mut names = TrackNames::default();
-    if let Some(clips) = v.get_mut("clips").and_then(Value::as_array_mut) {
-        for row in clips {
-            let place = row["track"].as_str().unwrap_or_default().to_string();
-            let id = resolve_track_place(p, sheet_id, &place, &mut names)?;
-            row["track"] = serde_json::to_value(id).map_err(err_json)?;
-        }
-    }
-    let answer = serde_json::from_value(v).map_err(err_json)?;
-    Ok((answer, names))
 }
 
 fn added_track_answer(
@@ -476,8 +399,7 @@ fn keyframes_list(
     let ids = clips
         .map(|c| resolve_holders(p, sheet_id, &c.to_vec(), playhead))
         .transpose()?;
-    let v = ops::keyframes::list(p, sheet_id, ids.as_deref())?;
-    let (a, names) = keyframes_list_answer(p, sheet_id, v)?;
+    let (a, names) = ops::keyframes::list(p, sheet_id, ids.as_deref())?;
     Ok((PictureAnswer::KeyframesList(Box::new(a)), names))
 }
 
@@ -657,8 +579,7 @@ fn keyframes_reverse(
 ) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_holder(p, sheet_id, clip, playhead)?;
     let picks = ops::keyframes::chosen(p, sheet_id, &id, keys)?;
-    let values = ops::keyframes::reverse(p, sheet_id, &id, &picks)?;
-    let keyframes = serde_json::from_value(Value::Array(values)).map_err(err_json)?;
+    let keyframes = ops::keyframes::reverse(p, sheet_id, &id, &picks)?;
     Ok(plain(PictureAnswer::KeyframesReverse(Box::new(
         KeyframesPlacedAnswer {
             clip: id,
@@ -682,8 +603,7 @@ fn keyframes_scale(
     } = params;
     let id = resolve_holder(p, sheet_id, clip, playhead)?;
     let picks = ops::keyframes::chosen(p, sheet_id, &id, keys.as_deref())?;
-    let values = ops::keyframes::scale(p, sheet_id, &id, &picks, *time, *value, *skew)?;
-    let keyframes = serde_json::from_value(Value::Array(values)).map_err(err_json)?;
+    let keyframes = ops::keyframes::scale(p, sheet_id, &id, &picks, *time, *value, *skew)?;
     Ok(plain(PictureAnswer::KeyframesScale(Box::new(
         KeyframesPlacedAnswer {
             clip: id,
@@ -701,14 +621,13 @@ fn keyframes_step(
     playhead: Option<i64>,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let shape = ops::keyframes::Shape::Step(step.step());
-    let v = shaped_keys(
+    let (a, names) = shaped_keys(
         p,
         sheet_id,
         resolve_holder(p, sheet_id, clip, playhead)?,
         keys,
         shape,
     )?;
-    let (a, names) = keyframes_list_answer(p, sheet_id, v)?;
     Ok((PictureAnswer::KeyframesStep(Box::new(a)), names))
 }
 
@@ -721,14 +640,13 @@ fn keyframes_loop(
     playhead: Option<i64>,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let shape = ops::keyframes::Shape::Repeat(loop_type.repeat());
-    let v = shaped_keys(
+    let (a, names) = shaped_keys(
         p,
         sheet_id,
         resolve_holder(p, sheet_id, clip, playhead)?,
         keys,
         shape,
     )?;
-    let (a, names) = keyframes_list_answer(p, sheet_id, v)?;
     Ok((PictureAnswer::KeyframesLoop(Box::new(a)), names))
 }
 
@@ -752,8 +670,7 @@ fn keyframes_paste(
         None => need(playhead, "at")?,
     };
     let keys = Copied::sent(keys, fps, p);
-    let values = ops::keyframes::paste(p, sheet_id, &ids, at, &keys)?;
-    let keyframes = serde_json::from_value(Value::Array(values)).map_err(err_json)?;
+    let keyframes = ops::keyframes::paste(p, sheet_id, &ids, at, &keys)?;
     Ok(plain(PictureAnswer::KeyframesPaste(Box::new(
         KeyframesPastedAnswer { at, keyframes },
     ))))
@@ -1284,8 +1201,7 @@ fn comp_add(
     playhead: Option<i64>,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
-    let v = ops::comp::add(p, sheet_id, id, tool, after)?;
-    let ans: CompAddAnswer = serde_json::from_value(v).map_err(err_json)?;
+    let ans = ops::comp::add(p, sheet_id, id, tool, after)?;
     Ok(plain(PictureAnswer::CompAdd(ans)))
 }
 
@@ -1328,8 +1244,7 @@ fn comp_rename(
     playhead: Option<i64>,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
-    let v = ops::comp::rename(p, sheet_id, id, node, to)?;
-    let ans: CompNodeAnswer = serde_json::from_value(v).map_err(err_json)?;
+    let ans = ops::comp::rename(p, sheet_id, id, node, to)?;
     Ok(plain(PictureAnswer::CompRename(ans)))
 }
 
@@ -1387,8 +1302,7 @@ fn comp_paste(
             ));
         }
     };
-    let v = ops::comp::paste(p, sheet_id, id, pasted, to)?;
-    let ans: CompPasteAnswer = serde_json::from_value(v).map_err(err_json)?;
+    let ans = ops::comp::paste(p, sheet_id, id, pasted, to)?;
     Ok(plain(PictureAnswer::CompPaste(ans)))
 }
 
@@ -1423,8 +1337,7 @@ fn comp_key(
         (None, None, Some(k)) => ops::comp::KeyPart::Pattern(*k),
         (None, None, None) => ops::comp::KeyPart::Node,
     };
-    let v = ops::comp::key(p, sheet_id, id, (node, part), frame, (*value, *ease))?;
-    let ans: CompKeyAnswer = serde_json::from_value(v).map_err(err_json)?;
+    let ans = ops::comp::key(p, sheet_id, id, (node, part), frame, (*value, *ease))?;
     Ok(plain(PictureAnswer::CompKey(ans)))
 }
 
@@ -1465,8 +1378,7 @@ fn motion_list(
         .map(|c| resolve_clips(p, sheet_id, &c.to_vec(), playhead))
         .transpose()?;
     let at = at.map(|t| resolve(p, sheet_id, t, playhead)).transpose()?;
-    let v = ops::motion::list(p, sheet_id, ids.as_deref(), at, samples)?;
-    let (a, names) = motion_list_answer(p, sheet_id, v)?;
+    let (a, names) = ops::motion::list(p, sheet_id, ids.as_deref(), at, samples)?;
     Ok((PictureAnswer::MotionList(Box::new(a)), names))
 }
 
@@ -1480,8 +1392,7 @@ fn motion_add(
     playhead: Option<i64>,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
-    let v = ops::motion::add(p, sheet_id, id, node, name, samples)?;
-    let ans: MotionAddAnswer = serde_json::from_value(v).map_err(err_json)?;
+    let ans = ops::motion::add(p, sheet_id, id, node, name, samples)?;
     Ok(plain(PictureAnswer::MotionAdd(ans)))
 }
 
@@ -1538,9 +1449,7 @@ fn motion_find(
     let found = calc.subjects(&f.media, f.subject, f.look, *download)??;
     let tracks =
         vidcut_project::motion::joined(&found, f.media.origin(), f.rate, f.frames, &f.rules);
-    let mut out = ops::motion::found(p, sheet_id, f.id, (f.subject, node), tracks)?;
-    out["subject"] = serde_json::to_value(f.subject).map_err(err_json)?;
-    let ans: MotionFindAnswer = serde_json::from_value(out).map_err(err_json)?;
+    let ans = ops::motion::found(p, sheet_id, f.id, (f.subject, node), tracks)?;
     Ok(plain(PictureAnswer::MotionFind(Box::new(ans))))
 }
 
@@ -1587,12 +1496,15 @@ fn motion_track(
         ),
     );
     let begun = (start.frame, start.select);
-    let mut out = ops::motion::tracked(p, sheet_id, id, (node, k), samples, begun)?;
-    out["clip"] = serde_json::to_value(id).map_err(err_json)?;
-    out["score"] = serde_json::to_value(score).map_err(err_json)?;
-    out["backward"] = Value::String(stops.0.to_string());
-    out["forward"] = Value::String(stops.1.to_string());
-    let ans: MotionTrackAnswer = serde_json::from_value(out).map_err(err_json)?;
+    let ans = ops::motion::tracked(
+        p,
+        sheet_id,
+        id,
+        (node, k),
+        samples,
+        begun,
+        (score, stops.0, stops.1),
+    )?;
     Ok(plain(PictureAnswer::MotionTrack(Box::new(ans))))
 }
 

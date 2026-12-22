@@ -3,15 +3,14 @@ use vidcut_project::lookup::multicam::{SourceGrid, camera_order};
 use vidcut_project::model::{MediaId, SheetId, SyncGroupId, Timed, TimelineId};
 
 use serde::Serialize;
-use serde_json::{Value, json};
 
 use crate::ops::clip_markers::in_whole_file;
 use crate::ops::{self, has_bin};
 use vidcut_base::error::{Error, Result};
 use vidcut_project::analysis::{Listen, SoundMatch};
 use vidcut_project::lookup::multicam::{
-    SyncClip, SyncOpen, SyncRow, angle_count, angle_name, drop_clip, frames, lock_lined_up,
-    one_hour, origin, row_camera, settle, shift_clip,
+    SyncClip, SyncOpen, SyncRow, angle_count, angle_name, drop_clip, lock_lined_up, one_hour,
+    origin, row_camera, settle, shift_clip,
 };
 use vidcut_project::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, ClipId,
@@ -790,16 +789,8 @@ pub fn new_clip<E: From<Error>>(
         made.push(t);
     }
     let id = p.alloc_compound_id();
-    let sequence_id = vidcut_project::fingerprint::uuid_like(
-        json!({
-            "id": id,
-            "name": name,
-            "frames": lined_up.frames,
-            "tracks": made,
-        })
-        .to_string()
-        .as_bytes(),
-    );
+    let bytes = rmp_serde::to_vec_named(&(id, &name, lined_up.frames, &made)).unwrap_or_default();
+    let sequence_id = vidcut_project::fingerprint::uuid_like(&bytes);
     p.compounds.push(Compound {
         id,
         name,
@@ -1257,23 +1248,6 @@ pub fn source_grid(p: &Project, media: &[MediaId]) -> SourceGrid {
         count: files.len(),
         cameras,
     }
-}
-
-pub fn group_json(p: &Project, g: &SyncGroup) -> Value {
-    let mut v = json!({
-        "id": g.id,
-        "name": g.name,
-        "start_timecode": start_timecode(p, g.start),
-        "frames": frames(p, g),
-        "rows": g.rows,
-    });
-    if !g.bin.is_empty() {
-        v["bin"] = json!(g.bin);
-    }
-    if !g.dropped.is_empty() {
-        v["dropped"] = json!(g.dropped);
-    }
-    v
 }
 
 #[cfg(test)]
