@@ -281,7 +281,7 @@ step "each command reaches its area"
 lost=$(
   LC_ALL=C awk '
     FILENAME ~ /src\/area[.]rs$/ {
-      if (/fn parsed\(/) inside = 1
+      if (/fn parse_tagged</) inside = 1
       if (/^    }$/) inside = arms = 0
       if (inside && /match word /) arms = 1
       if (!arms) next
@@ -459,7 +459,7 @@ thread_err=$(
     /^#\[cfg\(test\)\]/ { tests = 1 }
     tests { next }
     FILENAME ~ /\/examples\// { next }
-    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|export|analysis|plugins|render|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
+    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|export|analysis|plugins|render|json)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
       if ($0 ~ /thread::(spawn|Builder::new)([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
       }
