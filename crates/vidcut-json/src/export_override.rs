@@ -418,8 +418,44 @@ pub(crate) fn format_request_set(request: &Request, params: &mut Value) {
             | ExportCommand::RenderUpdate { export: p, .. },
         ) => format_export_params_set(params, p),
         Request::Project(ProjectCommand::PresetsSave(p)) => format_set_slice(params, &p.set),
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            if let Some(items) = params.get_mut("commands").and_then(Value::as_array_mut) {
+                for (item, cmd) in items.iter_mut().zip(commands) {
+                    if let Some(p) = item.get_mut("params") {
+                        format_request_set(cmd, p);
+                    }
+                }
+            }
+        }
         _ => {}
     }
+}
+
+pub(crate) fn parse_request_set_in_value(req: &mut Value) -> Result<()> {
+    let Some(method) = req
+        .get("method")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return Ok(());
+    };
+    let Some(params) = req.get_mut("params") else {
+        return Ok(());
+    };
+    match method.as_str() {
+        "export.plan" | "export.start" | "render.add" | "render.update" | "presets.save" => {
+            parse_set_in_value(params)?;
+        }
+        "apply" => {
+            if let Some(items) = params.get_mut("commands").and_then(Value::as_array_mut) {
+                for item in items {
+                    parse_request_set_in_value(item)?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 pub(crate) fn note_to_json(n: &ExportNote) -> Value {
@@ -455,10 +491,17 @@ pub(crate) fn parse_notes_in_value(v: &mut Value) -> Result<()> {
 }
 
 pub(crate) fn format_plan_notes(v: &mut Value, a: &ExportPlanAnswer) {
-    if let ExportPlanAnswer::Media(media) = a
-        && let Some(obj) = v.as_object_mut()
-    {
-        obj.insert("notes".into(), notes_to_json(&media.notes));
+    match a {
+        ExportPlanAnswer::Media(media) => {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("notes".into(), notes_to_json(&media.notes));
+            }
+        }
+        ExportPlanAnswer::Timeline(t) => {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("notes".into(), notes_to_json(&t.notes));
+            }
+        }
     }
 }
 

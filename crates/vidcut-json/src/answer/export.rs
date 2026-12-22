@@ -199,9 +199,7 @@ fn job_report_from_json(value: Value) -> Result<JobReport> {
         }
     };
     let mut raw_params = map.remove("params").unwrap_or(Value::Null);
-    if let Some(p) = raw_params.get_mut("params") {
-        crate::export_override::parse_set_in_value(p)?;
-    }
+    crate::export_override::parse_request_set_in_value(&mut raw_params)?;
     let params: Request = serde_json::from_value(raw_params).map_err(json_err)?;
     let method = params.method();
     let result = match map.remove("result") {
@@ -293,6 +291,9 @@ fn export_start_to_json(a: &ExportStartAnswer, public: bool) -> Value {
 }
 
 fn export_start_from_json(mut value: Value) -> Result<ExportStartAnswer> {
+    if value.get("id").is_some() {
+        return job_report_from_json(value).map(|j| ExportStartAnswer::Job(Box::new(j)));
+    }
     crate::export_override::parse_notes_in_value(&mut value)?;
     if value.get("job").is_some() {
         #[derive(Deserialize)]
@@ -306,9 +307,6 @@ fn export_start_from_json(mut value: Value) -> Result<ExportStartAnswer> {
             job: q.job,
             notes: q.notes,
         });
-    }
-    if value.get("id").is_some() {
-        return job_report_from_json(value).map(|j| ExportStartAnswer::Job(Box::new(j)));
     }
     if let Ok(m) = serde_json::from_value(value.clone()) {
         return Ok(ExportStartAnswer::Media(Box::new(m)));
@@ -337,6 +335,20 @@ pub fn to_ipc_json(a: &ExportAnswer) -> Value {
                 for (jv, job) in jobs.iter_mut().zip(a.jobs.iter()) {
                     if let Some(ev) = jv.get_mut("export") {
                         crate::export_override::format_export_params_set(ev, &job.export);
+                    }
+                }
+            }
+            if let (Some(projects_v), Some(projects)) = (
+                v.get_mut("projects").and_then(Value::as_array_mut),
+                a.projects.as_ref(),
+            ) {
+                for (pv, p) in projects_v.iter_mut().zip(projects.iter()) {
+                    if let Some(jobs) = pv.get_mut("jobs").and_then(Value::as_array_mut) {
+                        for (jv, job) in jobs.iter_mut().zip(p.jobs.iter()) {
+                            if let Some(ev) = jv.get_mut("export") {
+                                crate::export_override::format_export_params_set(ev, &job.export);
+                            }
+                        }
                     }
                 }
             }
@@ -412,6 +424,17 @@ pub fn from_ipc_json(method: &str, value: Value) -> Result<ExportAnswer> {
                 for jv in jobs {
                     if let Some(ev) = jv.get_mut("export") {
                         crate::export_override::parse_set_in_value(ev)?;
+                    }
+                }
+            }
+            if let Some(projects) = value.get_mut("projects").and_then(Value::as_array_mut) {
+                for pv in projects {
+                    if let Some(jobs) = pv.get_mut("jobs").and_then(Value::as_array_mut) {
+                        for jv in jobs {
+                            if let Some(ev) = jv.get_mut("export") {
+                                crate::export_override::parse_set_in_value(ev)?;
+                            }
+                        }
                     }
                 }
             }
