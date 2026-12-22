@@ -25,6 +25,9 @@ fn bus_or_track_name(m: &BusOrTrack, names: &TrackNames) -> String {
 fn placed_clip_public_json(c: &PlacedClip, names: &TrackNames) -> Value {
     let mut v = serde_json::to_value(c).unwrap_or_default();
     v["track"] = json!(names.track_name(c.track));
+    if let Some(g) = &c.generator {
+        v["generator"] = super::generator_shown_json(g);
+    }
     v
 }
 

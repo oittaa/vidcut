@@ -14,7 +14,6 @@ vidcut-settings.workspace = true
 vidcut-commands.workspace = true
 vidcut-bridge.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 rmp-serde.workspace = true
 eframe.workspace = true
 egui.workspace = true
@@ -42,6 +41,7 @@ objc2-foundation.workspace = true
 [dev-dependencies]
 vidcut-engine.workspace = true
 vidcut-json.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

@@ -141,7 +141,7 @@ pub(super) fn job_report(j: &JobInfo) -> vidcut_commands::JobReport {
         kind: j.kind,
         title: j.title.clone(),
         origin: j.origin.to_string(),
-        params: vidcut_json::request_params_json(&j.params),
+        params: j.params.clone(),
         state: j.state,
         outputs: j.outputs.clone(),
         output: j.output,
@@ -156,10 +156,7 @@ pub(super) fn job_report(j: &JobInfo) -> vidcut_commands::JobReport {
         eta: j.eta,
         started: j.started,
         finished: j.finished,
-        result: j
-            .result
-            .as_deref()
-            .map(vidcut_json::response_result_public_json),
+        result: j.result.clone(),
         error: j.error.clone(),
         details: j.details.clone(),
         render: j.render,

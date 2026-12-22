@@ -10,6 +10,7 @@ license.workspace = true
 vidcut-base.workspace = true
 vidcut-project.workspace = true
 vidcut-settings.workspace = true
+vidcut-plan.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true

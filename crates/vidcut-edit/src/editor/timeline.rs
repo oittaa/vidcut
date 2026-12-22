@@ -394,7 +394,7 @@ fn placed_clip(
         link: c.link,
         sync: lookup::linked::offset(p, sheet_id, c),
         color: c.shown_color(media).map(str::to_string),
-        generator: c.generator().map(vidcut_project::generators::shown),
+        generator: c.generator().cloned(),
         adjustment: c.is_adjustment(),
         title: c.title().cloned().map(Box::new),
         compound,
@@ -497,7 +497,7 @@ fn timeline_import(
         sheet_id,
         &Import {
             path: path.as_deref(),
-            doc: otio.as_ref(),
+            doc: otio.as_deref(),
             mode: *mode,
             bin: bin.as_deref().unwrap_or_default(),
             name: name.as_deref(),

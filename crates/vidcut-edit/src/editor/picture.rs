@@ -840,7 +840,7 @@ fn generators_list(
                 start_tc,
                 end_tc,
                 enabled: c.enabled,
-                generator: vidcut_project::generators::shown(g),
+                generator: g.clone(),
             })
         },
     )?;

@@ -142,7 +142,7 @@ fn decode_apply_ipc(value: Value) -> Result<ApplyAnswer> {
 
 pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
     match a {
-        ProjectAnswer::Get(v) => (**v).clone(),
+        ProjectAnswer::Get(p) => serde_json::to_value(p.named()).unwrap_or_default(),
         ProjectAnswer::Summary(a) => serde_json::to_value(a).unwrap_or_default(),
         ProjectAnswer::Set(None) => Value::Null,
         ProjectAnswer::Set(Some(a)) => serde_json::to_value(a).unwrap_or_default(),
@@ -194,7 +194,9 @@ pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
         ProjectAnswer::HistoryGet(a) => serde_json::to_value(a).unwrap_or_default(),
         ProjectAnswer::Apply(a) => encode_apply_ipc(a),
         ProjectAnswer::ProjectOpen(a) => serde_json::to_value(a).unwrap_or_default(),
-        ProjectAnswer::Schema(v) => v.clone(),
+        ProjectAnswer::Schema(method) => {
+            crate::schema::schema_for_method(method.as_deref()).unwrap_or_default()
+        }
         ProjectAnswer::Doctor(a) => serde_json::to_value(a).unwrap_or_default(),
         ProjectAnswer::Reset(a) => serde_json::to_value(a).unwrap_or_default(),
     }
@@ -251,7 +253,9 @@ pub fn to_public_json(a: &ProjectAnswer, names: &TrackNames) -> Value {
 
 pub fn from_ipc_json(method: &str, value: Value) -> Result<ProjectAnswer> {
     Ok(match method {
-        "project.get" => ProjectAnswer::Get(Box::new(value)),
+        "project.get" => {
+            ProjectAnswer::Get(Box::new(serde_json::from_value(value).map_err(json_err)?))
+        }
         "project.summary" => {
             ProjectAnswer::Summary(Box::new(serde_json::from_value(value).map_err(json_err)?))
         }
@@ -383,7 +387,7 @@ pub fn from_ipc_json(method: &str, value: Value) -> Result<ProjectAnswer> {
         "project.open" => {
             ProjectAnswer::ProjectOpen(Box::new(serde_json::from_value(value).map_err(json_err)?))
         }
-        "schema" => ProjectAnswer::Schema(value),
+        "schema" => ProjectAnswer::Schema(serde_json::from_value(value).map_err(json_err)?),
         "doctor" => {
             ProjectAnswer::Doctor(Box::new(serde_json::from_value(value).map_err(json_err)?))
         }

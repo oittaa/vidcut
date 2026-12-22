@@ -715,6 +715,7 @@ pub(super) fn run_project_task(
                 let subtitles =
                     crate::export::subtitles_beside(project, sheet_id, &prepared, params)?;
                 let mut plan = crate::export::describe(&prepared, project, sheet_id, &available);
+                let track_names = crate::export::plan_track_names(project, sheet_id);
                 plan.auto =
                     crate::export::auto_picks(&prepared, project, &available, gpu, &decoding);
                 if !subtitles.is_empty() {
@@ -728,12 +729,13 @@ pub(super) fn run_project_task(
                         set: Vec::new(),
                     });
                 }
-                Ok(plan)
+                Ok((plan, track_names))
             })?;
             Ok(Response {
                 result: Answer::Export(ExportAnswer::Plan(Box::new(ExportPlanAnswer::Media(
-                    Box::new(plan),
+                    Box::new(plan.0),
                 )))),
+                track_names: plan.1,
                 ..Response::default()
             })
         }

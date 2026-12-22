@@ -119,6 +119,32 @@ fn parse_raw_object(s: &str) -> serde_json::Result<RawObject<'_>> {
     Ok(out)
 }
 
+fn otio_object_as_text(map: &BTreeMap<Cow<'_, str>, &RawValue>) -> Option<String> {
+    let otio = map.get("otio")?;
+    let trimmed = otio.get().trim();
+    if trimmed == "null" || trimmed.starts_with('"') {
+        return None;
+    }
+    let encoded = serde_json::to_string(trimmed).ok()?;
+    let mut out = String::from("{");
+    for (i, (k, v)) in map.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        if let Ok(key_json) = serde_json::to_string(k.as_ref()) {
+            out.push_str(&key_json);
+        }
+        out.push(':');
+        if k.as_ref() == "otio" {
+            out.push_str(&encoded);
+        } else {
+            out.push_str(v.get());
+        }
+    }
+    out.push('}');
+    Some(out)
+}
+
 fn rebuild_object(map: &BTreeMap<Cow<'_, str>, &RawValue>) -> String {
     let mut out = String::from("{");
     for (i, (k, v)) in map.iter().enumerate() {
@@ -235,6 +261,10 @@ fn request_from_parsed_params(
     if method == "apply" {
         return batch(params);
     }
+    let normalized = (method == "timeline.import")
+        .then(|| map.and_then(|m| otio_object_as_text(m)))
+        .flatten();
+    let params = normalized.as_deref().unwrap_or(params);
     let request = Request::parsed(method, params).map_err(|e| unreadable(method, &e))?;
     request.check()?;
     Ok(request)

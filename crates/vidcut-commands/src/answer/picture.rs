@@ -1,11 +1,10 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
 use vidcut_project::model::{
     AnyTrackId, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, CopiedKey, Ease, EffectMask,
-    EffectType, Handle, KeyHolder, KeyParam, KeyRepeat, KeyStep, KeyValue, PathBend, PathFollow,
-    PathSample, PluginFormat, StabilizeMode, Subject, Title, TrackId, ZoomBox,
+    EffectType, Generator, Handle, KeyHolder, KeyParam, KeyRepeat, KeyStep, KeyValue, PathBend,
+    PathFollow, PathSample, PluginFormat, StabilizeMode, Subject, Title, TrackId, ZoomBox,
 };
 use vidcut_project::plugins::{PluginParamInfo, PluginStatus};
 use vidcut_project::time::Rational;
@@ -210,7 +209,7 @@ pub struct GeneratorListRow {
     pub start_tc: String,
     pub end_tc: String,
     pub enabled: bool,
-    pub generator: Value,
+    pub generator: Generator,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

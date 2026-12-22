@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use super::{Answer, PlayerStateAnswer, TrackNames};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use vidcut_project::Project;
 use vidcut_project::export::{Container, EncoderChoice, ExportSettings};
 use vidcut_project::luts::LutList;
 use vidcut_project::model::{
@@ -22,7 +22,7 @@ use crate::{Client, ClipAttribute, PasteKeyTiming, RegisterScope};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProjectAnswer {
-    Get(Box<Value>),
+    Get(Box<Project>),
     Summary(Box<ProjectSummaryAnswer>),
     Set(Option<ProjectRateAnswer>),
     Create(Box<ProjectCreateAnswer>),
@@ -70,7 +70,7 @@ pub enum ProjectAnswer {
     HistoryGet(HistoryGetAnswer),
     Apply(ApplyAnswer),
     ProjectOpen(Box<ProjectOpenAnswer>),
-    Schema(Value),
+    Schema(Option<String>),
     Doctor(Box<DoctorAnswer>),
     Reset(ResetAnswer),
 }

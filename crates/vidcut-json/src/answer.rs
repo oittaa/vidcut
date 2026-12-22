@@ -20,7 +20,7 @@ pub fn answer_to_public_json(answer: &Answer, names: &TrackNames) -> Value {
     match answer {
         Answer::Color(c) => color::to_public_json(c),
         Answer::Edit(e) => edit::to_public_json(e, names),
-        Answer::Export(e) => export::to_public_json(e),
+        Answer::Export(e) => export::to_public_json(e, names),
         Answer::Media(m) => media::to_public_json(m, names),
         Answer::Picture(p) => picture::to_public_json(p, names),
         Answer::Sound(s) => sound::to_public_json(s, names),
@@ -150,4 +150,8 @@ pub fn answer_from_ipc_json(method: &str, value: Value) -> Result<Answer> {
 
 pub(crate) fn json_err(e: serde_json::Error) -> Error {
     Error::internal(e.to_string())
+}
+
+pub(crate) fn generator_shown_json(g: &vidcut_project::model::Generator) -> Value {
+    vidcut_project::generators::shown(g)
 }

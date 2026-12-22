@@ -686,8 +686,7 @@ pub(super) fn run_projectless(
     let project_answer = crate::session::project_answer;
     let response = match &envelope.request {
         Request::Project(ProjectCommand::Schema { method }) => {
-            let schema = pieces.record("commands", || crate::session::schema(method.as_deref()))?;
-            project_answer(vidcut_commands::ProjectAnswer::Schema(schema))
+            project_answer(vidcut_commands::ProjectAnswer::Schema(method.clone()))
         }
         Request::Project(ProjectCommand::Doctor {}) => {
             project_answer(vidcut_commands::ProjectAnswer::Doctor(Box::new(
