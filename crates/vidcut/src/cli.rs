@@ -1679,6 +1679,11 @@ impl Cli {
                         .map_err(|e| Error::usage(format!("stdin: {e}")))?;
                     params.insert("key".into(), Value::String(key.trim().to_string()));
                 }
+                if method.name == "timeline.import"
+                    && let Some(Value::String(otio)) = params.get("otio").cloned()
+                {
+                    params.insert("otio".into(), Value::String(read_text_arg(&otio)?));
+                }
                 vidcut_json::request_from_parts(&method.name, Some(Value::Object(params)))?
             }
         };
@@ -1822,18 +1827,22 @@ fn is_name(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn read_json_arg(arg: &str) -> Result<Value> {
-    let text = if arg == "-" {
+fn read_text_arg(arg: &str) -> Result<String> {
+    if arg == "-" {
         let mut s = String::new();
         std::io::stdin()
             .read_to_string(&mut s)
             .map_err(|e| Error::usage(format!("stdin: {e}")))?;
-        s
+        Ok(s)
     } else if let Some(file) = arg.strip_prefix('@') {
-        std::fs::read_to_string(file).map_err(|e| Error::usage(format!("{file}: {e}")))?
+        std::fs::read_to_string(file).map_err(|e| Error::usage(format!("{file}: {e}")))
     } else {
-        arg.to_string()
-    };
+        Ok(arg.to_string())
+    }
+}
+
+fn read_json_arg(arg: &str) -> Result<Value> {
+    let text = read_text_arg(arg)?;
     serde_json::from_str(&text).map_err(|e| Error::usage(format!("not JSON: {e}")))
 }
 

@@ -2,17 +2,12 @@ pub(crate) mod export_page;
 pub(crate) mod thumbnail_timeline;
 
 use crate::bridge::{GuiChange, GuiState};
-use std::path::{Path, PathBuf};
-use vidcut_commands::GuiPanel;
-use vidcut_project::model::SheetId;
-
 use eframe::egui::{self, RichText};
+use std::path::{Path, PathBuf};
 use vidcut_commands::{
-    AutoPicks, EncodersListAnswer, ExportAnswer, ExportMediaPlan, ExportPlanAnswer, PlannedEncoder,
-    PlannedOutput, PlannedPasses, ProjectCommand, Request,
-};
-use vidcut_commands::{
-    ExportCommand, ImportMode, MediaAdd, MediaCommand, PresetsSave, TimelineCommand, TimelineImport,
+    AutoPicks, EncodersListAnswer, ExportAnswer, ExportCommand, ExportMediaPlan, ExportPlanAnswer,
+    GuiPanel, ImportMode, MediaAdd, MediaCommand, PlannedEncoder, PlannedOutput, PlannedPasses,
+    PresetsSave, ProjectCommand, Request, TimelineCommand, TimelineImport,
 };
 use vidcut_project::export::notes::SpeechNote;
 use vidcut_project::export::{
@@ -21,7 +16,7 @@ use vidcut_project::export::{
     MoreOutput, MoreRefused, Multipass, OutputTrack, SubtitlesAs, UniqueAs, VideoCodec,
     VideoSettings, apply_overrides, validate,
 };
-use vidcut_project::model::{Bus, RenderJobId, SubtitleTrackRef, TrackView};
+use vidcut_project::model::{Bus, RenderJobId, SheetId, SubtitleTrackRef, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
@@ -1335,12 +1330,12 @@ impl ExportUi {
             self.encodable_ask = None;
             match r {
                 Ok(r) => {
-                    if let vidcut_commands::Answer::Project(
-                        vidcut_commands::ProjectAnswer::EncodersList(e),
-                    ) = r.result
-                    {
-                        self.encodable = Some(*e);
-                    }
+                    self.encodable = match r.result {
+                        vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::EncodersList(e),
+                        ) => Some(*e),
+                        _ => None,
+                    };
                 }
                 Err(e) => out.say = Some(format!("encoders: {}", e.message)),
             }
