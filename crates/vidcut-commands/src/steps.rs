@@ -9,6 +9,7 @@ use vidcut_project::model::{
     SubtitleTrack, SubtitleTrackId, Timed, TimelineId, Track, TrackId, TrackView, Tracks,
     Transition, TransitionId, Transitions,
 };
+use vidcut_project::pages::Pages;
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
 
@@ -98,9 +99,12 @@ pub struct Branch<T> {
     pub after: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced: Option<u64>,
-    pub steps: Vec<T>,
-    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
-    pub branches: Vec<Branch<T>>,
+    pub steps: SharedVec<T>,
+    #[serde(
+        default = "SharedVec::new",
+        skip_serializing_if = "SharedVec::is_empty"
+    )]
+    pub branches: SharedVec<Branch<T>>,
 }
 
 impl<T: Node> Branch<T> {
@@ -111,20 +115,20 @@ impl<T: Node> Branch<T> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree<T> {
-    pub line: Vec<T>,
+    pub line: Pages<T>,
     pub done: usize,
-    pub branches: Vec<Branch<T>>,
-    pub marks: Vec<Mark>,
-    restoring: Option<(usize, usize, Vec<Branch<T>>)>,
+    pub branches: SharedVec<Branch<T>>,
+    pub marks: SharedVec<Mark>,
+    restoring: Option<(usize, usize, SharedVec<Branch<T>>)>,
 }
 
 impl<T> Default for Tree<T> {
     fn default() -> Self {
         Self {
-            line: Vec::new(),
+            line: Pages::default(),
             done: 0,
-            branches: Vec::new(),
-            marks: Vec::new(),
+            branches: SharedVec::new(),
+            marks: SharedVec::new(),
             restoring: None,
         }
     }
@@ -161,11 +165,11 @@ impl<T: Node> Tree<T> {
             let (inner, outer): (Vec<_>, Vec<_>) = std::mem::take(&mut self.branches)
                 .into_iter()
                 .partition(|b| b.after > pos);
-            self.branches = outer;
+            self.branches = outer.into();
             self.branches.push(Branch {
                 after: pos,
                 replaced: step.placed(),
-                steps: tail,
+                steps: tail.into(),
                 branches: inner
                     .into_iter()
                     .map(|mut b| {
@@ -332,10 +336,10 @@ pub struct Group {
     pub by: Client,
 }
 
-pub fn groups(line: &[Shared<Step>]) -> Vec<Group> {
+pub fn groups<'a>(line: impl IntoIterator<Item = &'a Shared<Step>>) -> Vec<Group> {
     let mut out: Vec<Group> = Vec::new();
     let mut opened = None;
-    for (i, s) in line.iter().enumerate() {
+    for (i, s) in line.into_iter().enumerate() {
         let session = s.opened.is_some() && s.opened != opened;
         if s.opened.is_some() {
             opened = s.opened;

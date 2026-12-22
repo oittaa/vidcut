@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-use super::pages::Pages;
 use super::sequence::{Lands, Sequence};
 use super::{Clip, ClipAudio, ClipId, ClipSource, Marker, Picture, Timed, TimelineId};
+use crate::pages::Pages;
 use crate::shared::Shared;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -111,14 +111,14 @@ impl Lands<Placed> for ClipTable {
 
 impl ClipTable {
     fn held(&self, no: ClipNo) -> &Held {
-        match self.clips.get(no.0) {
+        match self.clips.get(no.index()) {
             Some(Slot::Held(held)) => held,
             _ => panic!("{HELD}"),
         }
     }
 
     fn held_mut(&mut self, no: ClipNo) -> &mut Held {
-        match self.clips.get_mut(no.0) {
+        match self.clips.get_mut(no.index()) {
             Some(Slot::Held(held)) => held,
             _ => panic!("{HELD}"),
         }
@@ -145,14 +145,14 @@ impl ClipTable {
                 _ => None,
             };
             if key(was) != key(now) {
-                out.push(ClipNo(no));
+                out.push(ClipNo(no as u32));
             }
         });
         out
     }
 
     pub(crate) fn held_by(&self, no: ClipNo) -> Option<(&Clip, RowNo)> {
-        match self.clips.get(no.0)? {
+        match self.clips.get(no.index())? {
             Slot::Held(held) => Some((&held.clip, held.row)),
             Slot::Free(_) => None,
         }
@@ -187,14 +187,14 @@ impl ClipTable {
     }
 
     pub(crate) fn chunk_of(&self, no: ClipNo) -> Option<u32> {
-        match self.clips.get(no.0)? {
+        match self.clips.get(no.index())? {
             Slot::Held(held) => Some(held.chunk),
             Slot::Free(_) => None,
         }
     }
 
     pub(crate) fn linked(&self, link: u32) -> &[ClipNo] {
-        self.links.get(link).map_or(&[], |g| &g.clips)
+        self.links.get(link as usize).map_or(&[], |g| &g.clips)
     }
 
     pub(crate) fn last_link(&self) -> u32 {
@@ -207,7 +207,7 @@ impl ClipTable {
 
     pub(crate) fn put(&mut self, clip: Timed, row: RowNo) -> Placed {
         let no = self.free.unwrap_or(self.slots);
-        match self.clips.get(no) {
+        match self.clips.get(no as usize) {
             Some(Slot::Free(next)) => self.free = *next,
             _ => self.slots += 1,
         }
@@ -221,7 +221,7 @@ impl ClipTable {
             follows: Vec::new(),
             ends: Vec::new(),
         };
-        self.clips.set(no.0, Slot::Held(held));
+        self.clips.set(no.index(), Slot::Held(held));
         self.name(no, self.get(no).id);
         self.join(no);
         self.follow(no);
@@ -238,7 +238,7 @@ impl ClipTable {
         for (id, end) in std::mem::take(&mut self.held_mut(no).ends) {
             self.ends.remove(&(id, end, no.0));
         }
-        let slot = self.clips.get_mut(no.0).expect(HELD);
+        let slot = self.clips.get_mut(no.index()).expect(HELD);
         let Slot::Held(held) = std::mem::replace(slot, Slot::Free(self.free)) else {
             panic!("{HELD}");
         };
@@ -399,11 +399,11 @@ impl ClipTable {
         let (Some(link), row) = (held.clip.link, held.row) else {
             return;
         };
-        if self.links.get(link).is_none() {
-            self.links.set(link, Group::default());
+        if self.links.get(link as usize).is_none() {
+            self.links.set(link as usize, Group::default());
             self.last_link = self.last_link.max(link);
         }
-        let group = self.links.get_mut(link).expect("set above");
+        let group = self.links.get_mut(link as usize).expect("set above");
         let at = group.clips.len() as u32;
         group.clips.push(no);
         let alone = group.clips.len() == 1;
@@ -434,7 +434,10 @@ impl ClipTable {
             return;
         };
         self.held_mut(no).link = None;
-        let group = self.links.get_mut(link).expect("a linked clip has a group");
+        let group = self
+            .links
+            .get_mut(link as usize)
+            .expect("a linked clip has a group");
         group.clips.swap_remove(at as usize);
         let moved = group.clips.get(at as usize).copied();
         let left = group.clips.len();
@@ -457,7 +460,7 @@ impl ClipTable {
             self.held_mut(moved).link = Some((link, at));
         }
         if left == 0 {
-            self.links.take(link);
+            self.links.take(link as usize);
         }
         self.count(link, left == 1);
     }

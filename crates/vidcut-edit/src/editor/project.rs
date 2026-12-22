@@ -260,7 +260,7 @@ pub(super) fn history_get(
         .iter()
         .map(|b| branch_info(b, p, &mut names))
         .collect();
-    let groups = vidcut_commands::steps::groups(&steps.line)
+    let groups = vidcut_commands::steps::groups(steps.line.iter())
         .into_iter()
         .map(|g| HistoryGroupInfo {
             from: g.from + 1,
@@ -307,14 +307,12 @@ pub(super) fn history_get(
         at: steps.done,
         undo_steps: steps.done,
         redo_steps: n - steps.done,
-        undo: steps.line[..steps.done]
-            .iter()
+        undo: (steps.line.range(0..steps.done))
             .rev()
             .take(100)
             .map(label)
             .collect(),
-        redo: steps.line[steps.done..]
-            .iter()
+        redo: (steps.line.range(steps.done..n))
             .take(100)
             .map(label)
             .collect(),

@@ -589,7 +589,7 @@ impl HistoryDb {
             m.follow(&mut tree, Shared::clone);
         }
         let mut chain: Option<Chain> =
-            (tree.chain(id)).map(|c| c.into_iter().map(|b| (b.after, b.steps.clone())).collect());
+            (tree.chain(id)).map(|c| c.into_iter().map(|b| (b.after, b.steps.to_vec())).collect());
         if let Some(chain) = chain.as_mut() {
             let dir = self.dir();
             for (_, entries) in chain {

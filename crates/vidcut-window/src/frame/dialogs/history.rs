@@ -1285,7 +1285,7 @@ impl crate::frame::dialogs::DialogsUi {
         {
             return l.layout.clone();
         }
-        let all = groups(&steps.line);
+        let all = groups(steps.line.iter());
         let paths = version_paths(steps);
         let layout = Layout {
             rows: Arc::new(self.history_rows(steps, &all, &paths)),
@@ -1363,8 +1363,8 @@ impl crate::frame::dialogs::DialogsUi {
         branches(&mut rows, 0);
         let mut opened = None;
         let mut gi = 0;
-        let mut i = 0;
-        while i < steps.line.len() {
+        let (mut i, n) = (0, steps.line.len());
+        while i < n {
             let s = &steps.line[i];
             if s.opened.is_some() && s.opened != opened {
                 opened = s.opened;
@@ -1420,13 +1420,14 @@ mod tests {
         steps.branches.push(Branch {
             after: 1,
             replaced: None,
-            steps: vec![by("bins.add", Client::new(ClientKind::Gui, None))],
-            branches: vec![Branch {
+            steps: [by("bins.add", Client::new(ClientKind::Gui, None))].into(),
+            branches: [Branch {
                 after: 0,
                 replaced: None,
-                steps: vec![step],
-                branches: Vec::new(),
-            }],
+                steps: [step].into(),
+                branches: Default::default(),
+            }]
+            .into(),
         });
         steps
     }

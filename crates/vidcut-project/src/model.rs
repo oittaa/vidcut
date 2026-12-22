@@ -17,7 +17,6 @@ mod grade;
 mod key_owner;
 mod media;
 mod media_pool;
-mod pages;
 mod picture;
 mod project;
 mod qualifier;
