@@ -138,32 +138,22 @@ pub(crate) fn is_sidecar_of(path: &Path, db_path: &Path) -> bool {
         })
 }
 
-fn db_err(path: &Path, e: impl std::fmt::Display) -> Error {
+pub(crate) fn db_err(path: &Path, e: impl std::fmt::Display) -> Error {
     Error::internal(format!("{}: {e}", path.display()))
 }
 
-fn mp_enc<T: Serialize>(v: &T) -> Result<Vec<u8>> {
+pub(crate) fn mp_enc<T: Serialize>(v: &T) -> Result<Vec<u8>> {
     rmp_serde::to_vec_named(v).map_err(|e| Error::internal(e.to_string()))
 }
 
-fn mp_dec<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<T> {
+pub(crate) fn mp_dec<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<T> {
     rmp_serde::from_slice(bytes).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))
 }
 
-fn configure_conn(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
+pub(crate) fn configure_conn(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
     conn.busy_timeout(crate::store::BUSY_TIMEOUT)?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-    let remote = vidcut_system::dirs::on_network(path);
-    let want = if remote { "delete" } else { "wal" };
-    let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
-    if !mode.eq_ignore_ascii_case(want) {
-        let pragma = if remote {
-            "PRAGMA journal_mode = DELETE;"
-        } else {
-            "PRAGMA journal_mode = WAL;"
-        };
-        conn.execute_batch(pragma)?;
-    }
+    crate::store::set_journal_mode(conn, vidcut_system::dirs::on_network(path))?;
     conn.execute_batch("PRAGMA synchronous = NORMAL;")
 }
 

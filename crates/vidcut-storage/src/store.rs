@@ -719,18 +719,23 @@ impl<'a> CueRow<'a> {
     }
 }
 
+pub(crate) fn set_journal_mode(conn: &Connection, remote: bool) -> rusqlite::Result<()> {
+    let want = if remote { "delete" } else { "wal" };
+    let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    if !mode.eq_ignore_ascii_case(want) {
+        let pragma = if remote {
+            "PRAGMA journal_mode = DELETE;"
+        } else {
+            "PRAGMA journal_mode = WAL;"
+        };
+        conn.execute_batch(pragma)?;
+    }
+    Ok(())
+}
+
 fn configure_journal(conn: &Connection, remote: bool, writable: bool) -> rusqlite::Result<()> {
     if writable {
-        let want = if remote { "delete" } else { "wal" };
-        let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
-        if !mode.eq_ignore_ascii_case(want) {
-            let pragma = if remote {
-                "PRAGMA journal_mode = DELETE;"
-            } else {
-                "PRAGMA journal_mode = WAL;"
-            };
-            conn.execute_batch(pragma)?;
-        }
+        set_journal_mode(conn, remote)?;
     }
     if remote {
         conn.execute_batch("PRAGMA cache_spill = OFF;")?;
