@@ -16,25 +16,6 @@ pub fn image(f: &frame::Video) -> Image {
     }
 }
 
-pub fn filmstrip(
-    source: &vidcut_media::decode::Input,
-    count: usize,
-    max_w: u32,
-    max_h: u32,
-    decoder: Option<&vidcut_media::hw::GpuDecoder>,
-    look: Look<'_>,
-) -> Result<(Vec<Image>, Vec<f64>)> {
-    filmstrip_cached(
-        source,
-        count,
-        max_w,
-        max_h,
-        decoder,
-        look,
-        &vidcut_media::MediaCaches::default(),
-    )
-}
-
 pub fn filmstrip_cached(
     source: &vidcut_media::decode::Input,
     count: usize,

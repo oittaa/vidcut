@@ -439,52 +439,6 @@ pub fn is_edit_method(method: &str) -> bool {
 }
 
 impl EditAnswer {
-    pub fn is_null(&self) -> bool {
-        matches!(
-            self,
-            Self::EditRippleGap
-                | Self::EditMove
-                | Self::EditNudge
-                | Self::EditReplace
-                | Self::EditTrim
-                | Self::EditRoll
-                | Self::EditSlip
-                | Self::TakeCreate
-                | Self::TakeSelect
-                | Self::TakeRemove
-                | Self::TakeSlip
-                | Self::TakeRipple
-                | Self::TakeFinalize
-                | Self::EditSlide
-                | Self::EditAudioRoll
-                | Self::EditRollToPlayhead
-                | Self::EditChangeDuration
-                | Self::EditChangeSpeed
-                | Self::EditRateStretch
-                | Self::SpeedSet
-                | Self::SpeedFreeze
-                | Self::SpeedReverse
-                | Self::SpeedEase
-                | Self::SpeedMove
-                | Self::SpeedClear
-                | Self::InsertAdd
-                | Self::InsertSet
-                | Self::InsertRemove
-                | Self::InsertMove
-                | Self::ClipSet
-                | Self::ClipPasteAttributes
-                | Self::ClipRemoveAttributes
-                | Self::ClipLink
-                | Self::ClipUnlink
-                | Self::EditDelete(None)
-                | Self::EditDeleteRange(None)
-                | Self::EditDeleteRanges(None)
-                | Self::EditCloseGap(None)
-                | Self::EditDeleteGaps(None)
-                | Self::EditTrimToPlayhead(None)
-        )
-    }
-
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::EditCompound(a) | Self::EditCompoundRange(a) | Self::EditDecompose(a) => {

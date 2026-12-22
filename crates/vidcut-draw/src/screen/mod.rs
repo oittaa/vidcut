@@ -60,8 +60,8 @@ use params::{
 };
 pub use picture::{AlphaUse, Matted};
 pub use picture::{
-    Cached, Decoder, Fit, Made, Making, Origin, Over, Picture, Sampling, Shown, TitleOver,
-    TitlePicture, Upscaled, Woven,
+    Cached, Decoder, Fit, Made, Origin, Over, Picture, Sampling, Shown, TitleOver, TitlePicture,
+    Upscaled, Woven,
 };
 pub use shots::ShotsShown;
 use slot::Slot;

@@ -631,18 +631,6 @@ pub fn is_window_method(method: &str) -> bool {
 }
 
 impl WindowAnswer {
-    pub fn is_null(&self) -> bool {
-        matches!(
-            self,
-            Self::GuiWindow
-                | Self::GuiQuit
-                | Self::GuiTrimEditor
-                | Self::GuiDynamicTrim
-                | Self::ViewerMarksSet(None)
-                | Self::ViewerMarksClear(None)
-        )
-    }
-
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::ViewerSet(s)

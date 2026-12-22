@@ -602,10 +602,6 @@ impl Subject {
             Self::Vehicle => "Vehicles",
         }
     }
-
-    pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.name() == name)
-    }
 }
 
 /// The neural network that `motion.find` uses.

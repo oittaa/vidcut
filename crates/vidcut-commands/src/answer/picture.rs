@@ -772,33 +772,3 @@ pub struct ClipPluginAnswer {
     pub clip: ClipId,
     pub plugin: usize,
 }
-
-impl PictureAnswer {
-    pub fn is_null(&self) -> bool {
-        matches!(
-            self,
-            Self::KeyframesSet
-                | Self::KeyframesMove
-                | Self::KeyframesRemove
-                | Self::TitlesSet
-                | Self::GeneratorsSet
-                | Self::PictureSet
-                | Self::PictureClear
-                | Self::EffectsSet
-                | Self::EffectsReset
-                | Self::EffectsRemove
-                | Self::EffectsMove
-                | Self::CompSet
-                | Self::CompConnect
-                | Self::CompRemove
-                | Self::CompReset
-                | Self::CompLoop
-                | Self::MotionSet
-                | Self::MotionRemove
-                | Self::PluginsSet
-                | Self::PluginsReset
-                | Self::PluginsRemove
-                | Self::PluginsMove
-        )
-    }
-}

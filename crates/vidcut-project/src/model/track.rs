@@ -5,7 +5,6 @@ use crate::shared::SharedVec;
 use crate::time::Rational;
 
 use super::audio::{first_bus, is_first_bus};
-use super::tracks::NamedTracks;
 use super::*;
 
 #[derive(
@@ -379,14 +378,6 @@ impl Compound {
             multicam: self.multicam,
             multicam_audio: self.multicam_audio,
         }
-    }
-
-    pub fn named(&self) -> impl Serialize + '_ {
-        CompoundOut::of(self, self.contents(), NamedTracks)
-    }
-
-    pub fn timecode_at(&self, fps: Rational) -> f64 {
-        self.sheet.timecode_at(fps)
     }
 
     pub fn contents(&self) -> Contents<'_> {
@@ -887,19 +878,9 @@ impl Track {
         }
     }
 
-    pub(crate) fn every_clip(&self) -> impl Iterator<Item = &Timed> {
-        self.clips
-            .iter()
-            .chain(self.layers.iter().flat_map(|l| l.iter()))
-    }
-
     pub fn every_clip_mut(&mut self) -> impl Iterator<Item = &mut Timed> {
         self.clips
             .iter_mut()
             .chain(self.layers.iter_mut().flat_map(|l| l.iter_mut()))
-    }
-
-    pub fn has_clips(&self) -> bool {
-        self.every_clip().next().is_some()
     }
 }

@@ -96,10 +96,6 @@ impl Caches {
         self.masks.get(name)
     }
 
-    pub fn has_mask(&self, name: &str) -> bool {
-        self.masks.has(name) || has_stored_mask(name)
-    }
-
     pub fn plugin_catalog(&self, config: &ScanConfig) -> vidcut_project::plugins::PluginCatalog {
         self.plugins.catalog(config)
     }
@@ -120,10 +116,6 @@ impl Caches {
         screen::Screen::new().with_masks(self.masks.clone())
     }
 
-    pub fn meter(&self) -> light::Meter {
-        light::Meter::with_ranks(self.light_ranks.clone())
-    }
-
     pub fn media(&self) -> &vidcut_media::MediaCaches {
         &self.media
     }
@@ -139,7 +131,7 @@ impl Caches {
 
 pub mod thumbs {
     pub use vidcut_draw::thumbs::{
-        filmstrip, filmstrip_cached, filmstrip_pictures_cached, from_bytes, to_bytes,
+        filmstrip_cached, filmstrip_pictures_cached, from_bytes, to_bytes,
     };
 }
 

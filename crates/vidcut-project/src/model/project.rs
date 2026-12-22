@@ -858,10 +858,6 @@ impl Timeline {
         }
     }
 
-    pub fn has_clips(&self) -> bool {
-        self.sheet.tracks.has_clips()
-    }
-
     pub fn format(&self, s: &Settings) -> TimelineSettings {
         let canvas = self.own.unwrap_or_else(|| Canvas::of(s));
         TimelineSettings::new(self.sheet.fps, self.sheet.drop_frame, canvas)

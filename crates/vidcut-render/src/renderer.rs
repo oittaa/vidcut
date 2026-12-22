@@ -101,23 +101,6 @@ impl FrameReader {
 
 const RGBA: format::Pixel = format::Pixel::RGBA;
 
-pub fn frames(
-    fps: Rational,
-    sizes: Sizes,
-    pixel: format::Pixel,
-    finish: Finish<'_>,
-    decoder: Option<&vidcut_media::hw::GpuDecoder>,
-) -> Result<VideoFrames> {
-    frames_cached(
-        fps,
-        sizes,
-        pixel,
-        finish,
-        decoder,
-        &crate::Caches::default(),
-    )
-}
-
 pub fn frames_cached(
     fps: Rational,
     sizes: Sizes,

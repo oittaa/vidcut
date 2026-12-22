@@ -392,12 +392,6 @@ pub struct CheckedCache {
     inner: Mutex<Lru<PathBuf, Seen, CHECKED_KEPT>>,
 }
 
-impl CheckedCache {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
 fn modified(meta: &std::fs::Metadata) -> i128 {
     meta.modified()
         .ok()

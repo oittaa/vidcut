@@ -32,6 +32,5 @@ pub use sound_params::*;
 pub use subtitles_params::*;
 pub use timeline::*;
 pub use timeline_params::*;
-pub use vidcut_project::model::Place;
 pub use vidcut_settings::layouts::{LayoutPreset, Page, PoolMode, PoolSort, Viewers};
 pub use window_params::*;

@@ -47,10 +47,6 @@ impl JobId {
         Self(number)
     }
 
-    pub const fn number(self) -> u64 {
-        self.0
-    }
-
     pub fn parse(text: &str) -> Result<Self> {
         number(text, "j")
             .map(Self)

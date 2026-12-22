@@ -1094,10 +1094,6 @@ impl Tracks {
     pub fn into_vec(mut self) -> Vec<Track> {
         (0..self.len()).map(|_| self.remove(0)).collect()
     }
-
-    pub fn to_vec(&self) -> Vec<Track> {
-        self.iter().map(TrackView::to_track).collect()
-    }
 }
 
 pub struct TrackMut<'a> {

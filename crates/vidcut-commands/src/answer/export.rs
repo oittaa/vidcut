@@ -488,16 +488,3 @@ pub enum RenderStartAnswer {
 pub struct RenderRemovedAnswer {
     pub removed: Vec<RenderJobId>,
 }
-
-impl ExportAnswer {
-    pub fn is_null(&self) -> bool {
-        matches!(
-            self,
-            Self::RenderUpdate(RenderUpdateAnswer::Updated)
-                | Self::RenderMove
-                | Self::RenderRename
-                | Self::RenderClearStatus
-                | Self::RenderEnded
-        )
-    }
-}

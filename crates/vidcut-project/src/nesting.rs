@@ -215,11 +215,6 @@ pub fn stretches(c: Timed<&Clip>, kind: TrackKind) -> Vec<Timed> {
         .collect()
 }
 
-pub fn inside(x: Timed<&Clip>, c: Timed<&Clip>) -> Option<(Timed, Run)> {
-    let r = Rational::ONE;
-    inside_at(x, c, r, r, 0).into_iter().next()
-}
-
 pub fn inside_at(
     x: Timed<&Clip>,
     c: Timed<&Clip>,
@@ -228,11 +223,6 @@ pub fn inside_at(
     inner_frames: i64,
 ) -> Vec<(Timed, Run)> {
     seen_at(x, c, (x.start, x.end()), host_fps, inner_fps, inner_frames)
-}
-
-pub fn seen(x: Timed<&Clip>, c: Timed<&Clip>, (lo, hi): (i64, i64)) -> Option<(Timed, Run)> {
-    let r = Rational::ONE;
-    seen_at(x, c, (lo, hi), r, r, 0).into_iter().next()
 }
 
 pub fn seen_at(

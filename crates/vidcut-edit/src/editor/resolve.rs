@@ -16,7 +16,7 @@ use vidcut_project::model::{
     ClipId, CueId, Generator, KeyHolder, Marks, Media, Played, Project, TimelineId, TrackKind,
 };
 use vidcut_project::speech::{FindSpeech, HearFrom, SpeechModel};
-use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec};
+use vidcut_project::time::{DurationSpec, TimeContext, TimeSpec};
 use vidcut_project::transcript::{self, Speech};
 
 use super::speech::{clip_speech, hearing, pool_item, reuse};
@@ -1922,10 +1922,6 @@ pub(super) fn uses_powergrades(request: &Request) -> bool {
         }
         _ => false,
     }
-}
-
-pub fn rate(num: i64, den: i64) -> Rational {
-    Rational::new(num, den).expect("valid rate")
 }
 
 #[cfg(test)]

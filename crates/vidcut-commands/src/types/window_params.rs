@@ -39,20 +39,6 @@ pub struct FrameRender {
     pub viewer: bool,
 }
 
-impl FrameRender {
-    pub fn new(at: TimeSpec, out: PathBuf) -> Self {
-        Self {
-            at,
-            out,
-            media: None,
-            generator: None,
-            settings: GeneratorSettings::default(),
-            width: None,
-            viewer: false,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub struct FrameScope {
@@ -67,18 +53,6 @@ pub struct FrameScope {
     /// width for the vectorscope.
     #[serde(default)]
     pub height: Option<u32>,
-}
-
-impl FrameScope {
-    pub fn new(at: TimeSpec, out: PathBuf, scope: vidcut_settings::preferences::Scope) -> Self {
-        Self {
-            at,
-            out,
-            scope,
-            width: None,
-            height: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -528,20 +502,6 @@ pub struct GuiStackedTimelines {
     pub to_tab: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<bool>,
-}
-
-impl GuiStackedTimelines {
-    pub fn new(action: StackedTimelineAction) -> Self {
-        Self {
-            action,
-            pane: None,
-            tab: None,
-            timeline: None,
-            to_pane: None,
-            to_tab: None,
-            source: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

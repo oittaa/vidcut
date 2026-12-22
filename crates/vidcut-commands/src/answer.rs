@@ -87,19 +87,6 @@ impl Default for Answer {
 }
 
 impl Answer {
-    pub fn is_null(&self) -> bool {
-        matches!(self, Self::Color(c) if c.is_null())
-            || matches!(self, Self::Edit(e) if e.is_null())
-            || matches!(self, Self::Export(e) if e.is_null())
-            || matches!(self, Self::Media(m) if m.is_null())
-            || matches!(self, Self::Picture(p) if p.is_null())
-            || matches!(self, Self::Sound(s) if s.is_null())
-            || matches!(self, Self::Subtitles(s) if s.is_null())
-            || matches!(self, Self::Timeline(t) if t.is_null())
-            || matches!(self, Self::Project(p) if p.is_null())
-            || matches!(self, Self::Window(w) if w.is_null())
-    }
-
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::Edit(e) => e.warning_messages(),

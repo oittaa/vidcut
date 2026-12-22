@@ -2840,23 +2840,6 @@ struct Extra {
     gain: f32,
 }
 
-pub fn mixed(
-    lanes: &[Vec<AudioPiece>],
-    strips: &[Strip],
-    rate: u32,
-    channels: u16,
-    plugins: &ScanConfig,
-) -> Reads {
-    mixed_cached(
-        lanes,
-        strips,
-        rate,
-        channels,
-        plugins,
-        &CatalogCache::default(),
-    )
-}
-
 pub fn mixed_cached(
     lanes: &[Vec<AudioPiece>],
     strips: &[Strip],
@@ -2951,23 +2934,6 @@ impl AudioMix {
         mix.gain = 1.0;
         mix.declick = declick;
         mix
-    }
-
-    pub fn planned(
-        plan: &RenderPlan,
-        rate: u32,
-        channels: u16,
-        declick_ms: u32,
-        plugins: &ScanConfig,
-    ) -> Self {
-        Self::planned_cached(
-            plan,
-            rate,
-            channels,
-            declick_ms,
-            plugins,
-            &CatalogCache::default(),
-        )
     }
 
     pub fn planned_cached(

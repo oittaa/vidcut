@@ -764,15 +764,6 @@ impl Corner {
         Corner::BottomRight,
     ];
 
-    pub fn key(self) -> &'static str {
-        match self {
-            Corner::TopLeft => "top_left",
-            Corner::TopRight => "top_right",
-            Corner::BottomLeft => "bottom_left",
-            Corner::BottomRight => "bottom_right",
-        }
-    }
-
     pub fn values(self) -> [EffectValue; 4] {
         use EffectValue as V;
         match self {

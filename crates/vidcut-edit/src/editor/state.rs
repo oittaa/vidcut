@@ -92,10 +92,6 @@ impl Editor {
         &self.project
     }
 
-    pub fn moved(&self) -> &[Moved] {
-        &self.moved
-    }
-
     pub fn take_writes(&mut self) -> Vec<WriteSlice> {
         std::mem::take(&mut self.pending_writes)
     }
@@ -693,10 +689,6 @@ impl Editor {
             dry_run: false,
             no_op: false,
         })))
-    }
-
-    pub fn commit(&mut self, output: EditOutput) -> Result<Response> {
-        self.commit_with(output, |_| Ok(()))
     }
 
     pub fn commit_with(

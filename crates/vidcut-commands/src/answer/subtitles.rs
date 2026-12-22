@@ -213,10 +213,6 @@ pub struct SubtitlesRetimeAnswer {
 }
 
 impl SubtitlesAnswer {
-    pub fn is_null(&self) -> bool {
-        matches!(self, Self::Set | Self::SetWord | Self::Move | Self::Remove)
-    }
-
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::Import(a) => &a.warnings,

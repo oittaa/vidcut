@@ -348,13 +348,6 @@ impl TrackOrVca {
         }
     }
 
-    pub fn vca(self) -> Option<VcaId> {
-        match self {
-            Self::Vca(id) => Some(id),
-            Self::Track(_) => None,
-        }
-    }
-
     pub fn place(self, tracks: &super::Tracks) -> String {
         match self {
             Self::Track(id) => tracks.place_of(id).unwrap_or_else(|| id.to_string()),
@@ -401,25 +394,10 @@ impl Strip {
         }
     }
 
-    pub fn bus(self) -> Option<BusId> {
-        match self {
-            Self::Bus(id) => Some(id),
-            _ => None,
-        }
-    }
-
     pub fn vca(self) -> Option<VcaId> {
         match self {
             Self::Vca(id) => Some(id),
             _ => None,
-        }
-    }
-
-    pub fn place(self, tracks: &super::Tracks) -> String {
-        match self {
-            Self::Track(id) => tracks.place_of(id).unwrap_or_else(|| id.to_string()),
-            Self::Bus(id) => id.to_string(),
-            Self::Vca(id) => id.to_string(),
         }
     }
 }

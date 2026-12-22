@@ -348,17 +348,6 @@ pub struct Heard {
     pub slots: Vec<u32>,
 }
 
-impl Heard {
-    pub fn every(channels: u16) -> Self {
-        let most = u16::from(vidcut_project::model::ADAPTIVE_MOST);
-        Self {
-            channels: (0..u32::from(channels)).collect(),
-            format: TrackFormat::Adaptive(channels.clamp(1, most) as u8),
-            slots: Vec::new(),
-        }
-    }
-}
-
 /// Where the sound of a piece comes from.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]

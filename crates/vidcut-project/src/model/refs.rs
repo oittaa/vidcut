@@ -328,12 +328,6 @@ impl From<SubtitleTrackRef> for AnyTrackRef {
     }
 }
 
-impl TrackOrBusRef {
-    pub fn is_bus(&self) -> bool {
-        matches!(self, Self::Id(BusOrTrack::Bus(_)))
-    }
-}
-
 impl From<BusId> for TrackOrBusRef {
     fn from(id: BusId) -> Self {
         Self::Id(BusOrTrack::Bus(id))
