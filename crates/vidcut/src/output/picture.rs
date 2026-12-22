@@ -257,18 +257,16 @@ fn picture_get(a: &PictureGetAnswer) {
     }
     for (i, e) in a.effects.iter().enumerate() {
         let values = match &e.values {
-            EffectShownValues::GaussianBlur(b) => gaussian_values(b),
-            EffectShownValues::MosaicBlur(m) => mosaic_values(m),
-            EffectShownValues::Glow(g) => glow_values(g),
-            EffectShownValues::FilmGrain(g) => grain_values(g),
-            EffectShownValues::Vignette(v) => vignette_values(v),
-            EffectShownValues::Sharpen(s) => sharpen_values(s),
-            EffectShownValues::ColorSpaceTransform(_) => {
-                "strength 0  channels across   down   border ".to_string()
-            }
+            EffectShownValues::GaussianBlur(b) => format!("  {}", gaussian_values(b)),
+            EffectShownValues::MosaicBlur(m) => format!("  {}", mosaic_values(m)),
+            EffectShownValues::Glow(g) => format!("  {}", glow_values(g)),
+            EffectShownValues::FilmGrain(g) => format!("  {}", grain_values(g)),
+            EffectShownValues::Vignette(v) => format!("  {}", vignette_values(v)),
+            EffectShownValues::Sharpen(s) => format!("  {}", sharpen_values(s)),
+            EffectShownValues::ColorSpaceTransform(_) => String::new(),
         };
         println!(
-            "  effect {i} {}{}  {values}  blend {}{}{}",
+            "  effect {i} {}{}{values}  blend {}{}{}",
             effect_kind_name(e.kind),
             if e.on { "" } else { " (off)" },
             e.blend,
