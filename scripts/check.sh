@@ -993,6 +993,7 @@ files = [
     "crates/vidcut-plan/src/render/plan.rs",
     "crates/vidcut-plan/src/render_cache.rs",
     "crates/vidcut-media/src/decode.rs",
+    "crates/vidcut-plugins/src/worker.rs",
 ]
 
 def strip_cfg_test(s: str) -> str:
