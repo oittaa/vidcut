@@ -112,7 +112,7 @@ pub fn unpictured_colors(p: &Project) -> Option<TimelineSpace> {
     })
 }
 
-pub fn output_colors(p: &Project) -> Option<TimelineSpace> {
+pub(crate) fn output_colors(p: &Project) -> Option<TimelineSpace> {
     p.output_colors().space()
 }
 

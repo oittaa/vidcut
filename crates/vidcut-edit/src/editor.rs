@@ -23,10 +23,10 @@ pub(crate) mod window;
 #[doc(hidden)]
 pub use calc::{Ask, CalcCtx, Missing};
 pub use calc::{
-    EditEffects, EditOutcome, EditOutput, EditSettings, ExportStillImage, FileWrite,
-    GeneratedProxy, ImportStillEffect, KnownFileTranscripts, KnownHeardSpeech, KnownTranscript,
-    KnownValues, KnownVoiceSignatures, MaskLookup, Need, NeedKey, PresentKey, ProbedMedia,
-    RenderStillEffect, UsedTranscript, WriteStillSidecar, present_key,
+    EditEffects, EditOutcome, EditOutput, EditSettings, FileWrite, GeneratedProxy,
+    ImportStillEffect, KnownFileTranscripts, KnownHeardSpeech, KnownTranscript, KnownValues,
+    KnownVoiceSignatures, MaskLookup, Need, NeedKey, PresentKey, ProbedMedia, RenderStillEffect,
+    UsedTranscript, present_key,
 };
 
 pub use diff::moved_to;
@@ -36,7 +36,7 @@ pub use import::open_otio_calc;
 pub use import::project_from_otio_step;
 #[cfg(test)]
 pub use looks::lens_looks;
-pub use looks::{Models, close_up_looks, find_subject, models_after, models_used, still_looks};
+pub use looks::{close_up_looks, find_subject, models_after, models_used, still_looks};
 pub use masks::{
     MaskNeed, TrackNeed, mask_looks, mask_remakes, mask_retrack_looks, mask_track_looks, masked,
     masks_made_only, masks_refreshed, prepared_for_plan,

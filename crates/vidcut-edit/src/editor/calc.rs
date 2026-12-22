@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use crate::EditSettings;
-pub use crate::ops::gallery::{ExportStillImage, WriteStillSidecar};
+pub(crate) use crate::ops::gallery::{ExportStillImage, WriteStillSidecar};
 use crate::ops::markers_pdf::ThumbRgb;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::Response;

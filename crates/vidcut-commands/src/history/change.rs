@@ -84,7 +84,7 @@ impl<Id, Item, Edit> Default for ListChange<Id, Item, Edit> {
     }
 }
 
-pub type TrackHead = Track<(), TrackId, BusOrTrack>;
+pub(crate) type TrackHead = Track<(), TrackId, BusOrTrack>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

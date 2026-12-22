@@ -19,8 +19,7 @@ use vidcut_plan::render::{RenderPlan, Sound};
 
 pub(crate) use output::AudioSource;
 pub use output::{
-    AudioOutput, CpalOutput, ManualOutput, PacedOutput, PlaysOn, Recording, output_device,
-    output_devices,
+    AudioOutput, CpalOutput, ManualOutput, PacedOutput, PlaysOn, output_device, output_devices,
 };
 pub use plan::{Played, Timeline};
 pub use store::title_store;

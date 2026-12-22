@@ -507,7 +507,7 @@ fn open_stream(
 }
 
 #[derive(Default)]
-pub struct Recording {
+pub(crate) struct Recording {
     pub samples: Vec<f32>,
     pub heard: Vec<(usize, Instant)>,
 }

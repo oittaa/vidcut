@@ -25,7 +25,7 @@ pub struct Shown {
     pub pop: f64,
 }
 
-pub fn pieces(text: &str) -> Vec<Piece> {
+pub(crate) fn pieces(text: &str) -> Vec<Piece> {
     let (mut italic, mut bold, mut underline) = (0usize, 0usize, 0usize);
     let mut colors: Vec<String> = Vec::new();
     let mut out = Vec::new();
