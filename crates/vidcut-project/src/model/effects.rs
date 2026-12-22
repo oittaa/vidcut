@@ -1805,7 +1805,7 @@ impl Effect {
 
 impl GaussianBlur {
     pub const STRENGTH: f64 = 0.4;
-    pub const STRENGTHS: (f64, f64) = (0.0, 1.0);
+    pub(crate) const STRENGTHS: (f64, f64) = (0.0, 1.0);
     pub const CHANNELS: (f64, f64) = (0.0, 2.0);
     pub(crate) const SPREAD: f64 = 0.075;
     pub const SAME: [f64; 4] = [1.0; 4];
@@ -1847,13 +1847,13 @@ impl GaussianBlur {
 impl MosaicBlur {
     pub const CELL: f64 = 2.0;
     pub const FREQUENCY: f64 = 100.0;
-    pub const FREQUENCIES: (f64, f64) = (0.1, 4000.0);
-    pub const ALIASING: f64 = 1.0;
-    pub const ALIASINGS: (f64, f64) = (0.0, 2.0);
-    pub const STRETCH: f64 = 1.0;
+    pub(crate) const FREQUENCIES: (f64, f64) = (0.1, 4000.0);
+    pub(crate) const ALIASING: f64 = 1.0;
+    pub(crate) const ALIASINGS: (f64, f64) = (0.0, 2.0);
+    pub(crate) const STRETCH: f64 = 1.0;
     pub const STRETCHES: (f64, f64) = (0.001, 1000.0);
-    pub const OFFSETS: (f64, f64) = (-1.0, 1.0);
-    pub const SMOOTHS: (f64, f64) = (0.0, 1.0);
+    pub(crate) const OFFSETS: (f64, f64) = (-1.0, 1.0);
+    pub(crate) const SMOOTHS: (f64, f64) = (0.0, 1.0);
     pub const MIDDLE: [f64; 2] = [0.5, 0.5];
     pub const PLACES: (f64, f64) = (-1e6, 1e6);
 
@@ -1898,31 +1898,31 @@ impl Glow {
     pub const SIGMA: f64 = 0.146_666_666_666_666_66;
     pub const SECOND: f64 = 3.0;
     pub const THRESHOLD: f64 = 0.75;
-    pub const ALPHA_THRESHOLD: f64 = 0.5;
-    pub const UNIT: (f64, f64) = (0.0, 1.0);
+    pub(crate) const ALPHA_THRESHOLD: f64 = 0.5;
+    pub(crate) const UNIT: (f64, f64) = (0.0, 1.0);
     pub const SPREAD: f64 = 0.5;
     pub const SPREADS: (f64, f64) = (0.0, 3.0);
-    pub const MOST_SPREADS: (f64, f64) = (0.0, 10.0);
-    pub const RATIOS: (f64, f64) = (-1.0, 1.0);
+    pub(crate) const MOST_SPREADS: (f64, f64) = (0.0, 10.0);
+    pub(crate) const RATIOS: (f64, f64) = (-1.0, 1.0);
     pub const WHITE: [f64; 3] = [1.0; 3];
-    pub const RELATIVES: (f64, f64) = (0.0, 2.0);
+    pub(crate) const RELATIVES: (f64, f64) = (0.0, 2.0);
     pub const GAIN: f64 = 0.5;
-    pub const GAINS: (f64, f64) = (0.0, 10.0);
-    pub const GAMMAS: (f64, f64) = (0.1, 10.0);
-    pub const SATURATIONS: (f64, f64) = (0.0, 10.0);
+    pub(crate) const GAINS: (f64, f64) = (0.0, 10.0);
+    pub(crate) const GAMMAS: (f64, f64) = (0.1, 10.0);
+    pub(crate) const SATURATIONS: (f64, f64) = (0.0, 10.0);
     pub const COLORS: (f64, f64) = (0.0, 1e6);
-    pub const SECONDARY_GAIN: f64 = 0.75;
-    pub const SECONDARY_SPREAD: f64 = 0.25;
+    pub(crate) const SECONDARY_GAIN: f64 = 0.75;
+    pub(crate) const SECONDARY_SPREAD: f64 = 0.25;
     pub const STRENGTH: f64 = 0.25;
-    pub const STRENGTHS: (f64, f64) = (-5.0, 5.0);
+    pub(crate) const STRENGTHS: (f64, f64) = (-5.0, 5.0);
     pub const DETAIL: f64 = 0.55;
     pub const SCALE: f64 = 0.6;
     pub const SCALES: (f64, f64) = (0.01, 100.0);
-    pub const NOISE_RATIOS: (f64, f64) = (-0.99, 0.99);
-    pub const EVOLUTIONS: (f64, f64) = (0.0, 1000.0);
+    pub(crate) const NOISE_RATIOS: (f64, f64) = (-0.99, 0.99);
+    pub(crate) const EVOLUTIONS: (f64, f64) = (0.0, 1000.0);
     pub const SEETHE: f64 = 0.3;
-    pub const SEETHES: (f64, f64) = (0.0, 10.0);
-    pub const RECOVERIES: (f64, f64) = (0.0, 5.0);
+    pub(crate) const SEETHES: (f64, f64) = (0.0, 10.0);
+    pub(crate) const RECOVERIES: (f64, f64) = (0.0, 5.0);
 
     pub fn shows(&self) -> GlowOutput {
         self.output.unwrap_or_default()
@@ -2022,19 +2022,19 @@ impl Glow {
 }
 
 impl FilmGrain {
-    pub const UNIT: (f64, f64) = (0.0, 1.0);
+    pub(crate) const UNIT: (f64, f64) = (0.0, 1.0);
     pub const OPACITY: f64 = 0.5;
-    pub const TEXTURE: f64 = 0.704;
+    pub(crate) const TEXTURE: f64 = 0.704;
     pub const SIZE: f64 = 0.66;
-    pub const ASPECTS: (f64, f64) = (0.2, 5.0);
+    pub(crate) const ASPECTS: (f64, f64) = (0.2, 5.0);
     pub const STRENGTH: f64 = 0.14875;
     pub const OFFSET: f64 = 0.482;
     pub const SYMMETRY: f64 = 0.5;
     pub const SOFTNESS: f64 = 0.298_395_127_058_029_2;
     pub const DETAILS: (f64, f64) = (0.0, 2.0);
     pub const WHITE: [f64; 3] = [1.0; 3];
-    pub const GAINS: (f64, f64) = (-10.0, 10.0);
-    pub const TONE: f64 = 0.5;
+    pub(crate) const GAINS: (f64, f64) = (-10.0, 10.0);
+    pub(crate) const TONE: f64 = 0.5;
 
     pub fn over(&self) -> GrainComposite {
         self.grain_composite.unwrap_or_default()
@@ -2126,7 +2126,7 @@ impl Vignette {
     pub const SIZE: f64 = 0.5;
     pub const SIZES: (f64, f64) = (0.01, 2.0);
     pub const TURNS: (f64, f64) = (-360.0, 360.0);
-    pub const STRETCH: f64 = 1.78;
+    pub(crate) const STRETCH: f64 = 1.78;
     pub const STRETCHES: (f64, f64) = (0.2, 5.0);
     pub const MIDDLE: [f64; 2] = [0.5, 0.5];
     pub const PLACES: (f64, f64) = (0.0, 1.0);
@@ -2179,7 +2179,7 @@ impl Vignette {
 impl Sharpen {
     pub const AMOUNT: f64 = 1.8;
     pub const GAIN: f64 = 1.0;
-    pub const GAINS: (f64, f64) = (1.0, 5.0);
+    pub(crate) const GAINS: (f64, f64) = (1.0, 5.0);
     pub const SIZE: f64 = 0.05;
     pub const SIZES: (f64, f64) = (0.01, 0.1);
 
@@ -2209,20 +2209,20 @@ impl Sharpen {
 }
 
 impl ColorSpaceTransform {
-    pub const MAX_INPUT: f64 = 100.0;
-    pub const MAX_INPUTS: (f64, f64) = (48.0, 10000.0);
-    pub const MAX_OUTPUT: f64 = 100.0;
-    pub const MAX_OUTPUTS: (f64, f64) = (48.0, 10000.0);
-    pub const ADAPTATION: f64 = 9.0;
-    pub const ADAPTATIONS: (f64, f64) = (0.01, 500.0);
-    pub const SAT_ROLLOFF_START: f64 = 100.0;
-    pub const SAT_ROLLOFF_STARTS: (f64, f64) = (1.0, 500.0);
-    pub const SAT_ROLLOFF_LIMIT: f64 = 10000.0;
-    pub const SAT_ROLLOFF_LIMITS: (f64, f64) = (500.0, 20000.0);
-    pub const SATURATION_KNEE: f64 = 0.9;
-    pub const SATURATION_KNEES: (f64, f64) = (0.5, 1.2);
-    pub const SATURATION_MAX: f64 = 1.0;
-    pub const SATURATION_MAXES: (f64, f64) = (0.5, 1.2);
+    pub(crate) const MAX_INPUT: f64 = 100.0;
+    pub(crate) const MAX_INPUTS: (f64, f64) = (48.0, 10000.0);
+    pub(crate) const MAX_OUTPUT: f64 = 100.0;
+    pub(crate) const MAX_OUTPUTS: (f64, f64) = (48.0, 10000.0);
+    pub(crate) const ADAPTATION: f64 = 9.0;
+    pub(crate) const ADAPTATIONS: (f64, f64) = (0.01, 500.0);
+    pub(crate) const SAT_ROLLOFF_START: f64 = 100.0;
+    pub(crate) const SAT_ROLLOFF_STARTS: (f64, f64) = (1.0, 500.0);
+    pub(crate) const SAT_ROLLOFF_LIMIT: f64 = 10000.0;
+    pub(crate) const SAT_ROLLOFF_LIMITS: (f64, f64) = (500.0, 20000.0);
+    pub(crate) const SATURATION_KNEE: f64 = 0.9;
+    pub(crate) const SATURATION_KNEES: (f64, f64) = (0.5, 1.2);
+    pub(crate) const SATURATION_MAX: f64 = 1.0;
+    pub(crate) const SATURATION_MAXES: (f64, f64) = (0.5, 1.2);
 
     pub fn input_space(&self) -> TransformSpace {
         self.input_color_space.unwrap_or_default()

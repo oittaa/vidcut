@@ -1073,8 +1073,6 @@ pub struct EditEffects {
     pub save_voices: Vec<SaveVoiceEffect>,
 }
 
-impl EditEffects {}
-
 #[derive(Debug)]
 pub struct EditOutput {
     pub base_rev: u64,

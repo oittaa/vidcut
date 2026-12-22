@@ -209,8 +209,8 @@ impl Pattern {
     pub const SEARCH: f64 = 0.125;
     pub const SEARCHES: (f64, f64) = (0.001, 1.0);
     pub const PLACES: (f64, f64) = (-crate::motion::REACH, crate::motion::REACH);
-    pub const OFFSETS: (f64, f64) = (-1e6, 1e6);
-    pub const SELECT_TIMES: (i64, i64) = (-1_000_000, 1_000_000);
+    pub(crate) const OFFSETS: (f64, f64) = (-1e6, 1e6);
+    pub(crate) const SELECT_TIMES: (i64, i64) = (-1_000_000, 1_000_000);
 
     pub fn new(name: String) -> Self {
         Self {
@@ -468,7 +468,7 @@ impl Tracker {
 impl Merge {
     pub const SIZE: f64 = 1.0;
     pub const SLIDES: (f64, f64) = (0.0, 1.0);
-    pub const Z_OFFSETS: (f64, f64) = (-1e6, 1e6);
+    pub(crate) const Z_OFFSETS: (f64, f64) = (-1e6, 1e6);
     pub const REFERENCES: (f64, f64) = (1.0, 32767.0);
 
     pub fn middle(&self) -> [f64; 2] {
@@ -809,9 +809,9 @@ impl Background {
     pub const COLORS: (f64, f64) = (-1e6, 1e6);
     pub const START: [f64; 2] = [0.0, 0.5];
     pub const END: [f64; 2] = [1.0, 0.5];
-    pub const OFFSETS: (f64, f64) = (-1e6, 1e6);
+    pub(crate) const OFFSETS: (f64, f64) = (-1e6, 1e6);
     pub const STOPS: (usize, usize) = (2, 64);
-    pub const STOPS_USUAL: [GradientStop; 2] = [
+    pub(crate) const STOPS_USUAL: [GradientStop; 2] = [
         GradientStop {
             position: 0.0,
             color: [0.0, 0.0, 0.0, 1.0],
@@ -951,11 +951,11 @@ impl FastNoise {
     pub const DETAIL: f64 = 2.0;
     pub const DETAILS: (f64, f64) = (0.0, 10.0);
     pub const LEVELS: (f64, f64) = (-1000.0, 1000.0);
-    pub const CONTRAST: f64 = 1.0;
+    pub(crate) const CONTRAST: f64 = 1.0;
     pub const SCALE: f64 = 2.0;
     pub const SCALES: (f64, f64) = (0.0, 1e6);
     pub const TURNS: (f64, f64) = (-1e6, 1e6);
-    pub const SEETHES: (f64, f64) = (-1e6, 1e6);
+    pub(crate) const SEETHES: (f64, f64) = (-1e6, 1e6);
     pub const COLOR1: [f64; 4] = [0.0, 0.0, 0.0, 0.0];
     pub const COLOR2: [f64; 4] = [1.0, 1.0, 1.0, 1.0];
 
@@ -1043,10 +1043,11 @@ impl Plasma {
     pub const SCALE: f64 = 1.0;
     pub const LEAST_SIZE: f64 = 1e-7;
     pub const SCALES: (f64, f64) = (0.0, 1e6);
-    pub const PHASES: (f64, f64) = (-1e6, 1e6);
-    pub const CHANNEL_PHASES: [f64; 4] = [0.0625, 0.1875, 0.3125, 0.4375];
+    pub(crate) const PHASES: (f64, f64) = (-1e6, 1e6);
+    pub(crate) const CHANNEL_PHASES: [f64; 4] = [0.0625, 0.1875, 0.3125, 0.4375];
     pub const CIRCLES: usize = 4;
-    pub const CENTERS: [[f64; 2]; 4] = [[0.33, 0.67], [0.67, 0.67], [0.67, 0.33], [0.33, 0.33]];
+    pub(crate) const CENTERS: [[f64; 2]; 4] =
+        [[0.33, 0.67], [0.67, 0.67], [0.67, 0.33], [0.33, 0.33]];
 
     pub(crate) fn circles_usual(circles: &[PlasmaCircle; 4]) -> bool {
         circles.iter().all(|c| *c == PlasmaCircle::default())
@@ -1168,18 +1169,18 @@ impl DaySky {
 }
 
 impl Mandelbrot {
-    pub const X_POSITION: f64 = -0.5;
-    pub const X_POSITIONS: (f64, f64) = (-3.0, 2.0);
-    pub const Y_POSITIONS: (f64, f64) = (-2.1, 2.1);
+    pub(crate) const X_POSITION: f64 = -0.5;
+    pub(crate) const X_POSITIONS: (f64, f64) = (-3.0, 2.0);
+    pub(crate) const Y_POSITIONS: (f64, f64) = (-2.1, 2.1);
     pub const ZOOMS: (f64, f64) = (1.0, 1e6);
-    pub const ESCAPE_LIMIT: f64 = 16.0;
-    pub const ESCAPE_LIMITS: (f64, f64) = (2.0, 1e6);
-    pub const ITERATIONS: f64 = 256.0;
-    pub const ITERATION_RANGE: (f64, f64) = (1.0, 1e6);
+    pub(crate) const ESCAPE_LIMIT: f64 = 16.0;
+    pub(crate) const ESCAPE_LIMITS: (f64, f64) = (2.0, 1e6);
+    pub(crate) const ITERATIONS: f64 = 256.0;
+    pub(crate) const ITERATION_RANGE: (f64, f64) = (1.0, 1e6);
     pub const TURNS: (f64, f64) = (-1e6, 1e6);
     pub const CURVE: f64 = 0.125;
-    pub const CURVES: (f64, f64) = (0.0, 1.0);
-    pub const REPEATS: (f64, f64) = (-1e6, 1e6);
+    pub(crate) const CURVES: (f64, f64) = (0.0, 1.0);
+    pub(crate) const REPEATS: (f64, f64) = (-1e6, 1e6);
 
     pub fn place(&self) -> [f64; 2] {
         [
@@ -1512,7 +1513,7 @@ impl TextPlus {
     pub const STYLE: &str = "Bold";
     pub const VALUES: (f64, f64) = (-1e6, 1e6);
     pub const BOX: f64 = 0.5;
-    pub const ALONG: f64 = 0.5;
+    pub(crate) const ALONG: f64 = 0.5;
     pub const TABS: usize = 8;
     const TAB_STEP: f64 = 0.125;
 
@@ -1995,10 +1996,10 @@ impl ShadingElement {
     pub(crate) const SOFTNESS: f64 = 0.000589;
     const SOFT_EDGE: f64 = 0.3;
     pub const COLORS: (f64, f64) = (-1e6, 1e6);
-    pub const OPACITIES: (f64, f64) = (0.0, 1.0);
+    pub(crate) const OPACITIES: (f64, f64) = (0.0, 1.0);
     pub const PARTS: (f64, f64) = (0.0, 1.0);
     pub const DIMMEST: f64 = 1e-5;
-    pub const AMOUNTS: (f64, f64) = (0.0, 1e6);
+    pub(crate) const AMOUNTS: (f64, f64) = (0.0, 1e6);
     pub const SHIFTS: (f64, f64) = (-1e6, 1e6);
     pub const CLIP_OFFSETS: (i64, i64) = (-1_000_000, 1_000_000);
 
@@ -2519,7 +2520,7 @@ impl ReferenceTime {
 impl Mask {
     pub const LEVEL: f64 = 1.0;
     pub const LEVELS: (f64, f64) = (0.0, 1.0);
-    pub const SOFT_EDGES: (f64, f64) = (0.0, 1.0);
+    pub(crate) const SOFT_EDGES: (f64, f64) = (0.0, 1.0);
     pub const BORDERS: (f64, f64) = (-1.0, 1.0);
     pub const MIDDLE: [f64; 2] = [0.5, 0.5];
     pub const PLACES: (f64, f64) = (-crate::motion::REACH, crate::motion::REACH);
@@ -2527,9 +2528,9 @@ impl Mask {
     pub const SIZES: (f64, f64) = (0.0, 1e6);
     pub const SCALE: f64 = 1.0;
     pub const TURNS: (f64, f64) = (-1e6, 1e6);
-    pub const CORNERS: (f64, f64) = (0.0, 1.0);
+    pub(crate) const CORNERS: (f64, f64) = (0.0, 1.0);
     pub const JOIN: JoinStyle = JoinStyle::Sharp;
-    pub const POINTS_KEPT: usize = 128;
+    pub(crate) const POINTS_KEPT: usize = 128;
     pub(crate) const SOFT: f64 = 0.431;
     pub(crate) const SOFT_GAUSSIAN: f64 = 0.4276;
     pub(crate) const SOFT_BOXES: f64 = 0.4135;

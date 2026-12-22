@@ -29,7 +29,7 @@ use vidcut_media::sound::{
 };
 use vidcut_plugins::{CatalogCache, HostedPlugin, ScanConfig};
 
-pub const PLUGIN_MAX_BLOCK: usize = 4096;
+pub(crate) const PLUGIN_MAX_BLOCK: usize = 4096;
 
 struct LiveEntry {
     host: Arc<Mutex<HostedPlugin>>,

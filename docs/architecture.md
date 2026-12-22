@@ -228,7 +228,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 1. A part uses only the parts that the section "The parts" permits for it. `check.sh` gives an error if it uses a different part.
 2. A part shows only the code that other parts use. All its other code is private.
 3. The helpers, the data model, the settings, the commands, the drawing plan and the editor only calculate. They use no files, no threads and no clock.
-4. Only storage, the export and the interop edge write files. The media part writes Blackmagic RAW side files, and the log writes the log files.
+4. Only storage, the export and the interop edge write files. The media part writes Blackmagic RAW side files, and the log writes the log files. The app writes the small file of each running vidcut process.
 5. The renderer, the player, the export and the analysis do not know storage. If one of them must keep data, it has a small dedicated interface for that data. The engine connects that interface to storage.
 6. A part gets the settings that it uses. No part below the engine reads them.
 7. A value that all of the process uses is permitted only if the process has only one item of that type. Examples are the graphics card, FFmpeg, the log and loaded AI models.

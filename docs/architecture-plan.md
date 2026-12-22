@@ -611,7 +611,7 @@ Checks:
 ## Step 28: One JSON edge, and checks that keep the architecture
 
 - [x] The JSON edge is a dedicated crate. It reads commands, reads and writes answers, and gives the schema.
-- [x] vidcut reads a command from every format directly, without building a JSON tree first.
+- [x] vidcut reads a command from JSON text and binary directly, without building a JSON tree first.
 - [x] The JSON edge reads the text of `--set`.
 - [x] An export override is typed data in commands and in saved render jobs.
 - [x] No answer contains JSON. Before this step, these contain JSON: the render plan of `export.plan`, the command and reply of a job, generator settings and effect values. The project and schema documents also contain JSON.

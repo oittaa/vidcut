@@ -9,7 +9,7 @@ use vidcut_project::lookup::unlocked;
 const SECONDS: f64 = 5.0;
 const NO_FACE_ZOOM: f64 = 2.0;
 const ROOM: f64 = 1.1;
-pub const FACE_ZOOM: f64 = 1.5;
+pub(crate) const FACE_ZOOM: f64 = 1.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Framing {
