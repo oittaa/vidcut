@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use std::time::Instant;
 use vidcut_project::model::SheetId;
 
@@ -51,10 +52,10 @@ struct Spot {
 fn inspected<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
-    selected: &[ClipId],
+    selected: impl Iterator<Item = ClipId>,
     at: i64,
 ) -> Option<Timed<&'a Clip>> {
-    let mut shown = selected.iter().filter_map(|&id| {
+    let mut shown = selected.filter_map(|id| {
         let (ti, ci) = p.find_clip(sheet_id, id)?;
         let c = p.tracks(sheet_id).at(ti).clips.at(ci);
         (p.tracks(sheet_id).at(ti).kind == TrackKind::Video && has_picture(&c)).then_some(c)
@@ -122,7 +123,7 @@ fn moved(h: &Held, d: Vec2, scale: Vec2) -> Option<Picture> {
 pub(crate) struct EffectInteract<'a> {
     pub(crate) project: Option<&'a Project>,
     pub(crate) sheet_id: &'a SheetId,
-    pub(crate) selected: &'a [ClipId],
+    pub(crate) selected: Picked<'a, ClipId>,
     pub(crate) at: i64,
     pub(crate) position: i64,
     pub(crate) shown: &'a dyn Fn(ClipId, &Picture) -> Picture,
@@ -207,7 +208,7 @@ impl crate::panels::viewer::ViewerUi {
     ) -> EffectInteractOut {
         let found = env
             .project
-            .and_then(|p| Some((p, inspected(p, env.sheet_id, env.selected, env.at)?)));
+            .and_then(|p| Some((p, inspected(p, env.sheet_id, env.selected.iter(), env.at)?)));
         let sized = picture.width() > 0.0 && picture.height() > 0.0;
         let (Some((p, c)), true, true) = (found, sized, self.effects_overlay_shown()) else {
             self.picture_grab.effect.held = None;
@@ -354,7 +355,7 @@ mod tests {
                 ..Track::new(id, TrackKind::Video)
             },
         );
-        inspected(&p, &p.open_sheet(), selected, at).map(|c| c.id)
+        inspected(&p, &p.open_sheet(), selected.iter().copied(), at).map(|c| c.id)
     }
 
     fn held(e: Effect, frame: i64) -> Held {

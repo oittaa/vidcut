@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use eframe::egui;
 use vidcut_commands::{
     ClipRef, CueRef, EditCommand, EditCopy, EditCut, EditPaste, OneOrMany, Page, Request,
@@ -19,8 +20,8 @@ pub(crate) struct ClipboardEnv<'a> {
     pub(crate) source_focused: bool,
     pub(crate) empty_tab: bool,
     pub(crate) ranges: &'a [vidcut_commands::FrameRange],
-    pub(crate) clips: &'a [vidcut_project::model::ClipId],
-    pub(crate) cues: &'a [vidcut_project::model::CueId],
+    pub(crate) clips: Picked<'a, vidcut_project::model::ClipId>,
+    pub(crate) cues: Picked<'a, vidcut_project::model::CueId>,
 }
 
 pub(crate) struct ClipboardMenuEnv<'a> {

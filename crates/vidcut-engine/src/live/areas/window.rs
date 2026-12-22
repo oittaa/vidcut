@@ -1259,11 +1259,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                         None => match live
                             .workspace
                             .selection()
-                            .clips
+                            .clips()
                             .iter()
-                            .find(|&&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
-                            .or(live.workspace.selection().clips.first())
-                            .copied()
+                            .find(|&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
+                            .or(live.workspace.selection().clips().first())
                         {
                             Some(id) => Some(id),
                             None => {
@@ -1294,11 +1293,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                             let Some(id) = live
                                 .workspace
                                 .selection()
-                                .clips
+                                .clips()
                                 .iter()
-                                .find(|&&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
-                                .or(live.workspace.selection().clips.first())
-                                .copied()
+                                .find(|&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
+                                .or(live.workspace.selection().clips().first())
                             else {
                                 return Step::Now(Err(Error::usage("no clip selected to pin")));
                             };

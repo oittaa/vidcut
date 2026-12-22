@@ -271,7 +271,7 @@ impl crate::panels::timeline::TimelineView {
                         sheet_id,
                         viewer: env.snap.viewer,
                         source_media: None,
-                        selected_clips: &env.snap.selection.clips,
+                        selected_clips: env.snap.selection.clips(),
                     };
                     let (resp, send) = tl.flag_tool(&fenv, &env.snap.bindings, ui);
                     if let Some(req) = send {
@@ -535,7 +535,7 @@ impl crate::panels::timeline::TimelineView {
     ) {
         let label = id.to_string();
         let on = !self.source_controls.off.contains(&label);
-        let r = header_button(ui, at, &label, &format!("Source {label}"), on);
+        let r = header_button(ui, at, &label, format_args!("Source {label}"), on);
         if r.clicked() {
             let mut off = self.source_controls.off.clone();
             if on {
@@ -972,11 +972,11 @@ impl crate::panels::timeline::TimelineView {
         speech: bool,
     ) -> HeadersOut {
         let mut out = HeadersOut::default();
-        let selected = env.snap.selection.clips.clone();
+        let selected = env.snap.selection.clips();
         let with = |want: fn(&vidcut_project::model::Clip) -> bool| {
             selected
                 .iter()
-                .any(|&id| p.clip(sheet_id, id).is_some_and(|c| want(&c)))
+                .any(|id| p.clip(sheet_id, id).is_some_and(|c| want(&c)))
         };
         if speech && Self::speech_item(ui) {
             out.open_speech = true;
@@ -988,7 +988,7 @@ impl crate::panels::timeline::TimelineView {
         {
             out.send_one(Request::Edit(EditCommand::EditDetectSceneCuts(
                 EditDetectSceneCuts::new(OneOrMany::Many(
-                    selected.iter().copied().map(ClipRef::Id).collect(),
+                    selected.iter().map(ClipRef::Id).collect(),
                 )),
             )));
             ui.close();
@@ -1028,14 +1028,7 @@ impl crate::panels::timeline::TimelineView {
         if ui.button("Join Match Edit Clips").clicked() {
             out.send_one(Request::Edit(EditCommand::EditJoin {
                 at: Some(TimeSpec::Frames(at)),
-                clips: env
-                    .snap
-                    .selection
-                    .clips
-                    .iter()
-                    .copied()
-                    .map(ClipRef::Id)
-                    .collect(),
+                clips: env.snap.selection.clips().iter().map(ClipRef::Id).collect(),
             }));
             ui.close();
         }
@@ -1091,7 +1084,7 @@ impl crate::panels::timeline::TimelineView {
         if shown.is_none() {
             crate::controls::dialog::why(ui, "the shown subtitle track has no subtitles");
         }
-        let sound = lookup::linked::sounds(p, sheet_id, &selected)
+        let sound = lookup::linked::sounds(p, sheet_id, selected.iter())
             .into_iter()
             .any(|id| p.clip(sheet_id, id).is_some_and(|c| c.audio.is_some()));
         if ui
@@ -1129,9 +1122,8 @@ impl crate::panels::timeline::TimelineView {
                                 clips: env
                                     .snap
                                     .selection
-                                    .clips
+                                    .clips()
                                     .iter()
-                                    .copied()
                                     .map(vidcut_commands::ClipRef::Id)
                                     .collect(),
                                 ..vidcut_commands::EditTrimToPlayhead::new(
@@ -1146,7 +1138,7 @@ impl crate::panels::timeline::TimelineView {
             }
         }
         let target = (env.project).and_then(|p| {
-            bridge::ask().timecode_target(p, sheet_id, &env.snap.selection.clips, at)
+            bridge::ask().timecode_target(p, sheet_id, &env.snap.selection.clips().to_vec(), at)
         });
         if ui
             .add_enabled(target.is_some(), egui::Button::new("Resync Clip"))
@@ -1166,7 +1158,7 @@ impl crate::panels::timeline::TimelineView {
         }
         if ui
             .add_enabled(
-                !env.snap.selection.clips.is_empty(),
+                !env.snap.selection.clips().is_empty(),
                 egui::Button::new(
                     env.snap
                         .bindings
@@ -1180,7 +1172,7 @@ impl crate::panels::timeline::TimelineView {
         }
         if ui
             .add_enabled(
-                !env.snap.selection.clips.is_empty(),
+                !env.snap.selection.clips().is_empty(),
                 egui::Button::new(
                     env.snap
                         .bindings
@@ -1192,7 +1184,7 @@ impl crate::panels::timeline::TimelineView {
             out.open_speed_dialog = true;
             ui.close();
         }
-        if env.snap.selection.clips.is_empty() {
+        if env.snap.selection.clips().is_empty() {
             crate::controls::dialog::why(ui, "select clips first");
         }
     }
@@ -1220,25 +1212,32 @@ impl crate::panels::timeline::TimelineView {
             .map(|ti| (ti, &p.subtitles(sheet_id)[ti]));
         let av = track.track().and_then(|id| p.tracks(sheet_id).by_id(id));
         let auto = av.filter(|_| env.page == Page::Edit && !upper);
-        let place = track.place(p, sheet_id).unwrap_or_default();
         let (on, text) = match (subtitle, auto, av) {
             (Some((ti, _)), _, _) => (false, format!("ST{}", ti + 1)),
-            (None, Some(t), _) => (t.auto_select, place.clone()),
-            (None, None, Some(t)) => (self.is_target(p, sheet_id, t), place.clone()),
-            (None, None, None) => (false, place.clone()),
+            (None, Some(t), _) => (t.auto_select, t.place()),
+            (None, None, Some(t)) => (self.is_target(p, sheet_id, t), t.place()),
+            (None, None, None) => (false, String::new()),
         };
-        r.widget_info(|| match (subtitle, auto) {
-            (Some(_), _) => {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Inspector {place}"))
-            }
-            (None, Some(_)) => egui::WidgetInfo::selected(
-                egui::Role::Button,
-                true,
-                on,
-                format!("Auto Select {place}"),
-            ),
-            (None, None) => {
-                egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("Target {place}"))
+        r.widget_info(|| {
+            let place = track.place(p, sheet_id).unwrap_or_default();
+            match (subtitle, auto) {
+                (Some(_), _) => egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    format!("Inspector {place}"),
+                ),
+                (None, Some(_)) => egui::WidgetInfo::selected(
+                    egui::Role::Button,
+                    true,
+                    on,
+                    format!("Auto Select {place}"),
+                ),
+                (None, None) => egui::WidgetInfo::selected(
+                    egui::Role::Button,
+                    true,
+                    on,
+                    format!("Target {place}"),
+                ),
             }
         });
         let c = theme::colors();
@@ -1583,8 +1582,8 @@ impl crate::panels::timeline::TimelineView {
                 } else {
                     icon::ENLARGE
                 };
-                let name = format!("Enlarge {}", t.place());
-                if header_button(&mut child, second, glyph, &name, enlarged)
+                let name = format_args!("Enlarge {}", TrackSlot::of(t));
+                if header_button(&mut child, second, glyph, name, enlarged)
                     .on_hover_text("Enlarge Track")
                     .clicked()
                 {
@@ -1599,41 +1598,59 @@ impl crate::panels::timeline::TimelineView {
             };
             let command = edit && child.input(|i| i.modifiers.command);
             let held = edit && (p.settings.position_lock || t.position_lock);
-            let locks = match (shift, t.locked) {
-                _ if command => Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
-                    position_lock: Some(true),
-                    ..TrackSet::new(AnyTrackRef::from(t.id))
-                }))),
-                _ if edit && t.position_lock => {
-                    Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
-                        position_lock: Some(false),
-                        ..TrackSet::new(AnyTrackRef::from(t.id))
-                    })))
-                }
-                (true, false) => every_track(
-                    p,
-                    sheet_id,
-                    None,
-                    |s, on| s.locked = Some(on),
-                    true,
-                    "Lock All Tracks",
-                ),
-                (true, true) => every_track(
-                    p,
-                    sheet_id,
-                    None,
-                    |s, on| s.locked = Some(on),
-                    false,
-                    "Unlock All Tracks",
-                ),
-                (false, _) => Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
-                    locked: Some(!t.locked),
-                    ..TrackSet::new(AnyTrackRef::from(t.id))
-                }))),
+            let mut pressed = |what: &str, tip: &str, (lit, red), glyph: &str, at: Rect| {
+                let name = format_args!("{what} {}", TrackSlot::of(t));
+                colored_header_button(&mut child, at, glyph, name, (lit, red))
+                    .on_hover_text(tip)
+                    .clicked()
             };
             let tip = if held { "Position Lock" } else { "Lock Track" };
-            let mut buttons = vec![("Lock", tip, t.locked, lock, locks, lock_at)];
-            if edit {
+            if pressed("Lock", tip, (t.locked, held), lock, lock_at) {
+                let locks = match (shift, t.locked) {
+                    _ if command => Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                        position_lock: Some(true),
+                        ..TrackSet::new(AnyTrackRef::from(t.id))
+                    }))),
+                    _ if edit && t.position_lock => {
+                        Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                            position_lock: Some(false),
+                            ..TrackSet::new(AnyTrackRef::from(t.id))
+                        })))
+                    }
+                    (true, false) => every_track(
+                        p,
+                        sheet_id,
+                        None,
+                        |s, on| s.locked = Some(on),
+                        true,
+                        "Lock All Tracks",
+                    ),
+                    (true, true) => every_track(
+                        p,
+                        sheet_id,
+                        None,
+                        |s, on| s.locked = Some(on),
+                        false,
+                        "Unlock All Tracks",
+                    ),
+                    (false, _) => Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                        locked: Some(!t.locked),
+                        ..TrackSet::new(AnyTrackRef::from(t.id))
+                    }))),
+                };
+                if let Some(req) = locks {
+                    out.send_one(req);
+                }
+            }
+            if edit
+                && pressed(
+                    "Sync Lock",
+                    "Sync Lock",
+                    (t.sync_lock, false),
+                    icon::SYNC_LOCK,
+                    second,
+                )
+            {
                 let syncs = match shift {
                     true => {
                         let label = format!("Sync Lock {}", kind_title(t.kind));
@@ -1651,27 +1668,18 @@ impl crate::panels::timeline::TimelineView {
                         ..TrackSet::new(AnyTrackRef::from(t.id))
                     }))),
                 };
-                let tip = "Sync Lock";
-                buttons.push((
-                    "Sync Lock",
-                    tip,
-                    t.sync_lock,
-                    icon::SYNC_LOCK,
-                    syncs,
-                    second,
-                ));
+                if let Some(req) = syncs {
+                    out.send_one(req);
+                }
             }
             if t.has_sound()
                 || (self.options.linked_selection || env.page == Page::Cut)
                     && env.page != Page::Edit
             {
-                let (shown, heard_views) = if t.has_sound() {
-                    (Some(t.id), vec![t])
+                let shown = if t.has_sound() {
+                    Some(t.id)
                 } else {
-                    (
-                        geometry::over(p, sheet_id, t),
-                        geometry::heard_on(p, sheet_id, t),
-                    )
+                    geometry::over(p, sheet_id, t)
                 };
                 let muted = shown
                     .and_then(|id| p.tracks(sheet_id).by_id(id))
@@ -1681,32 +1689,42 @@ impl crate::panels::timeline::TimelineView {
                 } else {
                     icon::AUDIO_ON
                 };
-                let commands: Vec<Request> = heard_views
-                    .iter()
-                    .map(|a| {
-                        Request::Timeline(TimelineCommand::TrackSet(TrackSet {
-                            muted: Some(!muted),
-                            ..TrackSet::new(AnyTrackRef::from(a.id))
-                        }))
-                    })
-                    .collect();
-                let change = match commands.len() {
-                    0 => None,
-                    1 => commands.into_iter().next(),
-                    _ => {
-                        let names: Vec<String> = heard_views.iter().map(|a| a.place()).collect();
-                        Some(Request::Project(ProjectCommand::Apply {
-                            commands,
-                            label: Some(format!(
-                                "{} {}",
-                                if muted { "Unmute" } else { "Mute" },
-                                names.join(", ")
-                            )),
-                        }))
-                    }
-                };
                 let tip = if muted { "Unmute Track" } else { "Mute Track" };
-                buttons.push(("Audio", tip, muted, sound, change, parts.icons[3]));
+                if pressed("Audio", tip, (muted, false), sound, parts.icons[3]) {
+                    let heard_views = if t.has_sound() {
+                        vec![t]
+                    } else {
+                        geometry::heard_on(p, sheet_id, t)
+                    };
+                    let commands: Vec<Request> = heard_views
+                        .iter()
+                        .map(|a| {
+                            Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                                muted: Some(!muted),
+                                ..TrackSet::new(AnyTrackRef::from(a.id))
+                            }))
+                        })
+                        .collect();
+                    let change = match commands.len() {
+                        0 => None,
+                        1 => commands.into_iter().next(),
+                        _ => {
+                            let names: Vec<String> =
+                                heard_views.iter().map(|a| a.place()).collect();
+                            Some(Request::Project(ProjectCommand::Apply {
+                                commands,
+                                label: Some(format!(
+                                    "{} {}",
+                                    if muted { "Unmute" } else { "Mute" },
+                                    names.join(", ")
+                                )),
+                            }))
+                        }
+                    };
+                    if let Some(req) = change {
+                        out.send_one(req);
+                    }
+                }
             }
             if t.kind == TrackKind::Video {
                 let picture = if t.video_enabled {
@@ -1714,28 +1732,17 @@ impl crate::panels::timeline::TimelineView {
                 } else {
                     icon::VIDEO_OFF
                 };
-                let change = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
-                    video_enabled: Some(!t.video_enabled),
-                    ..TrackSet::new(AnyTrackRef::from(t.id))
-                })));
-                buttons.push((
+                if pressed(
                     "Video",
                     "Disable Track",
-                    !t.video_enabled,
+                    (!t.video_enabled, false),
                     picture,
-                    change,
                     parts.icons[4],
-                ));
-            }
-            for (what, tip, lit, glyph, change, at) in buttons {
-                let name = format!("{what} {}", t.place());
-                let red = held && what == "Lock";
-                if colored_header_button(&mut child, at, glyph, &name, (lit, red))
-                    .on_hover_text(tip)
-                    .clicked()
-                    && let Some(req) = change
-                {
-                    out.send_one(req);
+                ) {
+                    out.send_one(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                        video_enabled: Some(!t.video_enabled),
+                        ..TrackSet::new(AnyTrackRef::from(t.id))
+                    })));
                 }
             }
             let paired = geometry::over(p, sheet_id, t)
@@ -1776,8 +1783,10 @@ impl crate::panels::timeline::TimelineView {
             at,
             crate::controls::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
         );
-        let name = format!("Solo {}", t.place());
-        solo.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, &name));
+        solo.widget_info(|| {
+            let name = format_args!("Solo {}", TrackSlot::of(t));
+            egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, name)
+        });
         let solo = solo.on_hover_text(tip);
         solo_clicked(&solo, t, self.options.exclusive_solo);
     }
@@ -1904,12 +1913,12 @@ impl crate::panels::timeline::TimelineView {
                 ),
             ];
             for (what, tip, glyph, lit, own, is_mute, field, at) in buttons {
-                let name = format!("{what} {}", t.place());
+                let name = format_args!("{what} {}", TrackSlot::of(t));
                 if is_mute && auto(Param::Mute).is_some() {
-                    held_header_button(&mut child, at, glyph, &name, lit);
+                    held_header_button(&mut child, at, glyph, name, lit);
                     continue;
                 }
-                if header_button(&mut child, at, glyph, &name, lit)
+                if header_button(&mut child, at, glyph, name, lit)
                     .on_hover_text(tip)
                     .clicked()
                 {
@@ -2131,8 +2140,10 @@ impl crate::panels::timeline::TimelineView {
             return;
         }
         let r = ui.interact(at, egui::Id::unique(("source-slot", &t.id)), Sense::click());
-        let name = format!("Source Slot {}", t.place());
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        r.widget_info(|| {
+            let name = format_args!("Source Slot {}", TrackSlot::of(t));
+            egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+        });
         r.context_menu(|ui| {
             if ui.button(want.to_string()).clicked() {
                 self.set_target(sheet_id, t);

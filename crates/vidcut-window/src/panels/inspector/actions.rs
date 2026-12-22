@@ -1,4 +1,4 @@
-use crate::bridge::Picked;
+use crate::bridge::Picks;
 use crate::controls::kept::landing;
 use crate::controls::number::Number;
 use crate::controls::picture::picture_change;
@@ -47,8 +47,7 @@ pub(crate) struct ActionsEnv<'a> {
     pub(crate) project: Option<&'a std::sync::Arc<Project>>,
     pub(crate) page: vidcut_commands::Page,
     pub(crate) timeline_pos: i64,
-    pub(crate) selected_clips: &'a Picked<ClipId>,
-    pub(crate) selected_cues: &'a Picked<CueId>,
+    pub(crate) selection: &'a Picks,
     pub(crate) wanted: &'a [(ClipId, Picture)],
     pub(crate) dropped: i64,
     pub(crate) zoom_tool: bool,
@@ -144,34 +143,22 @@ impl ActionsOut {
 }
 
 impl Inspector {
-    pub(crate) fn inspector_clip_ids(
-        &self,
-        sheet_id: &SheetId,
-        env: &ActionsEnv<'_>,
-    ) -> Picked<ClipId> {
+    pub(crate) fn inspector_selection(&self, sheet_id: &SheetId, env: &ActionsEnv<'_>) -> Picks {
         if let Some(id) = self.pinned
             && env.project.is_some_and(|p| p.clip(sheet_id, id).is_some())
         {
-            return vec![id].into();
+            return Picks::of_clips([id]);
         }
-        env.selected_clips.clone()
-    }
-
-    pub(crate) fn inspector_selection(
-        &self,
-        sheet_id: &SheetId,
-        env: &ActionsEnv<'_>,
-    ) -> (Picked<ClipId>, Picked<CueId>) {
-        if let Some(id) = self.pinned
-            && env.project.is_some_and(|p| p.clip(sheet_id, id).is_some())
-        {
-            return (vec![id].into(), Picked::default());
-        }
-        (env.selected_clips.clone(), env.selected_cues.clone())
+        env.selection.clone()
     }
 
     pub(crate) fn chosen(&self, sheet_id: &SheetId, env: &ActionsEnv<'_>) -> Vec<Chosen> {
-        self.chosen_of(sheet_id, &self.inspector_clip_ids(sheet_id, env), env)
+        self.first_chosen(
+            sheet_id,
+            self.inspector_selection(sheet_id, env).clips().iter(),
+            usize::MAX,
+            env,
+        )
     }
 
     pub(crate) fn chosen_of(
@@ -180,13 +167,13 @@ impl Inspector {
         ids: &[ClipId],
         env: &ActionsEnv<'_>,
     ) -> Vec<Chosen> {
-        self.first_chosen(sheet_id, ids, usize::MAX, env)
+        self.first_chosen(sheet_id, ids.iter().copied(), usize::MAX, env)
     }
 
     fn first_chosen(
         &self,
         sheet_id: &SheetId,
-        ids: &[ClipId],
+        ids: impl Iterator<Item = ClipId>,
         most: usize,
         env: &ActionsEnv<'_>,
     ) -> Vec<Chosen> {
@@ -194,28 +181,27 @@ impl Inspector {
             return Vec::new();
         };
         let wanted = env.wanted;
-        ids.iter()
-            .filter_map(|&id| {
-                let (ti, ci) = p.find_clip(sheet_id, id)?;
-                let c = p.tracks(sheet_id).at(ti).clips.at(ci);
-                (p.tracks(sheet_id).at(ti).kind == TrackKind::Video && has_picture(&c)).then(|| {
-                    let stored = c.picture.as_deref().cloned().unwrap_or_default();
-                    let shown = wanted
-                        .iter()
-                        .find(|(w, _)| *w == c.id)
-                        .map_or_else(|| stored.clone(), |(_, x)| x.clone());
-                    Chosen {
-                        id: c.id,
-                        stored,
-                        shown,
-                        shape: shape(&p, &c),
-                        frame: c.content_at(env.timeline_pos),
-                        effect_keys: effect_marks(c, env.timeline_pos),
-                    }
-                })
+        ids.filter_map(|id| {
+            let (ti, ci) = p.find_clip(sheet_id, id)?;
+            let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+            (p.tracks(sheet_id).at(ti).kind == TrackKind::Video && has_picture(&c)).then(|| {
+                let stored = c.picture.as_deref().cloned().unwrap_or_default();
+                let shown = wanted
+                    .iter()
+                    .find(|(w, _)| *w == c.id)
+                    .map_or_else(|| stored.clone(), |(_, x)| x.clone());
+                Chosen {
+                    id: c.id,
+                    stored,
+                    shown,
+                    shape: shape(&p, &c),
+                    frame: c.content_at(env.timeline_pos),
+                    effect_keys: effect_marks(c, env.timeline_pos),
+                }
             })
-            .take(most)
-            .collect()
+        })
+        .take(most)
+        .collect()
     }
 
     pub(crate) fn inspector_landed(
@@ -241,7 +227,11 @@ impl Inspector {
         };
         self.sounds_among(
             sheet_id,
-            &lookup::linked::sounds(p, sheet_id, &self.inspector_clip_ids(sheet_id, env)),
+            &lookup::linked::sounds(
+                p,
+                sheet_id,
+                self.inspector_selection(sheet_id, env).clips().iter(),
+            ),
             env,
         )
     }
@@ -278,13 +268,17 @@ impl Inspector {
     }
 
     pub(crate) fn paced(&self, sheet_id: &SheetId, env: &ActionsEnv<'_>) -> Vec<Paced> {
-        self.paced_of(sheet_id, &self.inspector_clip_ids(sheet_id, env), env)
+        self.paced_of(
+            sheet_id,
+            self.inspector_selection(sheet_id, env).clips().iter(),
+            env,
+        )
     }
 
     pub(crate) fn paced_of(
         &self,
         sheet_id: &SheetId,
-        ids: &[ClipId],
+        ids: impl Iterator<Item = ClipId>,
         env: &ActionsEnv<'_>,
     ) -> Vec<Paced> {
         let Some(p) = env.project.map(std::sync::Arc::as_ref) else {
@@ -292,36 +286,35 @@ impl Inspector {
         };
         let retimed = self.retimed.as_ref();
         let position = env.timeline_pos;
-        ids.iter()
-            .filter_map(|&id| {
-                let c = paced_clip(p, sheet_id, id)?;
-                let at = position.clamp(c.start, c.end() - 1);
-                let stored = (c.speed_at(at), c.duration);
-                let shown = retimed
-                    .and_then(|r| {
-                        let (_, from, to) = r.clips.iter().find(|(f, _, _)| *f == id)?;
-                        landing(*to, r.since.elapsed(), *from, stored)
-                    })
-                    .unwrap_or(stored);
-                Some(Paced {
-                    id: c.id,
-                    stored,
-                    shown,
-                    rate: rate(p, &c),
-                    retime: c.retime,
-                    project: p.clip_media(&c).map_or(Retime::Nearest, |m| {
-                        vidcut_project::pace::retime_at(
-                            ClipRetime::Project,
-                            c.speed_at(at),
-                            m,
-                            &p.settings,
-                        )
-                    }),
-                    at,
-                    ramped: c.speed.as_ref().is_some_and(|s| s.sections.len() > 1),
+        ids.filter_map(|id| {
+            let c = paced_clip(p, sheet_id, id)?;
+            let at = position.clamp(c.start, c.end() - 1);
+            let stored = (c.speed_at(at), c.duration);
+            let shown = retimed
+                .and_then(|r| {
+                    let (_, from, to) = r.clips.iter().find(|(f, _, _)| *f == id)?;
+                    landing(*to, r.since.elapsed(), *from, stored)
                 })
+                .unwrap_or(stored);
+            Some(Paced {
+                id: c.id,
+                stored,
+                shown,
+                rate: rate(p, &c),
+                retime: c.retime,
+                project: p.clip_media(&c).map_or(Retime::Nearest, |m| {
+                    vidcut_project::pace::retime_at(
+                        ClipRetime::Project,
+                        c.speed_at(at),
+                        m,
+                        &p.settings,
+                    )
+                }),
+                at,
+                ramped: c.speed.as_ref().is_some_and(|s| s.sections.len() > 1),
             })
-            .collect()
+        })
+        .collect()
     }
 
     pub(crate) fn ripple(&self, env: &ActionsEnv<'_>) -> bool {
@@ -517,7 +510,7 @@ impl Inspector {
             return (Vec::new(), Vec::new(), None, out);
         };
         let ids: Vec<ClipId> = clip.into_iter().collect();
-        let paced = self.paced_of(sheet_id, &ids, env);
+        let paced = self.paced_of(sheet_id, ids.iter().copied(), env);
         let at = env.timeline_pos;
         let first = paced.first();
         let found = first.is_some();
@@ -731,19 +724,21 @@ impl Inspector {
         let Some(p) = env.project.cloned() else {
             return;
         };
-        let clips = env.selected_clips;
+        let selection = env.selection;
         let same = self.watched.as_ref().is_some_and(|(at, seen)| {
-            std::ptr::eq(at.as_ptr(), std::sync::Arc::as_ptr(&p)) && seen == clips
+            std::ptr::eq(at.as_ptr(), std::sync::Arc::as_ptr(&p))
+                && seen.clips() == selection.clips()
         });
         if same {
             return;
         }
-        self.watched = Some((std::sync::Arc::downgrade(&p), clips.clone()));
-        let clips = self.inspector_clip_ids(sheet_id, env);
-        let chosen = self.first_chosen(sheet_id, &clips, 2, env);
+        self.watched = Some((std::sync::Arc::downgrade(&p), selection.clone()));
+        let shown = self.inspector_selection(sheet_id, env);
+        let clips = shown.clips();
+        let chosen = self.first_chosen(sheet_id, clips.iter(), 2, env);
         let sound = (clips
             .iter()
-            .flat_map(|&id| lookup::linked::sounds_of(&p, sheet_id, id)))
+            .flat_map(|id| lookup::linked::sounds_of(&p, sheet_id, id)))
         .find(|&id| p.clip(sheet_id, id).is_some_and(|c| c.audio.is_some()));
         let sounds = self.sounds_among(sheet_id, sound.as_slice(), env);
         self.settle_tabs(&chosen, &sounds);

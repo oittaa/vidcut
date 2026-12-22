@@ -865,8 +865,13 @@ impl Live {
         let playhead = self.playback.position(TIMELINE);
         let id = match clip {
             Some(c) => resolve_clip(p, sheet_id, c, Some(playhead))?,
-            None => match_frame::target(p, sheet_id, &self.workspace.selection().clips, playhead)
-                .ok_or_else(|| Error::not_found("no clip at the playhead to match"))?,
+            None => match_frame::target(
+                p,
+                sheet_id,
+                |id| self.workspace.selection().clips().contains(id),
+                playhead,
+            )
+            .ok_or_else(|| Error::not_found("no clip at the playhead to match"))?,
         };
         let source = match_frame::source_of(p, sheet_id, id, playhead, inner)?;
         let compound = (self.workspace.last_source() == ViewerMode::SourceClip
@@ -1740,13 +1745,13 @@ impl Live {
             late,
             skipped,
             selection: vidcut_commands::SelectionState {
-                clips: sel.clips.iter().copied().collect(),
-                cues: sel.cues.iter().copied().collect(),
+                clips: sel.clips().to_vec(),
+                cues: sel.cues().to_vec(),
                 media: sel.media.clone(),
                 thumbnails: sel.thumbnails.clone(),
                 stills: sel.stills.clone(),
                 ranges: sel.ranges.clone(),
-                first: sel.first,
+                first: sel.items.first(),
             },
             pool: vidcut_commands::PoolViewState {
                 bin: pool.bin.clone(),

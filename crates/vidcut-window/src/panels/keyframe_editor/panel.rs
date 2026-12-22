@@ -58,9 +58,7 @@ use super::model::{
 
 pub(crate) struct KeyEnv<'a> {
     pub(crate) project: Option<&'a Arc<Project>>,
-    pub(crate) selection_order: &'a crate::bridge::Picked<KeyHolder>,
-    pub(crate) selected_clips: &'a [vidcut_project::model::ClipId],
-    pub(crate) selected_cues: &'a [vidcut_project::model::CueId],
+    pub(crate) selection: &'a crate::bridge::Picks,
     pub(crate) timeline_pos: i64,
     pub(crate) page: Page,
     pub(crate) left_tab: LeftTab,
@@ -121,7 +119,7 @@ impl super::Editor {
         sheet_id: &SheetId,
         p: &Arc<Project>,
     ) -> Option<Holder> {
-        env.selection_order
+        env.selection
             .iter()
             .find_map(|id| Holder::of(sheet_id, p, id))
     }
@@ -161,7 +159,7 @@ impl super::Editor {
         };
         self.tray = true;
         self.seen.clear();
-        let Some(clip) = self.tray_clip(env.selection_order, sheet_id, &p) else {
+        let Some(clip) = self.tray_clip(env.selection, sheet_id, &p) else {
             self.tray_header(sheet_id, ui, &p, base, None, env, &mut out);
             ui.label(dim(SELECT_ONE));
             return out;
@@ -235,7 +233,7 @@ impl super::Editor {
                 out.apply_rows(rows_out);
             });
         } else {
-            let tray = self.tray(env.selection_order, sheet_id, &p);
+            let tray = self.tray(env.selection, sheet_id, &p);
             let boxing_clip = self.boxing.as_ref().map(|b| b.clip);
             super::tray::tray_rows(
                 ui,
@@ -254,7 +252,7 @@ impl super::Editor {
             );
         }
         let active_after = self
-            .tray_clip(env.selection_order, sheet_id, &p)
+            .tray_clip(env.selection, sheet_id, &p)
             .unwrap_or_else(|| clip.clone());
         let (active_lanes, active_shift) = if active_after.id == clip.id {
             (all_lanes, shift)
@@ -279,7 +277,7 @@ impl super::Editor {
         env: &KeyEnv<'_>,
         out: &mut KeyOut,
     ) {
-        let tray = self.tray(env.selection_order, sheet_id, p);
+        let tray = self.tray(env.selection, sheet_id, p);
         let marks = self.selected.clone();
         let state = shown.map(|(clip, lanes)| curve_state(clip, lanes, &marks));
         let mut acts = CurveActs::default();
@@ -353,7 +351,7 @@ impl super::Editor {
         };
         self.tray = false;
         self.seen.clear();
-        let order = env.selection_order;
+        let order = env.selection;
         let tray_keeps = env.key_tray
             && (self.clip.as_ref())
                 .is_some_and(|id| order.contains(id) && p.key_holder(sheet_id, id).is_some());
@@ -686,8 +684,8 @@ impl super::Editor {
         let Some(p) = env.project else {
             return out;
         };
-        let clips = (env.selected_clips.iter().copied().map(KeyHolder::Clip))
-            .chain(env.selected_cues.iter().cloned().map(KeyHolder::Cue))
+        let clips = (env.selection.clips().iter().map(KeyHolder::Clip))
+            .chain(env.selection.cues().iter().map(KeyHolder::Cue))
             .filter(|id| p.key_holder(sheet_id, id).is_some())
             .map(holder_ref)
             .collect();
@@ -821,7 +819,7 @@ impl super::Editor {
     ) -> Result<Target, &'static str> {
         let p = env.project.cloned().ok_or("Open a project first")?;
         let clip = match env.key_tray {
-            true => self.tray_clip(env.selection_order, sheet_id, &p),
+            true => self.tray_clip(env.selection, sheet_id, &p),
             false => Self::first_clip(env, sheet_id, &p),
         }
         .ok_or("Select a clip or a subtitle first")?;
@@ -869,9 +867,10 @@ impl super::Editor {
     pub(super) fn speed_clips(env: &KeyEnv<'_>) -> Result<Vec<Timed>, &'static str> {
         let p = env.project.cloned().ok_or("Open a project first")?;
         let picked: Vec<Timed> = env
-            .selected_clips
+            .selection
+            .clips()
             .iter()
-            .filter_map(|&id| p.clip(&p.open_sheet(), id))
+            .filter_map(|id| p.clip(&p.open_sheet(), id))
             .map(Timed::cloned)
             .collect();
         if picked.is_empty() {
@@ -937,9 +936,9 @@ impl super::Editor {
         {
             let at = env.timeline_pos;
             let clips = env
-                .selected_clips
+                .selection
+                .clips()
                 .iter()
-                .copied()
                 .map(|id| holder_ref(KeyHolder::Clip(id)))
                 .collect();
             ui.close();

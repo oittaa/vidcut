@@ -40,7 +40,7 @@ impl Overlay {
 pub(crate) fn target<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
-    selected: &[ClipId],
+    mut selected: impl Iterator<Item = ClipId>,
     at: i64,
 ) -> Option<Timed<&'a Clip>> {
     let shows = |ti: usize, c: Timed<&Clip>| {
@@ -52,7 +52,7 @@ pub(crate) fn target<'a>(
             && at < c.end()
             && has_picture(&c)
     };
-    selected.iter().find_map(|&id| {
+    selected.find_map(|id| {
         let (ti, ci) = p.find_clip(sheet_id, id)?;
         let c = p.tracks(sheet_id).at(ti).clips.at(ci);
         shows(ti, c).then_some(c)

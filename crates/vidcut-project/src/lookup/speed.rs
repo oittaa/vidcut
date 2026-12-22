@@ -1,6 +1,7 @@
 use crate::lookup::{linked, main_index};
 use crate::model::SheetId;
 use crate::model::{Clip, ClipId, Ease, Edge, Media, Project, Timed};
+use std::borrow::Borrow;
 use vidcut_base::error::{Error, Result};
 
 pub fn paced(p: &Project, c: &Clip) -> bool {
@@ -52,7 +53,7 @@ impl Stretch {
         let c = changeable(p, sheet_id, id)?;
         let lead = match alone {
             true => c.clone(),
-            false => changeable(p, sheet_id, speed_leads(p, sheet_id, &[c.id])[0])?,
+            false => changeable(p, sheet_id, speed_leads(p, sheet_id, [c.id])[0])?,
         };
         let anchor = anchor(p, sheet_id, lead.view(), ripples && !alone).cloned();
         let (hold, at) = match edge {
@@ -91,7 +92,7 @@ impl Stretch {
 
 pub fn speed_lead(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<Timed> {
     let own = p.clip(sheet_id, id)?;
-    let ties = linked::with_ties(p, sheet_id, &[id]);
+    let ties = linked::with_ties(p, sheet_id, [id]);
     let mut all = ties.into_iter().filter_map(|id| p.clip(sheet_id, id));
     Some(all.find(|c| paced(p, c)).unwrap_or(own).cloned())
 }
@@ -110,13 +111,21 @@ pub fn anchor<'a>(
     ties.iter().find_map(|&id| main.clip(id)).unwrap_or(lead)
 }
 
-pub fn speed_leads(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
+pub fn speed_leads(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: impl IntoIterator<Item: Borrow<ClipId>>,
+) -> Vec<ClipId> {
     let leads = linked::leads(p, sheet_id, ids);
     let lead = |id| speed_lead(p, sheet_id, id).map_or(id, |c| c.id);
     leads.into_iter().map(lead).collect()
 }
 
-pub fn changes(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
+pub fn changes(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: impl IntoIterator<Item: Borrow<ClipId>>,
+) -> Vec<ClipId> {
     let mut leads = speed_leads(p, sheet_id, ids);
     leads.retain(|&id| p.clip(sheet_id, id).is_some_and(|c| c.takes_speed()));
     leads

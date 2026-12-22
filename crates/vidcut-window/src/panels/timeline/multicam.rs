@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, RichText, Sense};
 use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 use vidcut_commands::{
@@ -139,7 +140,7 @@ fn angle_cells(p: &Project, c: Timed<&Clip>, at: i64) -> Vec<GridCell> {
 pub(crate) struct MulticamEnv<'a> {
     pub(crate) project: Option<&'a Project>,
     pub(crate) has_project: bool,
-    pub(crate) selected_clips: &'a [ClipId],
+    pub(crate) selected_clips: Picked<'a, ClipId>,
     pub(crate) timeline_pos: i64,
     pub(crate) timeline_playing: bool,
     pub(crate) timeline_speed: f64,
@@ -182,7 +183,7 @@ impl MulticamEnv<'_> {
     fn switch_angles(&self, sheet_id: &SheetId) -> u32 {
         let selected = self.project.and_then(|p| {
             (self.selected_clips.iter())
-                .filter_map(|&id| p.clip(sheet_id, id).and_then(|c| angle_count(p, &c)))
+                .filter_map(|id| p.clip(sheet_id, id).and_then(|c| angle_count(p, &c)))
                 .min()
         });
         selected.unwrap_or_else(|| self.angles_here(sheet_id))
@@ -210,7 +211,6 @@ impl MulticamEnv<'_> {
         let clips: Vec<ClipRef> = match selected {
             true => self.project.map_or_else(Vec::new, |p| {
                 (self.selected_clips.iter())
-                    .copied()
                     .filter(|&id| {
                         p.clip(sheet_id, id)
                             .is_some_and(|c| angle_count(p, &c).is_some())
@@ -597,7 +597,6 @@ impl TimelineView {
                 let selected: Vec<ClipId> = env.project.map_or_else(Vec::new, |p| {
                     env.selected_clips
                         .iter()
-                        .copied()
                         .filter(|&id| {
                             p.clip(sheet_id, id)
                                 .is_some_and(|c| angle_count(p, &c).is_some())

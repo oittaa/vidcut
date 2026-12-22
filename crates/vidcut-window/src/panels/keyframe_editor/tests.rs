@@ -5,7 +5,7 @@ mod suite {
 
     use serde_json::json;
 
-    use crate::bridge::Picked;
+    use crate::bridge::Picks;
     use crate::controls::keyframe::Shape as Frame;
     use vidcut_commands::ClipRef;
     use vidcut_commands::HolderRef;
@@ -499,9 +499,9 @@ mod suite {
     #[test]
     fn active_tray_clip_keeps_later_selected_clip_until_deselected() {
         let mut ids = NextIds::first();
-        let [c1, c2] = [ids.alloc_clip(), ids.alloc_clip()].map(KeyHolder::Clip);
-        let picked = |ids: &[&KeyHolder]| ids.iter().copied().cloned().collect::<Picked<_>>();
-        let (both, first) = (picked(&[&c1, &c2]), picked(&[&c1]));
+        let clips = [ids.alloc_clip(), ids.alloc_clip()];
+        let [c1, c2] = clips.map(KeyHolder::Clip);
+        let (both, first) = (Picks::of_clips(clips), Picks::of_clips([clips[0]]));
         assert_eq!(active_tray_clip(&both, Some(&c2)).next(), Some(&c2));
         assert_eq!(active_tray_clip(&first, Some(&c2)).next(), Some(&c1));
         assert_eq!(active_tray_clip(&both, None).next(), Some(&c1));

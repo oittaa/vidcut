@@ -259,7 +259,7 @@ impl crate::panels::timeline::TimelineView {
                 Some(EditTool::Trim) => edits::Ripple::Across,
                 Some(_) => edits::Ripple::Off,
             }),
-            selected: (&env.snap.selection.clips, &env.snap.selection.cues),
+            selected: &env.snap.selection.items,
         }
     }
 
@@ -457,8 +457,8 @@ impl crate::panels::timeline::TimelineView {
                     outgoing,
                 },
                 Hit::Slip(clip) => Gesture::Slip {
-                    clips: if env.snap.selection.clips.contains(&clip) {
-                        env.snap.selection.clips.to_vec()
+                    clips: if env.snap.selection.clips().contains(clip) {
+                        env.snap.selection.clips().to_vec()
                     } else {
                         vec![clip]
                     },
@@ -470,7 +470,7 @@ impl crate::panels::timeline::TimelineView {
                 },
                 Hit::Clip(_) if tool == Some(EditTool::Blade) => return out,
                 Hit::Clip(clip) if tool == Some(EditTool::Trim) => {
-                    let clips = if env.snap.selection.clips.contains(&clip) {
+                    let clips = if env.snap.selection.clips().contains(clip) {
                         if !env.snap.selection.ranges.is_empty() {
                             out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                                 SelectionSet {
@@ -479,7 +479,7 @@ impl crate::panels::timeline::TimelineView {
                                 },
                             )));
                         }
-                        env.snap.selection.clips.to_vec()
+                        env.snap.selection.clips().to_vec()
                     } else {
                         vec![clip]
                     };
@@ -495,7 +495,7 @@ impl crate::panels::timeline::TimelineView {
                     }
                 }
                 Hit::Clip(id) => {
-                    let mut clips = if env.snap.selection.clips.contains(&id) {
+                    let mut clips = if env.snap.selection.clips().contains(id) {
                         if !env.snap.selection.ranges.is_empty() {
                             out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                                 SelectionSet {
@@ -504,7 +504,7 @@ impl crate::panels::timeline::TimelineView {
                                 },
                             )));
                         }
-                        env.snap.selection.clips.to_vec()
+                        env.snap.selection.clips().to_vec()
                     } else {
                         out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                             SelectionSet {
@@ -581,12 +581,11 @@ impl crate::panels::timeline::TimelineView {
                     && p.tracks(sheet_id).at(ti).clips[ci].audio.is_some()
             })
         };
-        let clips = if env.snap.selection.clips.contains(&clip) {
+        let clips = if env.snap.selection.clips().contains(clip) {
             env.snap
                 .selection
-                .clips
+                .clips()
                 .iter()
-                .copied()
                 .filter(|&id| sounding(id))
                 .collect()
         } else {
@@ -1240,7 +1239,7 @@ impl crate::panels::timeline::TimelineView {
                     _ => None,
                 };
                 if let Some(id) = id
-                    && !env.snap.selection.clips.contains(&id)
+                    && !env.snap.selection.clips().contains(id)
                 {
                     out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                         SelectionSet {
@@ -1547,7 +1546,7 @@ impl crate::panels::timeline::TimelineView {
                 }
                 Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } => {
                     if let Some(e) = hit_edit(p, sheet_id, &what) {
-                        if !env.snap.selection.clips.is_empty()
+                        if !env.snap.selection.clips().is_empty()
                             || !env.snap.selection.ranges.is_empty()
                         {
                             out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
@@ -1816,9 +1815,9 @@ impl crate::panels::timeline::TimelineView {
         let times: &[i64] = match env.grade_key_times {
             Some(t) => t,
             None => {
-                let mut t: Vec<i64> = (env.snap.selection.clips.iter())
+                let mut t: Vec<i64> = (env.snap.selection.clips().iter())
                     .filter(|_| env.page != Page::Cut)
-                    .filter_map(|&id| p.clip(sheet_id, id))
+                    .filter_map(|id| p.clip(sheet_id, id))
                     .flat_map(|c| {
                         let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
                         keys.iter()

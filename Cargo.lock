@@ -5458,6 +5458,7 @@ dependencies = [
 name = "vidcut-bridge"
 version = "0.1.0"
 dependencies = [
+ "indexmap",
  "serde",
  "vidcut-base",
  "vidcut-commands",

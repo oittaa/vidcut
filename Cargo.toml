@@ -39,6 +39,8 @@ thiserror = "2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 rmp-serde = "1"
+# Sets that keep the order of their items. MIT or Apache-2.0.
+indexmap = "2.14.2"
 schemars = "1"
 toml = "1.1"
 # Installed fonts by family name, for themes.

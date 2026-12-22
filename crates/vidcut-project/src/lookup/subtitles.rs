@@ -1,4 +1,5 @@
 use crate::model::SheetId;
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{
@@ -28,9 +29,13 @@ pub fn find_in(places: &HashMap<CueId, (usize, usize)>, id: CueId) -> Result<(us
     at.ok_or_else(|| Error::not_found(format!("no cue {id}")))
 }
 
-pub fn unlocked(p: &Project, sheet_id: &SheetId, cues: &[CueId]) -> Vec<CueId> {
-    cues.iter()
-        .copied()
+pub fn unlocked(
+    p: &Project,
+    sheet_id: &SheetId,
+    cues: impl IntoIterator<Item: Borrow<CueId>>,
+) -> Vec<CueId> {
+    cues.into_iter()
+        .map(|id| *id.borrow())
         .filter(|&q| {
             p.find_cue(sheet_id, q)
                 .is_some_and(|(t, _)| !p.subtitles(sheet_id)[t].locked)

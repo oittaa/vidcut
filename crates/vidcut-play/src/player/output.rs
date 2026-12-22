@@ -506,16 +506,9 @@ fn open_stream(
     Ok((stream, plays_on, name))
 }
 
-#[derive(Default)]
-pub struct Recording {
-    pub samples: Vec<f32>,
-    pub heard: Vec<(usize, Instant)>,
-}
-
 pub struct PacedOutput {
     period: Duration,
     latency: Duration,
-    recording: Option<Arc<Mutex<Recording>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -525,7 +518,6 @@ impl PacedOutput {
         Self {
             period,
             latency,
-            recording: None,
             stop: Arc::new(AtomicBool::new(false)),
             thread: None,
         }
@@ -535,7 +527,6 @@ impl PacedOutput {
 impl AudioOutput for PacedOutput {
     fn start(&mut self, source: AudioSource) -> Result<()> {
         let (period, latency) = (self.period, self.latency);
-        let recording = self.recording.clone();
         let stop = self.stop.clone();
         let frames = ((period.as_secs_f64() * f64::from(source.rate())).round() as usize).max(1);
         let thread = std::thread::Builder::new()
@@ -549,12 +540,6 @@ impl AudioOutput for PacedOutput {
                         std::thread::sleep(due - now);
                     }
                     source.fill(&mut buf, due + latency);
-                    if let Some(r) = &recording {
-                        let mut r = r.lock().unwrap_or_else(|e| e.into_inner());
-                        let first = r.samples.len() / usize::from(source.channels());
-                        r.heard.push((first, due + latency));
-                        r.samples.extend_from_slice(&buf);
-                    }
                     due += period;
                 }
             })

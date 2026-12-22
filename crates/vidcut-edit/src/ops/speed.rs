@@ -121,7 +121,7 @@ pub(crate) fn add_keyframe(
     let mut out = Vec::new();
     for lead in speed_leads(p, sheet_id, ids) {
         let mut under = Vec::new();
-        for id in linked::with_ties(p, sheet_id, &[lead]) {
+        for id in linked::with_ties(p, sheet_id, [lead]) {
             match takes_keyframe(p, sheet_id, id, t) {
                 Ok(c) => under.push(c),
                 Err(e) => {
@@ -688,7 +688,7 @@ pub(crate) fn move_keyframe(
     let mut why = None;
     let mut targets = Vec::new();
     for lead in speed_leads(p, sheet_id, ids) {
-        let mut all = linked::with_ties(p, sheet_id, &[lead]);
+        let mut all = linked::with_ties(p, sheet_id, [lead]);
         all.sort_by_key(|id| !ids.contains(id));
         let mut held = None;
         for &id in &all {
@@ -767,7 +767,7 @@ pub fn rate_stretch(
 ) -> Result<()> {
     let ripples = matches!(fit, Refit::Ripple | Refit::RippleAcross);
     let stretch = Stretch::of(p, sheet_id, id, edge, (false, ripples))?;
-    for id in linked::with_ties(p, sheet_id, &[id]) {
+    for id in linked::with_ties(p, sheet_id, [id]) {
         let (ti, ci) = locate(p, sheet_id, id)?;
         let t = p.tracks(sheet_id).at(ti);
         if t.locked && (id == stretch.anchor || paced(p, &t.clips.at(ci))) {
@@ -882,7 +882,7 @@ pub fn clear(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId]) -> Result<()> 
         return Err(Error::invalid(format!("{id} has no speed keyframes")));
     }
     for lead in speed_leads(p, sheet_id, ids) {
-        let all = linked::with_ties(p, sheet_id, &[lead]);
+        let all = linked::with_ties(p, sheet_id, [lead]);
         let Some(c) = all
             .into_iter()
             .find(|&id| keyed(p, id))

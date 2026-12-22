@@ -96,7 +96,7 @@ struct SplitKey {
     active_clip: Option<ClipId>,
     active_node: u32,
     open_album: Option<AlbumId>,
-    selected_clips: crate::bridge::Picked<ClipId>,
+    selection: crate::bridge::Picks,
     selected_stills: Vec<StillId>,
 }
 
@@ -251,7 +251,7 @@ pub(crate) struct GallerySnap<'a> {
     pub(crate) still_dir: &'a Path,
     pub(crate) powergrades_dir: &'a Path,
     pub(crate) selected_stills: &'a [StillId],
-    pub(crate) selected_clips: &'a crate::bridge::Picked<ClipId>,
+    pub(crate) selection: &'a crate::bridge::Picks,
     pub(crate) position: i64,
 }
 
@@ -1471,7 +1471,7 @@ impl Gallery {
             active_clip,
             active_node,
             open_album: self.shown_album(env.snap.project, env.snap.powergrades),
-            selected_clips: env.snap.selected_clips.clone(),
+            selection: env.snap.selection.clone(),
             selected_stills: env.snap.selected_stills.to_vec(),
         };
         let cells = match self.split_cells.get(&key) {
@@ -1634,9 +1634,9 @@ impl Gallery {
         match mode {
             SplitScreenMode::SelectedClips => {
                 let mut ids: Vec<ClipId> = snap
-                    .selected_clips
+                    .selection
+                    .clips()
                     .iter()
-                    .copied()
                     .filter(|&id| p.clip(sheet_id, id).is_some())
                     .take(16)
                     .collect();
