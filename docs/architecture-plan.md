@@ -836,6 +836,9 @@ Checks:
 - [ ] The render cache and the decoder make their keys without JSON.
 - [ ] vidcut and its audio plugin process communicate in binary.
 - [ ] Cached transcripts and voice data are binary, and vidcut makes the keys for loudness, speech and voices without JSON.
+- [ ] The editor and the data model build typed answers directly instead of building JSON and reading it back.
+- [ ] The editor makes undo labels and other texts from typed values, not from JSON.
+- [ ] The window uses no JSON for comparing settings, copying commands or checking clips.
 
 Checks:
 
