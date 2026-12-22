@@ -21,10 +21,18 @@ pub fn sources(path: &Path, streams: usize, per_second: u32) -> Vec<Waveform> {
         .collect()
 }
 
-fn build(path: &Path, ordinal: u32, per_second: u32, want: Option<u16>) -> Result<Waveform> {
-    let mut held: Option<u16> = want;
+pub(crate) type OpenedAudio = (
+    vidcut_media::ffmpeg::format::context::Input,
+    usize,
+    vidcut_media::ffmpeg::Rational,
+    f64,
+    codec::Parameters,
+    Option<f64>,
+);
+
+pub(crate) fn open_audio_stream(path: &Path, ordinal: u32) -> Result<OpenedAudio> {
     vidcut_media::init();
-    let mut input = vidcut_media::decode::open_file(path)?;
+    let input = vidcut_media::decode::open_file(path)?;
     let stream = input
         .streams()
         .filter(|s| s.parameters().medium() == media::Type::Audio)
@@ -35,6 +43,12 @@ fn build(path: &Path, ordinal: u32, per_second: u32, want: Option<u16>) -> Resul
     let tick = f64::from(tb);
     discard_others(&input, index);
     let file_end = vidcut_media::decode::container_end(&input, start_pts, tick);
+    Ok((input, index, tb, tick, params, file_end))
+}
+
+fn build(path: &Path, ordinal: u32, per_second: u32, want: Option<u16>) -> Result<Waveform> {
+    let mut held: Option<u16> = want;
+    let (mut input, index, tb, tick, params, file_end) = open_audio_stream(path, ordinal)?;
     let mut decoder = codec::context::Context::from_parameters(params)
         .and_then(|mut c| {
             unsafe { (*c.as_mut_ptr()).pkt_timebase = tb.into() };
