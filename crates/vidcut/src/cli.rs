@@ -1478,6 +1478,15 @@ impl Cli {
                         false,
                     ));
                 }
+                if method.name == "timeline.import" {
+                    for (k, v, _) in &mut params {
+                        if k == "otio"
+                            && let vidcut_json::CliField::Text(otio) = v
+                        {
+                            *otio = read_text_arg(otio)?;
+                        }
+                    }
+                }
                 vidcut_json::request_from_cli_scalar_or_list(&method.name, params)?
             }
         };
@@ -1607,18 +1616,22 @@ fn is_name(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn read_json_arg(arg: &str) -> Result<String> {
-    let text = if arg == "-" {
+fn read_text_arg(arg: &str) -> Result<String> {
+    if arg == "-" {
         let mut s = String::new();
         std::io::stdin()
             .read_to_string(&mut s)
             .map_err(|e| Error::usage(format!("stdin: {e}")))?;
-        s
+        Ok(s)
     } else if let Some(file) = arg.strip_prefix('@') {
-        std::fs::read_to_string(file).map_err(|e| Error::usage(format!("{file}: {e}")))?
+        std::fs::read_to_string(file).map_err(|e| Error::usage(format!("{file}: {e}")))
     } else {
-        arg.to_string()
-    };
+        Ok(arg.to_string())
+    }
+}
+
+fn read_json_arg(arg: &str) -> Result<String> {
+    let text = read_text_arg(arg)?;
     vidcut_json::parse_json_text(&text)
 }
 

@@ -244,7 +244,7 @@ impl Live {
                             }
                             CalcStep::Need(need, mut next) => {
                                 let after = self.jobs.take_after_tracks(Some(id));
-                                self.job_ended(id, &Ok(Response::default()), Vec::new());
+                                self.job_continued(id);
                                 if let Some(job) = next.job.take() {
                                     let next_id = self.start_need(job, *need, *next);
                                     if let Some(entry) = after
@@ -342,7 +342,7 @@ impl Live {
                             }
                             CalcStep::Need(need, mut next) => {
                                 let after = self.jobs.take_after_tracks(Some(id));
-                                self.job_ended(id, &Ok(Response::default()), Vec::new());
+                                self.job_continued(id);
                                 let job = next.job.take();
                                 if let Some(job) = job {
                                     let next_id = self.start_need(job, *need, *next);
@@ -945,6 +945,19 @@ impl Live {
         let out = self.jobs.apply_rewind(id, path, snapshot, resolved)?;
         self.dirty = true;
         Ok(out)
+    }
+
+    pub(super) fn job_continued(&mut self, id: JobId) {
+        let (next_turn, hearing_ended) = self.jobs.end_job_continuing(id);
+        if let Some(next) = next_turn {
+            self.start_turn(next);
+        }
+        if !self.headless {
+            self.dirty = true;
+            if hearing_ended {
+                self.follow_budget();
+            }
+        }
     }
 
     pub(super) fn job_ended(
