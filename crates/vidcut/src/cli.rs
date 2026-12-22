@@ -1655,7 +1655,7 @@ impl Cli {
                     .flatten()
                     .cloned()
                     .collect();
-                let patch = vidcut_settings::preferences::PreferencesPatch::from_pairs(&values)?;
+                let patch = vidcut_json::preferences_patch_from_pairs(&values)?;
                 vidcut_json::request_from_parts("preferences.set", Some(json!(patch)))?
             }
             _ => {
@@ -1756,10 +1756,10 @@ fn shell_quote(s: &str) -> String {
 
 pub(crate) fn rpc_command(project: Option<&std::path::Path>, request: &Request) -> String {
     let method = request.method();
-    let mut params = serde_json::to_value(request)
-        .ok()
-        .and_then(|mut v| v.as_object_mut().and_then(|o| o.remove("params")))
-        .unwrap_or_else(|| Value::Object(Default::default()));
+    let mut params = match vidcut_json::request_params_json(request) {
+        Value::Object(m) => Value::Object(m),
+        _ => Value::Object(Default::default()),
+    };
     if let Some(obj) = params.as_object_mut()
         && method == "export.start"
         && obj.get("background") == Some(&Value::Bool(false))
@@ -1783,10 +1783,7 @@ pub(crate) fn command_line(project: &std::path::Path, request: &Request) -> Opti
         return None;
     }
     let m = self::method(&method)?;
-    let params = serde_json::to_value(request)
-        .ok()
-        .and_then(|mut v| v.as_object_mut()?.remove("params"))
-        .unwrap_or(Value::Null);
+    let params = vidcut_json::request_params_json(request);
     let mut words: Vec<String> = vec!["vidcut".into(), "-p".into(), project.display().to_string()];
     words.extend(m.name.split('.').map(cli_name));
     let mut flags = Vec::new();

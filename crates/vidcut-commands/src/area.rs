@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::Value;
 
 use vidcut_project::model::{ClipId, MediaId, RenderJobId};
 use vidcut_project::time::TimeContext;
@@ -200,72 +199,6 @@ pub(crate) fn push_follow(
         && let Some(clip) = &f.clip
     {
         push_clip_ref(clip, out);
-    }
-}
-
-struct TaggedDeserializer<'de> {
-    method: &'de str,
-    params: &'de str,
-}
-
-impl<'de> Deserializer<'de> for TaggedDeserializer<'de> {
-    type Error = serde_json::Error;
-
-    fn deserialize_any<V: serde::de::Visitor<'de>>(
-        self,
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        visitor.visit_map(TaggedMap {
-            method: self.method,
-            params: self.params,
-            step: 0,
-        })
-    }
-
-    serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf option unit unit_struct newtype_struct seq tuple
-        tuple_struct map struct enum identifier ignored_any
-    }
-}
-
-struct TaggedMap<'de> {
-    method: &'de str,
-    params: &'de str,
-    step: u8,
-}
-
-impl<'de> serde::de::MapAccess<'de> for TaggedMap<'de> {
-    type Error = serde_json::Error;
-
-    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
-        &mut self,
-        seed: K,
-    ) -> Result<Option<K::Value>, Self::Error> {
-        let key = match self.step {
-            0 => "method",
-            1 => "params",
-            _ => return Ok(None),
-        };
-        self.step += 1;
-        seed.deserialize(serde::de::value::StrDeserializer::new(key))
-            .map(Some)
-    }
-
-    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
-        &mut self,
-        seed: V,
-    ) -> Result<V::Value, Self::Error> {
-        match self.step {
-            1 => seed.deserialize(serde::de::value::StrDeserializer::new(self.method)),
-            2 => {
-                let mut de = serde_json::Deserializer::from_str(self.params);
-                let value = seed.deserialize(&mut de)?;
-                de.end()?;
-                Ok(value)
-            }
-            _ => Err(serde::de::Error::custom("unexpected map value")),
-        }
     }
 }
 
@@ -527,10 +460,7 @@ impl Request {
         )
     }
 
-    pub(crate) fn parse_tagged<'de, D: Deserializer<'de>>(
-        method: &str,
-        de: D,
-    ) -> Result<Self, D::Error> {
+    pub fn parse_tagged<'de, D: Deserializer<'de>>(method: &str, de: D) -> Result<Self, D::Error> {
         let word = method.split('.').next().unwrap_or_default();
         Ok(match word {
             "media" | "bins" | "proxy" | "pool" | "storyboard" | "analyze" | "raw" | "voices" => {
@@ -551,11 +481,6 @@ impl Request {
             "render" | "export" | "jobs" => Self::Export(ExportCommand::deserialize(de)?),
             _ => Self::Project(ProjectCommand::deserialize(de)?),
         })
-    }
-
-    pub fn parsed(method: &str, params: &str) -> serde_json::Result<Self> {
-        let de = TaggedDeserializer { method, params };
-        Self::parse_tagged(method, de)
     }
 
     pub(crate) fn area(&self) -> &dyn Area {
@@ -619,7 +544,7 @@ impl JsonSchema for Request {
     }
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        let commands: Vec<Value> = [
+        let commands: Vec<_> = [
             ProjectCommand::json_schema,
             MediaCommand::json_schema,
             TimelineCommand::json_schema,
@@ -633,10 +558,7 @@ impl JsonSchema for Request {
         ]
         .into_iter()
         .filter_map(|schema| schema(generator).remove("oneOf"))
-        .filter_map(|commands| match commands {
-            Value::Array(commands) => Some(commands),
-            _ => None,
-        })
+        .filter_map(|commands| commands.as_array().cloned())
         .flatten()
         .collect();
         json_schema!({ "oneOf": commands })

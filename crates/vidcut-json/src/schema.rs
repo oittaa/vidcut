@@ -12,7 +12,10 @@ pub fn protocol_schema() -> &'static Value {
             .name("vidcut-schema".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(|| {
-                serde_json::to_value(schemars::schema_for!(Request)).expect("protocol schema")
+                let mut value =
+                    serde_json::to_value(schemars::schema_for!(Request)).expect("protocol schema");
+                crate::export_override::inline_export_override_schema(&mut value);
+                value
             })
             .expect("schema thread")
             .join()

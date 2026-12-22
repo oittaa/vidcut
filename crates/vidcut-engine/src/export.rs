@@ -2965,15 +2965,16 @@ mod tests {
         p
     }
 
-    fn export_params(out: &Path, set: &[&str], per_clip: bool) -> ExportParams {
-        serde_json::from_value(json!({
+    fn export_params(out: &Path, set: &[ExportOverride], per_clip: bool) -> ExportParams {
+        let mut p: ExportParams = serde_json::from_value(json!({
             "output": out,
             "preset": "h264-master",
-            "set": set,
             "per_clip": per_clip,
             "overwrite": true,
         }))
-        .unwrap()
+        .unwrap();
+        p.set = set.to_vec();
+        p
     }
 
     #[test]
@@ -3020,7 +3021,7 @@ mod tests {
         let p = proxy_project(false, true, false);
         let params = export_params(
             &dir.0.join("out.mov"),
-            &["video.use_proxy_media=true"],
+            &[ExportOverride::VideoUseProxyMedia(true)],
             false,
         );
         let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
@@ -3045,7 +3046,7 @@ mod tests {
         let p = proxy_project(false, true, false);
         let params = export_params(
             &dir.0.join("out.mov"),
-            &["video.use_proxy_media=true"],
+            &[ExportOverride::VideoUseProxyMedia(true)],
             false,
         );
         let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
@@ -3072,7 +3073,7 @@ mod tests {
         let proxy_file = dir.0.join("m1-proxy.mkv");
         std::fs::write(&proxy_file, b"proxy").unwrap();
         let p = proxy_project(false, true, false);
-        let params = export_params(&dir.0, &["video.use_proxy_media=true"], true);
+        let params = export_params(&dir.0, &[ExportOverride::VideoUseProxyMedia(true)], true);
         let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(prepared.proxies_used, vec!["Clip One".to_string()]);
         match &prepared.outputs[0].plan.video[0] {
@@ -3092,7 +3093,7 @@ mod tests {
         let p = proxy_project(false, true, true);
         let params = export_params(
             &dir.0.join("out.mov"),
-            &["video.use_proxy_media=true"],
+            &[ExportOverride::VideoUseProxyMedia(true)],
             false,
         );
         let mut prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
@@ -3320,15 +3321,18 @@ mod tests {
             dir.0.join("V1-0001_Untitled.00000000.exr")
         );
 
-        let no_fc: ExportParams = serde_json::from_value(json!({
+        let mut no_fc: ExportParams = serde_json::from_value(json!({
             "output": dir.0,
             "preset": "openexr",
             "per_clip": true,
             "no_frame_count": true,
-            "set": ["video.first_frame=1", "video.filename_digits=4"],
             "overwrite": true,
         }))
         .unwrap();
+        no_fc.set = vec![
+            ExportOverride::VideoFirstFrame(Some(1)),
+            ExportOverride::VideoFilenameDigits(Some(4)),
+        ];
         assert_eq!(
             prepare(&p, &p.open_sheet(), &no_fc, None, &dir.0)
                 .unwrap()
@@ -3478,16 +3482,16 @@ mod tests {
     #[test]
     fn refuse_written_twice_respects_set_container_and_extensionless_suffix() {
         let dir = TempDir::new("refuse-twice-set");
-        let params: ExportParams = serde_json::from_value(json!({
+        let mut params: ExportParams = serde_json::from_value(json!({
             "output": dir.0.join("Episode 1.2"),
             "preset": "h264-master",
-            "set": ["container=mp4"],
             "suffix": "_v2",
             "more_outputs": [
                 {"container": "mp4", "codec": "h264"},
             ],
         }))
         .unwrap();
+        params.set = vec![ExportOverride::Container(Container::Mp4)];
         assert!(refuse_written_twice(&params).is_err());
     }
 
@@ -3640,13 +3644,16 @@ mod tests {
 
         let dir = TempDir::new("sdr-range-hdr10plus");
         let lights = Lights::default();
-        let params: ExportParams = serde_json::from_value(json!({
+        let mut params: ExportParams = serde_json::from_value(json!({
             "output": dir.0.join("out.mp4"),
             "preset": "h265-master",
-            "set": ["video.hdr=pq", "video.hdr_metadata=hdr10plus"],
             "overwrite": true,
         }))
         .unwrap();
+        params.set = vec![
+            ExportOverride::VideoHdr(vidcut_project::export::HdrMode::Pq),
+            ExportOverride::VideoHdrMetadata(vidcut_project::export::HdrMetadata::Hdr10plus),
+        ];
         for space in [
             TimelineColors::Sdr,
             TimelineColors::P3D65,
@@ -3712,10 +3719,9 @@ mod tests {
     fn describe_reports_estimated_bytes_and_additional_output_data_burn_in() {
         let dir = TempDir::new("describe-est-burn");
         let p = trailing_subtitle_project(true, true);
-        let params: ExportParams = serde_json::from_value(json!({
+        let mut params: ExportParams = serde_json::from_value(json!({
             "output": dir.0.join("out.mov"),
             "preset": "h264-master",
-            "set": ["video.bitrate=8000000", "video.passes=1", "audio.bitrate=192000"],
             "subtitles_as": "burn",
             "overwrite": true,
             "more_outputs": [
@@ -3736,6 +3742,11 @@ mod tests {
             ]
         }))
         .unwrap();
+        params.set = vec![
+            ExportOverride::VideoBitrate(Some(8_000_000)),
+            ExportOverride::VideoPasses(Some(1)),
+            ExportOverride::AudioBitrate(Some(192_000)),
+        ];
         let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let plan = describe(&prepared, &Availability::default());
         let main = &plan.outputs[0];

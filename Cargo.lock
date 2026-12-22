@@ -5576,6 +5576,7 @@ dependencies = [
  "flate2",
  "serde",
  "tempfile",
+ "vidcut-json",
  "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
@@ -5686,7 +5687,6 @@ name = "vidcut-play"
 version = "0.1.0"
 dependencies = [
  "cpal",
- "serde_json",
  "tempfile",
  "vidcut-base",
  "vidcut-log",

@@ -113,7 +113,10 @@ fn main() {
     ];
     sets.extend(rate);
     sets.extend(rest.iter().map(|s| format!("video.{s}")));
-    let sets: Vec<ExportOverride> = sets.iter().map(|s| s.parse().expect("override")).collect();
+    let sets: Vec<ExportOverride> = sets
+        .iter()
+        .map(|s| vidcut_json::parse_export_override(s).expect("override"))
+        .collect();
     apply_overrides(&mut settings, &sets).expect("settings");
     let dir = std::env::temp_dir().join(format!("vidcut-passes-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

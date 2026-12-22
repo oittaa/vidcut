@@ -8,7 +8,9 @@ use vidcut_project::export::metadata::MetadataChoice;
 use vidcut_project::export::notes::{
     AudioNote, Note, SourceNote, SpeechNote, Stage, Tried, UpscaleNote, VideoNote,
 };
-use vidcut_project::export::{Copied, DataBurnIn, ExportSettings, HdrMetadata, HdrMode, Rounded};
+use vidcut_project::export::{
+    Copied, DataBurnIn, ExportOverride, ExportSettings, HdrMetadata, HdrMode, Rounded,
+};
 use vidcut_project::model::{RenderJob, RenderJobId, RenderStatus, TimelineId};
 use vidcut_project::shared::SharedVec;
 
@@ -194,29 +196,12 @@ pub struct ProjectQueue {
     pub jobs: SharedVec<RenderJob>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportNote {
     pub code: String,
     pub message: String,
     #[serde(default)]
-    pub set: Vec<String>,
-}
-
-impl Serialize for ExportNote {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct;
-        let show_set = self.code == "hdr_tone_mapped" || !self.set.is_empty();
-        let mut s = serializer.serialize_struct("ExportNote", if show_set { 3 } else { 2 })?;
-        s.serialize_field("code", &self.code)?;
-        s.serialize_field("message", &self.message)?;
-        if show_set {
-            s.serialize_field("set", &self.set)?;
-        }
-        s.end()
-    }
+    pub set: Vec<ExportOverride>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,7 +392,7 @@ pub struct ExportMediaPlan {
     pub subtitles: Vec<ExportSubtitleFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportTimelinePlan {
     pub preset: Option<String>,
     pub format: String,
@@ -430,7 +415,7 @@ pub struct ExportMediaResult {
     pub subtitles: Vec<ExportSubtitleFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportTimelineResult {
     pub outputs: Vec<TimelineExportOutput>,
     pub notes: Vec<ExportNote>,

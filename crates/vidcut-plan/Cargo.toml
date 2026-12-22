@@ -10,7 +10,6 @@ license.workspace = true
 vidcut-base.workspace = true
 vidcut-project.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 rmp-serde.workspace = true
 schemars.workspace = true
 sha2.workspace = true
@@ -22,6 +21,7 @@ vidcut-commands.workspace = true
 vidcut-json.workspace = true
 vidcut-edit.workspace = true
 vidcut-interop.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

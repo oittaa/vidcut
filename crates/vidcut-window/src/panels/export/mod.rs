@@ -3609,7 +3609,7 @@ fn bypass_line(outputs: &[PlannedOutput]) -> Option<String> {
     })
 }
 
-fn plan_view(ui: &mut egui::Ui, d: &Render) -> Option<Vec<String>> {
+fn plan_view(ui: &mut egui::Ui, d: &Render) -> Option<Vec<ExportOverride>> {
     let mut action = None;
     ui.label(dim("Plan"));
     match &d.plan_result {
@@ -3743,16 +3743,9 @@ fn metadata_line(outputs: &[PlannedOutput]) -> Option<(String, String)> {
     (!kinds.is_empty()).then(|| (kinds.join(" / "), why.join("\n")))
 }
 
-fn keep_hdr(d: &mut Render, set: &[String]) {
-    let Ok(set) = set
-        .iter()
-        .map(|s| s.parse::<ExportOverride>())
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return;
-    };
+fn keep_hdr(d: &mut Render, set: &[ExportOverride]) {
     let mut settings = d.settings.clone();
-    if apply_overrides(&mut settings, &set).is_ok() {
+    if apply_overrides(&mut settings, set).is_ok() {
         d.settings = settings;
         fit_codecs(&mut d.settings);
     }

@@ -25,8 +25,51 @@ fn spans_public_json(spans: &[Span], names: &TrackNames) -> Value {
     )
 }
 
+fn format_step_request_set(v: &mut Value, step: &Step) {
+    if let Some(call) = &step.request
+        && let Some(params) = v.get_mut("request").and_then(|r| r.get_mut("params"))
+    {
+        crate::export_override::format_request_set(&call.0, params);
+    }
+}
+
+fn format_branch_ipc(v: &mut Value, b: &HistoryBranchInfo) {
+    if let Some(steps) = v.get_mut("steps").and_then(Value::as_array_mut) {
+        for (sv, step) in steps.iter_mut().zip(&b.steps) {
+            format_step_request_set(sv, step);
+        }
+    }
+    if let Some(branches) = v.get_mut("branches").and_then(Value::as_array_mut) {
+        for (bv, br) in branches.iter_mut().zip(&b.branches) {
+            format_branch_ipc(bv, br);
+        }
+    }
+}
+
+fn parse_step_request_set(v: &mut Value) -> Result<()> {
+    if let Some(req) = v.get_mut("request") {
+        crate::export_override::parse_request_set_in_value(req)?;
+    }
+    Ok(())
+}
+
+fn parse_history_get_ipc(v: &mut Value) -> Result<()> {
+    if let Some(steps) = v.get_mut("steps").and_then(Value::as_array_mut) {
+        for sv in steps {
+            parse_step_request_set(sv)?;
+        }
+    }
+    if let Some(branches) = v.get_mut("branches").and_then(Value::as_array_mut) {
+        for bv in branches {
+            parse_history_get_ipc(bv)?;
+        }
+    }
+    Ok(())
+}
+
 fn step_public_json(step: &Step, names: &TrackNames) -> Value {
     let mut v = serde_json::to_value(step).unwrap_or_default();
+    format_step_request_set(&mut v, step);
     if !step.spans.is_empty() {
         v["spans"] = spans_public_json(&step.spans, names);
     }
@@ -191,7 +234,22 @@ pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
             serde_json::to_value(a).unwrap_or_default()
         }
         ProjectAnswer::HistoryRestore(a) => serde_json::to_value(a).unwrap_or_default(),
-        ProjectAnswer::HistoryGet(a) => serde_json::to_value(a).unwrap_or_default(),
+        ProjectAnswer::HistoryGet(a) => {
+            let mut v = serde_json::to_value(a).unwrap_or_default();
+            if let HistoryGetAnswer::Full(full) = a {
+                if let Some(steps) = v.get_mut("steps").and_then(Value::as_array_mut) {
+                    for (sv, s) in steps.iter_mut().zip(&full.steps) {
+                        format_step_request_set(sv, &s.step);
+                    }
+                }
+                if let Some(branches) = v.get_mut("branches").and_then(Value::as_array_mut) {
+                    for (bv, b) in branches.iter_mut().zip(&full.branches) {
+                        format_branch_ipc(bv, b);
+                    }
+                }
+            }
+            v
+        }
         ProjectAnswer::Apply(a) => encode_apply_ipc(a),
         ProjectAnswer::ProjectOpen(a) => serde_json::to_value(a).unwrap_or_default(),
         ProjectAnswer::Schema(method) => serde_json::to_value(method).unwrap_or_default(),
@@ -202,7 +260,17 @@ pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
 
 pub fn to_public_json(a: &ProjectAnswer, names: &TrackNames) -> Value {
     match a {
-        ProjectAnswer::Get(p) => serde_json::to_value(p.named()).unwrap_or_default(),
+        ProjectAnswer::Get(p) => {
+            let mut v = serde_json::to_value(p.named()).unwrap_or_default();
+            if let Some(queue) = v.get_mut("queue").and_then(Value::as_array_mut) {
+                for (jv, job) in queue.iter_mut().zip(p.queue.iter()) {
+                    if let Some(ev) = jv.get_mut("export") {
+                        crate::export_override::format_export_params_set(ev, &job.export);
+                    }
+                }
+            }
+            v
+        }
         ProjectAnswer::Schema(method) => {
             crate::schema::schema_for_method(method.as_deref()).unwrap_or_default()
         }
@@ -383,6 +451,8 @@ pub fn from_ipc_json(method: &str, value: Value) -> Result<ProjectAnswer> {
             ProjectAnswer::HistoryRestore(serde_json::from_value(value).map_err(json_err)?)
         }
         "history.get" => {
+            let mut value = value;
+            parse_history_get_ipc(&mut value)?;
             ProjectAnswer::HistoryGet(serde_json::from_value(value).map_err(json_err)?)
         }
         "apply" => ProjectAnswer::Apply(decode_apply_ipc(value)?),
