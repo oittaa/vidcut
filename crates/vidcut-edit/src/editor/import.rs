@@ -5,8 +5,6 @@ use vidcut_project::model::{
     ColorGroupId, MarkerId, MediaId, SheetId, Timed, TimelineId, TransitionId,
 };
 
-use serde_json::Value;
-
 use crate::{ops, validate};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ImportMode, OneOrMany};
@@ -30,7 +28,7 @@ use vidcut_project::lookup;
 #[derive(Default)]
 pub(super) struct Import<'a> {
     pub(super) path: Option<&'a Path>,
-    pub(super) doc: Option<&'a Value>,
+    pub(super) doc: Option<&'a str>,
     pub(super) mode: ImportMode,
     pub(super) bin: &'a str,
     pub(super) name: Option<&'a str>,
@@ -1329,10 +1327,7 @@ pub(super) fn import_timeline(
             let text = file.text.clone();
             (text, Some(file))
         }
-        (None, Some(doc)) => {
-            let text = serde_json::to_string(doc).map_err(|e| Error::usage(e.to_string()))?;
-            (text, None)
-        }
+        (None, Some(doc)) => (doc.to_string(), None),
         _ => {
             return Err(
                 Error::usage("timeline.import needs exactly one of `path` and `otio`").into(),

@@ -234,15 +234,14 @@ fn print_color(c: Option<&ColorChoice>) {
 
 fn print_metadata(m: Option<&MetadataChoice>) {
     let Some(m) = m else { return };
-    let v = serde_json::to_value(m).unwrap_or_default();
-    if !vidcut_project::export::metadata::shown(&v) {
+    if !vidcut_project::export::metadata::shown(m) {
         return;
     }
     println!(
         "    HDR metadata: {}",
-        vidcut_project::export::metadata::words(&v)
+        vidcut_project::export::metadata::words(m)
     );
-    for line in vidcut_project::export::metadata::graded_drops(&v) {
+    for line in vidcut_project::export::metadata::graded_drops(m) {
         println!("    {line}");
     }
 }

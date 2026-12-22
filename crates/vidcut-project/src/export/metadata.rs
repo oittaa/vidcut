@@ -624,17 +624,13 @@ impl MetadataChoice {
     }
 }
 
-pub fn words(m: &serde_json::Value) -> String {
+pub fn words(m: &MetadataChoice) -> String {
     let mut parts = Vec::new();
-    if let Ok(d) = serde_json::from_value::<crate::model::MasteringDisplay>(m["mastering"].clone())
-    {
-        parts.push(describe_mastering(&d));
+    if let Some(d) = &m.mastering {
+        parts.push(describe_mastering(d));
     }
-    if m["light"].is_object() {
-        parts.push(format!(
-            "MaxCLL {}, MaxFALL {}",
-            m["light"]["max_cll"], m["light"]["max_fall"]
-        ));
+    if let Some(l) = &m.light {
+        parts.push(format!("MaxCLL {}, MaxFALL {}", l.max_cll, l.max_fall));
     } else if says(m, FROM_OUTPUT) {
         parts.push("MaxCLL and MaxFALL from the output frames".into());
     }
@@ -643,10 +639,15 @@ pub fn words(m: &serde_json::Value) -> String {
     } else {
         format!("HDR10: {}", parts.join(", "))
     };
-    let mode = m["mode"].as_str().unwrap_or_default();
     for (kept, name) in [
-        (matches!(mode, "hdr10plus" | "all"), "HDR10+"),
-        (matches!(mode, "dolby_vision" | "all"), "Dolby Vision"),
+        (
+            matches!(m.mode, HdrMetadata::Hdr10plus | HdrMetadata::All),
+            "HDR10+",
+        ),
+        (
+            matches!(m.mode, HdrMetadata::DolbyVision | HdrMetadata::All),
+            "Dolby Vision",
+        ),
     ] {
         if kept {
             if !words.is_empty() {
@@ -661,24 +662,22 @@ pub fn words(m: &serde_json::Value) -> String {
     words
 }
 
-fn says(m: &serde_json::Value, line: &str) -> bool {
-    m["why"]
-        .as_array()
-        .is_some_and(|why| why.iter().any(|w| w == line))
+fn says(m: &MetadataChoice, line: &str) -> bool {
+    m.why.iter().any(|w| w == line)
 }
 
-fn graded(m: &serde_json::Value) -> bool {
+fn graded(m: &MetadataChoice) -> bool {
     says(m, GRADED)
 }
 
-pub fn graded_drops(m: &serde_json::Value) -> Vec<&'static str> {
+pub fn graded_drops(m: &MetadataChoice) -> Vec<&'static str> {
     (GRADED_DROPS.into_iter())
         .filter(|line| says(m, line))
         .collect()
 }
 
-pub fn shown(m: &serde_json::Value) -> bool {
-    m.is_object() && (m["mode"].as_str() != Some("none") || graded(m))
+pub fn shown(m: &MetadataChoice) -> bool {
+    m.mode != HdrMetadata::None || graded(m)
 }
 
 #[cfg(test)]

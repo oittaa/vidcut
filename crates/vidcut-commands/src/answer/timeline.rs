@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use vidcut_project::lookup::multicam::SyncRow;
+use vidcut_project::model::Generator;
 use vidcut_project::model::{
     AnyTrackId, BusId, BusOrTrack, BusSend, ClipId, CueId, DuckDetect, EffectsOrder, GroupRow,
     Insert, KeyHolder, Marker, MarkerId, Marks, MediaId, OfflineRef, RenderRange, StillId,
@@ -310,7 +310,7 @@ pub struct PlacedClip {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generator: Option<Value>,
+    pub generator: Option<Generator>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adjustment: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

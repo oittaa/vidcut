@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use vidcut_base::Error;
 use vidcut_project::export::color::ColorChoice;
 use vidcut_project::export::metadata::MetadataChoice;
@@ -126,13 +125,13 @@ impl JobDetails {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct JobReport {
     pub id: JobId,
     pub kind: JobKind,
     pub title: String,
     pub origin: String,
-    pub params: Value,
+    pub params: Box<crate::Request>,
     pub state: JobState,
     pub outputs: Vec<JobOutput>,
     pub output: usize,
@@ -141,25 +140,19 @@ pub struct JobReport {
     pub pass: u8,
     pub passes: u8,
     pub measuring: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<Stage>,
     pub progress: f64,
     pub elapsed: f64,
     pub eta: Option<f64>,
     pub started: f64,
     pub finished: Option<f64>,
-    pub result: Option<Value>,
+    pub result: Option<Box<crate::Response>>,
     pub error: Option<Error>,
     pub details: JobDetails,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render: Option<RenderJobId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<TimelineId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<(i64, i64)>,
-    #[serde(default)]
     pub rewindable: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<ExportNote>,
 }
 
@@ -388,7 +381,7 @@ pub struct PlannedOutput {
     pub color: Option<ColorChoice>,
     pub metadata: Option<MetadataChoice>,
     pub estimated_bytes: u64,
-    pub plan: Value,
+    pub plan: Box<vidcut_plan::render::RenderPlan>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subtitle_streams: Vec<SubtitleStreamInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -443,17 +436,12 @@ pub struct ExportTimelineResult {
     pub notes: Vec<ExportNote>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExportStartAnswer {
     Media(Box<ExportMediaResult>),
     Timeline(ExportTimelineResult),
     Job(Box<JobReport>),
-    Queued {
-        job: JobId,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        notes: Vec<ExportNote>,
-    },
+    Queued { job: JobId, notes: Vec<ExportNote> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

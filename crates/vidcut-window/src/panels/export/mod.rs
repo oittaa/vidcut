@@ -2,15 +2,12 @@ pub(crate) mod export_page;
 pub(crate) mod thumbnail_timeline;
 
 use crate::bridge::{GuiChange, GuiState};
-use std::path::{Path, PathBuf};
-use vidcut_commands::GuiPanel;
-use vidcut_project::model::SheetId;
-
 use eframe::egui::{self, RichText};
-use serde_json::Value;
+use std::path::{Path, PathBuf};
 use vidcut_commands::{
-    ExportCommand, ImportMode, MediaAdd, MediaCommand, PresetsSave, ProjectCommand, Request,
-    TimelineCommand, TimelineImport,
+    AutoPicks, EncodersListAnswer, ExportAnswer, ExportCommand, ExportMediaPlan, ExportPlanAnswer,
+    GuiPanel, ImportMode, MediaAdd, MediaCommand, PlannedEncoder, PlannedOutput, PlannedPasses,
+    PresetsSave, ProjectCommand, Request, TimelineCommand, TimelineImport,
 };
 use vidcut_project::export::notes::SpeechNote;
 use vidcut_project::export::{
@@ -19,7 +16,7 @@ use vidcut_project::export::{
     MoreOutput, MoreRefused, Multipass, OutputTrack, SubtitlesAs, UniqueAs, VideoCodec,
     VideoSettings, apply_overrides, validate,
 };
-use vidcut_project::model::{Bus, RenderJobId, SubtitleTrackRef, TrackView};
+use vidcut_project::model::{Bus, RenderJobId, SheetId, SubtitleTrackRef, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
@@ -66,7 +63,7 @@ const DISK_CACHE_CAP: usize = 16;
 pub(crate) struct ExportUi {
     presets: Vec<PresetInfo>,
     presets_ask: Option<Ask>,
-    encodable: Value,
+    encodable: Option<EncodersListAnswer>,
     encodable_ask: Option<Ask>,
     quick: Option<Quick>,
     render: Option<Box<Render>>,
@@ -403,7 +400,7 @@ pub(crate) struct Render {
     pub(crate) picking: Option<Picked>,
     plan: Option<Ask>,
     planned: Option<(std::result::Result<ExportParams, String>, u64)>,
-    pub(crate) plan_result: Option<std::result::Result<Value, String>>,
+    pub(crate) plan_result: Option<std::result::Result<ExportPlanAnswer, String>>,
     pub(crate) error: Option<String>,
     pub(crate) save: Option<SavePreset>,
     pub(crate) preset_io: Option<PresetTransfer>,
@@ -516,8 +513,12 @@ fn more_refused(why: vidcut_project::export::MoreRefused) -> &'static str {
     }
 }
 
-fn usual_profile(c: VideoCodec, planned: &Value) -> String {
-    match c.fixed_profile().or(planned["profile"].as_str()) {
+fn usual_profile(c: VideoCodec, planned: Option<&PlannedEncoder>) -> String {
+    let profile = match planned {
+        Some(PlannedEncoder::Ready { profile, .. }) => profile.as_deref(),
+        _ => None,
+    };
+    match c.fixed_profile().or(profile) {
         Some(p) => format!("default ({p})"),
         None => "default".to_string(),
     }
@@ -571,18 +572,6 @@ fn multipass_name(m: Multipass) -> &'static str {
     match m {
         Multipass::Quarter => "quarter",
         Multipass::Full => "full",
-    }
-}
-
-fn hdr_metadata_from_str(s: &str) -> Option<HdrMetadata> {
-    match s {
-        "auto" => Some(HdrMetadata::Auto),
-        "static" => Some(HdrMetadata::Static),
-        "hdr10plus" => Some(HdrMetadata::Hdr10plus),
-        "dolby_vision" => Some(HdrMetadata::DolbyVision),
-        "all" => Some(HdrMetadata::All),
-        "none" => Some(HdrMetadata::None),
-        _ => None,
     }
 }
 
@@ -1343,9 +1332,9 @@ impl ExportUi {
                 Ok(r) => {
                     self.encodable = match r.result {
                         vidcut_commands::Answer::Project(
-                            vidcut_commands::ProjectAnswer::EncodersList(a),
-                        ) => serde_json::to_value(a).unwrap_or_default(),
-                        _ => Value::Null,
+                            vidcut_commands::ProjectAnswer::EncodersList(e),
+                        ) => Some(*e),
+                        _ => None,
                     };
                 }
                 Err(e) => out.say = Some(format!("encoders: {}", e.message)),
@@ -2080,15 +2069,13 @@ impl ExportUi {
             && let Some(r) = ask.take()
         {
             d.plan = None;
-            d.plan_result = Some(
-                r.map(|r| match r.result {
-                    vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Plan(p)) => {
-                        serde_json::to_value(p).unwrap_or_default()
-                    }
-                    _ => Value::Null,
-                })
-                .map_err(|e| e.message),
-            );
+            d.plan_result = Some(match r {
+                Ok(r) => match r.result {
+                    vidcut_commands::Answer::Export(ExportAnswer::Plan(p)) => Ok(*p),
+                    _ => Err("unexpected plan response".to_string()),
+                },
+                Err(e) => Err(e.message),
+            });
         }
         if d.plan.is_some() {
             return;
@@ -3598,29 +3585,23 @@ fn mib(bytes: u64) -> String {
     format!("{:.0} MiB", bytes as f64 / (1024.0 * 1024.0))
 }
 
-fn bypass_line(outputs: &[Value]) -> Option<String> {
-    let notes: Vec<&Value> = outputs
-        .iter()
-        .map(|o| &o["bypass"])
-        .filter(|b| !b.is_null())
-        .collect();
+fn bypass_line(outputs: &[PlannedOutput]) -> Option<String> {
+    let notes: Vec<_> = outputs.iter().filter_map(|o| o.bypass.as_ref()).collect();
     if notes.is_empty() {
         return None;
     }
-    let up_to: i64 = notes.iter().filter_map(|b| b["up_to"].as_i64()).sum();
+    let up_to: i64 = notes.iter().map(|b| b.up_to).sum();
     if up_to > 0 {
         return Some(format!("copies up to {up_to} frames"));
     }
-    let refused = |b: &&Value| {
-        let r = &b["refused"][0];
-        let name = Path::new(r["path"].as_str()?)
-            .file_name()?
-            .to_string_lossy();
-        Some(format!("{name}: {}", r["why"].as_str()?))
+    let refused = |b: &&vidcut_commands::PlannedBypass| {
+        let r = b.refused.first()?;
+        let name = r.path.file_name()?.to_string_lossy();
+        Some(format!("{name}: {}", r.why))
     };
     let why = notes
         .iter()
-        .find_map(|b| b["why_not"].as_str().map(String::from))
+        .find_map(|b| b.why_not.clone())
         .or_else(|| notes.iter().find_map(refused));
     Some(match why {
         Some(why) => format!("copies nothing: {why}"),
@@ -3638,34 +3619,35 @@ fn plan_view(ui: &mut egui::Ui, d: &Render) -> Option<Vec<String>> {
         Some(Err(e)) => {
             ui.label(RichText::new(e).color(theme::colors().error));
         }
-        Some(Ok(plan)) => {
-            match &plan["video_encoder"] {
-                Value::Null => {}
-                v if v.get("error").is_some() => {
+        Some(Ok(ExportPlanAnswer::Timeline(_))) => {}
+        Some(Ok(ExportPlanAnswer::Media(plan))) => {
+            match plan.video_encoder.as_ref() {
+                None => {}
+                Some(PlannedEncoder::Failed { error }) => {
                     ui.label(
-                        RichText::new(format!(
-                            "video encoder unavailable: {}",
-                            v["error"].as_str().unwrap_or_default()
-                        ))
-                        .color(theme::colors().error),
+                        RichText::new(format!("video encoder unavailable: {error}"))
+                            .color(theme::colors().error),
                     );
                 }
-                v => {
+                Some(PlannedEncoder::Ready {
+                    name,
+                    pixel,
+                    device,
+                    ..
+                }) => {
                     ui.label(format!(
-                        "video: {} ({}){}",
-                        v["name"].as_str().unwrap_or_default(),
-                        v["pixel"].as_str().unwrap_or_default(),
-                        v["device"]
-                            .as_str()
+                        "video: {name} ({pixel}){}",
+                        device
+                            .as_deref()
                             .map(|d| format!(" on {d}"))
                             .unwrap_or_default()
                     ));
                 }
             }
-            let outputs: &[Value] = plan["outputs"].as_array().map_or(&[], Vec::as_slice);
+            let outputs: &[PlannedOutput] = &plan.outputs;
             if let Some(line) = outputs
                 .iter()
-                .find_map(|o| o["rounded"]["message"].as_str())
+                .find_map(|o| o.rounded.as_ref().map(|r| r.message.as_str()))
             {
                 ui.label(dim(line));
             }
@@ -3675,53 +3657,49 @@ fn plan_view(ui: &mut egui::Ui, d: &Render) -> Option<Vec<String>> {
             if let Some(line) = metadata_line(outputs) {
                 ui.label(dim(line.0));
             }
-            let files: Vec<(&Value, &Value)> = (outputs.iter())
+            let files: Vec<(&Path, i64, Option<&PlannedEncoder>)> = outputs
+                .iter()
                 .flat_map(|o| {
-                    let more = o["more"].as_array().into_iter().flatten();
-                    std::iter::once(o).chain(more).map(|f| (f, &o["frames"]))
+                    let first =
+                        std::iter::once((o.path.as_path(), o.frames, None::<&PlannedEncoder>));
+                    let more = o
+                        .more
+                        .iter()
+                        .map(|m| (m.path.as_path(), o.frames, m.video_encoder.as_ref()));
+                    first.chain(more)
                 })
                 .collect();
-            let frames: i64 = outputs.iter().filter_map(|o| o["frames"].as_i64()).sum();
+            let frames: i64 = outputs.iter().map(|o| o.frames).sum();
             ui.label(format!("{} file(s), {frames} frames", files.len()));
             if let Some(line) = bypass_line(outputs) {
                 ui.label(dim(line));
             }
-            for (f, frames) in files.iter().take(4) {
-                let path = f["path"].as_str().unwrap_or_default();
-                ui.label(dim(format!("{path}  ({frames} frames)")));
-                if let Some(e) = f["video_encoder"]["error"].as_str() {
-                    let line = format!("video encoder unavailable: {e}");
+            for (path, frames, enc) in files.iter().take(4) {
+                ui.label(dim(format!("{}  ({frames} frames)", path.display())));
+                if let Some(PlannedEncoder::Failed { error }) = enc {
+                    let line = format!("video encoder unavailable: {error}");
                     ui.label(RichText::new(line).color(theme::colors().error));
                 }
             }
             if files.len() > 4 {
                 ui.label(dim(format!("… and {} more", files.len() - 4)));
             }
-            for note in plan["notes"].as_array().into_iter().flatten() {
-                if note["code"] == "subtitles_cut_off" {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        note["message"].as_str().unwrap_or_default(),
-                    );
+            for note in &plan.notes {
+                if note.code == "subtitles_cut_off" {
+                    ui.colored_label(ui.visuals().warn_fg_color, &note.message);
                     continue;
                 }
-                if note["code"] == "proxy_media" {
-                    ui.label(dim(note["message"].as_str().unwrap_or_default()));
+                if note.code == "proxy_media" {
+                    ui.label(dim(&note.message));
                     continue;
                 }
-                if note["code"] != "hdr_tone_mapped" {
+                if note.code != "hdr_tone_mapped" {
                     continue;
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(dim(note["message"].as_str().unwrap_or_default()));
-                    let set: Vec<String> = note["set"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|s| s.as_str().map(String::from))
-                        .collect();
-                    if !set.is_empty() && ui.small_button("Export HDR").clicked() {
-                        action = Some(set);
+                    ui.label(dim(&note.message));
+                    if !note.set.is_empty() && ui.small_button("Export HDR").clicked() {
+                        action = Some(note.set.clone());
                     }
                 });
             }
@@ -3730,52 +3708,36 @@ fn plan_view(ui: &mut egui::Ui, d: &Render) -> Option<Vec<String>> {
     action
 }
 
-fn color_line(outputs: &[Value]) -> Option<(String, String)> {
+fn color_line(outputs: &[PlannedOutput]) -> Option<(String, String)> {
     let mut kinds: Vec<String> = Vec::new();
     let mut why = Vec::new();
-    for c in outputs
-        .iter()
-        .map(|o| &o["color"])
-        .filter(|c| c.is_object())
-    {
-        let range = match c["hdr"].as_str() {
-            Some("pq") => "HDR (PQ)",
-            Some("hlg") => "HDR (HLG)",
+    for c in outputs.iter().filter_map(|o| o.color.as_ref()) {
+        let range = match c.hdr {
+            HdrMode::Pq => "HDR (PQ)",
+            HdrMode::Hlg => "HDR (HLG)",
             _ => "SDR",
         };
-        let kind = format!("{range}, {}-bit", c["bit_depth"]);
+        let kind = format!("{range}, {}-bit", c.bit_depth);
         if !kinds.contains(&kind) {
             kinds.push(kind);
-            why.extend(
-                c["why"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|w| w.as_str().map(String::from)),
-            );
+            why.extend(c.why.iter().cloned());
         }
     }
     (!kinds.is_empty()).then(|| (kinds.join(" / "), why.join("\n")))
 }
 
-fn metadata_line(outputs: &[Value]) -> Option<(String, String)> {
+fn metadata_line(outputs: &[PlannedOutput]) -> Option<(String, String)> {
     let mut kinds: Vec<String> = Vec::new();
     let mut why = Vec::new();
     for m in outputs
         .iter()
-        .map(|o| &o["metadata"])
+        .filter_map(|o| o.metadata.as_ref())
         .filter(|m| vidcut_project::export::metadata::shown(m))
     {
         let words = vidcut_project::export::metadata::words(m);
         if !kinds.contains(&words) {
             kinds.push(words);
-            why.extend(
-                m["why"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|w| w.as_str().map(String::from)),
-            );
+            why.extend(m.why.iter().cloned());
         }
     }
     (!kinds.is_empty()).then(|| (kinds.join(" / "), why.join("\n")))
@@ -3796,7 +3758,12 @@ fn keep_hdr(d: &mut Render, set: &[String]) {
     }
 }
 
-fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: String) {
+fn passes_row(
+    ui: &mut egui::Ui,
+    v: &mut VideoSettings,
+    planned: Option<&PlannedEncoder>,
+    auto: String,
+) {
     use vidcut_project::export::{FirstPass, Multipass};
     let label = |p: Option<u8>| match p {
         None => auto.clone(),
@@ -3810,9 +3777,12 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
         [None, Some(1), Some(2)],
         label,
     );
-    let kind = planned["passes"]["kind"].as_str();
-    let first_pass = (kind == Some("two_runs") && planned["name"] != "libsvtav1")
-        || (planned.is_null() && v.first_pass == FirstPass::Full);
+    let ready = match planned {
+        Some(PlannedEncoder::Ready { name, passes, .. }) => Some((name.as_str(), *passes)),
+        _ => None,
+    };
+    let first_pass = matches!(ready, Some((name, PlannedPasses::TwoRuns { .. })) if name != "libsvtav1")
+        || (ready.is_none() && v.first_pass == FirstPass::Full);
     if first_pass {
         ui.label(dim("first pass"));
         crate::controls::dialog::pick(
@@ -3823,7 +3793,7 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
             |f| first_pass_name(f).to_string(),
         );
     }
-    if kind == Some("two_inside") {
+    if matches!(ready, Some((_, PlannedPasses::TwoInside))) {
         ui.label(dim("first look"));
         crate::controls::dialog::pick(
             ui,
@@ -3833,10 +3803,7 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
             |m| multipass_name(m).to_string(),
         );
     }
-    if planned["name"]
-        .as_str()
-        .is_some_and(|n| n.ends_with("_nvenc"))
-    {
+    if matches!(ready, Some((name, _)) if name.ends_with("_nvenc")) {
         ui.label(dim("lookahead"));
         let mut n = v
             .lookahead
@@ -3851,14 +3818,9 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
     }
 }
 
-fn auto_label(picked: &Value, setting: &str, show: impl Fn(&Value) -> Option<String>) -> String {
+fn auto_label_of<T>(items: &[T], show: impl Fn(&T) -> Option<String>) -> String {
     let mut picks: Vec<String> = Vec::new();
-    for p in picked[setting]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(show)
-    {
+    for p in items.iter().filter_map(show) {
         if !picks.contains(&p) {
             picks.push(p);
         }
@@ -3869,16 +3831,19 @@ fn auto_label(picked: &Value, setting: &str, show: impl Fn(&Value) -> Option<Str
     }
 }
 
-fn why_video(can: &Value, codec: VideoCodec, encoder: EncoderChoice) -> Option<String> {
-    can["video"][video_codec_name(codec)][encoder_name(encoder)]
-        .as_str()
-        .map(String::from)
+fn why_video(
+    can: Option<&EncodersListAnswer>,
+    codec: VideoCodec,
+    encoder: EncoderChoice,
+) -> Option<String> {
+    can?.video
+        .get(video_codec_name(codec))?
+        .get(encoder_name(encoder))?
+        .clone()
 }
 
-fn why_audio(can: &Value, codec: AudioCodec) -> Option<String> {
-    can["audio"][audio_codec_name(codec)]
-        .as_str()
-        .map(String::from)
+fn why_audio(can: Option<&EncodersListAnswer>, codec: AudioCodec) -> Option<String> {
+    can?.audio.get(audio_codec_name(codec))?.clone()
 }
 
 fn choice<T: PartialEq>(
@@ -4108,12 +4073,16 @@ fn format_row(ui: &mut egui::Ui, d: &mut Render) {
     });
 }
 
-pub(crate) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
+pub(crate) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: Option<&EncodersListAnswer>) {
     let k = d.output_tab.saturating_sub(1);
-    let planned = (d.plan_result.as_ref())
+    let planned = d
+        .plan_result
+        .as_ref()
         .and_then(|r| r.as_ref().ok())
-        .map(|p| p["outputs"][0]["more"][k]["video_encoder"].clone())
-        .unwrap_or_default();
+        .and_then(|p| match p {
+            ExportPlanAnswer::Media(m) => m.outputs.first()?.more.get(k)?.video_encoder.as_ref(),
+            ExportPlanAnswer::Timeline(_) => None,
+        });
     let Some(m) = d.more.get_mut(k) else {
         return;
     };
@@ -4149,7 +4118,7 @@ pub(crate) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
         });
         if fixed_format(m.codec) {
             crate::controls::dialog::row(ui, "Type", |ui| {
-                let usual = usual_profile(m.codec, &planned);
+                let usual = usual_profile(m.codec, planned);
                 egui::ComboBox::from_id_salt("export-more-profile")
                     .selected_text(m.profile.clone().unwrap_or(usual.clone()))
                     .show_ui(ui, |ui| {
@@ -4161,9 +4130,9 @@ pub(crate) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
             });
         } else {
             crate::controls::dialog::row(ui, "Encoder", |ui| {
-                let auto = match planned["kind"].as_str() {
-                    Some(k) => format!("auto ({k})"),
-                    None => "auto".to_string(),
+                let auto = match planned {
+                    Some(PlannedEncoder::Ready { kind, .. }) => format!("auto ({kind})"),
+                    _ => "auto".to_string(),
                 };
                 let encoder = |e: &EncoderChoice| match e {
                     EncoderChoice::Auto => auto.clone(),
@@ -4216,20 +4185,27 @@ pub(crate) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
 pub(crate) fn video_tab(
     ui: &mut egui::Ui,
     d: &mut Render,
-    can: &Value,
+    can: Option<&EncodersListAnswer>,
     size: (u32, u32),
     fps: f64,
 ) {
-    let plan = d.plan_result.as_ref().and_then(|r| r.as_ref().ok());
-    let planned = plan.map(|p| p["video_encoder"].clone()).unwrap_or_default();
-    let picked = plan.map(|p| p["auto"].clone()).unwrap_or_default();
+    let plan: Option<&ExportMediaPlan> = d
+        .plan_result
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .and_then(|p| match p {
+            ExportPlanAnswer::Media(m) => Some(m.as_ref()),
+            ExportPlanAnswer::Timeline(_) => None,
+        });
+    let planned: Option<PlannedEncoder> = plan.and_then(|p| p.video_encoder.clone());
+    let picked: Option<AutoPicks> = plan.and_then(|p| p.auto.clone());
     let mut drops: Vec<&str> = Vec::new();
-    for o in plan
-        .and_then(|p| p["outputs"].as_array())
+    for m in plan
         .into_iter()
-        .flatten()
+        .flat_map(|p| p.outputs.iter())
+        .filter_map(|o| o.metadata.as_ref())
     {
-        for line in vidcut_project::export::metadata::graded_drops(&o["metadata"]) {
+        for line in vidcut_project::export::metadata::graded_drops(m) {
             if !drops.contains(&line) {
                 drops.push(line);
             }
@@ -4267,7 +4243,9 @@ pub(crate) fn video_tab(
                 });
         });
         crate::controls::dialog::row(ui, "Encoder", |ui| {
-            let auto = auto_label(&picked, "encoder", |e| e.as_str().map(String::from));
+            let auto = auto_label_of(picked.as_ref().map_or(&[], |p| p.encoder.as_slice()), |e| {
+                Some(e.clone())
+            });
             let encoder = |e: &EncoderChoice| match e {
                 EncoderChoice::Auto => auto.clone(),
                 _ => encoder_name(*e).to_string(),
@@ -4361,13 +4339,15 @@ pub(crate) fn video_tab(
             }
         }
         if v.bitrate.is_some() && !fixed_format(v.codec) {
-            let auto = auto_label(&picked, "passes", |p| {
-                p["kind"].as_str().map(|k| match k {
-                    "one" => "1".to_string(),
-                    _ => "2".to_string(),
+            let auto = auto_label_of(picked.as_ref().map_or(&[], |p| p.passes.as_slice()), |p| {
+                Some(match p {
+                    PlannedPasses::One => "1".to_string(),
+                    PlannedPasses::TwoRuns { .. } | PlannedPasses::TwoInside => "2".to_string(),
                 })
             });
-            crate::controls::dialog::row(ui, "Passes", |ui| passes_row(ui, v, &planned, auto));
+            crate::controls::dialog::row(ui, "Passes", |ui| {
+                passes_row(ui, v, planned.as_ref(), auto)
+            });
         }
         if per_clip {
             crate::controls::dialog::row(ui, "", |ui| {
@@ -4419,7 +4399,7 @@ pub(crate) fn video_tab(
         let levels_before = v.compression_levels();
         if !options.is_empty() {
             crate::controls::dialog::row(ui, "Profile", |ui| {
-                let usual = usual_profile(v.codec, &planned);
+                let usual = usual_profile(v.codec, planned.as_ref());
                 egui::ComboBox::from_id_salt("export-profile")
                     .selected_text(v.profile.clone().unwrap_or(usual.clone()))
                     .show_ui(ui, |ui| {
@@ -4448,7 +4428,10 @@ pub(crate) fn video_tab(
         }
         if !fixed_format(v.codec) {
             crate::controls::dialog::row(ui, "Bit Depth", |ui| {
-                let auto = auto_label(&picked, "bit_depth", |b| b.as_u64().map(|b| b.to_string()));
+                let auto = auto_label_of(
+                    picked.as_ref().map_or(&[], |p| p.bit_depth.as_slice()),
+                    |b| Some(b.to_string()),
+                );
                 egui::ComboBox::from_id_salt("export-depth")
                     .selected_text(v.bit_depth.map_or(auto.clone(), |b| b.to_string()))
                     .show_ui(ui, |ui| {
@@ -4493,12 +4476,17 @@ pub(crate) fn video_tab(
         .default_open(false)
         .show_unindented(ui, |ui| {
             crate::controls::dialog::form(ui, "export-video-advanced-form", |ui| {
-                video_advanced(ui, v, &picked, &planned, &drops)
+                video_advanced(ui, v, picked.as_ref(), planned.as_ref(), &drops)
             });
         });
 }
 
-fn automatic_hdr_rows(ui: &mut egui::Ui, v: &mut VideoSettings, picked: &Value, drops: &[&str]) {
+fn automatic_hdr_rows(
+    ui: &mut egui::Ui,
+    v: &mut VideoSettings,
+    picked: Option<&AutoPicks>,
+    drops: &[&str],
+) {
     use vidcut_project::export::HdrMetadata as M;
     let kind = |m: M| match m {
         M::Auto => "auto",
@@ -4508,10 +4496,8 @@ fn automatic_hdr_rows(ui: &mut egui::Ui, v: &mut VideoSettings, picked: &Value, 
         M::All => "HDR10 + HDR10+ + DV",
         M::None => "none",
     };
-    let auto = auto_label(picked, "metadata", |m| {
-        m.as_str()
-            .and_then(hdr_metadata_from_str)
-            .map(|m| kind(m).to_string())
+    let auto = auto_label_of(picked.map_or(&[], |p| p.metadata.as_slice()), |m| {
+        Some(kind(*m).to_string())
     });
     let label = |m: M| match m {
         M::Auto => auto.clone(),
@@ -4636,17 +4622,19 @@ fn manual_hdr_rows(
 fn video_advanced(
     ui: &mut egui::Ui,
     v: &mut VideoSettings,
-    picked: &Value,
-    planned: &Value,
+    picked: Option<&AutoPicks>,
+    planned: Option<&PlannedEncoder>,
     drops: &[&str],
 ) {
     if vidcut_project::export::color::carries_hdr(v.codec) {
-        let range = |h: &str| match h {
-            "pq" => "HDR (PQ)",
-            "hlg" => "HDR (HLG)",
+        let range = |h: HdrMode| match h {
+            HdrMode::Pq => "HDR (PQ)",
+            HdrMode::Hlg => "HDR (HLG)",
             _ => "SDR",
         };
-        let auto = auto_label(picked, "hdr", |h| h.as_str().map(|h| range(h).to_string()));
+        let auto = auto_label_of(picked.map_or(&[], |p| p.hdr.as_slice()), |h| {
+            Some(range(*h).to_string())
+        });
         let label = |h: HdrMode| match h {
             HdrMode::Auto => auto.clone(),
             HdrMode::Sdr => "SDR".to_string(),
@@ -4696,7 +4684,12 @@ fn video_advanced(
         if ui
             .add(
                 egui::TextEdit::singleline(&mut speed)
-                    .hint_text(planned["speed"].as_str().unwrap_or("default"))
+                    .hint_text(match planned {
+                        Some(PlannedEncoder::Ready {
+                            speed: Some(speed), ..
+                        }) => speed.as_str(),
+                        _ => "default",
+                    })
                     .desired_width(70.0),
             )
             .changed()
@@ -4770,7 +4763,12 @@ fn output_track(ui: &mut egui::Ui, i: usize, t: &mut OutputTrack, buses: &[Bus])
         });
 }
 
-pub(crate) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (u32, &[Bus])) {
+pub(crate) fn audio_tab(
+    ui: &mut egui::Ui,
+    d: &mut Render,
+    can: Option<&EncodersListAnswer>,
+    audio: (u32, &[Bus]),
+) {
     crate::controls::dialog::form(ui, "export-audio", |ui| {
         crate::controls::dialog::row(ui, "Export Audio", |ui| {
             let mut on = d.settings.audio.is_some();
@@ -5263,7 +5261,7 @@ mod tests {
         assert_eq!(super::sweep_span(10.0, 8.0), 10.0);
     }
 
-    use super::{auto_label, decoded_on, detail_rows, details_text, metadata_line};
+    use super::{auto_label_of, decoded_on, detail_rows, details_text, metadata_line};
     use crate::bridge::{JobId, JobInfo};
 
     fn job() -> JobInfo {
@@ -5311,9 +5309,7 @@ mod tests {
 
     #[test]
     fn an_automatic_setting_names_what_the_plan_picked() {
-        let picked = json!({ "bit_depth": [10] });
-        let depth = |b: &serde_json::Value| b.as_u64().map(|b| b.to_string());
-        assert_eq!(auto_label(&picked, "bit_depth", depth), "auto (10)");
+        assert_eq!(auto_label_of(&[10u8], |b| Some(b.to_string())), "auto (10)");
     }
 
     #[test]
@@ -5355,18 +5351,62 @@ mod tests {
 
     #[test]
     fn the_metadata_line_names_each_kind_once() {
-        let file = |mode: &str, cll: u32| {
-            json!({ "metadata": {
-                "mode": mode,
-                "light": { "max_cll": cll, "max_fall": 400 },
-                "why": [format!("MaxCLL {cll}")],
-            }})
-        };
+        let file =
+            |mode: vidcut_project::export::HdrMetadata, cll: u32| vidcut_commands::PlannedOutput {
+                path: "out.mp4".into(),
+                frames: 1,
+                range: [0, 1],
+                video_pieces: 1,
+                audio_lanes: 0,
+                color: None,
+                metadata: Some(vidcut_project::export::metadata::MetadataChoice {
+                    mode,
+                    mastering: None,
+                    light: Some(vidcut_project::model::LightLevel {
+                        max_cll: cll,
+                        max_fall: 400,
+                    }),
+                    asked: mode,
+                    values: vidcut_project::export::HdrValues::Automatic,
+                    why: vec![format!("MaxCLL {cll}")],
+                }),
+                estimated_bytes: 0,
+                plan: Box::new(
+                    serde_json::from_value(json!({
+                        "range": [0, 1],
+                        "frames": 1,
+                        "name": "out",
+                        "width": 1920,
+                        "height": 1080,
+                        "fps": "25/1",
+                        "sample_rate": 48000,
+                        "channels": 2,
+                        "bus": 0,
+                        "video": [],
+                        "audio": [],
+                        "strips": [],
+                        "buses": [],
+                        "ducking": [],
+                        "colors": "sdr"
+                    }))
+                    .unwrap(),
+                ),
+                subtitle_streams: Vec::new(),
+                burned_in: None,
+                rounded: None,
+                bypass: None,
+                more: Vec::new(),
+            };
+        let mut none = file(vidcut_project::export::HdrMetadata::None, 0);
+        if let Some(m) = &mut none.metadata {
+            m.light = None;
+            m.why.clear();
+        }
         let outputs = [
-            file("static", 1000),
-            file("static", 1000),
-            file("hdr10plus", 2000),
-            json!({ "metadata": { "mode": "none", "why": [] } }),
+            file(vidcut_project::export::HdrMetadata::Static, 1000),
+            file(vidcut_project::export::HdrMetadata::Static, 1000),
+            file(vidcut_project::export::HdrMetadata::Hdr10plus, 2000),
+            none,
         ];
         let (words, why) = metadata_line(&outputs).unwrap();
         assert_eq!(

@@ -25,6 +25,9 @@ fn bus_or_track_name(m: &BusOrTrack, names: &TrackNames) -> String {
 fn placed_clip_public_json(c: &PlacedClip, names: &TrackNames) -> Value {
     let mut v = serde_json::to_value(c).unwrap_or_default();
     v["track"] = json!(names.track_name(c.track));
+    if let Some(g) = &c.generator {
+        v["generator"] = super::generator_shown_json(g);
+    }
     v
 }
 
@@ -37,6 +40,9 @@ fn timeline_get_public_json(a: &TimelineGetAnswer, names: &TrackNames) -> Value 
                 for (iv, item) in items.iter_mut().zip(&t.items) {
                     if let TimelineTrackItem::Clip(c) = item {
                         iv["track"] = json!(names.track_name(c.track));
+                        if let Some(g) = &c.generator {
+                            iv["generator"] = super::generator_shown_json(g);
+                        }
                     }
                 }
             }
@@ -45,6 +51,9 @@ fn timeline_get_public_json(a: &TimelineGetAnswer, names: &TrackNames) -> Value 
                     if let Some(clips) = lv.as_array_mut() {
                         for (cv, c) in clips.iter_mut().zip(layer) {
                             cv["track"] = json!(names.track_name(c.track));
+                            if let Some(g) = &c.generator {
+                                cv["generator"] = super::generator_shown_json(g);
+                            }
                         }
                     }
                 }

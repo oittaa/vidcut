@@ -193,7 +193,7 @@ pub struct TimelineImport {
     pub path: Option<PathBuf>,
     /// The OTIO document itself, instead of `path`.
     #[serde(default)]
-    pub otio: Option<serde_json::Value>,
+    pub otio: Option<String>,
     #[serde(default)]
     pub mode: ImportMode,
     /// With `new`, the bin of the new timeline. Default: the top level.

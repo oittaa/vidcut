@@ -120,6 +120,7 @@ pub fn to_public_json(a: &PictureAnswer, names: &TrackNames) -> Value {
                 .map(|row| {
                     let mut v = serde_json::to_value(row).unwrap_or_default();
                     v["track"] = json!(names.track_name(row.track));
+                    v["generator"] = super::generator_shown_json(&row.generator);
                     v
                 })
                 .collect(),

@@ -30,8 +30,7 @@ use vidcut_project::export::{
 };
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::model::{
-    BusOrTrack, Clip, ClipId, Cue, Generator, SubtitleTrack, Timed, TrackDynamics, TrackId,
-    TrackView, padded_frame,
+    Clip, ClipId, Cue, Generator, SubtitleTrack, Timed, TrackView, padded_frame,
 };
 use vidcut_project::time::{TimeContext, TimeSpec};
 use vidcut_render::audio::Unheard;
@@ -2297,129 +2296,25 @@ fn describe_more(m: &More, o: &Output, available: &Availability) -> (PlannedMore
     (out, est)
 }
 
-fn plan_track_place(p: &Project, sheet_id: &SheetId, id: TrackId) -> String {
-    p.tracks(sheet_id)
-        .place_of(id)
-        .or_else(|| p.timelines.iter().find_map(|t| t.sheet.tracks.place_of(id)))
-        .or_else(|| p.compounds.iter().find_map(|c| c.sheet.tracks.place_of(id)))
-        .unwrap_or_else(|| id.to_string())
-}
-
-fn plan_strip_place(p: &Project, sheet_id: &SheetId, id: BusOrTrack) -> String {
-    match id {
-        BusOrTrack::Bus(b) => b.to_string(),
-        BusOrTrack::Track(t) => plan_track_place(p, sheet_id, t),
+pub(crate) fn plan_track_names(p: &Project, sheet_id: &SheetId) -> vidcut_commands::TrackNames {
+    let mut names = vidcut_commands::TrackNames::default();
+    for t in p.tracks(sheet_id).iter() {
+        names.tracks.entry(t.id).or_insert_with(|| t.place());
     }
-}
-
-fn name_plan_dynamics(v: &mut Value, d: &Option<TrackDynamics>, p: &Project, sheet_id: &SheetId) {
-    if let (Some(d), Some(sc)) = (
-        d,
-        v.get_mut("dynamics").and_then(|d| d.get_mut("sidechain")),
-    ) && let Some(src) = d.sidechain.source
-    {
-        sc["source"] = json!(plan_strip_place(p, sheet_id, src));
-    }
-}
-
-fn name_plan_strips(v: &mut Value, strips: &[render::Strip], p: &Project, sheet_id: &SheetId) {
-    if let Some(arr) = v.as_array_mut() {
-        for (item, s) in arr.iter_mut().zip(strips) {
-            if let Some(tid) = s.track {
-                item["track"] = json!(plan_track_place(p, sheet_id, tid));
-            }
-            name_plan_dynamics(item, &s.dynamics, p, sheet_id);
-            if let (Some(key), Some(kv)) = (&s.key, item.get_mut("key")) {
-                name_plan_mix(kv, key, p, sheet_id);
-            }
+    for tl in &p.timelines {
+        for t in tl.sheet.tracks.iter() {
+            names.tracks.entry(t.id).or_insert_with(|| t.place());
         }
     }
-}
-
-fn name_plan_buses(v: &mut Value, buses: &[render::BusMix], p: &Project, sheet_id: &SheetId) {
-    if let Some(arr) = v.as_array_mut() {
-        for (item, b) in arr.iter_mut().zip(buses) {
-            item["id"] = json!(plan_strip_place(p, sheet_id, b.id));
-            name_plan_dynamics(item, &b.dynamics, p, sheet_id);
-            if let (Some(key), Some(kv)) = (&b.key, item.get_mut("key")) {
-                name_plan_mix(kv, key, p, sheet_id);
-            }
+    for c in &p.compounds {
+        for t in c.sheet.tracks.iter() {
+            names.tracks.entry(t.id).or_insert_with(|| t.place());
         }
     }
+    names
 }
 
-fn name_plan_ducking(v: &mut Value, ducking: &[render::Ducking], p: &Project, sheet_id: &SheetId) {
-    if let Some(arr) = v.as_array_mut() {
-        for (item, d) in arr.iter_mut().zip(ducking) {
-            if let Some(sv) = item.get_mut("sources") {
-                name_plan_mix(sv, &d.sources, p, sheet_id);
-            }
-        }
-    }
-}
-
-fn name_plan_audio(
-    v: &mut Value,
-    audio: &[Vec<render::AudioPiece>],
-    p: &Project,
-    sheet_id: &SheetId,
-) {
-    if let Some(lanes) = v.as_array_mut() {
-        for (lane_v, lane) in lanes.iter_mut().zip(audio) {
-            if let Some(pieces) = lane_v.as_array_mut() {
-                for (piece_v, piece) in pieces.iter_mut().zip(lane) {
-                    if let render::AudioPiece::Source {
-                        from: render::SoundSource::Mix(mix),
-                        ..
-                    } = piece
-                        && let Some(mv) = piece_v.get_mut("from")
-                    {
-                        name_plan_mix(mv, mix, p, sheet_id);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn name_plan_mix(v: &mut Value, mix: &render::SoundMix, p: &Project, sheet_id: &SheetId) {
-    if let Some(av) = v.get_mut("audio") {
-        name_plan_audio(av, &mix.audio, p, sheet_id);
-    }
-    if let Some(sv) = v.get_mut("strips") {
-        name_plan_strips(sv, &mix.strips, p, sheet_id);
-    }
-    if let Some(bv) = v.get_mut("buses") {
-        name_plan_buses(bv, &mix.buses, p, sheet_id);
-    }
-    if let Some(dv) = v.get_mut("ducking") {
-        name_plan_ducking(dv, &mix.ducking, p, sheet_id);
-    }
-}
-
-fn named_plan(plan: &RenderPlan, p: &Project, sheet_id: &SheetId) -> Value {
-    let mut v = json!(plan);
-    if let Some(av) = v.get_mut("audio") {
-        name_plan_audio(av, &plan.audio, p, sheet_id);
-    }
-    if let Some(sv) = v.get_mut("strips") {
-        name_plan_strips(sv, &plan.strips, p, sheet_id);
-    }
-    if let Some(bv) = v.get_mut("buses") {
-        name_plan_buses(bv, &plan.buses, p, sheet_id);
-    }
-    if let Some(dv) = v.get_mut("ducking") {
-        name_plan_ducking(dv, &plan.ducking, p, sheet_id);
-    }
-    v
-}
-
-pub(crate) fn describe(
-    prepared: &Prepared,
-    project: &Project,
-    sheet_id: &SheetId,
-    available: &Availability,
-) -> ExportMediaPlan {
+pub(crate) fn describe(prepared: &Prepared, available: &Availability) -> ExportMediaPlan {
     let video = prepared
         .outputs
         .first()
@@ -2491,7 +2386,7 @@ pub(crate) fn describe(
                     color: o.color.clone(),
                     metadata: o.metadata.clone(),
                     estimated_bytes: est,
-                    plan: named_plan(&o.plan, project, sheet_id),
+                    plan: Box::new(o.plan.clone()),
                     subtitle_streams,
                     burned_in,
                     rounded,
@@ -3842,7 +3737,7 @@ mod tests {
         }))
         .unwrap();
         let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
-        let plan = describe(&prepared, &p, &p.open_sheet(), &Availability::default());
+        let plan = describe(&prepared, &Availability::default());
         let main = &plan.outputs[0];
         let clean = &main.more[0];
         let burned = &main.more[1];

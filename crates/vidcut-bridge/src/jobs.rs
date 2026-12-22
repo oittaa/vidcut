@@ -258,7 +258,7 @@ impl JobInfo {
         }
     }
 
-    pub fn ended(&mut self, result: &vidcut_base::Result<vidcut_commands::Response>) -> Duration {
+    fn finish_clock(&mut self) -> Duration {
         let active = match self.state {
             JobState::Queued => Duration::ZERO,
             _ => self.active_time_at(Instant::now()),
@@ -269,6 +269,20 @@ impl JobInfo {
         self.paused_since = None;
         self.finished = Some(now());
         self.eta = None;
+        active
+    }
+
+    pub fn ended_continuing(&mut self) -> Duration {
+        let active = self.finish_clock();
+        self.state = JobState::Done;
+        self.frames = self.total;
+        self.progress = 1.0;
+        self.result = None;
+        active
+    }
+
+    pub fn ended(&mut self, result: &vidcut_base::Result<vidcut_commands::Response>) -> Duration {
+        let active = self.finish_clock();
         match result {
             Ok(r) => {
                 self.state = JobState::Done;

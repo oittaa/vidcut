@@ -572,7 +572,7 @@ impl super::ExportUi {
                 });
                 ui.add_space(6.0);
                 if d.output_tab > 0 {
-                    more_tab(ui, &mut d, &can);
+                    more_tab(ui, &mut d, can.as_ref());
                 } else {
                     ui.horizontal(|ui| {
                         crate::controls::dialog::switch(ui, |ui| {
@@ -585,10 +585,10 @@ impl super::ExportUi {
                     match d.tab {
                         Tab::Video => {
                             let fps = env.project.map_or(24.0, |p| p.fps().as_f64());
-                            video_tab(ui, &mut d, &can, size, fps);
+                            video_tab(ui, &mut d, can.as_ref(), size, fps);
                             subtitle_settings(ui, &mut d, &tracks, has_nested_subtitles);
                         }
-                        Tab::Audio => audio_tab(ui, &mut d, &can, (audio.0, &audio.1)),
+                        Tab::Audio => audio_tab(ui, &mut d, can.as_ref(), (audio.0, &audio.1)),
                         Tab::File => file_tab(ui, &mut d),
                     }
                 }
@@ -1933,13 +1933,13 @@ fn estimate_settings_bytes(
 
 fn plan_estimated_bytes(
     fresh: bool,
-    plan_result: Option<&std::result::Result<serde_json::Value, String>>,
+    plan_result: Option<&std::result::Result<vidcut_commands::ExportPlanAnswer, String>>,
 ) -> Option<u64> {
     if !fresh {
         return None;
     }
     match plan_result {
-        Some(Ok(plan)) => plan["estimated_bytes"].as_u64(),
+        Some(Ok(vidcut_commands::ExportPlanAnswer::Media(plan))) => Some(plan.estimated_bytes),
         Some(Err(msg)) if msg.contains("no clip") || msg.contains("nothing to export") => Some(0),
         _ => None,
     }
@@ -1974,26 +1974,37 @@ impl super::ExportUi {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::plan_estimated_bytes;
 
     #[test]
     fn plan_estimated_bytes_ignores_stale_plan_and_handles_singular_no_clip() {
-        let ok = Ok(json!({ "estimated_bytes": 12_345 }));
+        let ok = Ok(vidcut_commands::ExportPlanAnswer::Media(Box::new(
+            vidcut_commands::ExportMediaPlan {
+                preset: None,
+                settings: serde_json::from_value(serde_json::json!({ "container": "mp4" }))
+                    .unwrap(),
+                video_encoder: None,
+                estimated_bytes: 12_345,
+                notes: Vec::new(),
+                outputs: Vec::new(),
+                auto: None,
+                subtitles: Vec::new(),
+            },
+        )));
         assert_eq!(plan_estimated_bytes(false, Some(&ok)), None);
         assert_eq!(plan_estimated_bytes(true, Some(&ok)), Some(12_345));
 
-        let filtered: std::result::Result<serde_json::Value, String> =
+        let filtered: std::result::Result<vidcut_commands::ExportPlanAnswer, String> =
             Err("no clip in the range meets the clip filter".into());
         assert_eq!(plan_estimated_bytes(false, Some(&filtered)), None);
         assert_eq!(plan_estimated_bytes(true, Some(&filtered)), Some(0));
 
-        let empty_range: std::result::Result<serde_json::Value, String> =
+        let empty_range: std::result::Result<vidcut_commands::ExportPlanAnswer, String> =
             Err("nothing to export in 0..0".into());
         assert_eq!(plan_estimated_bytes(true, Some(&empty_range)), Some(0));
 
-        let other: std::result::Result<serde_json::Value, String> = Err("Choose a location".into());
+        let other: std::result::Result<vidcut_commands::ExportPlanAnswer, String> =
+            Err("Choose a location".into());
         assert_eq!(plan_estimated_bytes(true, Some(&other)), None);
     }
 }

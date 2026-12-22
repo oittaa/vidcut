@@ -84,8 +84,10 @@ pub(super) fn try_query(
 }
 
 fn get(p: &Project) -> Result<(ProjectAnswer, TrackNames)> {
-    let v = serde_json::to_value(p.named()).map_err(|e| Error::internal(e.to_string()))?;
-    Ok((ProjectAnswer::Get(Box::new(v)), TrackNames::default()))
+    Ok((
+        ProjectAnswer::Get(Box::new(p.clone())),
+        TrackNames::default(),
+    ))
 }
 
 fn summary(p: &Project, sheet_id: &SheetId) -> Result<(ProjectAnswer, TrackNames)> {
