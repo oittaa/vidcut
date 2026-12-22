@@ -484,27 +484,7 @@ pub(crate) enum Act {
     PickClipImage(u8, crate::controls::ask::Picked),
 }
 
-pub(super) fn picture_key(v: PictureValue) -> KeyParam {
-    match v {
-        PictureValue::Position => KeyParam::Position,
-        PictureValue::Zoom => KeyParam::Zoom,
-        PictureValue::Rotation => KeyParam::Rotation,
-        PictureValue::Anchor => KeyParam::Anchor,
-        PictureValue::Pitch => KeyParam::Pitch,
-        PictureValue::Yaw => KeyParam::Yaw,
-        PictureValue::CropLeft => KeyParam::CropLeft,
-        PictureValue::CropRight => KeyParam::CropRight,
-        PictureValue::CropTop => KeyParam::CropTop,
-        PictureValue::CropBottom => KeyParam::CropBottom,
-        PictureValue::CropSoftness => KeyParam::CropSoftness,
-        PictureValue::Distortion => KeyParam::Distortion,
-        PictureValue::Opacity => KeyParam::Opacity,
-        PictureValue::PositionX => KeyParam::PositionX,
-        PictureValue::PositionY => KeyParam::PositionY,
-        PictureValue::ZoomX => KeyParam::ZoomX,
-        PictureValue::ZoomY => KeyParam::ZoomY,
-    }
-}
+pub(super) use crate::controls::keyframe::picture_key;
 
 pub(super) fn param_key(key: Key) -> Option<KeyParam> {
     match key {
