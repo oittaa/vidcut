@@ -312,22 +312,7 @@ impl Live {
                     if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
                         return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
                     }
-                    let effects = std::mem::take(&mut out.effects);
-                    out.effects.pg = effects.pg;
-                    let file_effects = vidcut_edit::editor::EditEffects {
-                        used_transcripts: Vec::new(),
-                        pg: None,
-                        file_writes: effects.file_writes,
-                        render_stills: effects.render_stills,
-                        import_stills: effects.import_stills,
-                        copy_stills: effects.copy_stills,
-                        export_stills: effects.export_stills,
-                        write_sidecars: effects.write_sidecars,
-                        remove_transcripts: effects.remove_transcripts,
-                        mask_puts: effects.mask_puts,
-                        remove_proxies: effects.remove_proxies,
-                        save_voices: effects.save_voices,
-                    };
+                    let file_effects = crate::env::take_file_effects(&mut out.effects);
                     let dry_run = inflight.envelope.dry_run;
                     if !mutation || !out.commits() {
                         let result = match file_effects_part(&file_effects) {
