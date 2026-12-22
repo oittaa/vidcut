@@ -224,9 +224,8 @@ pub fn run_scan_command(format_str: &str, target: &str) -> Result<()> {
         PluginFormat::Clap => clap::scan_module(Path::new(target))?,
         PluginFormat::Au => vec![au::scan_one(target)?],
     };
-    let json = serde_json::to_string(&plugins).map_err(|e| Error::invalid(e.to_string()))?;
-    out.write_all(json.as_bytes())
-        .and_then(|()| out.write_all(b"\n"))
+    let bytes = rmp_serde::to_vec_named(&plugins).map_err(|e| Error::invalid(e.to_string()))?;
+    out.write_all(&bytes)
         .and_then(|()| out.flush())
         .map_err(|e| Error::invalid(format!("writing plugin scan output: {e}")))
 }
@@ -282,7 +281,7 @@ pub fn run_host_worker() -> Result<()> {
         let reply = host.answer(tag, &payload);
         let facts = (host.plugin.as_mut())
             .and_then(Instance::new_facts)
-            .map(serde_json::to_vec);
+            .map(|f| rmp_serde::to_vec_named(&f));
         let sent = match facts {
             Some(Ok(facts)) => write_frame(&mut writer, TAG_FACTS, &facts),
             _ => Ok(()),
@@ -308,7 +307,7 @@ impl Host {
     fn answer(&mut self, tag: u8, payload: &[u8]) -> std::result::Result<Vec<u8>, String> {
         let text = |e: Error| e.to_string();
         if tag == TAG_OPEN {
-            let req: OpenReq = serde_json::from_slice(payload).map_err(|e| e.to_string())?;
+            let req: OpenReq = rmp_serde::from_slice(payload).map_err(|e| e.to_string())?;
             let setup = Setup {
                 rate: req.sample_rate,
                 channels: usize::from(req.channels),
@@ -324,11 +323,11 @@ impl Host {
         match tag {
             TAG_APPLY => {
                 let settings: Settings =
-                    serde_json::from_slice(payload).map_err(|e| e.to_string())?;
+                    rmp_serde::from_slice(payload).map_err(|e| e.to_string())?;
                 let values = plugin.apply(&settings).map_err(text)?;
-                serde_json::to_vec(&values).map_err(|e| e.to_string())
+                rmp_serde::to_vec_named(&values).map_err(|e| e.to_string())
             }
-            TAG_VALUES => serde_json::to_vec(&plugin.values()).map_err(|e| e.to_string()),
+            TAG_VALUES => rmp_serde::to_vec_named(&plugin.values()).map_err(|e| e.to_string()),
             TAG_STATE => Ok(plugin.state()),
             TAG_RESET => plugin.clear().map(|()| Vec::new()).map_err(text),
             TAG_PROCESS => {
@@ -354,7 +353,7 @@ impl Host {
                     self.editor = None;
                 }
                 let Changes { edits, state } = plugin.changes().map_err(text)?;
-                serde_json::to_vec(&EditorPoll {
+                rmp_serde::to_vec_named(&EditorPoll {
                     open: self.editor.is_some(),
                     edits,
                     state,
@@ -422,9 +421,9 @@ pub(crate) fn scan_isolated(
     let out_handle = std::thread::Builder::new()
         .name("vidcut-plugin-out".into())
         .spawn(move || {
-            let mut buf = String::new();
+            let mut buf = Vec::new();
             if let Some(mut s) = stdout.take() {
-                let _ = s.read_to_string(&mut buf);
+                let _ = s.read_to_end(&mut buf);
             }
             buf
         })
@@ -456,7 +455,7 @@ pub(crate) fn scan_isolated(
             }
         }
     };
-    let stdout_text = out_handle.join().unwrap_or_default();
+    let stdout_bytes = out_handle.join().unwrap_or_default();
     let stderr_text = err_handle.join().unwrap_or_default();
     let status = status?;
     if !status.success() {
@@ -466,7 +465,7 @@ pub(crate) fn scan_isolated(
         }
         return Err(detail.lines().next().unwrap_or(detail).to_string());
     }
-    serde_json::from_str::<Vec<PluginInfo>>(&stdout_text)
+    rmp_serde::from_slice::<Vec<PluginInfo>>(&stdout_bytes)
         .map_err(|e| format!("invalid scan output: {e}"))
 }
 
@@ -494,7 +493,7 @@ fn recv_reply(
         let left = timeout.saturating_sub(since.elapsed());
         match rx.recv_timeout(left.min(WINDOW_LOOK)) {
             Ok(Ok((TAG_FACTS, data))) => {
-                *facts = serde_json::from_slice(&data).map_err(|e| (e.to_string(), true))?;
+                *facts = rmp_serde::from_slice(&data).map_err(|e| (e.to_string(), true))?;
             }
             Ok(Ok((TAG_ERROR, data))) => {
                 return Err((String::from_utf8_lossy(&data).into_owned(), false));
@@ -606,7 +605,7 @@ impl RemotePlugin {
             max_block,
             settings,
         };
-        let payload = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
+        let payload = rmp_serde::to_vec_named(&req).map_err(|e| e.to_string())?;
         remote.call_timeout(TAG_OPEN, &payload, OPEN_TIMEOUT)?;
         Ok(remote)
     }
@@ -658,14 +657,14 @@ impl RemotePlugin {
         &mut self,
         settings: &Settings,
     ) -> std::result::Result<Vec<(u32, f64, String)>, String> {
-        let payload = serde_json::to_vec(settings).map_err(|e| e.to_string())?;
+        let payload = rmp_serde::to_vec_named(settings).map_err(|e| e.to_string())?;
         let reply = self.call(TAG_APPLY, &payload)?;
-        serde_json::from_slice(&reply).map_err(|e| e.to_string())
+        rmp_serde::from_slice(&reply).map_err(|e| e.to_string())
     }
 
     pub(crate) fn values(&mut self) -> std::result::Result<Vec<(u32, f64, String)>, String> {
         let reply = self.call(TAG_VALUES, &[])?;
-        serde_json::from_slice(&reply).map_err(|e| e.to_string())
+        rmp_serde::from_slice(&reply).map_err(|e| e.to_string())
     }
 
     pub(crate) fn state(&mut self) -> std::result::Result<Vec<u8>, String> {
@@ -714,7 +713,7 @@ impl RemotePlugin {
 
     pub(crate) fn poll_editor(&mut self) -> std::result::Result<EditorPoll, String> {
         let reply = self.call(TAG_POLL_EDITOR, &[])?;
-        let poll: EditorPoll = serde_json::from_slice(&reply).map_err(|e| e.to_string())?;
+        let poll: EditorPoll = rmp_serde::from_slice(&reply).map_err(|e| e.to_string())?;
         if !poll.open {
             self.window = None;
         }
