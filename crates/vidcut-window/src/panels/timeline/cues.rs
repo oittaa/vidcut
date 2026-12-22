@@ -18,7 +18,7 @@ use super::geometry::{Row, RowTrack, Rows, Scale, TrackRect, header_parts};
 use super::gesture::Gesture;
 use super::{header_button, icon, paint};
 use crate::bridge;
-use crate::bridge::Picked;
+use crate::bridge::Picks;
 use crate::controls::theme;
 use vidcut_project::model::Edge;
 use vidcut_settings::shortcuts::Action;
@@ -110,7 +110,7 @@ fn in_lane(scale: &Scale, row: Rect, c: &Cue, (lane, count): (usize, usize)) -> 
 struct CuesFrom {
     cues: SharedVec<Cue>,
     shown: bool,
-    picked: Picked<CueId>,
+    picked: Picks,
     speakers: Speakers,
     lanes: Vec<(usize, usize)>,
     longest: i64,
@@ -126,7 +126,7 @@ impl CuesFrom {
             if let Some([r, g, b]) = color.as_deref().and_then(vidcut_project::subtitles::rgb) {
                 items.push(Item::speaker(span, lane, Color32::from_rgb(r, g, b)));
             }
-            if self.picked.contains(&c.id) {
+            if self.picked.cues().contains(c.id) {
                 items.push(Item::chosen(span, lane, theme::colors().accent));
             }
         }
@@ -182,7 +182,7 @@ pub(super) fn paint_track(
     scale: &Scale,
     t: &SubtitleTrack,
     speakers: &Speakers,
-    selected: &Picked<CueId>,
+    selected: &Picks,
     compact: bool,
     typing: &[(CueId, &str)],
     stage: &mut Stage<'_>,
@@ -211,7 +211,7 @@ pub(super) fn paint_track(
     let same = |was: &CuesFrom| {
         SharedVec::ptr_eq(&was.cues, &t.cues)
             && was.shown == t.shown
-            && was.picked.same(selected)
+            && was.picked.cues().same(selected.cues())
             && was.speakers == *speakers
     };
     let from = stage.items(spot, Of::Cues(t.id), same, || {
@@ -351,8 +351,8 @@ impl crate::panels::timeline::TimelineView {
                 })
             }
             Some(CueHit::Body(id)) => {
-                let mut cues = if env.snap.selection.cues.contains(&id) {
-                    env.snap.selection.cues.to_vec()
+                let mut cues = if env.snap.selection.cues().contains(id) {
+                    env.snap.selection.cues().to_vec()
                 } else {
                     out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                         SelectionSet {
@@ -451,7 +451,7 @@ impl crate::panels::timeline::TimelineView {
         if let Some(id) = &cue {
             self.transition = None;
             self.set_edit(None);
-            if !env.snap.selection.cues.contains(id) {
+            if !env.snap.selection.cues().contains(*id) {
                 out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
                     SelectionSet {
                         cues: Some(OneOrMany::One(CueRef::Id(*id))),
@@ -555,7 +555,7 @@ impl crate::panels::timeline::TimelineView {
         sheet_id: &SheetId,
         out: &mut CuesOut,
     ) {
-        let mut sel = env.snap.selection.cues.to_vec();
+        let mut sel = env.snap.selection.cues().to_vec();
         if mods.command {
             match sel.iter().position(|&c| c == id) {
                 Some(i) => {
@@ -610,8 +610,8 @@ impl crate::panels::timeline::TimelineView {
         if let Some(id) = m.cue
             && let Some(c) = p.cue(sheet_id, id)
         {
-            let cues = if env.snap.selection.cues.contains(&id) {
-                env.snap.selection.cues.to_vec()
+            let cues = if env.snap.selection.cues().contains(id) {
+                env.snap.selection.cues().to_vec()
             } else {
                 vec![id]
             };
@@ -753,13 +753,16 @@ impl crate::panels::timeline::TimelineView {
             return out;
         };
         let selection = &env.snap.selection;
-        let cues = unlocked(p, sheet_id, &selection.cues);
-        let (cues, clips) = if selection.clips.is_empty() {
-            (selection.cues.to_vec(), Vec::new())
+        let cues = unlocked(p, sheet_id, selection.cues().iter());
+        let (cues, clips) = if selection.clips().is_empty() {
+            (selection.cues().to_vec(), Vec::new())
         } else if cues.is_empty() {
-            (Vec::new(), selection.clips.to_vec())
+            (Vec::new(), selection.clips().to_vec())
         } else {
-            (cues, unlocked_clips(p, sheet_id, &selection.clips, None))
+            (
+                cues,
+                unlocked_clips(p, sheet_id, selection.clips().iter(), None),
+            )
         };
         let mut commands = Vec::new();
         if !cues.is_empty() {
@@ -786,38 +789,39 @@ impl crate::panels::timeline::TimelineView {
         };
         let at = env.snap.timeline.position;
         let selection = &env.snap.selection;
-        let under = |cues: &[CueId]| -> Vec<Request> {
-            cues.iter()
-                .filter(|&&q| {
-                    p.cue(sheet_id, q)
-                        .is_some_and(|c| c.start < at && at < c.end())
+        let under = |cues: &mut dyn Iterator<Item = CueId>| -> Vec<Request> {
+            cues.filter(|&q| {
+                p.cue(sheet_id, q)
+                    .is_some_and(|c| c.start < at && at < c.end())
+            })
+            .map(|q| {
+                Request::Subtitles(SubtitlesCommand::SubtitlesSplit {
+                    cue: CueRef::Id(q),
+                    at: Some(TimeSpec::Frames(at)),
                 })
-                .map(|&q| {
-                    Request::Subtitles(SubtitlesCommand::SubtitlesSplit {
-                        cue: CueRef::Id(q),
-                        at: Some(TimeSpec::Frames(at)),
-                    })
-                })
-                .collect()
+            })
+            .collect()
         };
-        let split = |clips: &[ClipId]| {
+        let split = |clips: &mut dyn Iterator<Item = ClipId>| {
             Request::Edit(EditCommand::EditSplit {
                 at: OneOrMany::One(TimeSpec::Frames(at)),
-                clips: clips.iter().copied().map(ClipRef::Id).collect(),
+                clips: clips.map(ClipRef::Id).collect(),
                 alone: false,
             })
         };
-        let commands = if selection.cues.is_empty() {
-            vec![split(&selection.clips)]
-        } else if selection.clips.is_empty() {
-            under(&selection.cues)
+        let commands = if selection.cues().is_empty() {
+            vec![split(&mut selection.clips().iter())]
+        } else if selection.clips().is_empty() {
+            under(&mut selection.cues().iter())
         } else {
-            let cues = under(&unlocked(p, sheet_id, &selection.cues));
-            let clips = unlocked_clips(p, sheet_id, &selection.clips, Some(at));
+            let cues = under(&mut unlocked(p, sheet_id, selection.cues().iter()).into_iter());
+            let clips = unlocked_clips(p, sheet_id, selection.clips().iter(), Some(at));
             match (cues.is_empty(), clips.is_empty()) {
-                (true, _) => vec![split(&selection.clips)],
+                (true, _) => vec![split(&mut selection.clips().iter())],
                 (false, true) => cues,
-                (false, false) => std::iter::once(split(&clips)).chain(cues).collect(),
+                (false, false) => std::iter::once(split(&mut clips.into_iter()))
+                    .chain(cues)
+                    .collect(),
             }
         };
         send_batch_out(p, sheet_id, commands, &mut out);

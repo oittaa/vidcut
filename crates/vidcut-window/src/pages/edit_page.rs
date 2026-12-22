@@ -1,7 +1,6 @@
 use vidcut_commands::{GuiPanel, Page};
-use vidcut_project::model::ClipId;
 
-use crate::bridge::Picked;
+use crate::bridge::Picks;
 use crate::pages::screens::Browsers;
 use crate::panels::library::Bin;
 use crate::panels::timeline::edit_index::IndexTab;
@@ -190,12 +189,12 @@ impl EditPage {
 #[derive(Debug, Default)]
 pub(crate) struct PageClips {
     pub(crate) path: std::path::PathBuf,
-    pub(crate) cut: Picked<ClipId>,
-    pub(crate) edit: Picked<ClipId>,
+    pub(crate) cut: Picks,
+    pub(crate) edit: Picks,
 }
 
 impl PageClips {
-    pub(crate) fn slot(&mut self, page: Page) -> Option<&mut Picked<ClipId>> {
+    pub(crate) fn slot(&mut self, page: Page) -> Option<&mut Picks> {
         match page {
             Page::Cut => Some(&mut self.cut),
             Page::Edit => Some(&mut self.edit),

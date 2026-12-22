@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use std::time::{Duration, Instant};
 use vidcut_project::model::SheetId;
 
@@ -643,7 +644,7 @@ pub(crate) struct ToolsRowRest {
 pub(crate) struct PlacingEnv<'a> {
     pub(crate) project: Option<&'a std::sync::Arc<Project>>,
     pub(crate) at: i64,
-    pub(crate) selected_clips: &'a [ClipId],
+    pub(crate) selected_clips: Picked<'a, ClipId>,
     pub(crate) page: Page,
     pub(crate) bindings: &'a vidcut_settings::shortcuts::Bindings,
     pub(crate) inspector_wanted: &'a dyn Fn(&SheetId) -> Vec<(ClipId, Picture)>,
@@ -1213,7 +1214,7 @@ impl crate::panels::viewer::ViewerUi {
         sheet_id: &SheetId,
     ) -> Option<Request> {
         let p = env.project?;
-        if target(p, sheet_id, env.selected_clips, env.at).is_none()
+        if target(p, sheet_id, env.selected_clips.iter(), env.at).is_none()
             && let Some(id) = topmost(p, sheet_id, env.at)
         {
             return Some(Request::Timeline(TimelineCommand::SelectionSet(
@@ -1228,7 +1229,7 @@ impl crate::panels::viewer::ViewerUi {
 
     fn tools_clip(&self, env: &PlacingEnv<'_>) -> Option<(ClipId, Picture)> {
         let p = env.project?;
-        let c = match target(p, &p.open_sheet(), env.selected_clips, env.at) {
+        let c = match target(p, &p.open_sheet(), env.selected_clips.iter(), env.at) {
             Some(c) => c,
             None => p.clip(&p.open_sheet(), topmost(p, &p.open_sheet(), env.at)?)?,
         };
@@ -1603,7 +1604,7 @@ impl crate::panels::viewer::ViewerUi {
         picture: Rect,
     ) -> Option<Shown> {
         let p = env.project?;
-        let c = target(p, sheet_id, env.selected_clips, env.at)?;
+        let c = target(p, sheet_id, env.selected_clips.iter(), env.at)?;
         self.picture_grab.tool?;
         let shown = match self
             .picture_wanted(env, sheet_id)

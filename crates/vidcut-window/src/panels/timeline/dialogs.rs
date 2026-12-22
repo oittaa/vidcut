@@ -1,5 +1,6 @@
 use super::geometry::{Rows, Scale};
 use crate::bridge;
+use crate::bridge::Picked;
 use crate::controls::number::Number;
 use eframe::egui;
 use eframe::egui::{Color32, Key, Rect};
@@ -152,7 +153,7 @@ impl super::TimelineView {
         if keys.link_clips
             && !cut
             && let Some((unlink, ids)) =
-                self.link_action(env.page, p, sheet_id, &env.snap.selection.clips)
+                self.link_action(env.page, p, sheet_id, env.snap.selection.clips().iter())
         {
             let clips = OneOrMany::Many(ids.into_iter().map(ClipRef::Id).collect());
             let cmd = if unlink {
@@ -257,7 +258,7 @@ impl super::TimelineView {
             }
         }
         if keys.change_duration {
-            if !env.snap.selection.clips.is_empty() {
+            if !env.snap.selection.clips().is_empty() {
                 self.duration_dialog = Some(String::new());
             } else if self.selected_transition(env.project, sheet_id).is_some() {
                 self.open_fade_dialog(env.project, sheet_id);
@@ -362,7 +363,7 @@ impl super::TimelineView {
         let at = env.snap.timeline.position;
         let all = self.selected_edits();
         let Some(&lead) = all.last() else {
-            if let &[id] = &env.snap.selection.clips[..]
+            if let Some(id) = env.snap.selection.clips().only()
                 && let Some(c) = p.clip(sheet_id, id)
                 && c.start < at
                 && at < c.end()
@@ -454,13 +455,13 @@ impl super::TimelineView {
     }
 
     fn nudge_clips(&self, env: &DialogsEnv<'_>, by: i64, out: &mut DialogsOut) {
-        let clips = &env.snap.selection.clips;
+        let clips = env.snap.selection.clips();
         if clips.is_empty() {
             return;
         }
         let attached = env.page == Page::Cut;
         out.send.push(Request::Edit(EditCommand::EditNudge {
-            clips: OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect()),
+            clips: OneOrMany::Many(clips.iter().map(ClipRef::Id).collect()),
             by: TimeSpec::Frames(by),
             attached,
             alone: false,
@@ -602,7 +603,7 @@ impl super::TimelineView {
         let Some(mut text) = self.duration_dialog.take() else {
             return out;
         };
-        let clips = env.snap.selection.clips.clone();
+        let clips = env.snap.selection.clips();
         let mut open = !clips.is_empty();
         let mut done = false;
         let mut extend = self.options.extend_beyond;
@@ -612,7 +613,7 @@ impl super::TimelineView {
                 let mut cmd = EditChangeDuration {
                     extend,
                     ..EditChangeDuration::new(
-                        OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect()),
+                        OneOrMany::Many(clips.iter().map(ClipRef::Id).collect()),
                         duration,
                     )
                 };
@@ -686,12 +687,12 @@ impl super::TimelineView {
         let Some(p) = env.project else {
             return;
         };
-        let speed = lookup::speed::changes(p, sheet_id, &env.snap.selection.clips)
+        let speed = lookup::speed::changes(p, sheet_id, env.snap.selection.clips().iter())
             .first()
             .and_then(|&id| p.clip(sheet_id, id))
             .map_or(1.0, |c| c.speed_at(c.start));
         let retime = self
-            .pictured(env.project, sheet_id, &env.snap.selection.clips)
+            .pictured(env.project, sheet_id, env.snap.selection.clips())
             .first()
             .and_then(|&id| p.clip(sheet_id, id))
             .map_or(ClipRetime::Project, |c| c.retime);
@@ -819,14 +820,13 @@ impl super::TimelineView {
         &self,
         project: Option<&Project>,
         sheet_id: &SheetId,
-        clips: &[ClipId],
+        clips: Picked<'_, ClipId>,
     ) -> Vec<ClipId> {
         let Some(p) = project else {
             return Vec::new();
         };
         clips
             .iter()
-            .copied()
             .filter(|&id| {
                 p.clip(sheet_id, id)
                     .is_some_and(|c| c.video && c.media().is_some())
@@ -845,8 +845,8 @@ impl super::TimelineView {
             return out;
         };
         let asking = env.asked;
-        let clips = env.snap.selection.clips.clone();
-        let pictured = self.pictured(env.project, sheet_id, &clips);
+        let clips = env.snap.selection.clips();
+        let pictured = self.pictured(env.project, sheet_id, clips);
         let mut open = !clips.is_empty();
         let mut done = false;
         crate::controls::dialog::window(ctx, "Change Clip Speed", &mut open, |ui| {
@@ -923,7 +923,7 @@ impl super::TimelineView {
                             .collect()
                     });
                     let across = env.page == Page::Edit;
-                    let change = d.params(&clips, across);
+                    let change = d.params(&clips.to_vec(), across);
                     if d.freeze || retimed.is_empty() {
                         out.send_asking.push(vidcut_commands::Request::Edit(
                             vidcut_commands::EditCommand::EditChangeSpeed(change),
@@ -1112,7 +1112,7 @@ impl super::TimelineView {
     ) -> DialogsOut {
         let mut out = self.open_trim_editor(at, track);
         self.transition = Some((track, at));
-        if !env.snap.selection.clips.is_empty() {
+        if !env.snap.selection.clips().is_empty() {
             out.send
                 .push(Request::Timeline(TimelineCommand::SelectionSet(
                     SelectionSet {

@@ -114,6 +114,15 @@ impl Live {
             self.workspace.set_source_timeline_marks(marks);
             self.sync_loop();
         }
+        match &change {
+            ProjectChange::Edited(diff) if !diff.open_sheet_changed && !diff.sheet_key_changed => {
+                self.workspace.deselect_deleted(&diff.changes.deleted);
+            }
+            ProjectChange::Edited(_) | ProjectChange::Opened => {
+                self.workspace.deselect_missing(p, sheet_id);
+            }
+            ProjectChange::ProxyDirChanged => {}
+        }
         let (compound_open, source_timeline_open, has_generator) =
             self.workspace.prune_for_project(p, sheet_id);
         if !updated.same_media || !updated.same_settings {

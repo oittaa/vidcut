@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use crate::bridge::{self, Fonts};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use vidcut_base::lru::Lru;
@@ -252,7 +253,7 @@ pub(crate) struct TitleEnv<'a> {
     pub(crate) project: Option<&'a std::sync::Arc<Project>>,
     pub(crate) at: i64,
     pub(crate) viewer: vidcut_commands::ViewerMode,
-    pub(crate) selected_clips: &'a [ClipId],
+    pub(crate) selected_clips: Picked<'a, ClipId>,
     pub(crate) fonts: &'a dyn Fn() -> Fonts,
     pub(crate) title_dialog_preview: Option<(ClipId, Title)>,
     pub(crate) title_dialog_text: Option<(ClipId, String)>,
@@ -795,7 +796,7 @@ impl crate::panels::viewer::ViewerUi {
         let (id, title) = env
             .selected_clips
             .iter()
-            .find_map(|id| shown.iter().find(|(s, _)| s == id))
+            .find_map(|id| shown.iter().find(|(s, _)| *s == id))
             .or(shown.first())
             .cloned()
             .ok_or("No title at the playhead")?;

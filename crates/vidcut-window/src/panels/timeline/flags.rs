@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::{CARET_DOWN, FLAG};
 use vidcut_commands::{
@@ -20,7 +21,7 @@ pub(crate) struct FlagEnv<'a> {
     pub(crate) sheet_id: &'a SheetId,
     pub(crate) viewer: ViewerMode,
     pub(crate) source_media: Option<MediaId>,
-    pub(crate) selected_clips: &'a [ClipId],
+    pub(crate) selected_clips: Picked<'a, ClipId>,
 }
 
 fn flag_target(env: &FlagEnv<'_>) -> Option<FlagTarget> {
@@ -37,7 +38,7 @@ fn clips_to_flag<'a>(env: &FlagEnv<'a>) -> impl Iterator<Item = ClipId> + 'a {
     let sheet_id = env.sheet_id;
     let selected_clips = env.selected_clips;
     env.project.into_iter().flat_map(move |p| {
-        selected_clips.iter().copied().filter(move |&id| {
+        selected_clips.iter().filter(move |&id| {
             p.clip(sheet_id, id)
                 .is_some_and(|c| c.media().is_some_and(|m| p.pooled(m).is_some()))
         })

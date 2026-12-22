@@ -19,7 +19,7 @@ use vidcut_project::waveform::Waveform;
 use super::gpu::{Gpu, Store};
 use super::items::{List, Of};
 use super::waves::Waves;
-use crate::bridge::{Picked, WAVEFORM_RATE};
+use crate::bridge::{Picks, WAVEFORM_RATE};
 use crate::panels::timeline::details::Detail;
 use crate::panels::timeline::geometry::volume_level;
 use vidcut_project::lookup::CLIP_COLORS;
@@ -179,7 +179,7 @@ struct Seen {
 }
 
 struct Marked {
-    picked: Picked<ClipId>,
+    picked: Picks,
     trims: HashSet<ClipId>,
 }
 
@@ -214,7 +214,7 @@ pub(in crate::panels::timeline) struct Shown<'a> {
     pub(in crate::panels::timeline) missing: &'a Arc<HashSet<MediaId>>,
     pub(in crate::panels::timeline) transcribed: &'a Arc<HashSet<MediaId>>,
     pub(in crate::panels::timeline) waveforms: &'a Arc<HashMap<MediaId, Arc<Waveform>>>,
-    pub(in crate::panels::timeline) picked: &'a Picked<ClipId>,
+    pub(in crate::panels::timeline) picked: &'a Picks,
     pub(in crate::panels::timeline) trims: Option<&'a HashSet<ClipId>>,
     pub(in crate::panels::timeline) paired: bool,
 }
@@ -435,7 +435,7 @@ impl Scene {
             self.version += 1;
         }
         let marked = self.marked.as_ref().is_some_and(|m| {
-            m.picked.same(shown.picked)
+            m.picked.clips().same(shown.picked.clips())
                 && match shown.trims {
                     Some(trims) => m.trims == *trims,
                     None => m.trims.is_empty(),
@@ -718,7 +718,7 @@ impl Scene {
             &mut self.marks,
             vec![0; p.tracks(sheet_id).slots().div_ceil(4)],
         );
-        for &id in shown.picked.iter() {
+        for id in shown.picked.clips().iter() {
             if let Some(no) = p.tracks(sheet_id).no(id) {
                 self.set(no, PICKED);
                 let low = self
@@ -755,7 +755,9 @@ impl Scene {
     }
 
     pub(in crate::panels::timeline) fn any_marked(&self) -> bool {
-        self.marked.as_ref().is_some_and(|m| !m.picked.is_empty())
+        self.marked
+            .as_ref()
+            .is_some_and(|m| !m.picked.clips().is_empty())
     }
 
     pub(in crate::panels::timeline) fn media_no(&self, id: MediaId) -> u32 {

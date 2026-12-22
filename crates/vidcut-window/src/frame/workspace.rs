@@ -169,9 +169,7 @@ fn build_key_env<'a>(
 ) -> crate::panels::keyframe_editor::panel::KeyEnv<'a> {
     crate::panels::keyframe_editor::panel::KeyEnv {
         project,
-        selection_order: &snap.selection.order,
-        selected_clips: &snap.selection.clips,
-        selected_cues: &snap.selection.cues,
+        selection: &snap.selection.items,
         timeline_pos: snap.timeline.position,
         page,
         left_tab,
@@ -195,8 +193,7 @@ fn build_actions_env<'a>(
         project,
         page,
         timeline_pos: snap.timeline.position,
-        selected_clips: &snap.selection.clips,
-        selected_cues: &snap.selection.cues,
+        selection: &snap.selection.items,
         wanted,
         dropped: dropped_of(project.map(Arc::as_ref)),
         zoom_tool,
@@ -213,7 +210,7 @@ fn build_multicam_env<'a>(
     crate::panels::timeline::multicam::MulticamEnv {
         project,
         has_project: snap.project.is_some(),
-        selected_clips: &snap.selection.clips,
+        selected_clips: snap.selection.clips(),
         timeline_pos: player.position,
         timeline_playing: player.playing,
         timeline_speed: player.speed,
@@ -238,7 +235,7 @@ fn build_gallery_snap<'a>(
         still_dir: &snap.still_dir,
         powergrades_dir: &snap.powergrades_dir,
         selected_stills: &snap.selection.stills,
-        selected_clips: &snap.selection.clips,
+        selection: &snap.selection.items,
         position: snap.timeline.position,
     }
 }
@@ -2559,7 +2556,7 @@ impl Workspace {
             project: project.as_ref(),
             at: self.snap.player(PlayerId::Timeline).position,
             viewer: self.snap.viewer,
-            selected_clips: &self.snap.selection.clips,
+            selected_clips: self.snap.selection.clips(),
             fonts: &fonts,
             title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
             title_dialog_text: self
@@ -2589,7 +2586,7 @@ impl Workspace {
                 project: project.as_ref(),
                 at,
                 viewer: viewer_mode,
-                selected_clips: &self.snap.selection.clips,
+                selected_clips: self.snap.selection.clips(),
                 fonts: &fonts,
                 title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
                 title_dialog_text: self
@@ -2614,7 +2611,7 @@ impl Workspace {
                 project: project.as_ref(),
                 at,
                 viewer: viewer_mode,
-                selected_clips: &self.snap.selection.clips,
+                selected_clips: self.snap.selection.clips(),
                 fonts: &fonts,
                 title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
                 title_dialog_text: self
@@ -2635,7 +2632,7 @@ impl Workspace {
                 project: project.as_ref(),
                 at,
                 viewer: viewer_mode,
-                selected_clips: &self.snap.selection.clips,
+                selected_clips: self.snap.selection.clips(),
                 fonts: &fonts,
                 title_dialog_preview: self.inspector.title_dialog().and_then(|d| d.previewing()),
                 title_dialog_text: self
@@ -2667,7 +2664,7 @@ impl Workspace {
                 project: project.as_ref(),
                 at: self.snap.player(PlayerId::Timeline).position,
                 viewer: self.snap.viewer,
-                selected_clips: &self.snap.selection.clips,
+                selected_clips: self.snap.selection.clips(),
                 fonts: &fonts,
                 title_dialog_preview: None,
                 title_dialog_text: None,
@@ -2772,7 +2769,7 @@ impl Workspace {
         let env = crate::panels::viewer::placing::PlacingEnv {
             project: project.as_ref(),
             at: snap.timeline.position,
-            selected_clips: &snap.selection.clips,
+            selected_clips: snap.selection.clips(),
             page: desk.page,
             bindings: &snap.bindings,
             inspector_wanted: &inspector_wanted,
@@ -2796,7 +2793,7 @@ impl Workspace {
         let env = crate::panels::viewer::placing::PlacingEnv {
             project: project.as_ref(),
             at: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
+            selected_clips: self.snap.selection.clips(),
             page: self.desk.page,
             bindings: &self.snap.bindings,
             inspector_wanted: &inspector_wanted,
@@ -2822,7 +2819,7 @@ impl Workspace {
         let env = crate::panels::viewer::placing::PlacingEnv {
             project: project.as_ref(),
             at: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
+            selected_clips: self.snap.selection.clips(),
             page: self.desk.page,
             bindings: &self.snap.bindings,
             inspector_wanted: &inspector_wanted,
@@ -3409,24 +3406,26 @@ impl Workspace {
         let not_export = self.desk.page != Page::Export;
         if fired.pressed(Action::PasteAttributes)
             && not_export
-            && !self.snap.selection.clips.is_empty()
+            && !self.snap.selection.clips().is_empty()
         {
-            self.open_paste_attributes(self.snap.selection.clips.to_vec());
+            self.open_paste_attributes(self.snap.selection.clips().to_vec());
         }
         if fired.pressed(Action::SaveToRegister)
             && not_export
-            && (!self.snap.selection.clips.is_empty() || self.valid_pinned_clip(sheet_id).is_some())
+            && (!self.snap.selection.clips().is_empty()
+                || self.valid_pinned_clip(sheet_id).is_some())
         {
             self.open_registers(crate::panels::color::registers::RegisterMode::Save);
         }
         if fired.pressed(Action::PasteFromRegister)
             && not_export
-            && !self.snap.selection.clips.is_empty()
+            && !self.snap.selection.clips().is_empty()
         {
             self.open_registers(crate::panels::color::registers::RegisterMode::Paste);
         }
         if fired.pressed(Action::PinInspector)
-            && (self.valid_pinned_clip(sheet_id).is_some() || !self.snap.selection.clips.is_empty())
+            && (self.valid_pinned_clip(sheet_id).is_some()
+                || !self.snap.selection.clips().is_empty())
         {
             self.send_request(Request::Window(WindowCommand::GuiInspectorPin {
                 clip: None,
@@ -3623,7 +3622,7 @@ impl Workspace {
 
     fn audio_level_menu(&mut self, ui: &mut egui::Ui) {
         let bindings = self.snap.bindings.clone();
-        let clips = self.snap.selection.clips.clone();
+        let clips = self.snap.selection.clips().to_vec();
         ui.add_enabled_ui(!clips.is_empty(), |ui| {
             ui.menu_button("Audio", |ui| {
                 for (label, action, by) in LEVELS {
@@ -4175,7 +4174,7 @@ impl Workspace {
                 self.clipboard_menu(sheet_id, ui);
                 ui.separator();
                 let export = self.desk.page == Page::Export;
-                let clips = self.snap.selection.clips.clone();
+                let clips = self.snap.selection.clips().to_vec();
                 let pasted = !clips.is_empty() && self.snap.copied_clip.is_some();
                 let paste = egui::Button::new("Paste Attributes…").shortcut_text(
                     (self.snap.bindings)
@@ -4443,7 +4442,7 @@ impl Workspace {
     }
 
     fn roll_menu(&mut self, ui: &mut egui::Ui) {
-        let clips = &self.snap.selection.clips;
+        let clips = self.snap.selection.clips();
         let alone = self.desk.page == Page::Cut && !clips.is_empty();
         for (label, edge) in [
             ("Start to Playhead", Edge::Head),
@@ -4453,7 +4452,7 @@ impl Workspace {
                 self.send_request(Request::Edit(EditCommand::EditRollToPlayhead {
                     edge,
                     at: TimeSpec::Frames(self.snap.timeline.position),
-                    clips: clips.iter().copied().map(ClipRef::Id).collect(),
+                    clips: clips.iter().map(ClipRef::Id).collect(),
                     alone,
                 }));
                 ui.close();
@@ -4508,16 +4507,14 @@ impl Workspace {
                     ui.close();
                 }
             }
-            let clips = self.snap.selection.clips.clone();
+            let clips = self.snap.selection.clips();
             if ui
                 .add_enabled(!clips.is_empty(), egui::Button::new("Selected Clips"))
                 .clicked()
             {
                 self.send_request(Request::Project(ProjectCommand::CacheDelete {
                     what: CacheDelete::Clips,
-                    clips: Some(OneOrMany::Many(
-                        clips.iter().copied().map(ClipRef::Id).collect(),
-                    )),
+                    clips: Some(OneOrMany::Many(clips.iter().map(ClipRef::Id).collect())),
                 }));
                 ui.close();
             }
@@ -5187,7 +5184,7 @@ impl Workspace {
             self.open_new_subclip();
         }
         if fired.pressed(Action::EditSubtitle)
-            && let [cue] = self.snap.selection.cues[..]
+            && let Some(cue) = self.snap.selection.cues().only()
         {
             self.open_cue(sheet_id, cue);
         }
@@ -5237,7 +5234,7 @@ impl Workspace {
         self.flag_keys(sheet_id, fired);
         if fired.pressed(Action::Ducking)
             && let Some(track) = self.project().and_then(|p| {
-                let id = *self.snap.selection.clips.first()?;
+                let id = self.snap.selection.clips().first()?;
                 p.find_clip(sheet_id, id)
                     .map(|(t, _)| p.tracks(sheet_id).at(t).id)
             })
@@ -5247,19 +5244,18 @@ impl Workspace {
         if fired.pressed(Action::BusAssign) {
             let _ = self.open_bus_assign();
         }
-        if fired.pressed(Action::PictureOff) && !self.snap.selection.clips.is_empty() {
+        if fired.pressed(Action::PictureOff) && !self.snap.selection.clips().is_empty() {
             let enabled = self
                 .project()
-                .and_then(|p| p.clip(sheet_id, self.snap.selection.clips[0]))
+                .and_then(|p| p.clip(sheet_id, self.snap.selection.clips().first()?))
                 .is_none_or(|c| c.enabled);
             self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
                 enabled: Some(!enabled),
                 ..ClipSet::new(OneOrMany::Many(
                     self.snap
                         .selection
-                        .clips
+                        .clips()
                         .iter()
-                        .copied()
                         .map(ClipRef::Id)
                         .collect(),
                 ))
@@ -5269,14 +5265,13 @@ impl Workspace {
             (Action::FadeInToPlayhead, FadeEnd::In),
             (Action::FadeOutToPlayhead, FadeEnd::Out),
         ] {
-            if fired.pressed(action) && !self.snap.selection.clips.is_empty() {
+            if fired.pressed(action) && !self.snap.selection.clips().is_empty() {
                 self.send_request(Request::Edit(EditCommand::ClipFadeToPlayhead {
                     clips: OneOrMany::Many(
                         self.snap
                             .selection
-                            .clips
+                            .clips()
                             .iter()
-                            .copied()
                             .map(ClipRef::Id)
                             .collect(),
                     ),
@@ -5286,15 +5281,14 @@ impl Workspace {
             }
         }
         for (_, action, by) in LEVELS {
-            if fired.pressed(action) && !self.snap.selection.clips.is_empty() {
+            if fired.pressed(action) && !self.snap.selection.clips().is_empty() {
                 self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
                     gain_by: Some(by),
                     ..ClipSet::new(OneOrMany::Many(
                         self.snap
                             .selection
-                            .clips
+                            .clips()
                             .iter()
-                            .copied()
                             .map(ClipRef::Id)
                             .collect(),
                     ))
@@ -5302,7 +5296,7 @@ impl Workspace {
             }
         }
         if fired.pressed(Action::VoiceIsolation) {
-            let clips = self.snap.selection.clips.clone();
+            let clips = self.snap.selection.clips().to_vec();
             let current = self.project().and_then(|p| {
                 clips
                     .iter()
@@ -5412,12 +5406,12 @@ impl Workspace {
                 continue;
             }
             let at = self.snap.timeline.position;
-            let picked = &self.snap.selection.clips;
+            let picked = self.snap.selection.clips();
             let linked = self.linked_selection();
             let across = self.desk.page != Page::Cut;
             let clip = self.project().and_then(|p| {
                 let chosen = match linked {
-                    true => lookup::linked::with_ties(p, sheet_id, picked),
+                    true => lookup::linked::with_ties(p, sheet_id, picked.iter()),
                     false => picked.to_vec(),
                 };
                 clip_beside(p, sheet_id, &chosen, at, toward, across, linked)
@@ -6299,7 +6293,7 @@ impl Workspace {
             sheet_id,
             page: self.desk.page,
             position: self.snap.timeline.position,
-            selection: &self.snap.selection.clips,
+            selection: self.snap.selection.clips(),
             favorites: &self.snap.favorite_effects,
             audio_plugins: &plugins,
             scanning_plugins,
@@ -6393,7 +6387,7 @@ impl Workspace {
             sheet_id,
             page: self.desk.page,
             position: self.snap.timeline.position,
-            selection: &self.snap.selection.clips,
+            selection: self.snap.selection.clips(),
             color_clip,
             color_target,
             favorites: &self.snap.favorite_effects,
@@ -6552,19 +6546,18 @@ impl Workspace {
         let source_clip = self
             .snap
             .selection
-            .clips
+            .clips()
             .iter()
-            .find(|&&id| {
+            .find(|&id| {
                 self.project()
                     .is_some_and(|p| p.clip(sheet_id, id).is_some_and(|c| c.video))
             })
-            .or(self.snap.selection.clips.first())
-            .copied()
+            .or(self.snap.selection.clips().first())
             .or_else(|| self.valid_pinned_clip(sheet_id));
         let env = crate::panels::color::registers::RegistersEnv {
             slots,
             source_clip,
-            targets: &self.snap.selection.clips,
+            targets: self.snap.selection.clips(),
             project_open: self.snap.project.is_some(),
             can_apply: self.snap.project.is_some() && self.desk.page != Page::Export,
         };
@@ -7765,7 +7758,7 @@ impl Workspace {
         let open = self.pages.key_tray();
         let project = self.snap.project.as_ref().map(|s| &s.project);
         self.keys
-            .tray_height(open, project, &self.snap.selection.order, sheet_id, spacing)
+            .tray_height(open, project, &self.snap.selection.items, sheet_id, spacing)
     }
 
     fn mark_env<'a>(
@@ -8461,8 +8454,8 @@ impl Workspace {
             source_focused: self.source_timeline_focused(),
             empty_tab: self.active_tab_empty(),
             ranges: &self.snap.selection.ranges,
-            clips: &self.snap.selection.clips,
-            cues: &self.snap.selection.cues,
+            clips: self.snap.selection.clips(),
+            cues: self.snap.selection.cues(),
         };
         let (send, copy_source) =
             crate::panels::timeline::clipboard::clip_selection(&env, ctx, how);
@@ -8494,8 +8487,8 @@ impl Workspace {
             page: self.desk.page,
             source_focused: self.source_timeline_focused(),
             empty_tab: self.active_tab_empty(),
-            has_selection: !self.snap.selection.clips.is_empty()
-                || !self.snap.selection.cues.is_empty()
+            has_selection: !self.snap.selection.clips().is_empty()
+                || !self.snap.selection.cues().is_empty()
                 || !self.snap.selection.ranges.is_empty(),
             has_source_selection: self.timeline.stacked().has_source_selection(),
             in_out: self.in_out_range().is_some(),
@@ -8522,7 +8515,7 @@ impl Workspace {
             sheet_id,
             viewer: self.snap.viewer,
             source_media: self.snap.source_media,
-            selected_clips: &self.snap.selection.clips,
+            selected_clips: self.snap.selection.clips(),
         }
     }
 
@@ -8576,7 +8569,7 @@ impl Workspace {
         if let Some(req) = self.timeline.take_clip_menu(
             self.desk.page,
             self.snap.project(),
-            &self.snap.selection.clips,
+            self.snap.selection.clips(),
             sheet_id,
             ui,
         ) {
@@ -10349,7 +10342,7 @@ impl Workspace {
             self.project(),
             &self.shown_sheet(),
             self.snap.timeline.position,
-            &self.snap.selection.clips,
+            self.snap.selection.clips(),
         )
     }
 
@@ -10407,7 +10400,7 @@ impl Workspace {
             self.desk.page == Page::Edit,
             active_empty,
             self.snap.timeline.position,
-            &self.snap.selection.clips,
+            self.snap.selection.clips(),
         ) {
             self.send_request(req);
         }
@@ -10435,7 +10428,7 @@ impl Workspace {
             self.project(),
             &self.shown_sheet(),
             self.snap.timeline.position,
-            &self.snap.selection.clips,
+            self.snap.selection.clips(),
             kind,
         )
     }
@@ -10448,7 +10441,7 @@ impl Workspace {
             self.project(),
             &self.shown_sheet(),
             self.snap.timeline.position,
-            &self.snap.selection.clips,
+            self.snap.selection.clips(),
             kind,
         )
     }
@@ -10485,7 +10478,7 @@ impl Workspace {
         let trigger = self.timeline.tool_keys(
             self.desk.page == Page::Edit,
             active_empty,
-            !self.snap.selection.clips.is_empty(),
+            !self.snap.selection.clips().is_empty(),
             &keys,
         );
         if trigger {

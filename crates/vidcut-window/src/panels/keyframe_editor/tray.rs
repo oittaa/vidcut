@@ -1,4 +1,4 @@
-use crate::bridge::Picked;
+use crate::bridge::Picks;
 use vidcut_project::model::SheetId;
 
 use eframe::egui;
@@ -38,7 +38,7 @@ impl Rows {
 pub(super) struct Tray {
     project: Weak<Project>,
     sheet: SheetId,
-    order: Picked<KeyHolder>,
+    order: Picks,
     filter: KeyframeFilter,
     params: Vec<KeyParam>,
     closed: Vec<Group>,
@@ -85,19 +85,14 @@ impl Tray {
 impl super::model::Editor {
     pub(super) fn tray_clip(
         &self,
-        order: &Picked<KeyHolder>,
+        order: &Picks,
         sheet_id: &SheetId,
         p: &Arc<Project>,
     ) -> Option<Holder> {
         active_tray_clip(order, self.clip.as_ref()).find_map(|id| Holder::of(sheet_id, p, id))
     }
 
-    pub(super) fn tray(
-        &mut self,
-        order: &Picked<KeyHolder>,
-        sheet_id: &SheetId,
-        p: &Arc<Project>,
-    ) -> Rc<Tray> {
+    pub(super) fn tray(&mut self, order: &Picks, sheet_id: &SheetId, p: &Arc<Project>) -> Rc<Tray> {
         let kept = self.laid.as_ref().filter(|t| {
             std::ptr::eq(t.project.as_ptr(), Arc::as_ptr(p))
                 && t.sheet == *sheet_id
@@ -122,7 +117,7 @@ impl super::model::Editor {
         };
         let (mut at, mut rows) = (Rows::default(), 0);
         let (mut clips, mut before) = (Vec::new(), vec![at]);
-        for id in order {
+        for id in order.iter() {
             let Some(clip) = Holder::of(sheet_id, p, id) else {
                 continue;
             };
@@ -158,7 +153,7 @@ impl super::model::Editor {
         &mut self,
         open: bool,
         project: Option<&Arc<Project>>,
-        order: &Picked<KeyHolder>,
+        order: &Picks,
         sheet_id: &SheetId,
         spacing: &egui::style::Spacing,
     ) -> f32 {

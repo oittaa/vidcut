@@ -752,8 +752,7 @@ impl Inspector {
             return;
         };
         let at = env.timeline_pos;
-        let ids: Vec<ClipId> = chosen.iter().map(|c| c.id).collect();
-        if target(p, sheet_id, &ids, at).is_none()
+        if target(p, sheet_id, chosen.iter().map(|c| c.id), at).is_none()
             && let Some(c) = chosen.first().and_then(|c| p.clip(sheet_id, c.id))
         {
             out.seek = Some(c.start);
@@ -1247,21 +1246,19 @@ impl Inspector {
         if self.seen.as_ref() == Some(&now) {
             return out;
         }
-        if !pinned && self.seen.is_some() && (!now.0.is_empty() || !now.1.is_empty()) {
+        if !pinned && self.seen.is_some() && !now.is_empty() {
             self.audio_track = None;
         }
         let title = env.actions.project.and_then(|p| {
+            let clips = now.clips();
             let is_title = |&id: &ClipId| p.clip(sheet_id, id).is_some_and(|c| c.title().is_some());
-            let several = now.0.len() > 1 && now.1.is_empty() && now.0.iter().all(is_title);
-            now.0
-                .iter()
-                .find(|id| is_title(id))
-                .filter(|_| !several)
-                .copied()
+            let several =
+                clips.len() > 1 && now.cues().is_empty() && clips.iter().all(|id| is_title(&id));
+            clips.iter().find(is_title).filter(|_| !several)
         });
         if let Some(id) = title {
             out.inspect_title = Some(id);
-        } else if !pinned && let Some(&id) = now.1.first() {
+        } else if !pinned && let Some(id) = now.cues().first() {
             out.inspect_cue = Some(id);
         } else {
             out.close_forms = true;

@@ -1,4 +1,5 @@
 use crate::model::SheetId;
+use std::borrow::Borrow;
 use std::collections::HashSet;
 
 use crate::lookup::main_index;
@@ -10,12 +11,17 @@ pub struct Parts {
     pub rest: Vec<(ClipId, ClipId)>,
 }
 
-pub fn parts(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Parts {
+pub fn parts(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: impl IntoIterator<Item: Borrow<ClipId>>,
+) -> Parts {
     let main = main_index(p, sheet_id);
     let on_main = |id: &ClipId| p.find_clip(sheet_id, *id).is_some_and(|(ti, _)| ti == main);
     let mut seen = HashSet::new();
     let mut parts = Parts::default();
-    for &id in ids {
+    for id in ids {
+        let id = *id.borrow();
         if !seen.insert(id) {
             continue;
         }
@@ -32,14 +38,23 @@ pub fn parts(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Parts {
     parts
 }
 
-pub fn leads(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
+pub fn leads(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: impl IntoIterator<Item: Borrow<ClipId>>,
+) -> Vec<ClipId> {
     parts(p, sheet_id, ids).leads
 }
 
-pub fn with_ties(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
+pub fn with_ties(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: impl IntoIterator<Item: Borrow<ClipId>>,
+) -> Vec<ClipId> {
     let mut seen = HashSet::new();
     let mut all = Vec::new();
-    for &id in ids {
+    for id in ids {
+        let id = *id.borrow();
         for x in std::iter::once(id).chain(p.tied(sheet_id, id)) {
             if seen.insert(x) {
                 all.push(x);
@@ -64,9 +79,13 @@ pub fn sounds_of(p: &Project, sheet_id: &SheetId, id: ClipId) -> Vec<ClipId> {
     tied
 }
 
-pub fn sounds(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
+pub fn sounds(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: impl IntoIterator<Item: Borrow<ClipId>>,
+) -> Vec<ClipId> {
     let mut seen = HashSet::new();
-    let heard = ids.iter().flat_map(|&id| sounds_of(p, sheet_id, id));
+    let heard = (ids.into_iter()).flat_map(|id| sounds_of(p, sheet_id, *id.borrow()));
     heard.filter(|&id| seen.insert(id)).collect()
 }
 

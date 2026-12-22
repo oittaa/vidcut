@@ -1,4 +1,4 @@
-use crate::bridge::Picked;
+use crate::bridge::Picks;
 use crate::controls::grid::SNAP_PX;
 use crate::controls::keyframe::Shape as Frame;
 use eframe::egui::{Color32, Pos2, Rect, Vec2};
@@ -1142,7 +1142,7 @@ pub(super) fn dedup_params(params: Vec<KeyParam>) -> Vec<KeyParam> {
 }
 
 pub(super) fn active_tray_clip<'a>(
-    order: &'a Picked<KeyHolder>,
+    order: &'a Picks,
     current: Option<&'a KeyHolder>,
 ) -> impl Iterator<Item = &'a KeyHolder> {
     current

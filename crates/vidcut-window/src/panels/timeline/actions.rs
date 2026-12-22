@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use crate::bridge::{GuiChange, GuiState, Snapshot, Strips};
 use crate::controls::theme;
 use crate::panels::timeline::Side;
@@ -49,7 +50,7 @@ impl TimelineView {
         project: Option<&Project>,
         sheet_id: &SheetId,
         timeline_pos: i64,
-        selected_clips: &[ClipId],
+        selected_clips: Picked<'_, ClipId>,
     ) -> EditDissolve {
         use crate::panels::timeline::Side;
         if let Some(e) = self.edit
@@ -70,7 +71,7 @@ impl TimelineView {
         }
         EditDissolve {
             at: Some(TimeSpec::Frames(timeline_pos)),
-            clips: selected_clips.iter().copied().map(ClipRef::Id).collect(),
+            clips: selected_clips.iter().map(ClipRef::Id).collect(),
             ..EditDissolve::default()
         }
     }
@@ -296,7 +297,7 @@ impl TimelineView {
         edit_page: bool,
         active_tab_empty: bool,
         at: i64,
-        selected_clips: &[ClipId],
+        selected_clips: Picked<'_, ClipId>,
     ) -> Option<Request> {
         if !self.options.selection_follows_playhead
             || !edit_page
@@ -319,7 +320,7 @@ impl TimelineView {
         let (next, clips) = follow_selection(self.follow_key.as_ref(), key, trimming);
         self.follow_key = next;
         let clips = clips?;
-        (clips != selected_clips).then(|| {
+        (!selected_clips.iter().eq(clips.iter().copied())).then(|| {
             Request::Timeline(TimelineCommand::SelectionSet(SelectionSet {
                 clips: Some(OneOrMany::Many(
                     clips.into_iter().map(ClipRef::Id).collect(),
@@ -429,7 +430,7 @@ impl TimelineView {
         project: Option<&Project>,
         sheet_id: &SheetId,
         timeline_pos: i64,
-        selected_clips: &[ClipId],
+        selected_clips: Picked<'_, ClipId>,
         kind: &PictureTransition,
     ) -> Option<EditDissolve> {
         let audio = self.edit.is_some_and(|e| {
@@ -453,7 +454,7 @@ impl TimelineView {
         project: Option<&Project>,
         sheet_id: &SheetId,
         timeline_pos: i64,
-        selected_clips: &[ClipId],
+        selected_clips: Picked<'_, ClipId>,
         kind: AudioTransition,
     ) -> Option<EditDissolve> {
         if self.edit.is_none() && selected_clips.is_empty() {
@@ -598,11 +599,11 @@ impl TimelineView {
 
     pub(crate) fn follow_snap(&mut self, sheet_id: &SheetId, snap: &Snapshot) -> bool {
         let sel = &snap.selection;
-        if sel.clips != self.chosen.0 || sel.cues != self.chosen.1 {
-            if !sel.clips.is_empty() || !sel.cues.is_empty() {
+        if sel.items != self.chosen {
+            if !sel.items.is_empty() {
                 self.set_edit(None);
             }
-            self.chosen = (sel.clips.clone(), sel.cues.clone());
+            self.chosen = sel.items.clone();
         }
         let tracks = snap.project().map_or(0, |p| p.tracks(sheet_id).len());
         if tracks < self.tracks {

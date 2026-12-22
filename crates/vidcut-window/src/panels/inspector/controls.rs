@@ -1,5 +1,5 @@
 use crate::bridge::Model;
-use crate::bridge::Picked;
+use crate::bridge::Picks;
 use crate::controls::dialog;
 use crate::controls::labels::ease_label;
 use crate::controls::labels::mode_label;
@@ -19,12 +19,12 @@ use vidcut_commands::{
 };
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease,
     EbuLevel, Effect, EffectMask, EffectValue, Generator, Gradient, KeyParam, Keyframe, PathFollow,
     Picture, PictureTool, Project, Retime, Speed, Timed, cleared,
 };
-use vidcut_project::model::{CueId, SheetId};
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::looks::LookKind;
 
@@ -210,7 +210,7 @@ pub(crate) struct Inspector {
     pub(super) gained: Option<Gained>,
     pub(super) retimed: Option<Retimed>,
     pub(super) ripple: Option<bool>,
-    pub(super) seen: Option<(Picked<ClipId>, Picked<CueId>)>,
+    pub(super) seen: Option<Picks>,
     pub(super) focus: Option<egui::Id>,
     pub(super) moved: bool,
     pub(super) commit: bool,
@@ -226,7 +226,7 @@ pub(crate) struct Inspector {
     pub(super) effect_shut: bool,
     pub(super) effects_seen: Option<(ClipId, Vec<Effect>)>,
     pub(super) marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
-    pub(super) watched: Option<(std::sync::Weak<Project>, Picked<ClipId>)>,
+    pub(super) watched: Option<(std::sync::Weak<Project>, Picks)>,
     pub(super) timeline: vidcut_project::model::TimelineSpace,
     pub(super) audio_track: Option<vidcut_project::model::TrackId>,
     pub(super) mixer_seen: Vec<vidcut_project::model::Strip>,

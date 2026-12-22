@@ -11,6 +11,7 @@ vidcut-base.workspace = true
 vidcut-project.workspace = true
 vidcut-settings.workspace = true
 vidcut-commands.workspace = true
+indexmap.workspace = true
 serde.workspace = true
 wgpu.workspace = true
 

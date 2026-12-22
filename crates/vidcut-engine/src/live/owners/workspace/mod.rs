@@ -14,9 +14,9 @@ use vidcut_project::Project;
 use vidcut_project::automation::{CopiedLine, Param};
 use vidcut_project::lookup::multicam::SourceGrid;
 use vidcut_project::model::{
-    AngleTracks, ClipId, Copied, CopiedKey, CopiedNode, CueId, Grade, GradeWindow, Marks, MediaId,
-    MulticamGrid, NamedCompound, SheetId, SheetKey, StillId, TimelineId, TrackClip, TrackCue,
-    TrackOrVca, WindowKind,
+    AngleTracks, ChangedId, ClipId, Copied, CopiedKey, CopiedNode, CueId, Grade, GradeWindow,
+    KeyHolder, Marks, MediaId, MulticamGrid, NamedCompound, SheetId, SheetKey, StillId, TimelineId,
+    TrackClip, TrackCue, TrackOrVca, WindowKind,
 };
 use vidcut_project::time::{Rational, rescale};
 
@@ -239,9 +239,8 @@ impl WorkspaceOwner {
             self.playheads.insert(old, current_pos);
         }
         if same_project {
-            self.selection.clips.clear();
+            self.selection.items.clear();
             self.selection.thumbnails.clear();
-            self.selection.cues.clear();
             self.selection.ranges.clear();
         }
         let (_, id) = now?;
@@ -265,16 +264,9 @@ impl WorkspaceOwner {
         let in_pool = |m: &MediaId| p.media(*m).is_some_and(|m| !m.removed);
         self.selection.media.retain(in_pool);
         self.selection
-            .clips
-            .retain(|&c| p.clip(sheet_id, c).is_some());
-        self.selection
             .thumbnails
             .retain(|&c| p.clip(sheet_id, c).is_some());
         self.selection.stills.retain(|s| p.still(*s).is_some());
-        self.selection
-            .cues
-            .retain(|&c| p.cue(sheet_id, c).is_some());
-        self.selection.keep_order();
         if self.source_media.as_ref().is_some_and(|m| !in_pool(m)) {
             self.source_media = None;
         }
@@ -310,7 +302,35 @@ impl WorkspaceOwner {
     }
 
     pub(in crate::live) fn set_selection_clips(&mut self, clips: Vec<ClipId>) {
-        self.selection.clips = clips.into();
+        self.set_selection_items(Some(clips), None);
+    }
+
+    fn set_selection_items(&mut self, clips: Option<Vec<ClipId>>, cues: Option<Vec<CueId>>) {
+        let items = &self.selection.items;
+        let clips = clips.unwrap_or_else(|| items.clips().to_vec());
+        let cues = cues.unwrap_or_else(|| items.cues().to_vec());
+        self.selection.items = items.with(clips, cues);
+    }
+
+    pub(in crate::live) fn deselect_deleted(&mut self, deleted: &[ChangedId]) {
+        let gone: HashSet<KeyHolder> = (deleted.iter())
+            .filter_map(|id| match *id {
+                ChangedId::Clip(id) => Some(KeyHolder::Clip(id)),
+                ChangedId::Cue(id) => Some(KeyHolder::Cue(id)),
+                _ => None,
+            })
+            .filter(|id| self.selection.items.contains(id))
+            .collect();
+        if !gone.is_empty() {
+            self.selection.items.retain(|id| !gone.contains(&id));
+        }
+    }
+
+    pub(in crate::live) fn deselect_missing(&mut self, p: &Project, sheet_id: &SheetId) {
+        self.selection.items.retain(|id| match id {
+            KeyHolder::Clip(id) => p.any_clip(sheet_id, id).is_some(),
+            KeyHolder::Cue(id) => p.cue(sheet_id, id).is_some(),
+        });
     }
 
     pub(in crate::live) fn clear_selection_ranges(&mut self) {
@@ -327,11 +347,8 @@ impl WorkspaceOwner {
         ranges: Option<Vec<FrameRange>>,
     ) {
         let clear_ranges = ranges.is_none() && (clips.is_some() || cues.is_some());
-        if let Some(c) = clips {
-            self.selection.clips = c.into();
-        }
-        if let Some(c) = cues {
-            self.selection.cues = c.into();
+        if clips.is_some() || cues.is_some() {
+            self.set_selection_items(clips, cues);
         }
         if let Some(m) = media {
             self.selection.media = m;
@@ -350,7 +367,6 @@ impl WorkspaceOwner {
         } else if clear_ranges {
             self.selection.ranges.clear();
         }
-        self.selection.keep_order();
     }
 
     pub(in crate::live) fn pool(&self) -> &PoolView {

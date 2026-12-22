@@ -1041,9 +1041,9 @@ impl crate::panels::timeline::TimelineView {
         if !edits.is_empty() {
             return Some(DynamicTarget::Edits(edits));
         }
-        let clips = &env.snap.selection.clips;
+        let clips = env.snap.selection.clips();
         let clips = match env.project {
-            Some(p) if env.linked => lookup::linked::leads(p, sheet_id, clips),
+            Some(p) if env.linked => lookup::linked::leads(p, sheet_id, clips.iter()),
             _ => clips.to_vec(),
         };
         (!clips.is_empty()).then_some(DynamicTarget::Clips(clips))

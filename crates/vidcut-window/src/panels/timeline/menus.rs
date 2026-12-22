@@ -125,7 +125,7 @@ impl super::TimelineView {
     ) -> Option<(TrackId, i64, i64)> {
         let (track, a, b) = self.gap?;
         let sel = &env.snap.selection;
-        let alone = sel.clips.is_empty() && sel.cues.is_empty() && self.lead_edit().is_none();
+        let alone = sel.clips().is_empty() && sel.cues().is_empty() && self.lead_edit().is_none();
         let t = p.tracks(sheet_id).by_id(track)?;
         (alone && !t.locked && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
     }
@@ -254,7 +254,7 @@ impl super::TimelineView {
     ) -> MenusOut {
         let mut out = MenusOut::default();
         self.gap = None;
-        let mut sel = env.snap.selection.clips.to_vec();
+        let mut sel = env.snap.selection.clips().to_vec();
         if mods.command {
             match sel.iter().position(|&c| c == id) {
                 Some(i) => {
@@ -298,13 +298,13 @@ impl super::TimelineView {
         page: Page,
         p: &Project,
         sheet_id: &SheetId,
-        clips: &[ClipId],
+        clips: impl Iterator<Item = ClipId>,
     ) -> Option<(bool, Vec<ClipId>)> {
         let linked = self.options.linked_selection || page == Page::Cut;
         let ids = if linked {
             lookup::linked::with_ties(p, sheet_id, clips)
         } else {
-            clips.to_vec()
+            clips.collect()
         };
         let chosen: HashSet<ClipId> = ids.iter().copied().collect();
         if chosen.len() < 2 {
@@ -385,8 +385,8 @@ impl super::TimelineView {
             }
             ui.separator();
         }
-        let clips = if env.snap.selection.clips.contains(&c.id) {
-            env.snap.selection.clips.to_vec()
+        let clips = if env.snap.selection.clips().contains(c.id) {
+            env.snap.selection.clips().to_vec()
         } else {
             vec![c.id]
         };
@@ -519,7 +519,8 @@ impl super::TimelineView {
             }),
         );
         let linkable = env.project.filter(|_| env.page != Page::Cut);
-        let linking = linkable.and_then(|p| self.link_action(env.page, p, sheet_id, &clips));
+        let linking =
+            linkable.and_then(|p| self.link_action(env.page, p, sheet_id, clips.iter().copied()));
         let fixes = linkable.and_then(|p| lookup::linked::fixes(p, sheet_id, c.id));
         if linking.is_some() || fixes.is_some() {
             ui.separator();

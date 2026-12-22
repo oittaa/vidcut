@@ -1,3 +1,4 @@
+use crate::bridge::Picks;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use vidcut_project::model::{CueId, MarkerId, SheetId, Timed, TimelineId};
@@ -424,7 +425,7 @@ pub(super) struct Ctx<'a> {
     pub(super) alone: bool,
     pub(super) edit_page: bool,
     pub(super) ripple: Ripple,
-    pub(super) selected: (&'a [ClipId], &'a [CueId]),
+    pub(super) selected: &'a Picks,
 }
 
 impl Ctx<'_> {
@@ -2926,7 +2927,7 @@ fn marquee_preview(
     let rect = Rect::from_two_pos(press, pos);
     let (a, b) = ctx.scale.visible(rect.left(), rect.right());
     let (mut clips, mut cues): (Vec<ClipId>, Vec<CueId>) = if additive {
-        (ctx.selected.0.to_vec(), ctx.selected.1.to_vec())
+        (ctx.selected.clips().to_vec(), ctx.selected.cues().to_vec())
     } else {
         (Vec::new(), Vec::new())
     };
@@ -3168,6 +3169,7 @@ mod tests {
         snap: Snap,
         snapping: bool,
         safe_edit: bool,
+        selected: Picks,
         rows: Rows,
     }
 
@@ -3215,6 +3217,7 @@ mod tests {
                 p,
                 snapping: false,
                 safe_edit: false,
+                selected: Picks::default(),
             }
         }
 
@@ -3271,6 +3274,7 @@ mod tests {
                 p,
                 snapping: false,
                 safe_edit: false,
+                selected: Picks::default(),
             }
         }
 
@@ -3284,7 +3288,7 @@ mod tests {
                 alone: false,
                 edit_page: false,
                 ripple: Ripple::Setting,
-                selected: (&[], &[]),
+                selected: &self.selected,
             }
         }
 

@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use eframe::egui;
 use vidcut_commands::{
     ClipRef, ClipSet, ColorCommand, EditCommand, EditDissolve, GeneratorsAdd, GradeTarget,
@@ -183,7 +184,7 @@ pub(crate) struct SearchEnv<'a> {
     pub(crate) sheet_id: &'a SheetId,
     pub(crate) page: Page,
     pub(crate) position: i64,
-    pub(crate) selection: &'a [ClipId],
+    pub(crate) selection: Picked<'a, ClipId>,
     pub(crate) color_clip: Option<ClipId>,
     pub(crate) color_target: Option<(GradeOf, u32)>,
     pub(crate) favorites: &'a [String],
@@ -202,7 +203,7 @@ fn effects_search_clips(env: &SearchEnv<'_>) -> Vec<ClipId> {
         Page::Color => env.color_clip.into_iter().collect(),
         Page::Cut | Page::Edit if env.selection.is_empty() => under().into_iter().collect(),
         Page::Cut | Page::Edit => env.project.map_or_else(Vec::new, |p| {
-            pictured_selection(p, env.sheet_id, env.selection)
+            pictured_selection(p, env.sheet_id, env.selection.iter())
         }),
         Page::Audio | Page::Effects | Page::Export => Vec::new(),
     }
@@ -212,7 +213,7 @@ fn audio_search_clips(env: &SearchEnv<'_>) -> Vec<ClipId> {
     let Some(p) = env.project else {
         return Vec::new();
     };
-    let selected = audio_selection(p, env.sheet_id, env.selection);
+    let selected = audio_selection(p, env.sheet_id, env.selection.iter());
     if !selected.is_empty() {
         return selected;
     }

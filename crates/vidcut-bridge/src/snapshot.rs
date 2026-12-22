@@ -1,10 +1,12 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
 
+use indexmap::IndexSet;
 use serde::Serialize;
 use vidcut_base::Error;
 use vidcut_commands::steps::{Span, Steps};
@@ -230,130 +232,204 @@ pub struct CopiedClip {
     pub copy: u64,
 }
 
-#[derive(Debug)]
-pub struct Picked<T>(Arc<PickedIds<T>>);
+#[derive(Debug, Clone, Default)]
+pub struct Picks(Arc<PickedItems>);
 
-#[derive(Debug)]
-struct PickedIds<T> {
-    ids: Vec<T>,
-    held: HashSet<T>,
+#[derive(Debug, Default)]
+struct PickedItems {
+    ids: IndexSet<KeyHolder>,
+    clips: Vec<usize>,
+    cues: Vec<usize>,
 }
 
-impl<T> Picked<T> {
-    pub fn same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+impl Picks {
+    pub fn of_clips(clips: impl IntoIterator<Item = ClipId>) -> Self {
+        Self::default().with(clips, [])
+    }
+
+    pub fn with(
+        &self,
+        clips: impl IntoIterator<Item = ClipId>,
+        cues: impl IntoIterator<Item = CueId>,
+    ) -> Self {
+        let clips = clips.into_iter().map(KeyHolder::Clip);
+        let given: IndexSet<KeyHolder> =
+            (clips.chain(cues.into_iter().map(KeyHolder::Cue))).collect();
+        let stay = self.iter().filter(|&id| given.contains(id));
+        let ids: IndexSet<KeyHolder> = stay.chain(&given).copied().collect();
+        let (mut clips, mut cues) = (Vec::new(), Vec::new());
+        for id in &given {
+            let places = match id {
+                KeyHolder::Clip(_) => &mut clips,
+                KeyHolder::Cue(_) => &mut cues,
+            };
+            places.extend(ids.get_index_of(id));
+        }
+        Self(Arc::new(PickedItems { ids, clips, cues }))
+    }
+
+    pub fn retain(&mut self, keep: impl Fn(KeyHolder) -> bool) {
+        if !self.iter().all(|&id| keep(id)) {
+            *self = self.with(
+                self.clips().iter().filter(|&id| keep(KeyHolder::Clip(id))),
+                self.cues().iter().filter(|&id| keep(KeyHolder::Cue(id))),
+            );
+        }
     }
 
     pub fn clear(&mut self) {
         *self = Self::default();
     }
-}
 
-impl<T: Eq + Hash> Picked<T> {
-    pub fn contains(&self, id: &T) -> bool {
-        self.0.held.contains(id)
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &KeyHolder> {
+        self.0.ids.iter()
+    }
+
+    pub fn first(&self) -> Option<KeyHolder> {
+        self.0.ids.first().copied()
+    }
+
+    pub fn contains(&self, id: &KeyHolder) -> bool {
+        self.0.ids.contains(id)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.ids.is_empty()
+    }
+
+    pub fn clips(&self) -> Picked<'_, ClipId> {
+        Picked::new(&self.0.ids, &self.0.clips)
+    }
+
+    pub fn cues(&self) -> Picked<'_, CueId> {
+        Picked::new(&self.0.ids, &self.0.cues)
     }
 }
 
-impl<T: Clone + Eq + Hash> Picked<T> {
-    pub fn retain(&mut self, keep: impl Fn(&T) -> bool) {
-        if !self.iter().all(&keep) {
-            *self = self.iter().filter(|id| keep(id)).cloned().collect();
+impl PartialEq for Picks {
+    fn eq(&self, other: &Self) -> bool {
+        self.same(other)
+            || self.iter().eq(other.iter())
+                && self.0.clips == other.0.clips
+                && self.0.cues == other.0.cues
+    }
+}
+
+impl Eq for Picks {}
+
+impl Hash for Picks {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for id in self.iter() {
+            id.hash(state);
         }
     }
 }
 
-impl<T> Clone for Picked<T> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
+pub trait PickedId: Copy {
+    fn of(id: KeyHolder) -> Option<Self>;
+    fn holder(self) -> KeyHolder;
+}
+
+impl PickedId for ClipId {
+    fn of(id: KeyHolder) -> Option<Self> {
+        match id {
+            KeyHolder::Clip(id) => Some(id),
+            KeyHolder::Cue(_) => None,
+        }
+    }
+
+    fn holder(self) -> KeyHolder {
+        KeyHolder::Clip(self)
     }
 }
 
-impl<T> Default for Picked<T> {
-    fn default() -> Self {
-        let (ids, held) = (Vec::new(), HashSet::new());
-        Self(Arc::new(PickedIds { ids, held }))
+impl PickedId for CueId {
+    fn of(id: KeyHolder) -> Option<Self> {
+        match id {
+            KeyHolder::Cue(id) => Some(id),
+            KeyHolder::Clip(_) => None,
+        }
+    }
+
+    fn holder(self) -> KeyHolder {
+        KeyHolder::Cue(self)
     }
 }
 
-impl<T: Clone + Eq + Hash> FromIterator<T> for Picked<T> {
-    fn from_iter<I: IntoIterator<Item = T>>(ids: I) -> Self {
-        let mut held = HashSet::new();
-        let ids = ids.into_iter().filter(|id| held.insert(id.clone()));
-        let ids = ids.collect();
-        Self(Arc::new(PickedIds { ids, held }))
-    }
+#[derive(Debug, Clone, Copy)]
+pub struct Picked<'a, T> {
+    ids: &'a IndexSet<KeyHolder>,
+    places: &'a [usize],
+    kind: PhantomData<T>,
 }
 
-impl<T: Clone + Eq + Hash> From<Vec<T>> for Picked<T> {
-    fn from(ids: Vec<T>) -> Self {
-        ids.into_iter().collect()
-    }
-}
-
-impl<T> std::ops::Deref for Picked<T> {
-    type Target = [T];
-
-    fn deref(&self) -> &[T] {
-        &self.0.ids
-    }
-}
-
-impl<'a, T> IntoIterator for &'a Picked<T> {
-    type Item = &'a T;
-    type IntoIter = std::slice::Iter<'a, T>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-impl<T: PartialEq> PartialEq for Picked<T> {
+impl<T: PickedId> PartialEq for Picked<'_, T> {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.0.ids == other.0.ids
+        std::ptr::eq(self.ids, other.ids)
+            || self.iter().map(T::holder).eq(other.iter().map(T::holder))
     }
 }
 
-impl<T: Eq> Eq for Picked<T> {}
+impl<'a, T: PickedId> Picked<'a, T> {
+    fn new(ids: &'a IndexSet<KeyHolder>, places: &'a [usize]) -> Self {
+        let kind = PhantomData;
+        Self { ids, places, kind }
+    }
 
-impl<T: Hash> Hash for Picked<T> {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.ids.hash(state);
+    pub fn iter(self) -> impl Iterator<Item = T> + Clone + 'a {
+        let ids = self.ids;
+        self.places.iter().filter_map(move |&at| T::of(ids[at]))
+    }
+
+    pub fn same(self, other: Self) -> bool {
+        std::ptr::eq(self.ids, other.ids) || self.is_empty() && other.is_empty()
+    }
+
+    pub fn first(self) -> Option<T> {
+        self.iter().next()
+    }
+
+    pub fn only(self) -> Option<T> {
+        self.first().filter(|_| self.len() == 1)
+    }
+
+    pub fn contains(self, id: T) -> bool {
+        self.ids.contains(&id.holder())
+    }
+
+    pub fn len(self) -> usize {
+        self.places.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.places.is_empty()
+    }
+
+    pub fn to_vec(self) -> Vec<T> {
+        self.iter().collect()
     }
 }
 
-impl<T: Serialize> Serialize for Picked<T> {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        self.0.ids.serialize(s)
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Selection {
-    pub clips: Picked<ClipId>,
-    pub cues: Picked<CueId>,
+    pub items: Picks,
     pub media: Vec<MediaId>,
     pub thumbnails: Vec<ClipId>,
     pub stills: Vec<StillId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<vidcut_commands::FrameRange>,
-    pub first: Option<KeyHolder>,
-    #[serde(skip)]
-    pub order: Picked<KeyHolder>,
 }
 
 impl Selection {
-    pub fn keep_order(&mut self) {
-        let (clips, cues) = (&self.clips, &self.cues);
-        let picked = |h: &&KeyHolder| match h {
-            KeyHolder::Clip(id) => clips.contains(id),
-            KeyHolder::Cue(id) => cues.contains(id),
-        };
-        let stay = self.order.iter().filter(picked).cloned();
-        let clips = clips.iter().map(|&id| KeyHolder::Clip(id));
-        let cues = cues.iter().map(|&id| KeyHolder::Cue(id));
-        self.order = stay.chain(clips).chain(cues).collect();
-        self.first = self.order.first().cloned();
+    pub fn clips(&self) -> Picked<'_, ClipId> {
+        self.items.clips()
+    }
+
+    pub fn cues(&self) -> Picked<'_, CueId> {
+        self.items.cues()
     }
 }
 

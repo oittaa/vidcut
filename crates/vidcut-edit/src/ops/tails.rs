@@ -507,7 +507,7 @@ pub(super) fn gaps_across(
     let mut first = None;
     let mut homes: BTreeMap<usize, (i64, i64)> = BTreeMap::new();
     for (_, id, frames) in active {
-        let parts = lookup::linked::parts(p, sheet_id, &[id]);
+        let parts = lookup::linked::parts(p, sheet_id, [id]);
         let lead = parts.leads.first().copied().unwrap_or(id);
         for id in std::iter::once(lead).chain(parts.rest.iter().map(|&(id, _)| id)) {
             let (ti, ci) = locate(p, sheet_id, id)?;
