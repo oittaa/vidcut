@@ -789,9 +789,8 @@ pub fn new_clip<E: From<Error>>(
         made.push(t);
     }
     let id = p.alloc_compound_id();
-    let sequence_id = vidcut_project::fingerprint::uuid_like(
-        format!("{id:?}|{name}|{}|{made:?}", lined_up.frames).as_bytes(),
-    );
+    let bytes = rmp_serde::to_vec_named(&(id, &name, lined_up.frames, &made)).unwrap_or_default();
+    let sequence_id = vidcut_project::fingerprint::uuid_like(&bytes);
     p.compounds.push(Compound {
         id,
         name,
