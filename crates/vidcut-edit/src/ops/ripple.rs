@@ -4,7 +4,8 @@ use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::model::{
     AutoColor, ClipId, ColorSpaceTransform, Copied, CopiedNode, Corrector, Effect, EffectKind,
     EffectMask, FilmGrain, GaussianBlur, Glow, GradeWindow, KeyInput, KeyOutput, MosaicBlur,
-    Project, Qualifier, QualifierStroke, Sharpen, SheetId, SoftClip, Vignette, WindowShape,
+    Picture, Project, Qualifier, QualifierStroke, Sharpen, SheetId, SoftClip, Vignette,
+    WindowShape, custom_handles_empty,
 };
 
 use super::grade;
@@ -42,22 +43,30 @@ fn ripple_slice<T: Clone + PartialEq>(b: &[T], n: &[T], t: &mut [T]) {
     }
 }
 
-fn ripple_vec<T: Clone + PartialEq>(b: &[T], n: &[T], t: &mut Vec<T>) {
-    if b.len() == n.len() && t.len() == n.len() {
-        ripple_slice(b, n, t);
-    } else if b != n {
-        t.clone_from_slice_or_replace(n);
+fn ripple_vec_with<T: Clone + PartialEq>(
+    b: &[T],
+    n: &[T],
+    t: &mut Vec<T>,
+    mut elem: impl FnMut(&T, &T, &mut T),
+) {
+    if b == n {
+        return;
     }
-}
-
-trait VecReplace<T> {
-    fn clone_from_slice_or_replace(&mut self, n: &[T]);
-}
-
-impl<T: Clone> VecReplace<T> for Vec<T> {
-    fn clone_from_slice_or_replace(&mut self, n: &[T]) {
-        self.clear();
-        self.extend_from_slice(n);
+    if b.len() != n.len() {
+        t.clear();
+        t.extend_from_slice(n);
+        return;
+    }
+    for i in 0..n.len() {
+        if b[i] != n[i] {
+            if let Some(ti) = t.get_mut(i) {
+                elem(&b[i], &n[i], ti);
+            } else {
+                t.clear();
+                t.extend_from_slice(n);
+                return;
+            }
+        }
     }
 }
 
@@ -85,6 +94,13 @@ fn ripple_auto_color(b: &AutoColor, n: &AutoColor, t: &mut AutoColor) {
 }
 
 fn ripple_soft_clip(b: &SoftClip, n: &SoftClip, t: &mut SoftClip) {
+    if b == n {
+        return;
+    }
+    if b.is_usual() || n.is_usual() {
+        *t = *n;
+        return;
+    }
     arr!(b, n, t, low);
     arr!(b, n, t, low_soft);
     arr!(b, n, t, high);
@@ -113,12 +129,23 @@ fn ripple_corrector(b: &Corrector, n: &Corrector, t: &mut Corrector) {
     field!(b, n, t, low_range);
     field!(b, n, t, high_range);
     arr!(b, n, t, curves);
-    for c in 0..b.curve_handles.len() {
-        ripple_vec(
-            &b.curve_handles[c],
-            &n.curve_handles[c],
-            &mut t.curve_handles[c],
-        );
+    if b.curve_handles != n.curve_handles {
+        if custom_handles_empty(&b.curve_handles) || custom_handles_empty(&n.curve_handles) {
+            t.curve_handles.clone_from(&n.curve_handles);
+        } else {
+            for c in 0..b.curve_handles.len() {
+                ripple_vec_with(
+                    &b.curve_handles[c],
+                    &n.curve_handles[c],
+                    &mut t.curve_handles[c],
+                    |bv, nv, tv| {
+                        for j in 0..2 {
+                            ripple_slice(&bv[j], &nv[j], &mut tv[j]);
+                        }
+                    },
+                );
+            }
+        }
     }
     arr!(b, n, t, curve_intensity);
     ripple_soft_clip(&b.soft_clip, &n.soft_clip, &mut t.soft_clip);
@@ -137,12 +164,26 @@ fn ripple_corrector(b: &Corrector, n: &Corrector, t: &mut Corrector) {
 }
 
 fn ripple_key_output(b: &KeyOutput, n: &KeyOutput, t: &mut KeyOutput) {
+    if b == n {
+        return;
+    }
+    if b.is_usual() || n.is_usual() {
+        *t = *n;
+        return;
+    }
     field!(b, n, t, gain);
     field!(b, n, t, offset);
     field!(b, n, t, invert);
 }
 
 fn ripple_key_input(b: &KeyInput, n: &KeyInput, t: &mut KeyInput) {
+    if b == n {
+        return;
+    }
+    if b.is_usual() || n.is_usual() {
+        *t = *n;
+        return;
+    }
     field!(b, n, t, invert);
     field!(b, n, t, mask);
     field!(b, n, t, gain);
@@ -154,12 +195,23 @@ fn ripple_key_input(b: &KeyInput, n: &KeyInput, t: &mut KeyInput) {
 fn ripple_stroke(b: &QualifierStroke, n: &QualifierStroke, t: &mut QualifierStroke) {
     field!(b, n, t, add);
     field!(b, n, t, enabled);
-    ripple_vec(&b.points, &n.points, &mut t.points);
-    ripple_vec(&b.samples, &n.samples, &mut t.samples);
+    ripple_vec_with(&b.points, &n.points, &mut t.points, |bv, nv, tv| {
+        ripple_slice(bv, nv, tv);
+    });
+    ripple_vec_with(&b.samples, &n.samples, &mut t.samples, |bv, nv, tv| {
+        ripple_slice(bv, nv, tv);
+    });
     arr!(b, n, t, average);
 }
 
 fn ripple_qualifier(b: &Qualifier, n: &Qualifier, t: &mut Qualifier) {
+    if b == n {
+        return;
+    }
+    if b.is_usual() || n.is_usual() {
+        t.clone_from(n);
+        return;
+    }
     field!(b, n, t, mode);
     field!(b, n, t, hue_center);
     field!(b, n, t, hue_width);
@@ -209,13 +261,7 @@ fn ripple_qualifier(b: &Qualifier, n: &Qualifier, t: &mut Qualifier) {
     field!(b, n, t, luma_high_3d);
     field!(b, n, t, luma_low_soft_3d);
     field!(b, n, t, luma_high_soft_3d);
-    if b.strokes.len() == n.strokes.len() && t.strokes.len() == n.strokes.len() {
-        for i in 0..n.strokes.len() {
-            ripple_stroke(&b.strokes[i], &n.strokes[i], &mut t.strokes[i]);
-        }
-    } else if b.strokes != n.strokes {
-        t.strokes.clone_from(&n.strokes);
-    }
+    ripple_vec_with(&b.strokes, &n.strokes, &mut t.strokes, ripple_stroke);
     field!(b, n, t, blur_radius);
     field!(b, n, t, clean_black);
     field!(b, n, t, clean_white);
@@ -223,8 +269,42 @@ fn ripple_qualifier(b: &Qualifier, n: &Qualifier, t: &mut Qualifier) {
     field!(b, n, t, morph_radius);
 }
 
+fn set_scalar_soft(t: &mut WindowShape, soft: f64) {
+    match t {
+        WindowShape::Circle { soft: ts }
+        | WindowShape::Gradient { soft: ts }
+        | WindowShape::Curve { soft: ts, .. } => *ts = soft,
+        WindowShape::Linear { .. } | WindowShape::Polygon { .. } => {}
+    }
+}
+
+fn set_inside_outside(t: &mut WindowShape, inside: Option<f64>, outside: Option<f64>) {
+    if let WindowShape::Polygon {
+        inside: ti,
+        outside: to,
+        ..
+    }
+    | WindowShape::Curve {
+        inside: ti,
+        outside: to,
+        ..
+    } = t
+    {
+        if let Some(v) = inside {
+            *ti = v;
+        }
+        if let Some(v) = outside {
+            *to = v;
+        }
+    }
+}
+
 fn ripple_window_shape(b: &WindowShape, n: &WindowShape, t: &mut WindowShape) {
-    match (b, n, t) {
+    if b.kind() != n.kind() {
+        t.clone_from(n);
+        return;
+    }
+    match (b, n) {
         (
             WindowShape::Linear {
                 soft: bs,
@@ -234,26 +314,22 @@ fn ripple_window_shape(b: &WindowShape, n: &WindowShape, t: &mut WindowShape) {
                 soft: ns,
                 points: np,
             },
-            WindowShape::Linear {
+        ) => {
+            if let WindowShape::Linear {
                 soft: ts,
                 points: tp,
-            },
-        ) => {
-            ripple_slice(bs, ns, ts);
-            ripple_slice(bp, np, tp);
+            } = t
+            {
+                ripple_slice(bs, ns, ts);
+                for i in 0..4 {
+                    ripple_slice(&bp[i], &np[i], &mut tp[i]);
+                }
+            }
         }
-        (
-            WindowShape::Circle { soft: bs },
-            WindowShape::Circle { soft: ns },
-            WindowShape::Circle { soft: ts },
-        )
-        | (
-            WindowShape::Gradient { soft: bs },
-            WindowShape::Gradient { soft: ns },
-            WindowShape::Gradient { soft: ts },
-        ) => {
+        (WindowShape::Circle { soft: bs }, WindowShape::Circle { soft: ns })
+        | (WindowShape::Gradient { soft: bs }, WindowShape::Gradient { soft: ns }) => {
             if bs != ns {
-                *ts = *ns;
+                set_scalar_soft(t, *ns);
             }
         }
         (
@@ -267,19 +343,11 @@ fn ripple_window_shape(b: &WindowShape, n: &WindowShape, t: &mut WindowShape) {
                 inside: ni,
                 outside: no,
             },
-            WindowShape::Polygon {
-                points: tp,
-                inside: ti,
-                outside: to,
-            },
         ) => {
-            ripple_vec(bp, np, tp);
-            if bi != ni {
-                *ti = *ni;
+            if let WindowShape::Polygon { points: tp, .. } = t {
+                ripple_vec_with(bp, np, tp, |bv, nv, tv| ripple_slice(bv, nv, tv));
             }
-            if bo != no {
-                *to = *no;
-            }
+            set_inside_outside(t, (bi != ni).then_some(*ni), (bo != no).then_some(*no));
         }
         (
             WindowShape::Curve {
@@ -298,29 +366,31 @@ fn ripple_window_shape(b: &WindowShape, n: &WindowShape, t: &mut WindowShape) {
                 inner: nin,
                 outer: nout,
             },
-            WindowShape::Curve {
+        ) => {
+            if bs != ns {
+                set_scalar_soft(t, *ns);
+            }
+            set_inside_outside(t, (bi != ni).then_some(*ni), (bo != no).then_some(*no));
+            if let WindowShape::Curve {
                 points: tp,
-                soft: ts,
-                inside: ti,
-                outside: to,
                 inner: tin,
                 outer: tout,
-            },
-        ) => {
-            ripple_vec(bp, np, tp);
-            if bs != ns {
-                *ts = *ns;
+                ..
+            } = t
+            {
+                ripple_vec_with(bp, np, tp, |bv, nv, tv| {
+                    for j in 0..3 {
+                        ripple_slice(&bv[j], &nv[j], &mut tv[j]);
+                    }
+                });
+                ripple_opt(bin, nin, tin, |bv, nv, tv| {
+                    ripple_vec_with(bv, nv, tv, |a, b, c| ripple_slice(a, b, c))
+                });
+                ripple_opt(bout, nout, tout, |bv, nv, tv| {
+                    ripple_vec_with(bv, nv, tv, |a, b, c| ripple_slice(a, b, c))
+                });
             }
-            if bi != ni {
-                *ti = *ni;
-            }
-            if bo != no {
-                *to = *no;
-            }
-            ripple_opt(bin, nin, tin, |bv, nv, tv| ripple_vec(bv, nv, tv));
-            ripple_opt(bout, nout, tout, |bv, nv, tv| ripple_vec(bv, nv, tv));
         }
-        (bv, nv, tv) if bv != nv => tv.clone_from(nv),
         _ => {}
     }
 }
@@ -349,9 +419,23 @@ fn ripple_window(b: &GradeWindow, n: &GradeWindow, t: &mut GradeWindow, include_
 fn ripple_effect_mask(b: &EffectMask, n: &EffectMask, t: &mut EffectMask) {
     field!(b, n, t, on);
     field!(b, n, t, shape);
-    arr!(b, n, t, center);
-    arr!(b, n, t, size);
-    ripple_vec(&b.points, &n.points, &mut t.points);
+    if b.center != n.center {
+        if b.center == Picture::MIDDLE || n.center == Picture::MIDDLE {
+            t.center = n.center;
+        } else {
+            arr!(b, n, t, center);
+        }
+    }
+    if b.size != n.size {
+        if b.size == EffectMask::SIZE || n.size == EffectMask::SIZE {
+            t.size = n.size;
+        } else {
+            arr!(b, n, t, size);
+        }
+    }
+    ripple_vec_with(&b.points, &n.points, &mut t.points, |bv, nv, tv| {
+        ripple_slice(bv, nv, tv);
+    });
     field!(b, n, t, rotation);
     field!(b, n, t, soft);
     field!(b, n, t, invert);
@@ -567,8 +651,12 @@ fn apply(b: &CopiedNode, n: &CopiedNode, t: &mut CopiedNode) {
     ripple_qualifier(&b.qualifier, &n.qualifier, &mut t.qualifier);
     if b.windows.len() == n.windows.len() {
         for (i, (bw, nw)) in b.windows.iter().zip(&n.windows).enumerate() {
-            let Some(tw) = t.windows.get_mut(i) else {
+            if bw == nw {
                 continue;
+            }
+            let Some(tw) = t.windows.get_mut(i) else {
+                t.windows.clone_from(&n.windows);
+                break;
             };
             let w_keys_whole = bw.keys != nw.keys;
             ripple_window(bw, nw, tw, true);
