@@ -97,7 +97,7 @@ pub struct Dynamic {
     pub dolby_vision: bool,
 }
 
-fn q2f(q: ffi::AVRational) -> f64 {
+pub(crate) fn q2f(q: ffi::AVRational) -> f64 {
     if q.den == 0 {
         0.0
     } else {

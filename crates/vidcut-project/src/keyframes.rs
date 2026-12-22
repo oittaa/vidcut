@@ -313,7 +313,7 @@ pub fn handle_point(a: &Keyframe, b: &Keyframe, out: bool) -> Option<(f64, f64)>
     }
 }
 
-fn sides(ease: Ease) -> (bool, bool) {
+pub fn sides(ease: Ease) -> (bool, bool) {
     match ease {
         Ease::Linear => (false, false),
         Ease::EaseIn => (true, false),

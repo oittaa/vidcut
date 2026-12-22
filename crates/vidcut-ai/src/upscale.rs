@@ -48,13 +48,13 @@ pub fn why_not(upscaler: Upscaler, from: (u32, u32)) -> Option<&'static str> {
     }
 }
 
-fn off(files: &str) -> Error {
+pub fn off(files: &str) -> Error {
     Error::Invalid(format!(
         "AI Fast and AI Slow are off on macOS: set the Upscaler of {files} to AI or Classic"
     ))
 }
 
-fn refused(upscaler: Upscaler, files: &str) -> Error {
+pub fn refused(upscaler: Upscaler, files: &str) -> Error {
     Error::Invalid(format!(
         "{} can't take {files}: set their Upscaler to Classic, or their Upscale to Off",
         upscaler.model_name()

@@ -170,6 +170,13 @@ impl ClipTable {
         &self.held(no).clip
     }
 
+    pub(super) fn timed(&self, c: Placed) -> Timed<&Clip> {
+        Timed {
+            start: c.start,
+            clip: self.get(c.no),
+        }
+    }
+
     pub(crate) fn no_at(&self, at: usize) -> Option<ClipNo> {
         let no = ClipNo(u32::try_from(at).ok()?);
         self.held_by(no).map(|_| no)

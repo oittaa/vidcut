@@ -38,7 +38,7 @@ impl NoiseDialog {
     }
 }
 
-fn number(
+pub(super) fn number(
     ui: &mut egui::Ui,
     name: &str,
     value: &mut f64,

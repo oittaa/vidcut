@@ -3,6 +3,7 @@ use egui_phosphor::regular as icon;
 use vidcut_commands::GradeWindowChange;
 use vidcut_project::model::{GradeWindow, PathFollow, WindowKind, WindowShape};
 
+use crate::controls::labels::path_option_label;
 use crate::controls::number::Number;
 use crate::controls::theme;
 use vidcut_project::lookup::motion::PathOption;
@@ -476,14 +477,6 @@ fn fields(
     }
 }
 
-fn path_label(o: &PathOption) -> String {
-    let base = format!("{} - {} - {}", o.clip_name, o.node, o.pattern_name);
-    match o.has_path {
-        true => base,
-        false => format!("{base} (Empty)"),
-    }
-}
-
 fn follow_controls(
     ui: &mut Ui,
     i: usize,
@@ -499,7 +492,7 @@ fn follow_controls(
         Some(f) => paths
             .iter()
             .find(|o| o.clip == f.clip && o.node == f.node && o.pattern == f.pattern)
-            .map(path_label)
+            .map(path_option_label)
             .unwrap_or_else(|| format!("{} - {} #{}", f.clip, f.node, f.pattern)),
     };
     ui.horizontal(|ui| {
@@ -514,7 +507,11 @@ fn follow_controls(
                     let active = current.is_some_and(|f| {
                         f.clip == opt.clip && f.node == opt.node && f.pattern == opt.pattern
                     });
-                    if ui.selectable_label(active, path_label(opt)).clicked() && !active {
+                    if ui
+                        .selectable_label(active, path_option_label(opt))
+                        .clicked()
+                        && !active
+                    {
                         let next = match current {
                             Some(f) => PathFollow {
                                 clip: opt.clip,

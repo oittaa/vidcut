@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use super::{Attn, DIM, EMBED, Load, MAP, Net, Norm, TRUNK_EPS, flat_half, write_view};
-use vidcut_media::compute::kernels::{self, Heads, Remembered, Rows};
+use vidcut_media::compute::kernels::{self, Heads, Remembered, Rows, rows_of};
 use vidcut_media::compute::ops::{self, Act, Conv, Ops, Res, Shape, View, tensor, tensor_half};
 use vidcut_media::compute::{Gpu, bytes};
 use vidcut_media::error::Result;
@@ -337,14 +337,6 @@ impl Bank {
         let next = self.steps;
         self.pointers
             .retain(|(s, _)| *s == 0 || s + POINTERS > next);
-    }
-}
-
-fn rows_of(v: &View, from: u32, count: u32) -> View {
-    View {
-        base: v.base + from * v.stride,
-        w: count,
-        ..v.clone()
     }
 }
 

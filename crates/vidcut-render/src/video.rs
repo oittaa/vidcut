@@ -615,19 +615,12 @@ impl Source {
         self.lumas.clear();
     }
 
-    fn follow_offscreen(&mut self) {
-        if self.drawn.as_ref().is_some_and(|s| !s.on_offscreen()) {
-            self.drawn = None;
-            self.rgb.clear();
-        }
-    }
-
     fn luma_of(&mut self, f: &frame::Video, size: (u32, u32), reading: Reading) -> Result<Vec<u8>> {
         let pts = f.pts();
         if let Some(l) = self.lumas.get(&pts) {
             return Ok(l.clone());
         }
-        self.follow_offscreen();
+        follow_offscreen(&mut self.drawn, &mut self.rgb);
         let held = self
             .rgb
             .peek(&pts)
@@ -704,7 +697,7 @@ impl Source {
         look: &Look,
         reading: Reading,
     ) -> Result<frame::Video> {
-        self.follow_offscreen();
+        follow_offscreen(&mut self.drawn, &mut self.rgb);
         let path = self.reader.path();
         drawn_once(&mut self.rgb, (f.pts(), look), || {
             shown_rgb(&mut self.drawn, (f, around), rotation, look, reading, path)
@@ -717,7 +710,7 @@ impl Source {
         (look, alpha): (&Look, &Look),
         reading: Reading,
     ) -> Result<frame::Video> {
-        self.follow_offscreen();
+        follow_offscreen(&mut self.drawn, &mut self.rgb);
         let at = (f.pts(), look);
         if let Some(made) = kept_drawing(&mut self.rgb, at)? {
             return Ok(made);
@@ -1389,7 +1382,7 @@ impl Source {
         } else {
             self.frame_index(f.pts())
         };
-        self.follow_offscreen();
+        follow_offscreen(&mut self.drawn, &mut self.rgb);
         let run = self.run.as_mut().expect("opened");
         let Some(i) = at.filter(|i| *i >= run.next) else {
             return Ok(());
@@ -1624,6 +1617,13 @@ impl FlatSide {
     }
 }
 
+fn follow_offscreen(drawn: &mut Option<Single>, rgb: &mut Drawn) {
+    if drawn.as_ref().is_some_and(|s| !s.on_offscreen()) {
+        *drawn = None;
+        rgb.clear();
+    }
+}
+
 struct ColorSides {
     drawn: Option<Single>,
     rgb: Drawn,
@@ -1639,15 +1639,8 @@ impl ColorSides {
         }
     }
 
-    fn on_this_gpu(&mut self) {
-        if self.drawn.as_ref().is_some_and(|s| !s.on_offscreen()) {
-            self.drawn = None;
-            self.rgb.clear();
-        }
-    }
-
     fn flat(&mut self, f: &frame::Video, look: &Look) -> Result<frame::Video> {
-        self.on_this_gpu();
+        follow_offscreen(&mut self.drawn, &mut self.rgb);
         let path = Path::new("");
         shown_rgb(
             &mut self.drawn,
@@ -1665,7 +1658,7 @@ impl ColorSides {
         colors: TimelineSpace,
         look: &Look,
     ) -> Result<frame::Video> {
-        self.on_this_gpu();
+        follow_offscreen(&mut self.drawn, &mut self.rgb);
         let mut hash = std::hash::DefaultHasher::new();
         (pattern, colors).hash(&mut hash);
         let key = Some(hash.finish() as i64);

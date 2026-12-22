@@ -341,14 +341,6 @@ impl StabilizeMode {
         *self == Self::default()
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Perspective => "perspective",
-            Self::Similarity => "similarity",
-            Self::Translation => "translation",
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Perspective => "Perspective",

@@ -871,10 +871,7 @@ impl Background {
     }
 
     pub fn colors(&self) -> &[GradientStop] {
-        match self.stops.is_empty() {
-            true => &Self::STOPS_USUAL,
-            false => &self.stops,
-        }
+        colors(&self.stops)
     }
 
     pub(crate) fn stops_at(&self, frame: f64) -> Vec<GradientStop> {
@@ -947,6 +944,13 @@ impl Default for FastNoise {
     }
 }
 
+fn colors(stops: &[GradientStop]) -> &[GradientStop] {
+    match stops.is_empty() {
+        true => &Background::STOPS_USUAL,
+        false => stops,
+    }
+}
+
 impl FastNoise {
     pub const DETAIL: f64 = 2.0;
     pub const DETAILS: (f64, f64) = (0.0, 10.0);
@@ -1004,10 +1008,7 @@ impl FastNoise {
     }
 
     pub fn colors(&self) -> &[GradientStop] {
-        match self.stops.is_empty() {
-            true => &Background::STOPS_USUAL,
-            false => &self.stops,
-        }
+        colors(&self.stops)
     }
 
     pub(crate) fn stops_at(&self, frame: f64) -> Vec<GradientStop> {
@@ -1508,6 +1509,17 @@ impl GradientRepeat {
     }
 }
 
+pub(crate) fn element_mut(shading: &mut Vec<ShadingElement>, k: u8) -> &mut ShadingElement {
+    let i = match shading.binary_search_by_key(&k, |s| s.element) {
+        Ok(i) => i,
+        Err(i) => {
+            shading.insert(i, ShadingElement::new(k));
+            i
+        }
+    };
+    &mut shading[i]
+}
+
 impl TextPlus {
     pub const SIZE: f64 = 0.08;
     pub const STYLE: &str = "Bold";
@@ -1607,14 +1619,7 @@ impl TextPlus {
     }
 
     pub fn element_mut(&mut self, k: u8) -> &mut ShadingElement {
-        let i = match self.shading.binary_search_by_key(&k, |s| s.element) {
-            Ok(i) => i,
-            Err(i) => {
-                self.shading.insert(i, ShadingElement::new(k));
-                i
-            }
-        };
-        &mut self.shading[i]
+        element_mut(&mut self.shading, k)
     }
 
     pub fn sorting(&self) -> SortBy {
@@ -2051,10 +2056,7 @@ impl ShadingElement {
     }
 
     pub fn colors(&self) -> &[GradientStop] {
-        match self.stops.is_empty() {
-            true => &Background::STOPS_USUAL,
-            false => &self.stops,
-        }
+        colors(&self.stops)
     }
 
     pub fn mapped(&self) -> MappingLevel {

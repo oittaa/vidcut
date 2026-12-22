@@ -858,7 +858,12 @@ pub trait Keyed: Clone {
 
     fn write_point(&mut self, value: EffectValue, to: [f64; 2]);
 
-    fn values(&self) -> Vec<EffectValue>;
+    fn values(&self) -> Vec<EffectValue> {
+        EffectValue::ALL
+            .into_iter()
+            .filter(|v| self.read_point(*v).is_some())
+            .collect()
+    }
 
     fn read(&self, value: EffectValue) -> Option<(f64, Range)> {
         self.read_point(value).map(|([x, _], range)| (x, range))
@@ -1380,13 +1385,6 @@ impl Keyed for Pattern {
             _ => return None,
         };
         Some(([now, 0.0], range))
-    }
-
-    fn values(&self) -> Vec<EffectValue> {
-        EffectValue::ALL
-            .into_iter()
-            .filter(|v| self.read_point(*v).is_some())
-            .collect()
     }
 
     fn write(&mut self, value: EffectValue, to: f64) {

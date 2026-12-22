@@ -1,3 +1,4 @@
+use crate::composition::element_mut;
 use crate::effect_keys::Keyed;
 use crate::model::{
     CharacterLevelStyling, CharacterShading, CharacterStyle, Clip, Composition, EffectKeys,
@@ -176,6 +177,22 @@ fn overlay_transform(dst: &mut TextTransform, src: &TextTransform) {
     }
 }
 
+fn shading_mut(shading: &mut Vec<CharacterShading>, element: u8) -> &mut CharacterShading {
+    match shading.binary_search_by_key(&element, |s| s.element) {
+        Ok(i) => &mut shading[i],
+        Err(i) => {
+            shading.insert(
+                i,
+                CharacterShading {
+                    element,
+                    ..CharacterShading::default()
+                },
+            );
+            &mut shading[i]
+        }
+    }
+}
+
 impl CharacterStyle {
     pub(crate) fn is_empty(&self) -> bool {
         self.font.is_none()
@@ -201,22 +218,6 @@ impl CharacterStyle {
             && self.offset_z == other.offset_z
             && self.transform == other.transform
             && self.shading == other.shading
-    }
-
-    fn shading_mut(&mut self, element: u8) -> &mut CharacterShading {
-        match self.shading.binary_search_by_key(&element, |s| s.element) {
-            Ok(i) => &mut self.shading[i],
-            Err(i) => {
-                self.shading.insert(
-                    i,
-                    CharacterShading {
-                        element,
-                        ..CharacterShading::default()
-                    },
-                );
-                &mut self.shading[i]
-            }
-        }
     }
 
     pub(crate) fn overlay(&mut self, other: &Self) {
@@ -247,7 +248,7 @@ impl CharacterStyle {
         overlay_transform(&mut self.transform, &other.transform);
         for sh in &other.shading {
             if !sh.is_empty() {
-                self.shading_mut(sh.element).overlay(sh);
+                shading_mut(&mut self.shading, sh.element).overlay(sh);
             }
         }
         self.shading.retain(|s| !s.is_empty());
@@ -279,22 +280,6 @@ impl ResolvedChar {
         self.shading.iter().find(|s| s.element == element)
     }
 
-    fn shading_mut(&mut self, element: u8) -> &mut CharacterShading {
-        match self.shading.binary_search_by_key(&element, |s| s.element) {
-            Ok(i) => &mut self.shading[i],
-            Err(i) => {
-                self.shading.insert(
-                    i,
-                    CharacterShading {
-                        element,
-                        ..CharacterShading::default()
-                    },
-                );
-                &mut self.shading[i]
-            }
-        }
-    }
-
     fn apply_cls(&mut self, style: &CharacterStyle) {
         if style.font.is_some() {
             self.font = style.font.clone();
@@ -323,7 +308,7 @@ impl ResolvedChar {
         overlay_transform(&mut self.character, &style.transform);
         for sh in &style.shading {
             if !sh.is_empty() {
-                self.shading_mut(sh.element).overlay(sh);
+                shading_mut(&mut self.shading, sh.element).overlay(sh);
             }
         }
     }
@@ -525,14 +510,7 @@ impl FollowerModifier {
     }
 
     pub fn element_mut(&mut self, k: u8) -> &mut ShadingElement {
-        let i = match self.shading.binary_search_by_key(&k, |s| s.element) {
-            Ok(i) => i,
-            Err(i) => {
-                self.shading.insert(i, ShadingElement::new(k));
-                i
-            }
-        };
-        &mut self.shading[i]
+        element_mut(&mut self.shading, k)
     }
 }
 
@@ -729,13 +707,6 @@ impl Keyed for FollowerModifier {
         } else {
             self.write(value, to[0]);
         }
-    }
-
-    fn values(&self) -> Vec<EffectValue> {
-        EffectValue::ALL
-            .into_iter()
-            .filter(|v| self.read_point(*v).is_some())
-            .collect()
     }
 }
 
@@ -1112,7 +1083,7 @@ fn write_follower_shading(
     pt: [f64; 2],
 ) {
     use EffectValue as V;
-    let sh = rc.shading_mut(fs.element);
+    let sh = shading_mut(&mut rc.shading, fs.element);
     if fs.enabled.is_some() {
         sh.enabled = fs.enabled;
     }

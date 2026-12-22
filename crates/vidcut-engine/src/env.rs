@@ -1293,7 +1293,7 @@ impl AvEnv {
             "{}-{}-{}-{}-{}",
             vidcut_analysis::stabilize::name(),
             Self::plan_digest(plan)?,
-            look.mode.name(),
+            look.mode.id(),
             look.frames.0,
             look.frames.1,
         );

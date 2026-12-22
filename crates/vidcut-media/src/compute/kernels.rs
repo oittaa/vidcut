@@ -2497,7 +2497,7 @@ impl Gemm {
     }
 }
 
-fn rows_of(v: &View, from: u32, count: u32) -> View {
+pub fn rows_of(v: &View, from: u32, count: u32) -> View {
     View {
         base: v.base + from * v.stride,
         w: count,

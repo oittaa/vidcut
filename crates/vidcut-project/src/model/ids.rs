@@ -29,7 +29,7 @@ pub fn is_not_found(message: &str) -> bool {
     MISSING.iter().any(|m| message.starts_with(m))
 }
 
-fn number(text: &str, prefix: &str) -> Option<u64> {
+pub fn number(text: &str, prefix: &str) -> Option<u64> {
     text.strip_prefix(prefix)
         .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         .filter(|n| *n == "0" || !n.starts_with('0'))

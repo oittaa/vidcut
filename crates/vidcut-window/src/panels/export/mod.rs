@@ -524,43 +524,6 @@ fn usual_profile(c: VideoCodec, planned: Option<&PlannedEncoder>) -> String {
     }
 }
 
-fn video_codec_name(c: VideoCodec) -> &'static str {
-    match c {
-        VideoCodec::H264 => "h264",
-        VideoCodec::Hevc => "hevc",
-        VideoCodec::Av1 => "av1",
-        VideoCodec::Vp9 => "vp9",
-        VideoCodec::Prores => "prores",
-        VideoCodec::Dnxhr => "dnxhr",
-        VideoCodec::Tiff => "tiff",
-        VideoCodec::Exr => "exr",
-    }
-}
-
-pub(super) fn audio_codec_name(c: AudioCodec) -> &'static str {
-    match c {
-        AudioCodec::Aac => "aac",
-        AudioCodec::Opus => "opus",
-        AudioCodec::Mp3 => "mp3",
-        AudioCodec::Flac => "flac",
-        AudioCodec::PcmS16 => "pcm_s16",
-        AudioCodec::PcmS24 => "pcm_s24",
-    }
-}
-
-fn encoder_name(e: EncoderChoice) -> &'static str {
-    match e {
-        EncoderChoice::Auto => "auto",
-        EncoderChoice::Cpu => "cpu",
-        EncoderChoice::Nvenc => "nvenc",
-        EncoderChoice::Amf => "amf",
-        EncoderChoice::Qsv => "qsv",
-        EncoderChoice::Vaapi => "vaapi",
-        EncoderChoice::VideoToolbox => "videotoolbox",
-        EncoderChoice::Vulkan => "vulkan",
-    }
-}
-
 fn first_pass_name(f: FirstPass) -> &'static str {
     match f {
         FirstPass::Fast => "fast",
@@ -3829,14 +3792,11 @@ fn why_video(
     codec: VideoCodec,
     encoder: EncoderChoice,
 ) -> Option<String> {
-    can?.video
-        .get(video_codec_name(codec))?
-        .get(encoder_name(encoder))?
-        .clone()
+    can?.video.get(codec.name())?.get(encoder.name())?.clone()
 }
 
 fn why_audio(can: Option<&EncodersListAnswer>, codec: AudioCodec) -> Option<String> {
-    can?.audio.get(audio_codec_name(codec))?.clone()
+    can?.audio.get(codec.name())?.clone()
 }
 
 fn choice<T: PartialEq>(
@@ -4097,13 +4057,11 @@ pub(crate) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: Option<&EncodersL
         });
         crate::controls::dialog::row(ui, "Codec", |ui| {
             egui::ComboBox::from_id_salt("export-more-vcodec")
-                .selected_text(video_codec_name(m.codec))
+                .selected_text(m.codec.name())
                 .show_ui(ui, |ui| {
                     for c in video_codecs(m.container) {
                         let why = why_video(can, *c, m.encoder);
-                        if choice(ui, &mut m.codec, *c, video_codec_name(*c).to_string(), why)
-                            .changed()
-                        {
+                        if choice(ui, &mut m.codec, *c, c.name().to_string(), why).changed() {
                             m.profile = None;
                         }
                     }
@@ -4129,7 +4087,7 @@ pub(crate) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: Option<&EncodersL
                 };
                 let encoder = |e: &EncoderChoice| match e {
                     EncoderChoice::Auto => auto.clone(),
-                    _ => encoder_name(*e).to_string(),
+                    _ => e.name().to_string(),
                 };
                 egui::ComboBox::from_id_salt("export-more-encoder")
                     .selected_text(encoder(&m.encoder))
@@ -4219,13 +4177,11 @@ pub(crate) fn video_tab(
         let (out_w, out_h) = (v.width.unwrap_or(size.0), v.height.unwrap_or(size.1));
         crate::controls::dialog::row(ui, "Codec", |ui| {
             egui::ComboBox::from_id_salt("export-vcodec")
-                .selected_text(video_codec_name(v.codec))
+                .selected_text(v.codec.name())
                 .show_ui(ui, |ui| {
                     for c in video_codecs(container) {
                         let why = why_video(can, *c, v.encoder);
-                        if choice(ui, &mut v.codec, *c, video_codec_name(*c).to_string(), why)
-                            .changed()
-                        {
+                        if choice(ui, &mut v.codec, *c, c.name().to_string(), why).changed() {
                             v.profile = None;
                             fit_quality(v);
                             if fixed_format(*c) {
@@ -4241,7 +4197,7 @@ pub(crate) fn video_tab(
             });
             let encoder = |e: &EncoderChoice| match e {
                 EncoderChoice::Auto => auto.clone(),
-                _ => encoder_name(*e).to_string(),
+                _ => e.name().to_string(),
             };
             egui::ComboBox::from_id_salt("export-encoder")
                 .selected_text(encoder(&v.encoder))
@@ -4787,13 +4743,11 @@ pub(crate) fn audio_tab(
         };
         crate::controls::dialog::row(ui, "Codec", |ui| {
             egui::ComboBox::from_id_salt("export-acodec")
-                .selected_text(audio_codec_name(a.codec))
+                .selected_text(a.codec.name())
                 .show_ui(ui, |ui| {
                     for c in audio_codecs(container) {
                         let why = why_audio(can, *c);
-                        if choice(ui, &mut a.codec, *c, audio_codec_name(*c).to_string(), why)
-                            .changed()
-                        {
+                        if choice(ui, &mut a.codec, *c, c.name().to_string(), why).changed() {
                             a.bitrate = lossy(a.codec).then_some(usual_bitrate(a.codec));
                             fit_rate(a);
                         }
@@ -4825,7 +4779,7 @@ pub(crate) fn audio_tab(
                         .selected_text(format!("{only} Hz"))
                         .show_ui(ui, |_| {});
                 });
-                let mut codec = audio_codec_name(a.codec).to_string();
+                let mut codec = a.codec.name().to_string();
                 if let Some(first) = codec.get_mut(..1) {
                     first.make_ascii_uppercase();
                 }

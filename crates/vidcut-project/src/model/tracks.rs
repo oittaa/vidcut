@@ -178,15 +178,8 @@ impl<'a> Clips<'a> {
         self.order.clips.iter(self.from..self.to)
     }
 
-    fn timed(&self, c: Placed) -> Timed<&'a Clip> {
-        Timed {
-            start: c.start,
-            clip: self.table.get(c.no),
-        }
-    }
-
     pub fn get(&self, at: usize) -> Option<Timed<&'a Clip>> {
-        self.placed_at(at).map(|c| self.timed(c))
+        self.placed_at(at).map(|c| self.table.timed(c))
     }
 
     pub fn at(&self, at: usize) -> Timed<&'a Clip> {
@@ -239,13 +232,13 @@ impl<'a> Clips<'a> {
     pub fn starting(&self, t: i64) -> Option<Timed<&'a Clip>> {
         let at = self.partition_point(|c| c.start < t);
         let placed = self.placed_at(at).filter(|c| c.start == t)?;
-        Some(self.timed(placed))
+        Some(self.table.timed(placed))
     }
 
     pub fn ending(&self, t: i64) -> Option<Timed<&'a Clip>> {
         let at = self.partition_point(|c| c.end() < t);
         let placed = self.placed_at(at).filter(|c| c.end() == t)?;
-        Some(self.timed(placed))
+        Some(self.table.timed(placed))
     }
 
     pub fn are_apart(&self) -> bool {
@@ -321,20 +314,11 @@ impl<'a> IntoIterator for &'a Tracks {
     }
 }
 
-impl<'a> ClipIter<'a> {
-    fn timed(&self, c: Placed) -> Timed<&'a Clip> {
-        Timed {
-            start: c.start,
-            clip: self.table.get(c.no),
-        }
-    }
-}
-
 impl<'a> Iterator for ClipIter<'a> {
     type Item = Timed<&'a Clip>;
 
     fn next(&mut self) -> Option<Timed<&'a Clip>> {
-        self.placed.next().map(|c| self.timed(c))
+        self.placed.next().map(|c| self.table.timed(c))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -344,7 +328,7 @@ impl<'a> Iterator for ClipIter<'a> {
 
 impl DoubleEndedIterator for ClipIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.placed.next_back().map(|c| self.timed(c))
+        self.placed.next_back().map(|c| self.table.timed(c))
     }
 }
 
@@ -834,10 +818,7 @@ impl Tracks {
     }
 
     pub fn at_place(&self, c: Placed) -> Timed<&Clip> {
-        Timed {
-            start: c.start,
-            clip: self.table.get(c.no),
-        }
+        self.table.timed(c)
     }
 
     pub fn timed(&self, no: ClipNo) -> Option<Timed<&Clip>> {

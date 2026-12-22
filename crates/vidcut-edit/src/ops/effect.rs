@@ -60,7 +60,7 @@ fn effects_of<'a>(
     })
 }
 
-fn tidied(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<()> {
+pub(super) fn tidied(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<()> {
     let (ti, ci) = locate(p, sheet_id, id)?;
     let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     if let Some(picture) = c.picture.take() {

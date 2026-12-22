@@ -1,7 +1,6 @@
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{GuiPanel, Page, Request, TrackNames, WindowAnswer, WindowCommand};
 use vidcut_project::model::{MediaId, SheetId};
-use vidcut_project::scopes::Scope;
 
 use crate::describe::{Words, frames};
 
@@ -52,7 +51,7 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &WindowCommand) -
         }
         WindowCommand::FrameScope(vidcut_commands::FrameScope { at, scope, .. }) => format!(
             "Render the {} of the frame at {}",
-            scope_name(*scope),
+            scope.id(),
             d.time(sheet_id, Some(at))
         ),
         WindowCommand::ViewerSet(vidcut_commands::ViewerSet {
@@ -556,16 +555,6 @@ fn num(v: f64) -> String {
         format!("{}", v as i64)
     } else {
         v.to_string()
-    }
-}
-
-fn scope_name(scope: Scope) -> &'static str {
-    match scope {
-        Scope::Waveform => "waveform",
-        Scope::Parade => "parade",
-        Scope::Vectorscope => "vectorscope",
-        Scope::Histogram => "histogram",
-        Scope::Chromaticity => "chromaticity",
     }
 }
 

@@ -1,6 +1,6 @@
 use vidcut_commands::{
-    Response, RetimeCorrection, RetimeErrors, SubtitlesAnswer, SubtitlesRetimeAnswer,
-    SubtitlesTimeWordsAnswer, SubtitlesTranscribeAnswer,
+    Response, RetimeCorrection, SubtitlesAnswer, SubtitlesRetimeAnswer, SubtitlesTimeWordsAnswer,
+    SubtitlesTranscribeAnswer,
 };
 use vidcut_project::transcript::Timing;
 
@@ -113,25 +113,16 @@ fn retime(r: &Response, a: &SubtitlesRetimeAnswer) {
             w.language.as_deref().unwrap_or("not told")
         );
         if let Some(errors) = w.speech_errors {
-            println!("  after the speech's offset: {}", retime_errors(errors));
+            println!("  after the speech's offset: {}", errors.text());
         }
         if let Some(errors) = a.correction.errors {
-            println!("  after the correction: {}", retime_errors(errors));
+            println!("  after the correction: {}", errors.text());
         }
     }
 }
 
 fn retime_secs(secs: f64) -> String {
     format!("{secs:+.2} s")
-}
-
-fn retime_errors(e: RetimeErrors) -> String {
-    format!(
-        "median {:.2} s, 90% within {:.2} s, {:.1}% within 0.5 s",
-        e.median,
-        e.p90,
-        e.within * 100.0
-    )
 }
 
 fn retime_correction(c: &RetimeCorrection) -> String {

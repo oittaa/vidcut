@@ -12,7 +12,7 @@ fn track_opt_json(id: Option<TrackId>, names: &TrackNames) -> Value {
     }
 }
 
-fn track_ids_json(ids: &[TrackId], names: &TrackNames) -> Value {
+pub(super) fn track_ids_json(ids: &[TrackId], names: &TrackNames) -> Value {
     json!(
         ids.iter()
             .map(|&id| names.track_name(id))

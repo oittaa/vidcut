@@ -19,6 +19,7 @@ use vidcut_project::time::{RangeEnd, RangeSpec, Rational, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
+use super::tools::src_tc;
 use super::{ActiveDrag, geometry};
 use vidcut_project::lookup;
 
@@ -29,15 +30,6 @@ pub(crate) struct MenusEnv<'a> {
     pub(crate) fps: Rational,
     pub(crate) bin_drag_label: Option<&'a str>,
     pub(crate) multicam: super::multicam::MulticamEnv<'a>,
-}
-
-impl MenusEnv<'_> {
-    fn src_tc(&self, frame: i64) -> String {
-        match self.project {
-            Some(p) => p.length_timecode(frame),
-            None => vidcut_project::time::format_timecode(frame, self.fps, 0, false),
-        }
-    }
 }
 
 #[derive(Default)]
@@ -950,7 +942,7 @@ impl super::TimelineView {
             )
         } else if let Some((delta, duration)) = pv.delta {
             let text = match duration {
-                Some(d) => format!("{delta:+}  ({})", env.src_tc(d)),
+                Some(d) => format!("{delta:+}  ({})", src_tc(env.project, env.fps, d)),
                 None => format!("{delta:+}"),
             };
             (text, pos)
@@ -1104,8 +1096,8 @@ impl super::TimelineView {
             Gesture::Media { media, .. } => env
                 .project
                 .and_then(|p| Some(p.clip_timecode(p.media(*media)?, n)))
-                .unwrap_or_else(|| env.src_tc(n)),
-            _ => env.src_tc(n),
+                .unwrap_or_else(|| src_tc(env.project, env.fps, n)),
+            _ => src_tc(env.project, env.fps, n),
         };
         let text = match range {
             Some((a, b)) => format!("{name}  {}", length(b - a)),

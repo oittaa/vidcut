@@ -631,10 +631,7 @@ impl serde::ser::SerializeStructVariant for CheckValues {
         key: &'static str,
         value: &T,
     ) -> Result<(), CheckError> {
-        if matches!(key, "otio" | "kept_otio") {
-            return Ok(());
-        }
-        value.serialize(Self)
+        serde::ser::SerializeStruct::serialize_field(self, key, value)
     }
 
     fn end(self) -> Result<(), CheckError> {

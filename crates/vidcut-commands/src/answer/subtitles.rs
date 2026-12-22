@@ -155,6 +155,17 @@ pub struct RetimeErrors {
     pub within: f64,
 }
 
+impl RetimeErrors {
+    pub fn text(self) -> String {
+        format!(
+            "median {:.2} s, 90% within {:.2} s, {:.1}% within 0.5 s",
+            self.median,
+            self.p90,
+            self.within * 100.0
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RetimeSection {
     pub from: f64,

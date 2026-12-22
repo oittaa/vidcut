@@ -1,5 +1,4 @@
 use eframe::egui::{self, RichText};
-use std::ops::RangeInclusive;
 use vidcut_commands::Request;
 use vidcut_project::model::{ClipId, Project, Reverb, SheetId};
 use vidcut_project::reverb::{
@@ -8,6 +7,7 @@ use vidcut_project::reverb::{
 };
 use vidcut_project::sound_sets::ReverbSet;
 
+use super::noise::number;
 use crate::controls::dialog;
 use crate::controls::inserts::Applies;
 use crate::controls::number::Number;
@@ -22,27 +22,6 @@ impl ReverbDialog {
     pub(super) fn on_insert(&self) -> bool {
         matches!(self.applies, Applies::Insert { .. })
     }
-}
-
-fn number(
-    ui: &mut egui::Ui,
-    name: &str,
-    value: &mut f64,
-    range: RangeInclusive<f64>,
-    decimals: usize,
-    unit: &str,
-) {
-    let speed = (range.end() - range.start()) / 300.0;
-    dialog::row(ui, name, |ui| {
-        ui.add(
-            Number::new(value)
-                .update_while_editing(false)
-                .range(range)
-                .speed(speed)
-                .fixed_decimals(decimals)
-                .suffix(unit),
-        )
-    });
 }
 
 fn level(ui: &mut egui::Ui, name: &str, value: &mut f64) {

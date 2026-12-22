@@ -1,7 +1,7 @@
 use crate::bridge;
 use eframe::egui::{self, RichText};
 use vidcut_commands::{
-    Answer, Request, RetimeErrors, RetimePlan, SubtitleTrackRef, SubtitlesAnswer, SubtitlesCommand,
+    Answer, Request, RetimePlan, SubtitleTrackRef, SubtitlesAnswer, SubtitlesCommand,
     SubtitlesRetime, SubtitlesRetimeAnswer, TrackRef,
 };
 use vidcut_project::catalog::{PARAKEET_ULTRA_GGUF, listed};
@@ -82,15 +82,6 @@ fn speed(s: f64, ratio: Option<&str>) -> Option<String> {
 
 fn plan_speed(p: &RetimePlan) -> Option<String> {
     speed(p.speed, p.ratio.as_deref())
-}
-
-fn errors(e: RetimeErrors) -> String {
-    format!(
-        "median {:.2} s, 90% within {:.2} s, {:.1}% within 0.5 s",
-        e.median,
-        e.p90,
-        e.within * 100.0
-    )
 }
 
 impl crate::panels::timeline::TimelineView {
@@ -182,11 +173,11 @@ impl crate::panels::timeline::TimelineView {
                 w.language.as_deref().unwrap_or("language not told")
             ));
             if let Some(e) = w.speech_errors {
-                dialog::note(ui, format!("After the speech's offset: {}", errors(e)));
+                dialog::note(ui, format!("After the speech's offset: {}", e.text()));
             }
         }
         if let Some(e) = v.correction.errors {
-            dialog::note(ui, format!("After the correction: {}", errors(e)));
+            dialog::note(ui, format!("After the correction: {}", e.text()));
         }
         let Some(unmatched) = v.words.as_ref().map(|w| &w.unmatched) else {
             return;
