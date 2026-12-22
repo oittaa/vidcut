@@ -272,20 +272,8 @@ impl KeyParam {
             Self::LowerRotation => "lower_rotation".into(),
             Self::CenterX => "center_x".into(),
             Self::CenterY => "center_y".into(),
-            Self::ShadowOffset => "shadow_offset".into(),
-            Self::ShadowBlur => "shadow_blur".into(),
-            Self::ShadowOpacity => "shadow_opacity".into(),
-            Self::BackgroundOutlineWidth => "background_outline_width".into(),
-            Self::BackgroundWidth => "background_width".into(),
-            Self::BackgroundHeight => "background_height".into(),
-            Self::BackgroundCornerRadius => "background_corner_radius".into(),
-            Self::BackgroundCenter => "background_center".into(),
-            Self::BackgroundOpacity => "background_opacity".into(),
-            Self::TextSize => "text_size".into(),
-            Self::TextTracking => "text_tracking".into(),
-            Self::TextLineSpacing => "text_line_spacing".into(),
-            Self::TextOutlineSize => "text_outline_size".into(),
             Self::Effect(e) => e.value.name(),
+            other => other.style_value().expect("styled key param").name(),
         }
     }
 
