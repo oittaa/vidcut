@@ -5404,7 +5404,6 @@ version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
  "exr",
- "flate2",
  "libc",
  "libloading 0.9.1",
  "naga",
@@ -5418,7 +5417,6 @@ dependencies = [
  "rustfft",
  "serde_json",
  "sha2",
- "tar",
  "tempfile",
  "tract-onnx",
  "transcribe-cpp",
@@ -5428,7 +5426,6 @@ dependencies = [
  "vidcut-log",
  "vidcut-media",
  "vidcut-project",
- "vidcut-system",
  "wgpu",
  "windows",
  "zip",
