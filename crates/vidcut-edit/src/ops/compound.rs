@@ -407,9 +407,8 @@ fn build(
     whole.append(lift(p, sheet_id, ids, TrackKind::Audio, span.0));
     let (picture, sound) = (picture_tracks(&whole), sound_tracks(&whole));
     let cid = p.alloc_compound_id();
-    let seq_id = vidcut_project::fingerprint::uuid_like(
-        format!("{cid:?}|{name}|{frames}|{whole:?}").as_bytes(),
-    );
+    let bytes = rmp_serde::to_vec_named(&(cid, &name, frames, &whole)).unwrap_or_default();
+    let seq_id = vidcut_project::fingerprint::uuid_like(&bytes);
     let mut clips = Vec::new();
     let link = (!picture.is_empty() && !sound.is_empty()).then(|| p.free_link(sheet_id));
     let mut put = |p: &mut Project, ti: usize, video: bool| {
