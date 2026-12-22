@@ -123,6 +123,145 @@ const LEVELS: [(&str, Action, f64); 4] = [
 ];
 
 pub(crate) use crate::controls::command::alone;
+fn project_folder_of(snap: &Snapshot) -> Option<PathBuf> {
+    snap.project
+        .as_ref()
+        .and_then(|p| p.path.parent().map(Path::to_path_buf))
+        .filter(|d| !d.as_os_str().is_empty())
+}
+
+fn dropped_of(project: Option<&Project>) -> i64 {
+    match project {
+        Some(p) if p.counts_drop_frame() => p.fps().dropped_per_minute(),
+        _ => 0,
+    }
+}
+
+fn build_export_env<'a>(
+    snap: &'a Snapshot,
+    folders: &'a crate::controls::folders::Folders,
+    owner: Option<eframe::wgpu::rwh::RawWindowHandle>,
+    pickers: &'a dyn crate::panels::export::Dialogs,
+    project: Option<&'a Project>,
+) -> crate::panels::export::ExportEnv<'a> {
+    crate::panels::export::ExportEnv {
+        project,
+        project_path: snap.project.as_ref().map(|p| p.path.as_path()),
+        project_folder: project_folder_of(snap),
+        folders,
+        jobs: &snap.jobs,
+        viewer: snap.viewer,
+        timeline_pos: snap.timeline.position,
+        pool_bin: &snap.pool.bin,
+        owner,
+        pickers,
+    }
+}
+
+fn build_key_env<'a>(
+    snap: &'a Snapshot,
+    page: Page,
+    left_tab: LeftTab,
+    owner: Option<eframe::wgpu::rwh::RawWindowHandle>,
+    pages: &crate::pages::PagesUi,
+    project: Option<&'a Arc<Project>>,
+    grade_key_cmd_why: Option<&'static str>,
+) -> crate::panels::keyframe_editor::panel::KeyEnv<'a> {
+    crate::panels::keyframe_editor::panel::KeyEnv {
+        project,
+        selection_order: &snap.selection.order,
+        selected_clips: &snap.selection.clips,
+        selected_cues: &snap.selection.cues,
+        timeline_pos: snap.timeline.position,
+        page,
+        left_tab,
+        edit_keyframes: pages.edit().keyframes,
+        key_window: pages.edit().key_window,
+        key_tray: pages.key_tray(),
+        key_clipboard: snap.key_clipboard,
+        owner,
+        grade_key_cmd_why,
+    }
+}
+
+fn build_actions_env<'a>(
+    snap: &'a Snapshot,
+    page: Page,
+    zoom_tool: bool,
+    project: Option<&'a Arc<Project>>,
+    wanted: &'a [(ClipId, vidcut_project::model::Picture)],
+) -> crate::panels::inspector::actions::ActionsEnv<'a> {
+    crate::panels::inspector::actions::ActionsEnv {
+        project,
+        page,
+        timeline_pos: snap.timeline.position,
+        selected_clips: &snap.selection.clips,
+        selected_cues: &snap.selection.cues,
+        wanted,
+        dropped: dropped_of(project.map(Arc::as_ref)),
+        zoom_tool,
+    }
+}
+
+fn build_multicam_env<'a>(
+    snap: &'a Snapshot,
+    two_viewers: bool,
+    pool_syncing: bool,
+    project: Option<&'a Project>,
+) -> crate::panels::timeline::multicam::MulticamEnv<'a> {
+    let player = snap.player(PlayerId::Timeline);
+    crate::panels::timeline::multicam::MulticamEnv {
+        project,
+        has_project: snap.project.is_some(),
+        selected_clips: &snap.selection.clips,
+        timeline_pos: player.position,
+        timeline_playing: player.playing,
+        timeline_speed: player.speed,
+        angle_tracks: snap.angle_tracks,
+        multicam: snap.multicam,
+        viewer_mode: snap.viewer,
+        two_viewers,
+        multicam_grid: snap.multicam_grid,
+        multicam_page: snap.multicam_page,
+        pool_syncing,
+        bindings: &snap.bindings,
+    }
+}
+
+fn build_gallery_snap<'a>(
+    snap: &'a Snapshot,
+    project: Option<&'a Project>,
+) -> crate::panels::gallery::GallerySnap<'a> {
+    crate::panels::gallery::GallerySnap {
+        project,
+        powergrades: &snap.powergrades,
+        still_dir: &snap.still_dir,
+        powergrades_dir: &snap.powergrades_dir,
+        selected_stills: &snap.selection.stills,
+        selected_clips: &snap.selection.clips,
+        position: snap.timeline.position,
+    }
+}
+
+fn build_subtitles_env<'a>(
+    snap: &'a Snapshot,
+    desk: &'a crate::frame::desk::Desk,
+    inspector: &crate::panels::inspector::Inspector,
+    project: Option<&'a Arc<Project>>,
+) -> crate::panels::text::subtitles::SubtitlesEnv<'a> {
+    crate::panels::text::subtitles::SubtitlesEnv {
+        project,
+        project_path: snap.project.as_ref().map(|s| s.path.as_path()),
+        project_folder: project_folder_of(snap),
+        folders: &desk.folders,
+        pool_bin: &snap.pool.bin,
+        timeline_pos: snap.timeline.position,
+        dropped: dropped_of(project.map(Arc::as_ref)),
+        inspector_pinned: inspector.is_pinned(),
+        inspector_commits: inspector.inspector_commits(),
+        pickers: desk.pickers.as_ref(),
+    }
+}
 
 fn layered(request: &mut Request) {
     match request {
@@ -248,7 +387,6 @@ impl Workspace {
         project: Option<&'a Project>,
         bin_drag_label: Option<&'a str>,
     ) -> crate::panels::timeline::menus::MenusEnv<'a> {
-        let player = self.snap.player(PlayerId::Timeline);
         crate::panels::timeline::menus::MenusEnv {
             project,
             snap: &self.snap,
@@ -258,22 +396,12 @@ impl Workspace {
                 |p| p.fps(),
             ),
             bin_drag_label,
-            multicam: crate::panels::timeline::multicam::MulticamEnv {
+            multicam: build_multicam_env(
+                &self.snap,
+                self.two_viewers(),
+                self.pool.syncing(),
                 project,
-                has_project: self.snap.project.is_some(),
-                selected_clips: &self.snap.selection.clips,
-                timeline_pos: player.position,
-                timeline_playing: player.playing,
-                timeline_speed: player.speed,
-                angle_tracks: self.snap.angle_tracks,
-                multicam: self.snap.multicam,
-                viewer_mode: self.snap.viewer,
-                two_viewers: self.two_viewers(),
-                multicam_grid: self.snap.multicam_grid,
-                multicam_page: self.snap.multicam_page,
-                pool_syncing: self.pool.syncing(),
-                bindings: &self.snap.bindings,
-            },
+            ),
         }
     }
 
@@ -865,19 +993,13 @@ impl Workspace {
             meter_width: self.viewer_meter_width(),
             subtitle_looks: &Vec::new,
         };
-        let project_folder = self.project_folder();
-        let export_env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder,
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let export_env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         let mut timeline = std::mem::take(&mut self.timeline);
         let mut offline_out = None;
         let mut export_out = crate::panels::export::ExportOut::default();
@@ -1330,24 +1452,12 @@ impl Workspace {
         let keys = self.drag_keys_from(ui);
         let noop_linked = |r: Request| r;
         let page = self.desk.page;
-        let two_viewers = self.two_viewers();
-        let player = self.snap.player(PlayerId::Timeline);
-        let multicam_env = crate::panels::timeline::multicam::MulticamEnv {
-            project: self.snap.project(),
-            has_project: self.snap.project.is_some(),
-            selected_clips: &self.snap.selection.clips,
-            timeline_pos: player.position,
-            timeline_playing: player.playing,
-            timeline_speed: player.speed,
-            angle_tracks: self.snap.angle_tracks,
-            multicam: self.snap.multicam,
-            viewer_mode: self.snap.viewer,
-            two_viewers,
-            multicam_grid: self.snap.multicam_grid,
-            multicam_page: self.snap.multicam_page,
-            pool_syncing: self.pool.syncing(),
-            bindings: &self.snap.bindings,
-        };
+        let multicam_env = build_multicam_env(
+            &self.snap,
+            self.two_viewers(),
+            self.pool.syncing(),
+            self.snap.project(),
+        );
         let mut isolation = |_ui: &mut egui::Ui,
                              _on: crate::controls::isolation::Isolate,
                              _a: Option<f64>,
@@ -1413,24 +1523,12 @@ impl Workspace {
         let linked = self.linked_selection();
         let layering = self.layering();
         let page = self.desk.page;
-        let two_viewers = self.two_viewers();
-        let player = self.snap.player(PlayerId::Timeline);
-        let multicam_env = crate::panels::timeline::multicam::MulticamEnv {
-            project: Some(p.as_ref()),
-            has_project: self.snap.project.is_some(),
-            selected_clips: &self.snap.selection.clips,
-            timeline_pos: player.position,
-            timeline_playing: player.playing,
-            timeline_speed: player.speed,
-            angle_tracks: self.snap.angle_tracks,
-            multicam: self.snap.multicam,
-            viewer_mode: self.snap.viewer,
-            two_viewers,
-            multicam_grid: self.snap.multicam_grid,
-            multicam_page: self.snap.multicam_page,
-            pool_syncing: self.pool.syncing(),
-            bindings: &self.snap.bindings,
-        };
+        let multicam_env = build_multicam_env(
+            &self.snap,
+            self.two_viewers(),
+            self.pool.syncing(),
+            Some(p.as_ref()),
+        );
         let mut isolation = |_ui: &mut egui::Ui,
                              _on: crate::controls::isolation::Isolate,
                              _a: Option<f64>,
@@ -1532,24 +1630,8 @@ impl Workspace {
         let linked = self.linked_selection();
         let layering = self.layering();
         let page = self.desk.page;
-        let two_viewers = self.two_viewers();
-        let player = self.snap.player(PlayerId::Timeline);
-        let multicam_env = crate::panels::timeline::multicam::MulticamEnv {
-            project: Some(p),
-            has_project: self.snap.project.is_some(),
-            selected_clips: &self.snap.selection.clips,
-            timeline_pos: player.position,
-            timeline_playing: player.playing,
-            timeline_speed: player.speed,
-            angle_tracks: self.snap.angle_tracks,
-            multicam: self.snap.multicam,
-            viewer_mode: self.snap.viewer,
-            two_viewers,
-            multicam_grid: self.snap.multicam_grid,
-            multicam_page: self.snap.multicam_page,
-            pool_syncing: self.pool.syncing(),
-            bindings: &self.snap.bindings,
-        };
+        let multicam_env =
+            build_multicam_env(&self.snap, self.two_viewers(), self.pool.syncing(), Some(p));
         let splits_marks = self.splits_marks();
         let stacked_active = self.stacked_active();
         let preview_mark = self
@@ -2644,7 +2726,6 @@ impl Workspace {
         ) -> R,
     ) -> R {
         let project = self.project_shared();
-        let dropped = self.dropped();
         let zoom_tool = self.viewer.zoom_tool();
         let graded_wanted = self.graded_wanted();
         let timeline_grade_wanted = self.timeline_grade_wanted();
@@ -2656,16 +2737,7 @@ impl Workspace {
             ..
         } = self;
         let inspector_wanted = |sid: &SheetId| {
-            let env = crate::panels::inspector::actions::ActionsEnv {
-                project: project.as_ref(),
-                page: desk.page,
-                timeline_pos: snap.timeline.position,
-                selected_clips: &snap.selection.clips,
-                selected_cues: &snap.selection.cues,
-                wanted: &[],
-                dropped,
-                zoom_tool,
-            };
+            let env = build_actions_env(snap, desk.page, zoom_tool, project.as_ref(), &[]);
             inspector.inspector_wanted(sid, &env)
         };
         let with_group =
@@ -2990,11 +3062,7 @@ impl Workspace {
     }
 
     pub(crate) fn project_folder(&self) -> Option<PathBuf> {
-        self.snap
-            .project
-            .as_ref()
-            .and_then(|p| p.path.parent().map(Path::to_path_buf))
-            .filter(|d| !d.as_os_str().is_empty())
+        project_folder_of(&self.snap)
     }
 
     pub(crate) fn show_panel(
@@ -3593,13 +3661,6 @@ impl Workspace {
     pub(crate) fn fps(&self) -> Rational {
         self.project()
             .map_or(Rational::new(30, 1).expect("valid"), |p| p.fps())
-    }
-
-    pub(crate) fn dropped(&self) -> i64 {
-        match self.project() {
-            Some(p) if p.counts_drop_frame() => p.fps().dropped_per_minute(),
-            _ => 0,
-        }
     }
 
     pub(crate) fn tc(&self, frame: i64) -> String {
@@ -7418,15 +7479,7 @@ impl Workspace {
         &'a self,
         project: Option<&'a Project>,
     ) -> crate::panels::gallery::GallerySnap<'a> {
-        crate::panels::gallery::GallerySnap {
-            project,
-            powergrades: &self.snap.powergrades,
-            still_dir: &self.snap.still_dir,
-            powergrades_dir: &self.snap.powergrades_dir,
-            selected_stills: &self.snap.selection.stills,
-            selected_clips: &self.snap.selection.clips,
-            position: self.snap.timeline.position,
-        }
+        build_gallery_snap(&self.snap, project)
     }
 
     pub(crate) fn shown_album(&self) -> Option<vidcut_project::model::AlbumId> {
@@ -7474,41 +7527,17 @@ impl Workspace {
     }
 
     pub(crate) fn set_wipe(&mut self, set: crate::panels::gallery::WipeSet) -> Result<(), String> {
-        let snap = crate::panels::gallery::GallerySnap {
-            project: self.snap.project(),
-            powergrades: &self.snap.powergrades,
-            still_dir: &self.snap.still_dir,
-            powergrades_dir: &self.snap.powergrades_dir,
-            selected_stills: &self.snap.selection.stills,
-            selected_clips: &self.snap.selection.clips,
-            position: self.snap.timeline.position,
-        };
+        let snap = build_gallery_snap(&self.snap, self.snap.project());
         self.color.gallery_mut().set_wipe(&snap, set)
     }
 
     pub(crate) fn toggle_wipe(&mut self) {
-        let snap = crate::panels::gallery::GallerySnap {
-            project: self.snap.project(),
-            powergrades: &self.snap.powergrades,
-            still_dir: &self.snap.still_dir,
-            powergrades_dir: &self.snap.powergrades_dir,
-            selected_stills: &self.snap.selection.stills,
-            selected_clips: &self.snap.selection.clips,
-            position: self.snap.timeline.position,
-        };
+        let snap = build_gallery_snap(&self.snap, self.snap.project());
         self.color.gallery_mut().toggle_wipe(&snap);
     }
 
     pub(crate) fn step_wipe_still(&mut self, delta: isize) {
-        let snap = crate::panels::gallery::GallerySnap {
-            project: self.snap.project(),
-            powergrades: &self.snap.powergrades,
-            still_dir: &self.snap.still_dir,
-            powergrades_dir: &self.snap.powergrades_dir,
-            selected_stills: &self.snap.selection.stills,
-            selected_clips: &self.snap.selection.clips,
-            position: self.snap.timeline.position,
-        };
+        let snap = build_gallery_snap(&self.snap, self.snap.project());
         self.color.gallery_mut().step_wipe_still(&snap, delta);
     }
 
@@ -7670,15 +7699,7 @@ impl Workspace {
         resp: &egui::Response,
         picture: egui::Rect,
     ) -> bool {
-        let snap = crate::panels::gallery::GallerySnap {
-            project: self.snap.project(),
-            powergrades: &self.snap.powergrades,
-            still_dir: &self.snap.still_dir,
-            powergrades_dir: &self.snap.powergrades_dir,
-            selected_stills: &self.snap.selection.stills,
-            selected_clips: &self.snap.selection.clips,
-            position: self.snap.timeline.position,
-        };
+        let snap = build_gallery_snap(&self.snap, self.snap.project());
         self.color.gallery_mut().wipe_controls(
             self.desk.page == Page::Color,
             &snap,
@@ -7705,15 +7726,7 @@ impl Workspace {
             .first(vidcut_settings::shortcuts::Action::SplitScreen)
             .unwrap_or_default();
         let mut env = crate::panels::gallery::SplitEnv {
-            snap: crate::panels::gallery::GallerySnap {
-                project: self.snap.project(),
-                powergrades: &self.snap.powergrades,
-                still_dir: &self.snap.still_dir,
-                powergrades_dir: &self.snap.powergrades_dir,
-                selected_stills: &self.snap.selection.stills,
-                selected_clips: &self.snap.selection.clips,
-                position: self.snap.timeline.position,
-            },
+            snap: build_gallery_snap(&self.snap, self.snap.project()),
             project,
             sheet_id,
             level,
@@ -7739,15 +7752,7 @@ impl Workspace {
     }
 
     pub(crate) fn wipe_header_menu(&mut self, ui: &mut egui::Ui) {
-        let snap = crate::panels::gallery::GallerySnap {
-            project: self.snap.project(),
-            powergrades: &self.snap.powergrades,
-            still_dir: &self.snap.still_dir,
-            powergrades_dir: &self.snap.powergrades_dir,
-            selected_stills: &self.snap.selection.stills,
-            selected_clips: &self.snap.selection.clips,
-            position: self.snap.timeline.position,
-        };
+        let snap = build_gallery_snap(&self.snap, self.snap.project());
         self.color.gallery_mut().wipe_header_menu(ui, &snap);
     }
 
@@ -10004,23 +10009,7 @@ impl Workspace {
         &'a self,
         project: Option<&'a Project>,
     ) -> crate::panels::timeline::multicam::MulticamEnv<'a> {
-        let player = self.snap.player(PlayerId::Timeline);
-        crate::panels::timeline::multicam::MulticamEnv {
-            project,
-            has_project: self.snap.project.is_some(),
-            selected_clips: &self.snap.selection.clips,
-            timeline_pos: player.position,
-            timeline_playing: player.playing,
-            timeline_speed: player.speed,
-            angle_tracks: self.snap.angle_tracks,
-            multicam: self.snap.multicam,
-            viewer_mode: self.snap.viewer,
-            two_viewers: self.two_viewers(),
-            multicam_grid: self.snap.multicam_grid,
-            multicam_page: self.snap.multicam_page,
-            pool_syncing: self.pool.syncing(),
-            bindings: &self.snap.bindings,
-        }
+        build_multicam_env(&self.snap, self.two_viewers(), self.pool.syncing(), project)
     }
 
     fn apply_multicam_out(
@@ -10055,25 +10044,12 @@ impl Workspace {
     ) {
         let p = self.shown_project();
         let colors = self.timeline_colors();
-        let env = {
-            let player = self.snap.player(PlayerId::Timeline);
-            crate::panels::timeline::multicam::MulticamEnv {
-                project: p.as_deref(),
-                has_project: self.snap.project.is_some(),
-                selected_clips: &self.snap.selection.clips,
-                timeline_pos: player.position,
-                timeline_playing: player.playing,
-                timeline_speed: player.speed,
-                angle_tracks: self.snap.angle_tracks,
-                multicam: self.snap.multicam,
-                viewer_mode: self.snap.viewer,
-                two_viewers: self.two_viewers(),
-                multicam_grid: self.snap.multicam_grid,
-                multicam_page: self.snap.multicam_page,
-                pool_syncing: self.pool.syncing(),
-                bindings: &self.snap.bindings,
-            }
-        };
+        let env = build_multicam_env(
+            &self.snap,
+            self.two_viewers(),
+            self.pool.syncing(),
+            p.as_deref(),
+        );
         let out = {
             let missing = &self.snap.missing;
             let drawer = self.desk.drawer.as_ref();
@@ -10098,25 +10074,12 @@ impl Workspace {
     pub(crate) fn multicam_source(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let p = self.shown_project();
         let colors = self.timeline_colors();
-        let env = {
-            let player = self.snap.player(PlayerId::Timeline);
-            crate::panels::timeline::multicam::MulticamEnv {
-                project: p.as_deref(),
-                has_project: self.snap.project.is_some(),
-                selected_clips: &self.snap.selection.clips,
-                timeline_pos: player.position,
-                timeline_playing: player.playing,
-                timeline_speed: player.speed,
-                angle_tracks: self.snap.angle_tracks,
-                multicam: self.snap.multicam,
-                viewer_mode: self.snap.viewer,
-                two_viewers: self.two_viewers(),
-                multicam_grid: self.snap.multicam_grid,
-                multicam_page: self.snap.multicam_page,
-                pool_syncing: self.pool.syncing(),
-                bindings: &self.snap.bindings,
-            }
-        };
+        let env = build_multicam_env(
+            &self.snap,
+            self.two_viewers(),
+            self.pool.syncing(),
+            p.as_deref(),
+        );
         let out = {
             let missing = &self.snap.missing;
             let drawer = self.desk.drawer.as_ref();
@@ -10148,24 +10111,12 @@ impl Workspace {
     }
 
     pub(crate) fn edit_multicam_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        let two_viewers = self.two_viewers();
-        let player = self.snap.player(PlayerId::Timeline);
-        let env = crate::panels::timeline::multicam::MulticamEnv {
-            project: self.snap.project(),
-            has_project: self.snap.project.is_some(),
-            selected_clips: &self.snap.selection.clips,
-            timeline_pos: player.position,
-            timeline_playing: player.playing,
-            timeline_speed: player.speed,
-            angle_tracks: self.snap.angle_tracks,
-            multicam: self.snap.multicam,
-            viewer_mode: self.snap.viewer,
-            two_viewers,
-            multicam_grid: self.snap.multicam_grid,
-            multicam_page: self.snap.multicam_page,
-            pool_syncing: self.pool.syncing(),
-            bindings: &self.snap.bindings,
-        };
+        let env = build_multicam_env(
+            &self.snap,
+            self.two_viewers(),
+            self.pool.syncing(),
+            self.snap.project(),
+        );
         let out = self.timeline.edit_multicam_menu(sheet_id, ui, &env);
         for req in out.send {
             self.send_request(req);
@@ -10703,16 +10654,13 @@ impl Workspace {
         project: Option<&'a std::sync::Arc<Project>>,
         wanted: &'a [(ClipId, vidcut_project::model::Picture)],
     ) -> crate::panels::inspector::actions::ActionsEnv<'a> {
-        crate::panels::inspector::actions::ActionsEnv {
+        build_actions_env(
+            &self.snap,
+            self.desk.page,
+            self.viewer.zoom_tool(),
             project,
-            page: self.desk.page,
-            timeline_pos: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
             wanted,
-            dropped: self.dropped(),
-            zoom_tool: self.viewer.zoom_tool(),
-        }
+        )
     }
 
     fn apply_inspector_out(
@@ -10796,31 +10744,25 @@ impl Workspace {
 
     pub(crate) fn prune_pinned(&mut self, sheet_id: &SheetId) {
         let project = self.project_shared();
-        let env = crate::panels::inspector::actions::ActionsEnv {
-            project: project.as_ref(),
-            page: self.desk.page,
-            timeline_pos: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            wanted: &[],
-            dropped: self.dropped(),
-            zoom_tool: self.viewer.zoom_tool(),
-        };
+        let env = build_actions_env(
+            &self.snap,
+            self.desk.page,
+            self.viewer.zoom_tool(),
+            project.as_ref(),
+            &[],
+        );
         self.inspector.prune_pinned(sheet_id, &env);
     }
 
     pub(crate) fn pin_inspector(&mut self, sheet_id: &SheetId, clip: Option<ClipId>) {
         let project = self.project_shared();
-        let env = crate::panels::inspector::actions::ActionsEnv {
-            project: project.as_ref(),
-            page: self.desk.page,
-            timeline_pos: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            wanted: &[],
-            dropped: self.dropped(),
-            zoom_tool: self.viewer.zoom_tool(),
-        };
+        let env = build_actions_env(
+            &self.snap,
+            self.desk.page,
+            self.viewer.zoom_tool(),
+            project.as_ref(),
+            &[],
+        );
         let out = self.inspector.pin_inspector(sheet_id, clip, &env);
         self.apply_inspector_out(sheet_id, out);
     }
@@ -10832,16 +10774,13 @@ impl Workspace {
 
     pub(crate) fn watch_inspector(&mut self, sheet_id: &SheetId) {
         let project = self.project_shared();
-        let env = crate::panels::inspector::actions::ActionsEnv {
-            project: project.as_ref(),
-            page: self.desk.page,
-            timeline_pos: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            wanted: &[],
-            dropped: self.dropped(),
-            zoom_tool: self.viewer.zoom_tool(),
-        };
+        let env = build_actions_env(
+            &self.snap,
+            self.desk.page,
+            self.viewer.zoom_tool(),
+            project.as_ref(),
+            &[],
+        );
         self.inspector.watch_inspector(sheet_id, &env);
     }
 
@@ -10856,31 +10795,25 @@ impl Workspace {
 
     pub(crate) fn settle_inspector(&mut self, sheet_id: &SheetId) {
         let project = self.project_shared();
-        let env = crate::panels::inspector::actions::ActionsEnv {
-            project: project.as_ref(),
-            page: self.desk.page,
-            timeline_pos: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            wanted: &[],
-            dropped: self.dropped(),
-            zoom_tool: self.viewer.zoom_tool(),
-        };
+        let env = build_actions_env(
+            &self.snap,
+            self.desk.page,
+            self.viewer.zoom_tool(),
+            project.as_ref(),
+            &[],
+        );
         self.inspector.settle_inspector(sheet_id, &env);
     }
 
     pub(crate) fn inspector_saw_selection(&mut self, sheet_id: &SheetId) {
         let project = self.project_shared();
-        let env = crate::panels::inspector::actions::ActionsEnv {
-            project: project.as_ref(),
-            page: self.desk.page,
-            timeline_pos: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            wanted: &[],
-            dropped: self.dropped(),
-            zoom_tool: self.viewer.zoom_tool(),
-        };
+        let env = build_actions_env(
+            &self.snap,
+            self.desk.page,
+            self.viewer.zoom_tool(),
+            project.as_ref(),
+            &[],
+        );
         self.inspector.inspector_saw_selection(sheet_id, &env);
     }
 
@@ -10892,18 +10825,14 @@ impl Workspace {
     ) {
         let project = self.project_shared();
         let wanted = self.picture_wanted(sheet_id);
-        let dropped = self.dropped();
         let zoom_tool = self.viewer.zoom_tool();
-        let env = crate::panels::inspector::actions::ActionsEnv {
-            project: project.as_ref(),
-            page: self.desk.page,
-            timeline_pos: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            wanted: &wanted,
-            dropped,
+        let env = build_actions_env(
+            &self.snap,
+            self.desk.page,
             zoom_tool,
-        };
+            project.as_ref(),
+            &wanted,
+        );
         let (chosen, acts) = self.inspector.transform_tools(sheet_id, ui, clip, &env);
         let mut out = crate::panels::inspector::actions::ActionsOut::default();
         for act in acts {
@@ -10923,18 +10852,8 @@ impl Workspace {
         clip: Option<ClipId>,
     ) {
         let project = self.project_shared();
-        let dropped = self.dropped();
         let zoom_tool = self.viewer.zoom_tool();
-        let env = crate::panels::inspector::actions::ActionsEnv {
-            project: project.as_ref(),
-            page: self.desk.page,
-            timeline_pos: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            wanted: &[],
-            dropped,
-            zoom_tool,
-        };
+        let env = build_actions_env(&self.snap, self.desk.page, zoom_tool, project.as_ref(), &[]);
         let (paced, acts, length_to, mut out) =
             self.inspector.speed_tools(sheet_id, ui, clip, &env);
         if let Some(to) = length_to {
@@ -11160,20 +11079,7 @@ impl Workspace {
 
     pub(crate) fn subtitle_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let project = self.project_shared();
-        let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
-        let project_folder = self.project_folder();
-        let env = crate::panels::text::subtitles::SubtitlesEnv {
-            project: project.as_ref(),
-            project_path,
-            project_folder,
-            folders: &self.desk.folders,
-            pool_bin: &self.snap.pool.bin,
-            timeline_pos: self.snap.timeline.position,
-            dropped: self.dropped(),
-            inspector_pinned: self.inspector.is_pinned(),
-            inspector_commits: self.inspector.inspector_commits(),
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_subtitles_env(&self.snap, &self.desk, &self.inspector, project.as_ref());
         let linked = self.linked_selection();
         let layer = self.layering();
         let live = &self.live;
@@ -11194,20 +11100,7 @@ impl Workspace {
 
     pub(crate) fn cue_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
         let project = self.project_shared();
-        let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
-        let project_folder = self.project_folder();
-        let env = crate::panels::text::subtitles::SubtitlesEnv {
-            project: project.as_ref(),
-            project_path,
-            project_folder,
-            folders: &self.desk.folders,
-            pool_bin: &self.snap.pool.bin,
-            timeline_pos: self.snap.timeline.position,
-            dropped: self.dropped(),
-            inspector_pinned: self.inspector.is_pinned(),
-            inspector_commits: self.inspector.inspector_commits(),
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_subtitles_env(&self.snap, &self.desk, &self.inspector, project.as_ref());
         let linked = self.linked_selection();
         let layer = self.layering();
         let live = &self.live;
@@ -11229,20 +11122,7 @@ impl Workspace {
 
     pub(crate) fn track_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
         let project = self.project_shared();
-        let project_path = self.snap.project.as_ref().map(|s| s.path.as_path());
-        let project_folder = self.project_folder();
-        let env = crate::panels::text::subtitles::SubtitlesEnv {
-            project: project.as_ref(),
-            project_path,
-            project_folder,
-            folders: &self.desk.folders,
-            pool_bin: &self.snap.pool.bin,
-            timeline_pos: self.snap.timeline.position,
-            dropped: self.dropped(),
-            inspector_pinned: self.inspector.is_pinned(),
-            inspector_commits: self.inspector.inspector_commits(),
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_subtitles_env(&self.snap, &self.desk, &self.inspector, project.as_ref());
         let (shown, out) =
             self.text
                 .track_form(sheet_id, ui, &self.live, self.inspector.looks_mut(), &env);
@@ -11252,18 +11132,7 @@ impl Workspace {
 
     pub(crate) fn import_subtitle(&mut self, ctx: &egui::Context) {
         let project = self.project_shared();
-        let env = crate::panels::text::subtitles::SubtitlesEnv {
-            project: project.as_ref(),
-            project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            pool_bin: &self.snap.pool.bin,
-            timeline_pos: self.snap.timeline.position,
-            dropped: self.dropped(),
-            inspector_pinned: self.inspector.is_pinned(),
-            inspector_commits: self.inspector.inspector_commits(),
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_subtitles_env(&self.snap, &self.desk, &self.inspector, project.as_ref());
         self.text.import_subtitle(ctx, &env);
     }
 
@@ -11274,18 +11143,7 @@ impl Workspace {
         track: Option<vidcut_project::model::SubtitleTrackId>,
     ) {
         let project = self.project_shared();
-        let env = crate::panels::text::subtitles::SubtitlesEnv {
-            project: project.as_ref(),
-            project_path: self.snap.project.as_ref().map(|s| s.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            pool_bin: &self.snap.pool.bin,
-            timeline_pos: self.snap.timeline.position,
-            dropped: self.dropped(),
-            inspector_pinned: self.inspector.is_pinned(),
-            inspector_commits: self.inspector.inspector_commits(),
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_subtitles_env(&self.snap, &self.desk, &self.inspector, project.as_ref());
         if let Some(msg) = self.text.export_subtitle(sheet_id, ctx, track, &env) {
             self.say(msg);
         }
@@ -11363,21 +11221,15 @@ impl Workspace {
         project: Option<&'a std::sync::Arc<Project>>,
         grade_key_cmd_why: Option<&'static str>,
     ) -> crate::panels::keyframe_editor::panel::KeyEnv<'a> {
-        crate::panels::keyframe_editor::panel::KeyEnv {
+        build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
             project,
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
             grade_key_cmd_why,
-        }
+        )
     }
 
     fn apply_key_out(
@@ -11433,21 +11285,15 @@ impl Workspace {
         span: (f64, f64),
     ) {
         let project = self.project_shared();
-        let env = crate::panels::keyframe_editor::panel::KeyEnv {
-            project: project.as_ref(),
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
-            grade_key_cmd_why: None,
-        };
+        let env = build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
+            project.as_ref(),
+            None,
+        );
         let out = self
             .keys
             .keyframe_tray(sheet_id, ui, rect, label, span, &env);
@@ -11456,42 +11302,30 @@ impl Workspace {
 
     pub(crate) fn keyframe_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let project = self.project_shared();
-        let env = crate::panels::keyframe_editor::panel::KeyEnv {
-            project: project.as_ref(),
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
-            grade_key_cmd_why: None,
-        };
+        let env = build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
+            project.as_ref(),
+            None,
+        );
         let out = self.keys.keyframe_panel(sheet_id, ui, &env);
         self.apply_key_out(sheet_id, out);
     }
 
     pub(crate) fn keyframe_keys(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let project = self.project_shared();
-        let env = crate::panels::keyframe_editor::panel::KeyEnv {
-            project: project.as_ref(),
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
-            grade_key_cmd_why: None,
-        };
+        let env = build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
+            project.as_ref(),
+            None,
+        );
         if env.project.is_none()
             || !self.keys.focused()
             || !crate::panels::keyframe_editor::Editor::keys_in_view(&env)
@@ -11525,62 +11359,44 @@ impl Workspace {
         mine: &[vidcut_settings::shortcuts::Action],
     ) {
         let project = self.project_shared();
-        let env = crate::panels::keyframe_editor::panel::KeyEnv {
-            project: project.as_ref(),
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
-            grade_key_cmd_why: None,
-        };
+        let env = build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
+            project.as_ref(),
+            None,
+        );
         let out = self.keys.keyframe_actions(sheet_id, mine, &env);
         self.apply_key_out(sheet_id, out);
     }
 
     pub(crate) fn key_focus(&mut self, ctx: &egui::Context) {
         let project = self.project_shared();
-        let env = crate::panels::keyframe_editor::panel::KeyEnv {
-            project: project.as_ref(),
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
-            grade_key_cmd_why: None,
-        };
+        let env = build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
+            project.as_ref(),
+            None,
+        );
         self.keys.key_focus(ctx, &env);
     }
 
     pub(crate) fn select_editor_keys(&mut self, sheet_id: &SheetId, all: bool) -> bool {
         let project = self.project_shared();
-        let env = crate::panels::keyframe_editor::panel::KeyEnv {
-            project: project.as_ref(),
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
-            grade_key_cmd_why: None,
-        };
+        let env = build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
+            project.as_ref(),
+            None,
+        );
         self.keys.select_editor_keys(sheet_id, all, &env)
     }
 
@@ -11590,21 +11406,15 @@ impl Workspace {
         step: crate::panels::keyframe_editor::Nudge,
     ) {
         let project = self.project_shared();
-        let env = crate::panels::keyframe_editor::panel::KeyEnv {
-            project: project.as_ref(),
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
-            grade_key_cmd_why: None,
-        };
+        let env = build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
+            project.as_ref(),
+            None,
+        );
         let out = self.keys.nudge_keys(sheet_id, step, &env);
         self.apply_key_out(sheet_id, out);
     }
@@ -11645,21 +11455,15 @@ impl Workspace {
             .then(|| self.grade_key_cmd_why(sheet_id, cmd))
             .flatten();
         let project = self.project_shared();
-        let env = crate::panels::keyframe_editor::panel::KeyEnv {
-            project: project.as_ref(),
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
-            grade_key_cmd_why: grade,
-        };
+        let env = build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
+            project.as_ref(),
+            grade,
+        );
         let out = self.keys.key_cmd(sheet_id, cmd, &env);
         self.apply_key_out(sheet_id, out);
     }
@@ -11676,21 +11480,15 @@ impl Workspace {
             size: [900.0, 420.0],
         };
         let project = self.project_shared();
-        let env = crate::panels::keyframe_editor::panel::KeyEnv {
-            project: project.as_ref(),
-            selection_order: &self.snap.selection.order,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            timeline_pos: self.snap.timeline.position,
-            page: self.desk.page,
-            left_tab: self.desk.left,
-            edit_keyframes: self.pages.edit().keyframes,
-            key_window: self.pages.edit().key_window,
-            key_tray: self.pages.key_tray(),
-            key_clipboard: self.snap.key_clipboard,
-            owner: self.desk.main_window,
-            grade_key_cmd_why: None,
-        };
+        let env = build_key_env(
+            &self.snap,
+            self.desk.page,
+            self.desk.left,
+            self.desk.main_window,
+            &self.pages,
+            project.as_ref(),
+            None,
+        );
         let mut out = crate::panels::keyframe_editor::panel::KeyOut::default();
         if crate::panels::keyframe_editor::Editor::key_own_window_shown(&env) {
             let owner = env.owner;
@@ -11718,18 +11516,13 @@ impl Workspace {
         &'a self,
         project: Option<&'a vidcut_project::model::Project>,
     ) -> crate::panels::export::ExportEnv<'a> {
-        crate::panels::export::ExportEnv {
+        build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
             project,
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        }
+        )
     }
 
     fn apply_export_out(&mut self, out: crate::panels::export::ExportOut) {
@@ -11768,18 +11561,13 @@ impl Workspace {
             size: [460.0, 560.0],
         };
         let project = self.project_shared();
-        let env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         let mut out = self.export.export_windows(sheet_id, ctx, &self.live, &env);
         if self.export.show_jobs() {
             let mut open = true;
@@ -11822,35 +11610,25 @@ impl Workspace {
         job: vidcut_project::model::RenderJobId,
     ) -> Result<(), String> {
         let project = self.project_shared();
-        let env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         self.export.reveal_queue_job(job, &env)
     }
 
     pub(crate) fn watch_jobs(&mut self, now: f64) {
         let project = self.project_shared();
-        let env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         self.export.watch_jobs(now, &env);
     }
 
@@ -11860,52 +11638,37 @@ impl Workspace {
 
     pub(crate) fn import_timeline(&mut self, ctx: &egui::Context, flatten: bool) {
         let project = self.project_shared();
-        let env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         self.export.import_timeline(ctx, flatten, &env);
     }
 
     pub(crate) fn export_timeline(&mut self, ctx: &egui::Context, bundle: bool) {
         let project = self.project_shared();
-        let env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         self.export.export_timeline(ctx, bundle, &env);
     }
 
     pub(crate) fn hold_timeline_viewer(&mut self) {
         let project = self.project_shared();
-        let env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         if let Some(req) = self.export.hold_timeline_viewer(&env) {
             self.send_request(req);
         }
@@ -11966,18 +11729,13 @@ impl Workspace {
         jobs: Vec<vidcut_project::model::RenderJobId>,
     ) -> Result<(), String> {
         let project = self.project_shared();
-        let env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         self.export.select_queue_jobs(jobs, &env)
     }
 
@@ -11986,18 +11744,13 @@ impl Workspace {
         job: Option<vidcut_project::model::RenderJobId>,
     ) -> Result<(), String> {
         let project = self.project_shared();
-        let env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         let mut out = crate::panels::export::ExportOut::default();
         let res = self.export.set_edit_job(job, &env, &mut out);
         self.apply_export_out(out);
@@ -12008,18 +11761,13 @@ impl Workspace {
         use crate::controls::theme::{self, Deco};
         let ctx = ui.ctx().clone();
         let project = self.project_shared();
-        let env = crate::panels::export::ExportEnv {
-            project: project.as_deref(),
-            project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-            project_folder: self.project_folder(),
-            folders: &self.desk.folders,
-            jobs: &self.snap.jobs,
-            viewer: self.snap.viewer,
-            timeline_pos: self.snap.timeline.position,
-            pool_bin: &self.snap.pool.bin,
-            owner: self.desk.main_window,
-            pickers: self.desk.pickers.as_ref(),
-        };
+        let env = build_export_env(
+            &self.snap,
+            &self.desk.folders,
+            self.desk.main_window,
+            self.desk.pickers.as_ref(),
+            project.as_deref(),
+        );
         let mut out = crate::panels::export::ExportOut::default();
         self.export
             .export_page_prepare(&ctx, &self.live, &env, &mut out);
@@ -12040,18 +11788,13 @@ impl Workspace {
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| {
                     let project = self.project_shared();
-                    let env = crate::panels::export::ExportEnv {
-                        project: project.as_deref(),
-                        project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-                        project_folder: self.project_folder(),
-                        folders: &self.desk.folders,
-                        jobs: &self.snap.jobs,
-                        viewer: self.snap.viewer,
-                        timeline_pos: self.snap.timeline.position,
-                        pool_bin: &self.snap.pool.bin,
-                        owner: self.desk.main_window,
-                        pickers: self.desk.pickers.as_ref(),
-                    };
+                    let env = build_export_env(
+                        &self.snap,
+                        &self.desk.folders,
+                        self.desk.main_window,
+                        self.desk.pickers.as_ref(),
+                        project.as_deref(),
+                    );
                     let out = self
                         .export
                         .render_settings_panel(sheet_id, ui, &self.live, &env);
@@ -12113,18 +11856,13 @@ impl Workspace {
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| {
                     let project = self.project_shared();
-                    let env = crate::panels::export::ExportEnv {
-                        project: project.as_deref(),
-                        project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
-                        project_folder: self.project_folder(),
-                        folders: &self.desk.folders,
-                        jobs: &self.snap.jobs,
-                        viewer: self.snap.viewer,
-                        timeline_pos: self.snap.timeline.position,
-                        pool_bin: &self.snap.pool.bin,
-                        owner: self.desk.main_window,
-                        pickers: self.desk.pickers.as_ref(),
-                    };
+                    let env = build_export_env(
+                        &self.snap,
+                        &self.desk.folders,
+                        self.desk.main_window,
+                        self.desk.pickers.as_ref(),
+                        project.as_deref(),
+                    );
                     let out = self
                         .export
                         .render_queue_panel(sheet_id, ui, &self.live, &env);
@@ -12157,16 +11895,13 @@ impl Workspace {
         let project = self.project_shared();
         let plugin_groups = Vec::new();
         let env = crate::panels::inspector::sections::SectionsEnv {
-            actions: crate::panels::inspector::actions::ActionsEnv {
-                project: project.as_ref(),
-                page: self.desk.page,
-                timeline_pos: self.snap.timeline.position,
-                selected_clips: &self.snap.selection.clips,
-                selected_cues: &self.snap.selection.cues,
-                wanted: &[],
-                dropped: self.dropped(),
-                zoom_tool: self.viewer.zoom_tool(),
-            },
+            actions: build_actions_env(
+                &self.snap,
+                self.desk.page,
+                self.viewer.zoom_tool(),
+                project.as_ref(),
+                &[],
+            ),
             luts: &self.snap.luts,
             jobs: &self.snap.jobs,
             timeline_colors: self.timeline_colors(),
@@ -12192,20 +11927,16 @@ impl Workspace {
         let picked_track = self.sound.take_picked_track();
         let timeline_colors = self.timeline_colors();
         let zoom_tool = self.viewer.zoom_tool();
-        let dropped = self.dropped();
         let track_dialog_open = self.text.track_dialog_open();
         let (mut state, mut out) = {
             let env = crate::panels::inspector::sections::SectionsEnv {
-                actions: crate::panels::inspector::actions::ActionsEnv {
-                    project: project.as_ref(),
-                    page: self.desk.page,
-                    timeline_pos: self.snap.timeline.position,
-                    selected_clips: &self.snap.selection.clips,
-                    selected_cues: &self.snap.selection.cues,
-                    wanted: &wanted,
-                    dropped,
+                actions: build_actions_env(
+                    &self.snap,
+                    self.desk.page,
                     zoom_tool,
-                },
+                    project.as_ref(),
+                    &wanted,
+                ),
                 luts: &self.snap.luts,
                 jobs: &self.snap.jobs,
                 timeline_colors,
@@ -12280,16 +12011,13 @@ impl Workspace {
                     false => Vec::new(),
                 };
                 let env = crate::panels::inspector::sections::SectionsEnv {
-                    actions: crate::panels::inspector::actions::ActionsEnv {
-                        project: project.as_ref(),
-                        page: self.desk.page,
-                        timeline_pos: self.snap.timeline.position,
-                        selected_clips: &self.snap.selection.clips,
-                        selected_cues: &self.snap.selection.cues,
-                        wanted: &wanted,
-                        dropped,
+                    actions: build_actions_env(
+                        &self.snap,
+                        self.desk.page,
                         zoom_tool,
-                    },
+                        project.as_ref(),
+                        &wanted,
+                    ),
                     luts: &self.snap.luts,
                     jobs: &self.snap.jobs,
                     timeline_colors,
@@ -12341,16 +12069,13 @@ impl Workspace {
         if reframe_show_tool {
             self.show_reframe_tool(sheet_id);
         }
-        let env = crate::panels::inspector::actions::ActionsEnv {
-            project: project.as_ref(),
-            page: self.desk.page,
-            timeline_pos: self.snap.timeline.position,
-            selected_clips: &self.snap.selection.clips,
-            selected_cues: &self.snap.selection.cues,
-            wanted: &wanted,
-            dropped,
+        let env = build_actions_env(
+            &self.snap,
+            self.desk.page,
             zoom_tool,
-        };
+            project.as_ref(),
+            &wanted,
+        );
         self.inspector
             .inspector_panel_finish(sheet_id, ui, state, &env, &mut out);
         self.apply_inspector_out(sheet_id, out);
