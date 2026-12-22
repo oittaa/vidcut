@@ -871,10 +871,7 @@ impl Background {
     }
 
     pub fn colors(&self) -> &[GradientStop] {
-        match self.stops.is_empty() {
-            true => &Self::STOPS_USUAL,
-            false => &self.stops,
-        }
+        colors(&self.stops)
     }
 
     pub(crate) fn stops_at(&self, frame: f64) -> Vec<GradientStop> {

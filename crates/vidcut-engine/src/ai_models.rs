@@ -15,12 +15,6 @@ struct Enlarging<'a> {
     made: (u32, u32),
 }
 
-fn off(files: &str) -> Error {
-    Error::Invalid(format!(
-        "AI Fast and AI Slow are off on macOS: set the Upscaler of {files} to AI or Classic"
-    ))
-}
-
 fn listed(files: impl Iterator<Item = String>) -> String {
     let mut files: Vec<String> = files.collect();
     files.sort();
@@ -111,7 +105,7 @@ pub(crate) fn check_upscale<'a>(
             .map(|w| w.media.name.clone()),
     );
     if !files.is_empty() {
-        return Err(off(&files));
+        return Err(upscale::off(&files));
     }
     for upscaler in [Upscaler::AiSlow, Upscaler::Macos] {
         let files = listed(
