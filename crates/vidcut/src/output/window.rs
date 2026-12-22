@@ -19,20 +19,18 @@ pub(super) fn print(method: &str, r: &Response, answer: &WindowAnswer) {
         WindowAnswer::FrameScope(a) => println!(
             "wrote {} ({} of frame {}, {}, {}x{})",
             a.path.display(),
-            serde_name(serde_json::json!(a.scope)),
+            serde_name(&a.scope),
             a.frame,
             a.colors,
             a.width,
             a.height
         ),
-        WindowAnswer::ViewerGuides(a) => println!(
-            "guides: {}",
-            serde_json::to_string(&a.guides).unwrap_or_default()
-        ),
-        WindowAnswer::ViewerScopes(a) => println!(
-            "scopes: {}",
-            serde_json::to_string(&a.scopes).unwrap_or_default()
-        ),
+        WindowAnswer::ViewerGuides(a) => {
+            println!("guides: {}", vidcut_json::compact_json(&a.guides))
+        }
+        WindowAnswer::ViewerScopes(a) => {
+            println!("scopes: {}", vidcut_json::compact_json(&a.scopes))
+        }
         WindowAnswer::PlayerStats(s) => {
             println!("{}", state_line(s));
             if let Some(stats) = &s.stats {
@@ -129,11 +127,10 @@ pub(super) fn print(method: &str, r: &Response, answer: &WindowAnswer) {
         | WindowAnswer::GuiKeyframes(s) => print_gui_state(s, &r.track_names),
         other => println!(
             "{}",
-            serde_json::to_string_pretty(&vidcut_json::answer_to_public_json(
+            vidcut_json::pretty_answer_json(
                 &vidcut_commands::Answer::Window(other.clone()),
                 &r.track_names
-            ))
-            .unwrap_or_default()
+            )
         ),
     }
 }
@@ -167,11 +164,11 @@ pub(super) fn state_line(v: &PlayerStateAnswer) -> String {
     };
     let count = match v.timecode_display {
         TimecodeDisplay::Auto => String::new(),
-        other => format!(", {}", serde_name(serde_json::json!(other))),
+        other => format!(", {}", serde_name(&other)),
     };
     format!(
         "viewer {}{}{} | timeline {} | {} {}",
-        serde_name(serde_json::json!(v.viewer)),
+        serde_name(&v.viewer),
         count,
         if v.looping { ", looping" } else { "" },
         player(
@@ -204,11 +201,8 @@ fn on_off(v: bool) -> &'static str {
     if v { "on" } else { "off" }
 }
 
-fn serde_name(v: serde_json::Value) -> String {
-    match v {
-        serde_json::Value::String(s) => s,
-        other => other.to_string(),
-    }
+fn serde_name<T: serde::Serialize>(v: &T) -> String {
+    super::value_name(v)
 }
 
 fn format_edit(e: &EditPointAnswer, names: &TrackNames) -> String {
@@ -216,7 +210,7 @@ fn format_edit(e: &EditPointAnswer, names: &TrackNames) -> String {
         "{} {} {}",
         e.at,
         names.track_name(e.track),
-        serde_name(serde_json::json!(e.side))
+        serde_name(&e.side)
     )
 }
 
@@ -235,7 +229,7 @@ fn format_edits(edits: &[EditPointAnswer], names: &TrackNames) -> String {
 fn print_gui_state(v: &GuiStateAnswer, names: &TrackNames) {
     let t = &v.timeline.base;
     let grade_nodes: Vec<String> = v.grade_nodes.iter().map(ToString::to_string).collect();
-    println!("page {}", serde_name(serde_json::json!(v.page)));
+    println!("page {}", serde_name(&v.page));
     println!(
         "effects clip {}, nodes {}, active {}",
         v.clip.map_or_else(|| "-".into(), |c| c.to_string()),
@@ -250,13 +244,13 @@ fn print_gui_state(v: &GuiStateAnswer, names: &TrackNames) {
         "effects viewers left {}, right {}, shown {}",
         v.viewers.left.as_deref().unwrap_or("-"),
         v.viewers.right.as_deref().unwrap_or("-"),
-        serde_name(serde_json::json!(v.viewers.shown))
+        serde_name(&v.viewers.shown)
     );
     println!(
         "color grade {}, palette {} ({}), window {}, nodes {}, current {}",
-        serde_name(serde_json::json!(v.grade)),
-        serde_name(serde_json::json!(v.palette)),
-        serde_name(serde_json::json!(v.primaries)),
+        serde_name(&v.grade),
+        serde_name(&v.palette),
+        serde_name(&v.primaries),
         v.window,
         if grade_nodes.is_empty() {
             "-".to_string()
@@ -307,7 +301,7 @@ fn print_gui_state(v: &GuiStateAnswer, names: &TrackNames) {
         on_off(t.names),
         on_off(t.durations),
         on_off(t.status),
-        serde_name(serde_json::json!(t.clip_view)),
+        serde_name(&t.clip_view),
         on_off(t.waveforms)
     );
     println!(
@@ -319,7 +313,7 @@ fn print_gui_state(v: &GuiStateAnswer, names: &TrackNames) {
     );
     println!(
         "waveforms: style {}, non-rectified {}, full {}, borders {}, zoom {}",
-        serde_name(serde_json::json!(t.waveform_style)),
+        serde_name(&t.waveform_style),
         on_off(t.non_rectified),
         on_off(t.full_waveforms),
         on_off(t.waveform_borders),
@@ -369,9 +363,9 @@ fn print_gui_state(v: &GuiStateAnswer, names: &TrackNames) {
     );
     println!(
         "viewer background {}, scrollbar {}, offline compare {} ({:.0}%{})",
-        serde_name(serde_json::json!(v.timeline.viewer_background)),
-        serde_name(serde_json::json!(t.scrollbar_mode)),
-        serde_name(serde_json::json!(v.offline_ref.compare)),
+        serde_name(&v.timeline.viewer_background),
+        serde_name(&t.scrollbar_mode),
+        serde_name(&v.offline_ref.compare),
         v.offline_ref.position * 100.0,
         if v.offline_ref.invert {
             ", inverted"
@@ -379,11 +373,7 @@ fn print_gui_state(v: &GuiStateAnswer, names: &TrackNames) {
             ""
         }
     );
-    let windows: Vec<String> = v
-        .windows
-        .iter()
-        .map(|p| serde_name(serde_json::json!(p)))
-        .collect();
+    let windows: Vec<String> = v.windows.iter().map(serde_name).collect();
     println!(
         "windows {}",
         if windows.is_empty() {
@@ -399,7 +389,7 @@ fn print_gui_state(v: &GuiStateAnswer, names: &TrackNames) {
         on_off(v.full_screen_timeline),
         v.primary_display.as_deref().unwrap_or("-")
     );
-    let hidden = v.hidden_overlay.map(|p| serde_name(serde_json::json!(p)));
+    let hidden = v.hidden_overlay.as_ref().map(serde_name);
     println!("hidden overlay {}", hidden.as_deref().unwrap_or("-"));
     println!(
         "layout locked {}, active {}, modified {}",

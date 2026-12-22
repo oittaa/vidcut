@@ -627,6 +627,20 @@ pub fn export(
     })
 }
 
+pub fn export_drawn_text(
+    p: &Project,
+    sheet_id: &SheetId,
+    name: &str,
+    span: Option<(i64, i64)>,
+    locations: Locations,
+    drawn: &dyn Fn(&Title) -> titles::Drawn,
+) -> Result<String> {
+    let doc = export_drawn(p, sheet_id, name, span, locations, drawn)?;
+    serde_json::to_string_pretty(&doc)
+        .map(|s| s + "\n")
+        .map_err(|e| Error::internal(e.to_string()))
+}
+
 pub fn export_drawn(
     p: &Project,
     sheet_id: &SheetId,
@@ -1799,6 +1813,31 @@ fn file_rate(tl: &Value, tracks: &[&Value]) -> Result<Rational> {
 
 pub fn holds_project(doc: &Value) -> bool {
     doc["metadata"][VIDCUT]["project"].is_object()
+}
+
+pub fn holds_project_text(text: &str) -> bool {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .is_some_and(|doc| holds_project(&doc))
+}
+
+pub fn import_text(text: &str, base: Option<&Path>) -> Result<Imported> {
+    let doc: Value = serde_json::from_str(text)
+        .map_err(|e| Error::usage(format!("not an OTIO (JSON) file: {e}")))?;
+    import(&doc, base)
+}
+
+pub fn import_file_text(name: &str, text: &str) -> Result<(vidcut_project::time::Rational, bool)> {
+    let doc: Value = serde_json::from_str(text)
+        .map_err(|e| Error::invalid(format!("{name} isn't an OTIO file: {e}")))?;
+    Ok((import(&doc, None)?.fps, holds_project(&doc)))
+}
+
+pub fn import_as_compound_text(text: &str, name: &str, base: Option<&Path>) -> Result<Imported> {
+    let doc: Value = serde_json::from_str(text)
+        .map_err(|e| Error::usage(format!("not an OTIO (JSON) file: {e}")))?;
+    let doc = as_compound(&doc, name)?;
+    import(&doc, base)
 }
 
 fn last_written_clip(v: &Value) -> Option<ClipId> {

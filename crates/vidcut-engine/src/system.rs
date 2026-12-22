@@ -51,6 +51,10 @@ pub fn version() -> String {
         .to_string()
 }
 
+pub fn ffmpeg_version() -> String {
+    vidcut_media::ffmpeg_version()
+}
+
 pub(crate) fn gpus() -> Vec<vidcut_commands::DoctorGpuInfo> {
     #[cfg(windows)]
     {

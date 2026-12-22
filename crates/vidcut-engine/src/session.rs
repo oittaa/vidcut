@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use vidcut_project::model::SheetId;
 
-use serde_json::Value;
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
     Answer, ColorAnswer, Envelope, ExportAnswer, ExportMediaResult, ExportNote, ExportStartAnswer,
@@ -713,10 +712,6 @@ pub(crate) fn describe_plugins(
             .map(|c| (*c).to_string())
             .collect(),
     }
-}
-
-pub fn schema(method: Option<&str>) -> Result<Value> {
-    vidcut_json::schema_for_method(method)
 }
 
 fn display_gpus() -> Vec<String> {

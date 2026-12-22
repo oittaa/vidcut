@@ -1,4 +1,3 @@
-use serde_json::Value;
 use vidcut_commands::{ColorAnswer, Response};
 
 pub(super) fn print(method: &str, r: &Response, answer: &ColorAnswer) {
@@ -29,10 +28,13 @@ pub(super) fn print(method: &str, r: &Response, answer: &ColorAnswer) {
         | ColorAnswer::GalleryMemoryCopy
         | ColorAnswer::GalleryMemoryToStill { .. }
         | ColorAnswer::GalleryMemoryClear => {
-            pretty(&vidcut_json::answer_to_public_json(
-                &vidcut_commands::Answer::Color(answer.clone()),
-                &vidcut_commands::TrackNames::default(),
-            ));
+            println!(
+                "{}",
+                vidcut_json::pretty_answer_json(
+                    &vidcut_commands::Answer::Color(answer.clone()),
+                    &vidcut_commands::TrackNames::default(),
+                )
+            );
         }
         ColorAnswer::GradeAdd { node } => {
             print_mutation_header(method, r);
@@ -61,8 +63,4 @@ fn print_mutation_header(method: &str, r: &Response) {
             println!("  {label:<9}{}", ids.join(" "));
         }
     }
-}
-
-fn pretty(v: &Value) {
-    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }

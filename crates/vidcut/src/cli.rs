@@ -3,11 +3,9 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use serde_json::value::RawValue;
-use serde_json::{Map, Value, json};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Client, ClientKind, Envelope, ProjectCommand, Request};
-use vidcut_json::{method_names, protocol_schema, resolve_ref};
+use vidcut_json::{CliKind as Kind, CliMethod as Method, CliParam as Param};
 
 const POSITIONAL: &[(&str, &[&str])] = &[
     ("keys.list", &["key"]),
@@ -1107,224 +1105,22 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("mcp", "claude mcp add vidcut -- vidcut mcp -p talk.vidcut"),
 ];
 
-#[derive(Debug, Clone, PartialEq)]
-enum Kind {
-    Flag,
-    Bool,
-    Int,
-    Float,
-    Text,
-    Choice(Vec<String>),
-    List(Box<Kind>),
-    Json,
-    NameOrJson,
-}
-
-#[derive(Debug, Clone)]
-struct Param {
-    name: String,
-    kind: Kind,
-    scalar: bool,
-    required: bool,
-    help: String,
-    position: Option<usize>,
-}
-
-#[derive(Debug, Clone)]
-struct Method {
-    name: String,
-    description: String,
-    params: Vec<Param>,
-}
-
 const CUSTOM: &[&str] = &["apply", "preferences.set"];
 
 fn methods() -> &'static [Method] {
     static METHODS: OnceLock<Vec<Method>> = OnceLock::new();
     METHODS.get_or_init(|| {
-        let root = protocol_schema();
-        let empty = Map::new();
-        let defs = root["$defs"].as_object().unwrap_or(&empty);
-        let mut out = Vec::new();
-        for variant in root["oneOf"].as_array().into_iter().flatten() {
-            let Some(&name) = method_names(variant).first() else {
-                continue;
-            };
-            let positional = POSITIONAL
+        vidcut_json::cli_methods(|name| {
+            POSITIONAL
                 .iter()
                 .find(|(m, _)| *m == name)
-                .map_or(&[][..], |(_, p)| *p);
-            let params_schema = resolve_ref(
-                variant["properties"].get("params").unwrap_or(&Value::Null),
-                defs,
-            );
-            let required: Vec<&str> = params_schema["required"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            let mut params: Vec<Param> = params_schema["properties"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .map(|(p, schema)| Param {
-                    name: p.clone(),
-                    kind: kind(schema, defs),
-                    scalar: number_or_tuple(schema, defs),
-                    required: required.contains(&p.as_str()),
-                    help: help(schema),
-                    position: positional.iter().position(|x| x == p),
-                })
-                .collect();
-            params.sort_by_key(|p| (p.position.is_none(), p.position));
-            out.push(Method {
-                name: name.to_string(),
-                description: variant["description"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
-                params,
-            });
-        }
-        out
+                .map_or(&[][..], |(_, p)| *p)
+        })
     })
 }
 
 fn method(name: &str) -> Option<&'static Method> {
     methods().iter().find(|m| m.name == name)
-}
-
-fn not_null(schema: &Value) -> Value {
-    if let Some(types) = schema["type"].as_array() {
-        let rest: Vec<&Value> = types.iter().filter(|t| *t != "null").collect();
-        if rest.len() == 1 {
-            let mut s = schema.clone();
-            s["type"] = rest[0].clone();
-            return s;
-        }
-    }
-    if let Some(any) = schema["anyOf"].as_array() {
-        let rest: Vec<&Value> = any.iter().filter(|a| a["type"] != "null").collect();
-        if rest.len() == 1 && rest.len() < any.len() {
-            return rest[0].clone();
-        }
-    }
-    schema.clone()
-}
-
-fn nullable(schema: &Value) -> bool {
-    schema["type"]
-        .as_array()
-        .is_some_and(|t| t.iter().any(|t| t == "null"))
-        || schema["anyOf"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|a| a["type"] == "null"))
-}
-
-fn kind(schema: &Value, defs: &Map<String, Value>) -> Kind {
-    let may_be_unset = nullable(schema) || schema.get("default") == Some(&Value::Null);
-    let base = not_null(schema);
-    let s = resolve_ref(&base, defs);
-    match s["type"].as_str() {
-        Some("boolean") => {
-            if !may_be_unset && s["default"] != true && schema["default"] != true {
-                Kind::Flag
-            } else {
-                Kind::Bool
-            }
-        }
-        Some("integer") => Kind::Int,
-        Some("number") => Kind::Float,
-        Some("string") => match choices(s) {
-            Some(c) => Kind::Choice(c),
-            None => Kind::Text,
-        },
-        Some("array") => match kind(&s["items"], defs) {
-            k @ (Kind::Text | Kind::Int | Kind::Float | Kind::Choice(_)) => Kind::List(Box::new(k)),
-            _ => Kind::Json,
-        },
-        Some(_) => Kind::Json,
-        None => {
-            if let Some(c) = choices(s) {
-                return Kind::Choice(c);
-            }
-            let alts: Vec<&Value> = s["anyOf"]
-                .as_array()
-                .or_else(|| s["oneOf"].as_array())
-                .into_iter()
-                .flatten()
-                .map(|a| resolve_ref(a, defs))
-                .collect();
-            if let Some(list) = alts.iter().find(|a| a["type"] == "array") {
-                return match kind(list, defs) {
-                    Kind::List(k) => Kind::List(k),
-                    _ => Kind::Json,
-                };
-            }
-            if !alts.is_empty()
-                && alts
-                    .iter()
-                    .all(|a| matches!(a["type"].as_str(), Some("string" | "integer" | "number")))
-            {
-                return Kind::Text;
-            }
-            if alts.iter().any(|a| a["type"] == "string") {
-                return Kind::NameOrJson;
-            }
-            Kind::Json
-        }
-    }
-}
-
-fn number_or_tuple(schema: &Value, defs: &Map<String, Value>) -> bool {
-    let base = not_null(schema);
-    let alts: Vec<&Value> = resolve_ref(&base, defs)["anyOf"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|a| resolve_ref(a, defs))
-        .collect();
-    alts.iter().any(|a| a["type"] == "number")
-        && alts
-            .iter()
-            .any(|a| a["minItems"].as_u64().is_some_and(|n| n > 1))
-}
-
-fn choices(s: &Value) -> Option<Vec<String>> {
-    if let Some(e) = s["enum"].as_array() {
-        return Some(
-            e.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect(),
-        );
-    }
-    let alts = s["oneOf"].as_array()?;
-    let mut out = Vec::new();
-    for a in alts {
-        if let Some(c) = a["const"].as_str() {
-            out.push(c.to_string());
-            continue;
-        }
-        let e = a["enum"].as_array()?;
-        out.extend(e.iter().filter_map(|v| v.as_str().map(String::from)));
-    }
-    Some(out)
-}
-
-fn help(schema: &Value) -> String {
-    let mut h = schema["description"]
-        .as_str()
-        .unwrap_or_default()
-        .replace('\n', " ");
-    match &schema["default"] {
-        Value::Null | Value::Bool(false) => {}
-        Value::String(s) if s.is_empty() => {}
-        Value::Array(a) if a.is_empty() => {}
-        Value::String(s) => h.push_str(&format!(" [default: {s}]")),
-        d => h.push_str(&format!(" [default: {d}]")),
-    }
-    h
 }
 
 fn cli_name(s: &str) -> String {
@@ -1336,7 +1132,7 @@ pub(crate) fn command() -> Command {
         .version(format!(
             "{} (FFmpeg {})",
             vidcut_engine::system::build(),
-            vidcut_media::ffmpeg_version()
+            vidcut_engine::system::ffmpeg_version()
         ))
         .about("A simple, fully scriptable video cutting tool.")
         .long_about(
@@ -1628,8 +1424,7 @@ impl Cli {
                 let method = m.get_one::<String>("method").expect("required");
                 let params = m.get_one::<String>("params");
                 if let Some(p) = params {
-                    serde_json::from_str::<&RawValue>(p)
-                        .map_err(|e| Error::usage(format!("params: {e}")))?;
+                    vidcut_json::check_raw_json(p)?;
                 }
                 let mut env = vidcut_json::envelope_from_rpc(method, params.map(String::as_str))?;
                 env.if_rev = env.if_rev.or(self.if_rev);
@@ -1656,7 +1451,7 @@ impl Cli {
                     .cloned()
                     .collect();
                 let patch = vidcut_json::preferences_patch_from_pairs(&values)?;
-                vidcut_json::request_from_parts("preferences.set", Some(json!(patch)))?
+                vidcut_json::request_from_preferences_patch(&patch)?
             }
             _ => {
                 let name = names
@@ -1666,20 +1461,24 @@ impl Cli {
                     .join(".");
                 let method = method(&name)
                     .ok_or_else(|| Error::usage(format!("unknown command {}", names.join(" "))))?;
-                let mut params = Map::new();
+                let mut params = Vec::new();
                 for p in &method.params {
                     if let Some(v) = value(m, p)? {
-                        params.insert(p.name.clone(), v);
+                        params.push((p.name.clone(), v, p.scalar));
                     }
                 }
-                if method.name == "services.set_key" && !params.contains_key("key") {
+                if method.name == "services.set_key" && !params.iter().any(|(k, _, _)| k == "key") {
                     let mut key = String::new();
                     std::io::stdin()
                         .read_line(&mut key)
                         .map_err(|e| Error::usage(format!("stdin: {e}")))?;
-                    params.insert("key".into(), Value::String(key.trim().to_string()));
+                    params.push((
+                        "key".into(),
+                        vidcut_json::CliField::Text(key.trim().to_string()),
+                        false,
+                    ));
                 }
-                vidcut_json::request_from_parts(&method.name, Some(Value::Object(params)))?
+                vidcut_json::request_from_cli_scalar_or_list(&method.name, params)?
             }
         };
         Ok(Some(Action::Run(Box::new(self.envelope(request)?))))
@@ -1703,39 +1502,37 @@ impl Cli {
     }
 }
 
-fn value(m: &ArgMatches, p: &Param) -> Result<Option<Value>> {
+fn value(m: &ArgMatches, p: &Param) -> Result<Option<vidcut_json::CliField>> {
+    use vidcut_json::CliField;
     let id = p.name.as_str();
     let v = match &p.kind {
-        Kind::Flag => m.get_flag(id).then_some(Value::Bool(true)),
-        Kind::Bool => m.get_one::<bool>(id).map(|b| json!(b)),
-        Kind::Int => m.get_one::<i64>(id).map(|n| json!(n)),
-        Kind::Float => m.get_one::<f64>(id).map(|n| json!(n)),
-        Kind::Text | Kind::Choice(_) => m.get_one::<String>(id).map(|s| json!(s)),
+        Kind::Flag => m.get_flag(id).then_some(CliField::Bool(true)),
+        Kind::Bool => m.get_one::<bool>(id).map(|b| CliField::Bool(*b)),
+        Kind::Int => m.get_one::<i64>(id).map(|n| CliField::Int(*n)),
+        Kind::Float => m.get_one::<f64>(id).map(|n| CliField::Float(*n)),
+        Kind::Text | Kind::Choice(_) => m.get_one::<String>(id).map(|s| CliField::Text(s.clone())),
         Kind::List(item) => match **item {
             Kind::Int => m
                 .get_many::<i64>(id)
-                .map(|v| json!(v.copied().collect::<Vec<_>>())),
+                .map(|v| CliField::Ints(v.copied().collect())),
             Kind::Float => m
                 .get_many::<f64>(id)
-                .map(|v| json!(v.copied().collect::<Vec<_>>())),
+                .map(|v| CliField::Floats(v.copied().collect())),
             _ => m
                 .get_many::<String>(id)
-                .map(|v| json!(v.filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>())),
+                .map(|v| CliField::Texts(v.filter(|s| !s.is_empty()).cloned().collect())),
         },
         Kind::Json => match m.get_one::<String>(id) {
-            Some(text) => Some(read_json_arg(text)?),
+            Some(text) => Some(CliField::Json(read_json_arg(text)?)),
             None => None,
         },
         Kind::NameOrJson => match m.get_one::<String>(id) {
-            Some(text) if is_name(text) => Some(json!(text)),
-            Some(text) => Some(read_json_arg(text)?),
+            Some(text) if is_name(text) => Some(CliField::Text(text.clone())),
+            Some(text) => Some(CliField::Json(read_json_arg(text)?)),
             None => None,
         },
     };
-    Ok(match v {
-        Some(Value::Array(mut a)) if p.scalar && a.len() == 1 => a.pop(),
-        v => v,
-    })
+    Ok(v)
 }
 
 fn shell_quote(s: &str) -> String {
@@ -1751,18 +1548,8 @@ fn shell_quote(s: &str) -> String {
 
 pub(crate) fn rpc_command(project: Option<&std::path::Path>, request: &Request) -> String {
     let method = request.method();
-    let mut params = serde_json::to_value(request)
-        .ok()
-        .and_then(|mut v| v.as_object_mut().and_then(|o| o.remove("params")))
-        .unwrap_or_else(|| Value::Object(Default::default()));
-    if let Some(obj) = params.as_object_mut()
-        && method == "export.start"
-        && obj.get("background") == Some(&Value::Bool(false))
-    {
-        obj.remove("background");
-    }
     let project = (!request.is_projectless()).then_some(project).flatten();
-    let params = shell_quote(&params.to_string());
+    let params = shell_quote(&vidcut_json::request_params_for_rpc(request));
     match project {
         Some(p) => format!(
             "vidcut -p {} rpc {method} {params}",
@@ -1773,35 +1560,33 @@ pub(crate) fn rpc_command(project: Option<&std::path::Path>, request: &Request) 
 }
 
 pub(crate) fn command_line(project: &std::path::Path, request: &Request) -> Option<String> {
+    use vidcut_json::CliParamValue;
     let method = request.method();
     if CUSTOM.contains(&method.as_str()) {
         return None;
     }
     let m = self::method(&method)?;
-    let params = serde_json::to_value(request)
-        .ok()
-        .and_then(|mut v| v.as_object_mut()?.remove("params"))
-        .unwrap_or(Value::Null);
+    let params = vidcut_json::request_params_for_cli(request);
     let mut words: Vec<String> = vec!["vidcut".into(), "-p".into(), project.display().to_string()];
     words.extend(m.name.split('.').map(cli_name));
     let mut flags = Vec::new();
     for p in &m.params {
-        let v = &params[&p.name];
-        if v.is_null() {
+        let Some(v) = params.get(&p.name) else {
+            continue;
+        };
+        if matches!(v, CliParamValue::Null) {
             continue;
         }
-        let text = |v: &Value| match v {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        };
         let values: Vec<String> = match (&p.kind, v) {
-            (Kind::Flag, Value::Bool(true)) => vec![],
+            (Kind::Flag, CliParamValue::Bool(true)) => vec![],
             (Kind::Flag, _) => continue,
-            (Kind::List(_), Value::Array(a)) => a.iter().map(text).collect(),
-            (Kind::Json, v) => vec![v.to_string()],
-            (Kind::NameOrJson, Value::String(s)) => vec![s.clone()],
-            (Kind::NameOrJson, v) => vec![v.to_string()],
-            (_, v) => vec![text(v)],
+            (Kind::List(_), CliParamValue::List(a)) => a.clone(),
+            (Kind::Json, CliParamValue::Json(s) | CliParamValue::Text(s)) => vec![s.clone()],
+            (Kind::NameOrJson, CliParamValue::Text(s) | CliParamValue::Json(s)) => vec![s.clone()],
+            (_, CliParamValue::Bool(b)) => vec![b.to_string()],
+            (_, CliParamValue::Text(s) | CliParamValue::Json(s)) => vec![s.clone()],
+            (_, CliParamValue::List(a)) => a.clone(),
+            (_, CliParamValue::Null) => continue,
         };
         match p.position {
             Some(_) => words.extend(values),
@@ -1822,7 +1607,7 @@ fn is_name(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn read_json_arg(arg: &str) -> Result<Value> {
+fn read_json_arg(arg: &str) -> Result<String> {
     let text = if arg == "-" {
         let mut s = String::new();
         std::io::stdin()
@@ -1834,7 +1619,7 @@ fn read_json_arg(arg: &str) -> Result<Value> {
     } else {
         arg.to_string()
     };
-    serde_json::from_str(&text).map_err(|e| Error::usage(format!("not JSON: {e}")))
+    vidcut_json::parse_json_text(&text)
 }
 
 fn read_batch(file: &str) -> Result<Vec<Request>> {
@@ -1847,36 +1632,7 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
     } else {
         std::fs::read_to_string(file).map_err(|e| Error::usage(format!("{file}: {e}")))?
     };
-    let values: Vec<(usize, Box<RawValue>)> = if text.trim_start().starts_with('[') {
-        let v: Vec<Box<RawValue>> =
-            serde_json::from_str(&text).map_err(|e| Error::usage(format!("{file}: {e}")))?;
-        v.into_iter().enumerate().collect()
-    } else {
-        text.lines()
-            .enumerate()
-            .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with("//"))
-            .map(|(i, l)| {
-                serde_json::from_str::<Box<RawValue>>(l)
-                    .map(|v| (i, v))
-                    .map_err(|e| Error::usage(format!("{file}:{}: {e}", i + 1)))
-            })
-            .collect::<Result<_>>()?
-    };
-    values
-        .into_iter()
-        .map(|(i, raw)| {
-            let e = vidcut_json::envelope_from_str(raw.get()).map_err(|e| {
-                Error::new(e.code, format!("{file} entry {}: {}", i + 1, e.message))
-            })?;
-            if e.if_rev.is_some() || e.dry_run {
-                return Err(Error::usage(format!(
-                    "{file} entry {}: put --if-rev/--dry-run on the command line",
-                    i + 1
-                )));
-            }
-            Ok(e.request)
-        })
-        .collect()
+    vidcut_json::parse_batch_envelopes(file, &text)
 }
 
 #[cfg(test)]

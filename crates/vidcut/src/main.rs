@@ -5,12 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
 use vidcut::cli::{Action, Cli};
 use vidcut::ipc::{self, Route, RouteOptions};
 use vidcut::output;
 use vidcut_base::{Error, Result};
-use vidcut_commands::{Envelope, Response};
+use vidcut_commands::{Envelope, ProgressReport, Response};
 
 fn main() -> ExitCode {
     if std::env::var_os("SVT_LOG").is_none() {
@@ -93,7 +92,7 @@ fn run(cli: &Cli) -> Result<()> {
         Action::Instances => {
             let list = ipc::registry::list();
             if cli.json {
-                println!("{}", json!({ "result": list }));
+                println!("{}", vidcut_json::instances_json(&list));
             } else if list.is_empty() {
                 println!("no vidcut GUI is running");
             } else {
@@ -151,7 +150,7 @@ fn execute(cli: &Cli, envelope: Envelope) -> Result<Response> {
         &options,
         envelope,
         &CANCEL,
-        &mut |v: &Value| bar.show(v),
+        &mut |r: &ProgressReport| bar.show(r),
     )
     .map_err(|e| {
         if live && e.code == vidcut_base::ErrorCode::NoInstance && !cli.json {
@@ -190,25 +189,25 @@ impl ProgressBar {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn show(&mut self, v: &Value) {
-        let i = v["output"].as_u64().unwrap_or(0) as usize;
-        let n = v["outputs"].as_u64().unwrap_or(1) as usize;
-        let path = Path::new(v["path"].as_str().unwrap_or_default());
-        let frames = v["frames"].as_i64().unwrap_or(0);
-        let total = v["total"].as_i64().unwrap_or(0);
-        let pass = v["pass"].as_u64().unwrap_or(1) as u8;
-        let passes = v["passes"].as_u64().unwrap_or(1) as u8;
-        let elapsed = v["elapsed"].as_f64().unwrap_or(0.0);
+    fn show(&mut self, r: &ProgressReport) {
+        let i = r.output.unwrap_or(0);
+        let n = r.outputs.unwrap_or(1);
+        let path = r.path.as_deref().unwrap_or_else(|| Path::new(""));
+        let frames = r.frames.unwrap_or(0);
+        let total = r.total.unwrap_or(0);
+        let pass = r.pass.unwrap_or(1);
+        let passes = r.passes.unwrap_or(1);
+        let elapsed = r.elapsed.unwrap_or(0.0);
         if !self.show || (frames < total && self.last.elapsed().as_millis() < 200) {
             return;
         }
         self.last = Instant::now();
-        if v["queued"].as_bool() == Some(true) {
+        if r.queued == Some(true) {
             if self.open {
                 eprintln!();
                 self.open = false;
             }
-            let title = v["title"].as_str().unwrap_or_default();
+            let title = r.title.as_deref().unwrap_or_default();
             eprintln!("{title}: waiting for the jobs before it");
             return;
         }
@@ -216,13 +215,14 @@ impl ProgressBar {
             .file_name()
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if let Some(stage) = v["stage"].as_str() {
+        if let Some(stage) = r.stage {
             let pct = frames * 100 / total.max(1);
             let eta = (total - frames) as f64 / (frames as f64 / elapsed.max(1e-3)).max(1e-3);
             let eta = format!("ETA {}:{:02}", eta as u64 / 60, eta as u64 % 60);
             let mark = ['|', '/', '-', '\\'][self.beat % 4];
             self.beat = self.beat.wrapping_add(1);
-            match stage {
+            let stage_name = output::value_name(&stage);
+            match stage_name.as_str() {
                 "downloading" => eprint!(
                     "\r{file}: downloading {pct:3}% ({:.0}/{:.0} MB, {eta})   ",
                     frames as f64 / 1e6,
@@ -247,10 +247,10 @@ impl ProgressBar {
                     total / 1000
                 ),
             }
-            self.wrote(frames == total && stage != "waiting");
+            self.wrote(frames == total && stage_name != "waiting");
             return;
         }
-        if v["measuring"].as_bool() == Some(true) {
+        if r.measuring == Some(true) {
             eprint!(
                 "\r{file}: measuring light for the HDR metadata, {:3}%   ",
                 frames * 100 / total.max(1)

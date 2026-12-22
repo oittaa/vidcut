@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use serde_json::Value;
 use vidcut_commands::{
     HistoryGetAnswer, KeysChangedAnswer, ModelLimitSource, ModelsCheckAnswer, ModelsListAnswer,
     PreferencesAnswer, ProjectAnswer, ProjectOpenAnswer, ProjectRateAnswer, ProjectSummaryAnswer,
@@ -9,7 +8,7 @@ use vidcut_commands::{
 use vidcut_project::export::EncoderChoice;
 use vidcut_project::transcript::Timing;
 
-use super::{flatten, number, size};
+use super::{number, size};
 
 pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
     for w in &r.warnings {
@@ -32,7 +31,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
         }
         ProjectAnswer::ProjectOpen(open) => match &**open {
             ProjectOpenAnswer::State(s) => println!("{}", super::window::state_line(s)),
-            ProjectOpenAnswer::Created(c) => pretty(&serde_json::to_value(c).unwrap_or_default()),
+            ProjectOpenAnswer::Created(c) => println!("{}", vidcut_json::pretty_json(c)),
         },
         ProjectAnswer::Apply(_)
         | ProjectAnswer::HistoryMark(_)
@@ -77,10 +76,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
                 let by = match s.step.by.as_ref() {
                     Some(by) => match by.name.as_deref() {
                         Some(name) => name.to_string(),
-                        None => serde_json::to_value(by.kind)
-                            .ok()
-                            .and_then(|v| v.as_str().map(str::to_uppercase))
-                            .unwrap_or_else(|| "-".into()),
+                        None => super::value_name(&by.kind).to_uppercase(),
                     },
                     None => "-".into(),
                 };
@@ -97,7 +93,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
             }
         }
         ProjectAnswer::HistoryGet(HistoryGetAnswer::Labels(a)) => {
-            pretty(&serde_json::to_value(a).unwrap_or_default());
+            println!("{}", vidcut_json::pretty_json(a));
         }
         ProjectAnswer::RegistersList(a) => {
             print_register_scope("project", a.project.as_deref());
@@ -122,10 +118,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
         }
         ProjectAnswer::PresetsList(list) => {
             for p in list {
-                let container = serde_json::to_value(p.container)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_string))
-                    .unwrap_or_default();
+                let container = super::value_name(&p.container);
                 println!(
                     "{:<14} {:<4} {:<16} {}{}",
                     p.name,
@@ -198,15 +191,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
                 println!("left out a key that vidcut can't use: {key}");
             }
             for c in &a.conflicts {
-                let actions: Vec<String> = c
-                    .actions
-                    .iter()
-                    .filter_map(|a| {
-                        serde_json::to_value(a)
-                            .ok()
-                            .and_then(|v| v.as_str().map(str::to_string))
-                    })
-                    .collect();
+                let actions: Vec<String> = c.actions.iter().map(super::value_name).collect();
                 println!("{} is on {}", c.key, actions.join(" and "));
             }
         }
@@ -264,15 +249,14 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
                 println!("{encoder:<w0$}  {pixel:<w1$}  {device:<w2$}  {ok}");
             }
         }
-        other => pretty(&vidcut_json::answer_to_public_json(
-            &vidcut_commands::Answer::Project(other.clone()),
-            &r.track_names,
-        )),
+        other => println!(
+            "{}",
+            vidcut_json::pretty_answer_json(
+                &vidcut_commands::Answer::Project(other.clone()),
+                &r.track_names,
+            )
+        ),
     }
-}
-
-fn pretty(v: &Value) {
-    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }
 
 fn print_mutation_header(method: &str, r: &Response) {
@@ -310,7 +294,7 @@ fn removed_at_new_rate(rate: &ProjectRateAnswer) {
 
 fn summary(r: &Response, s: &ProjectSummaryAnswer) {
     let st = &s.settings;
-    let fps = serde_json::to_value(st.fps).unwrap_or_default();
+    let fps = super::value_name(&st.fps);
     println!(
         "rev {}  {}x{} at {} fps, {} Hz {} ch, ripple {}",
         s.rev,
@@ -353,10 +337,7 @@ fn print_register_scope(scope: &str, entries: Option<&[RegisterEntry]>) {
     };
     for entry in slots {
         if entry.filled {
-            let keyframes = serde_json::to_value(entry.keyframes)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))
-                .unwrap_or_else(|| "maintain".into());
+            let keyframes = super::value_name(&entry.keyframes);
             println!(
                 "  {scope:<7} #{}  {:<24} ({} attr, {keyframes})",
                 entry.slot,
@@ -385,10 +366,7 @@ fn key_line(s: &ShortcutRow) -> String {
     };
     match s.action {
         Some(action) => {
-            let name = serde_json::to_value(action)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))
-                .unwrap_or_default();
+            let name = super::value_name(&action);
             format!("{keys:<18} {} ({name})", s.title)
         }
         None => format!("{keys:<18} {}", s.title),
@@ -411,9 +389,7 @@ fn print_preferences(
     ignored: &[String],
     backup: Option<&Path>,
 ) {
-    let mut lines = Vec::new();
-    let prefs = serde_json::to_value(&a.preferences).unwrap_or_default();
-    flatten("", &prefs, &mut lines);
+    let lines = vidcut_json::flatten_json_lines(&a.preferences);
     for line in lines {
         println!("{line}");
     }
@@ -440,10 +416,7 @@ fn print_preferences(
         println!("appearance.theme={} is {}{from}", t.name, t.title);
     }
     for c in &a.proxy_codecs {
-        let codec = serde_json::to_value(c.codec)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_default();
+        let codec = super::value_name(&c.codec);
         let plays = match c.plays_on.as_deref() {
             Some(decoder) => format!("the GPU ({decoder})"),
             None => "the CPU".into(),
@@ -454,10 +427,7 @@ fn print_preferences(
         );
     }
     for c in &a.cache_codecs {
-        let codec = serde_json::to_value(c.codec)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_default();
+        let codec = super::value_name(&c.codec);
         println!(
             "render_cache.codec={codec} makes the render cache with {}",
             c.uses.as_deref().unwrap_or("nothing that works here")

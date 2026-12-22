@@ -1,5 +1,6 @@
-use serde_json::Value;
+use std::fmt;
 
+use serde::ser::{Impossible, Serialize, Serializer};
 use vidcut_commands::{Answer, Response};
 
 mod color;
@@ -15,11 +16,7 @@ mod window;
 
 pub fn print(method: &str, r: &Response, json: bool) {
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&vidcut_json::response_to_public_json(r))
-                .unwrap_or_default()
-        );
+        println!("{}", vidcut_json::pretty_response_json(r));
         return;
     }
     match &r.result {
@@ -36,31 +33,165 @@ pub fn print(method: &str, r: &Response, json: bool) {
     }
 }
 
+#[derive(Debug)]
+struct NameErr;
+
+impl fmt::Display for NameErr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a scalar name")
+    }
+}
+
+impl std::error::Error for NameErr {}
+
+impl serde::ser::Error for NameErr {
+    fn custom<T: fmt::Display>(_: T) -> Self {
+        Self
+    }
+}
+
+struct NameSer;
+
+impl Serializer for NameSer {
+    type Ok = String;
+    type Error = NameErr;
+    type SerializeSeq = Impossible<String, NameErr>;
+    type SerializeTuple = Impossible<String, NameErr>;
+    type SerializeTupleStruct = Impossible<String, NameErr>;
+    type SerializeTupleVariant = Impossible<String, NameErr>;
+    type SerializeMap = Impossible<String, NameErr>;
+    type SerializeStruct = Impossible<String, NameErr>;
+    type SerializeStructVariant = Impossible<String, NameErr>;
+
+    fn serialize_bool(self, v: bool) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_i8(self, v: i8) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_i16(self, v: i16) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_i32(self, v: i32) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_i64(self, v: i64) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_u8(self, v: u8) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_u16(self, v: u16) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_u32(self, v: u32) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_u64(self, v: u64) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_f32(self, v: f32) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_f64(self, v: f64) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_char(self, v: char) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_str(self, v: &str) -> Result<String, NameErr> {
+        Ok(v.to_string())
+    }
+    fn serialize_bytes(self, _: &[u8]) -> Result<String, NameErr> {
+        Err(NameErr)
+    }
+    fn serialize_none(self) -> Result<String, NameErr> {
+        Ok(String::new())
+    }
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<String, NameErr> {
+        value.serialize(self)
+    }
+    fn serialize_unit(self) -> Result<String, NameErr> {
+        Ok(String::new())
+    }
+    fn serialize_unit_struct(self, name: &'static str) -> Result<String, NameErr> {
+        Ok(name.to_string())
+    }
+    fn serialize_unit_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        variant: &'static str,
+    ) -> Result<String, NameErr> {
+        Ok(variant.to_string())
+    }
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _: &'static str,
+        value: &T,
+    ) -> Result<String, NameErr> {
+        value.serialize(self)
+    }
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _: &'static str,
+        _: u32,
+        variant: &'static str,
+        _: &T,
+    ) -> Result<String, NameErr> {
+        Ok(variant.to_string())
+    }
+    fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, NameErr> {
+        Err(NameErr)
+    }
+    fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, NameErr> {
+        Err(NameErr)
+    }
+    fn serialize_tuple_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleStruct, NameErr> {
+        Err(NameErr)
+    }
+    fn serialize_tuple_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleVariant, NameErr> {
+        Err(NameErr)
+    }
+    fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, NameErr> {
+        Err(NameErr)
+    }
+    fn serialize_struct(self, _: &'static str, _: usize) -> Result<Self::SerializeStruct, NameErr> {
+        Err(NameErr)
+    }
+    fn serialize_struct_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeStructVariant, NameErr> {
+        Err(NameErr)
+    }
+}
+
+pub fn value_name<T: Serialize>(v: &T) -> String {
+    v.serialize(NameSer).unwrap_or_default()
+}
+
 fn clock(secs: f64) -> String {
     let s = secs.max(0.0).round() as u64;
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-pub(super) fn rate(v: &Value) -> String {
-    let text = v.as_str().unwrap_or_default();
+pub(super) fn rate(text: &str) -> String {
     text.parse::<vidcut_project::time::Rational>()
         .map_or_else(|_| text.to_string(), |r| r.decimal())
-}
-
-pub(super) fn flatten(prefix: &str, v: &Value, out: &mut Vec<String>) {
-    match v {
-        Value::Object(m) => {
-            for (k, v) in m {
-                let key = if prefix.is_empty() {
-                    k.clone()
-                } else {
-                    format!("{prefix}.{k}")
-                };
-                flatten(&key, v, out);
-            }
-        }
-        v => out.push(format!("{prefix} = {v}")),
-    }
 }
 
 pub(super) fn number(v: f64) -> String {

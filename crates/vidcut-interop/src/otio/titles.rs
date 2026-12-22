@@ -1366,6 +1366,11 @@ pub(super) fn read(reference: &Value, height: u32, origin: i64) -> Option<Title>
 
 pub use vidcut_project::imported::title_with_keys_of as with_keys_of;
 
+pub fn from_editor_text(reference: &str, height: u32) -> Option<Title> {
+    let value: Value = serde_json::from_str(reference).ok()?;
+    from_editor(&value, height)
+}
+
 pub fn from_editor(reference: &Value, height: u32) -> Option<Title> {
     let (kind, align) = kind_named(reference["generator_kind"].as_str()?)?;
     let all = groups(reference);

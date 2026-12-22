@@ -5373,6 +5373,7 @@ dependencies = [
  "libc",
  "mimalloc",
  "profiling",
+ "rmp-serde",
  "serde",
  "serde_json",
  "shlex",

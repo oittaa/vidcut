@@ -6,9 +6,8 @@ pub(crate) mod transport;
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
 use vidcut_base::{Error, Result};
-use vidcut_commands::{Envelope, RegisterScope, Request};
+use vidcut_commands::{Envelope, ProgressReport, RegisterScope, Request};
 
 pub use vidcut_engine::link::Instance;
 
@@ -43,7 +42,7 @@ pub fn run(
     options: &RouteOptions,
     envelope: Envelope,
     cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
-    progress: &mut dyn FnMut(&Value),
+    progress: &mut dyn FnMut(&ProgressReport),
 ) -> Result<vidcut_commands::Response> {
     match route(project, options, &envelope.request)? {
         Route::Headless => {
@@ -57,9 +56,7 @@ pub fn run(
                     path.display()
                 )));
             }
-            vidcut_engine::live::run_headless(project, envelope, cancel, &mut |r| {
-                progress(&vidcut_json::progress_json(r))
-            })
+            vidcut_engine::live::run_headless(project, envelope, cancel, progress)
         }
         Route::Instance(instance) => {
             let project = project.and_then(|p| vidcut_system::dirs::canonical(p).ok());
@@ -212,14 +209,6 @@ fn find_explicit(which: &str) -> Result<Instance> {
             socket,
             ..Instance::default()
         }))
-}
-
-pub(crate) fn request_json(id: u64, envelope: &Envelope, project: Option<&Path>) -> Result<Value> {
-    vidcut_json::request_ipc_json(id, envelope, project)
-}
-
-pub(crate) fn error_from_json(v: &Value) -> Error {
-    vidcut_json::error_from_json(v)
 }
 
 pub(crate) fn runtime_dir() -> PathBuf {

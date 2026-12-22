@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
 use vidcut_base::{Error, Result};
-use vidcut_commands::{Client, ClientKind, Request};
+use vidcut_commands::{Client, ClientKind, ProgressReport, Request};
+use vidcut_json::McpMessage;
 use vidcut_project::Project;
 use vidcut_project::model::Settings;
 use vidcut_storage::store::Store;
@@ -26,8 +26,6 @@ const PICTURES: &[&str] = &[
     "storyboard.render",
 ];
 
-const MAX_PICTURE: u64 = 8 << 20;
-
 const INSTRUCTIONS: &str = "vidcut edits a video timeline: its media, a magnetic Track 1, B-roll \
 tracks above it and audio tracks below; these tools are the same requests the vidcut CLI and GUI make. Choose the project with use_project \
 (create: true makes a new one). Times are strings with a unit: \"450f\" (frames), \"15s\", \"1m30s\", \
@@ -42,47 +40,29 @@ sees each edit; viewer_*, player_*, selection_*, gui_*, jobs_* and pool_set need
 struct Out(Arc<Mutex<std::io::Stdout>>);
 
 impl Out {
-    fn send(&self, message: &Value) {
+    fn send(&self, message: &str) {
         let mut out = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = writeln!(out, "{message}");
         let _ = out.flush();
     }
 
-    fn result(&self, id: &Value, result: Value) {
-        self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+    fn result(&self, id: &str, result_json: &str) {
+        self.send(&vidcut_json::mcp_result_line(id, result_json));
     }
 
-    fn error(&self, id: &Value, code: i64, message: &str) {
-        self.send(&json!({
-            "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message },
-        }));
+    fn error(&self, id: &str, code: i64, message: &str) {
+        self.send(&vidcut_json::mcp_error_line(id, code, message));
     }
 }
 
 pub fn serve(project: Option<PathBuf>, options: RouteOptions) -> Result<()> {
-    let tools = tools()?;
-    let methods: HashMap<String, String> = tools
-        .iter()
-        .filter_map(|t| {
-            let name = t["name"].as_str()?;
-            Some((name.to_string(), t["_method"].as_str()?.to_string()))
-        })
-        .collect();
-    let listed: Vec<Value> = tools
-        .into_iter()
-        .map(|mut t| {
-            if let Some(o) = t.as_object_mut() {
-                o.remove("_method");
-            }
-            t
-        })
-        .collect();
+    let tools = vidcut_json::build_mcp_tools(HIDDEN)?;
     let out = Out(Arc::new(Mutex::new(std::io::stdout())));
     let state = Arc::new(State {
         project: Mutex::new(project.map(absolute)),
         options,
         running: Mutex::new(HashMap::new()),
-        methods,
+        methods: tools.methods,
         client: Mutex::new(None),
     });
     let mut calls = Vec::new();
@@ -93,83 +73,79 @@ pub fn serve(project: Option<PathBuf>, options: RouteOptions) -> Result<()> {
             Ok(None) => break,
             Ok(Some(line)) => line,
             Err(e) => {
-                out.error(&Value::Null, -32700, &format!("parse error: {e}"));
+                out.error("null", -32700, &format!("parse error: {e}"));
                 break;
             }
         };
         if line.trim().is_empty() {
             continue;
         }
-        let message: Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
+        let message = match vidcut_json::parse_mcp_line(&line) {
+            Ok(m) => m,
             Err(e) => {
-                out.error(&Value::Null, -32700, &format!("parse error: {e}"));
+                out.error("null", -32700, &format!("parse error: {}", e.message));
                 continue;
             }
         };
-        let method = message["method"].as_str().unwrap_or_default();
-        let Some(id) = message.get("id").cloned() else {
-            if method == "notifications/cancelled"
-                && let Some(flag) = state
-                    .lock_running()
-                    .get(&message["params"]["requestId"].to_string())
-            {
-                flag.store(true, Ordering::Relaxed);
+        match message {
+            McpMessage::NotificationCancelled { request_id } => {
+                if let Some(flag) = state.lock_running().get(&request_id) {
+                    flag.store(true, Ordering::Relaxed);
+                }
             }
-            continue;
-        };
-        match method {
-            "initialize" => {
-                *state.client.lock().unwrap_or_else(PoisonError::into_inner) =
-                    message["params"]["clientInfo"]["name"]
-                        .as_str()
-                        .map(String::from);
-                let asked = message["params"]["protocolVersion"]
-                    .as_str()
-                    .unwrap_or_default();
+            McpMessage::Ignored => {}
+            McpMessage::Initialize {
+                id,
+                client_name,
+                asked_version,
+            } => {
+                *state.client.lock().unwrap_or_else(PoisonError::into_inner) = client_name;
                 let version = VERSIONS
                     .iter()
-                    .find(|v| **v == asked)
+                    .find(|v| **v == asked_version)
                     .unwrap_or(&VERSIONS[0]);
-                out.result(
-                    &id,
-                    json!({
-                        "protocolVersion": version,
-                        "capabilities": { "tools": { "listChanged": false } },
-                        "serverInfo": {
-                            "name": "vidcut",
-                            "title": "vidcut video editor",
-                            "version": vidcut_engine::system::build(),
-                        },
-                        "instructions": INSTRUCTIONS,
-                    }),
+                let result = vidcut_json::mcp_initialize_result(
+                    version,
+                    vidcut_engine::system::build(),
+                    INSTRUCTIONS,
                 );
+                out.result(&id, &result);
             }
-            "ping" => out.result(&id, json!({})),
-            "tools/list" => out.result(&id, json!({ "tools": listed })),
-            "tools/call" => {
+            McpMessage::Ping { id } => out.result(&id, "{}"),
+            McpMessage::ToolsList { id } => out.result(&id, &tools.listed_json),
+            McpMessage::ToolsCall {
+                id,
+                name,
+                args_json,
+                progress_token,
+            } => {
                 let (out, state) = (out.clone(), state.clone());
-                let params = message["params"].clone();
                 let cancel = Arc::new(AtomicBool::new(false));
-                state.lock_running().insert(id.to_string(), cancel.clone());
+                state.lock_running().insert(id.clone(), cancel.clone());
                 let call = vidcut_system::threads::spawn(
                     "vidcut-mcp-call",
                     vidcut_system::threads::Work::Interactive,
                     move || {
-                        let call = || state.call(&params, &cancel, &out);
+                        let call = || {
+                            state.call(&name, &args_json, progress_token.as_deref(), &cancel, &out)
+                        };
                         let result = catch_unwind(AssertUnwindSafe(call)).unwrap_or_else(|_| {
-                            failure(&Error::internal("the call crashed (a vidcut bug)"))
+                            vidcut_json::mcp_call_failure(&Error::internal(
+                                "the call crashed (a vidcut bug)",
+                            ))
                         });
-                        state.lock_running().remove(&id.to_string());
+                        state.lock_running().remove(&id);
                         if !cancel.load(Ordering::Relaxed) {
-                            out.result(&id, result);
+                            out.result(&id, &result);
                         }
                     },
                 );
                 calls.push(call.expect("starting a thread"));
                 calls.retain(|c| !c.is_finished());
             }
-            _ => out.error(&id, -32601, &format!("method not found: {method}")),
+            McpMessage::Unknown { id, method } => {
+                out.error(&id, -32601, &format!("method not found: {method}"))
+            }
         }
     }
     for c in calls {
@@ -198,58 +174,37 @@ impl State {
             .clone()
     }
 
-    fn call(&self, params: &Value, cancel: &Arc<AtomicBool>, out: &Out) -> Value {
-        let name = params["name"].as_str().unwrap_or_default();
-        let args = match params.get("arguments") {
-            Some(Value::Null) | None => json!({}),
-            Some(a) => a.clone(),
-        };
+    fn call(
+        &self,
+        name: &str,
+        args_json: &str,
+        token: Option<&str>,
+        cancel: &Arc<AtomicBool>,
+        out: &Out,
+    ) -> String {
         if name == "use_project" {
-            return match self.use_project(&args) {
-                Ok(v) => success(&v, None),
-                Err(e) => failure(&e),
+            return match self.use_project(args_json) {
+                Ok(v) => v,
+                Err(e) => vidcut_json::mcp_call_failure(&e),
             };
         }
         let Some(method) = self.methods.get(name) else {
-            return failure(&Error::not_found(format!("no tool {name:?}")));
+            return vidcut_json::mcp_call_failure(&Error::not_found(format!("no tool {name:?}")));
         };
-        let token = params["_meta"]["progressToken"].clone();
         let mut last = Instant::now() - Duration::from_secs(1);
-        let mut progress = |v: &Value| {
-            if token.is_null()
-                || (last.elapsed() < Duration::from_millis(250) && v["frames"] != v["total"])
-            {
+        let mut progress = |r: &ProgressReport| {
+            let Some(token) = token else {
+                return;
+            };
+            if last.elapsed() < Duration::from_millis(250) && r.frames != r.total {
                 return;
             }
             last = Instant::now();
-            let file = Path::new(v["path"].as_str().unwrap_or_default())
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            out.send(&json!({
-                "jsonrpc": "2.0",
-                "method": "notifications/progress",
-                "params": {
-                    "progressToken": token,
-                    "progress": v["frames"],
-                    "total": v["total"],
-                    "message": match v["stage"].as_str() {
-                        Some(stage) => format!("{file}: {stage}"),
-                        None => format!(
-                            "{file} ({}/{})",
-                            v["output"].as_u64().unwrap_or(0) + 1,
-                            v["outputs"].as_u64().unwrap_or(1)
-                        ),
-                    },
-                },
-            }));
+            out.send(&vidcut_json::mcp_progress_line(token, r));
         };
-        let mut envelope = match vidcut_json::envelope_from_json(json!({
-            "method": method,
-            "params": args,
-        })) {
+        let mut envelope = match vidcut_json::envelope_from_mcp_call(method, args_json) {
             Ok(e) => e,
-            Err(e) => return failure(&e),
+            Err(e) => return vidcut_json::mcp_call_failure(&e),
         };
         absolute_paths(&mut envelope.request);
         envelope.client = Some(Client::new(
@@ -267,36 +222,22 @@ impl State {
             cancel,
             &mut progress,
         ) {
-            Ok(r) => {
-                let response = vidcut_json::response_to_public_json(&r);
-                let picture = PICTURES
-                    .contains(&method.as_str())
-                    .then(|| {
-                        vidcut_json::response_result_public_json(&r)["path"]
-                            .as_str()
-                            .map(PathBuf::from)
-                    })
-                    .flatten();
-                success(&response, picture.as_deref())
-            }
-            Err(e) => failure(&e),
+            Ok(r) => vidcut_json::mcp_call_success(&r, PICTURES.contains(&method.as_str()), base64),
+            Err(e) => vidcut_json::mcp_call_failure(&e),
         }
     }
 
-    fn use_project(&self, args: &Value) -> Result<Value> {
-        let path = args["path"]
-            .as_str()
-            .ok_or_else(|| Error::usage("use_project needs `path`"))?;
-        let path = absolute(PathBuf::from(path));
-        let create = args["create"].as_bool().unwrap_or(false);
-        if create {
+    fn use_project(&self, args_json: &str) -> Result<String> {
+        let args = vidcut_json::parse_use_project_args(args_json)?;
+        let path = absolute(PathBuf::from(args.path));
+        if args.create {
             let sides = |size: &str| {
                 size.split_once('x')
                     .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
                     .ok_or_else(|| Error::usage(format!("size {size:?}: expected WIDTHxHEIGHT")))
             };
-            let size = args["size"].as_str().map(sides).transpose()?;
-            let settings = Settings::with_format(args["fps"].as_str(), size)?;
+            let size = args.size.as_deref().map(sides).transpose()?;
+            let settings = Settings::with_format(args.fps.as_deref(), size)?;
             Store::create(&path, &Project::new(settings))?;
         } else {
             if !path.exists() {
@@ -327,114 +268,7 @@ impl State {
             }
         }
         *self.project.lock().unwrap_or_else(PoisonError::into_inner) = Some(path.clone());
-        Ok(json!({ "result": { "project": path, "created": create } }))
-    }
-}
-
-fn success(response: &Value, picture: Option<&Path>) -> Value {
-    let mut content = vec![json!({
-        "type": "text",
-        "text": serde_json::to_string_pretty(response).unwrap_or_default(),
-    })];
-    if let Some(path) = picture
-        && std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_PICTURE)
-        && let Ok(bytes) = std::fs::read(path)
-    {
-        content.push(json!({ "type": "image", "data": base64(&bytes), "mimeType": "image/png" }));
-    }
-    json!({ "content": content, "structuredContent": response, "isError": false })
-}
-
-fn failure(e: &Error) -> Value {
-    let error = serde_json::to_value(e).unwrap_or_default();
-    json!({
-        "content": [{ "type": "text", "text": format!("{}: {}", error["code"].as_str().unwrap_or("ERROR"), e.message) }],
-        "structuredContent": { "error": error },
-        "isError": true,
-    })
-}
-
-pub(crate) fn tools() -> Result<Vec<Value>> {
-    let root = vidcut_engine::session::schema(None)?;
-    let defs = root["$defs"].as_object().cloned().unwrap_or_default();
-    let mut tools = vec![json!({
-        "name": "use_project",
-        "_method": "use_project",
-        "title": "Use a project",
-        "description": "Work on this vidcut project file from now on; create: true makes a new one \
-            (fps like \"25\" or \"30000/1001\" and size like \"1920x1080\" fix its format; by \
-            default the first video added sets them).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": { "type": "string", "description": "The .vidcut file." },
-                "create": { "type": "boolean", "default": false },
-                "fps": { "type": "string" },
-                "size": { "type": "string" },
-            },
-            "required": ["path"],
-        },
-    })];
-    for variant in root["oneOf"].as_array().into_iter().flatten() {
-        let Some(&method) = vidcut_json::method_names(variant).first() else {
-            continue;
-        };
-        if HIDDEN.contains(&method) {
-            continue;
-        }
-        let mut schema = variant["properties"]
-            .get("params")
-            .cloned()
-            .unwrap_or_else(|| json!({ "type": "object" }));
-        if let Some(name) = schema["$ref"]
-            .as_str()
-            .and_then(|r| r.strip_prefix("#/$defs/"))
-            && let Some(def) = defs.get(name)
-        {
-            schema = def.clone();
-        }
-        let mut used = Vec::new();
-        refs(&schema, &defs, &mut used);
-        if !used.is_empty() {
-            schema["$defs"] = used
-                .into_iter()
-                .filter_map(|n| defs.get(&n).map(|d| (n, d.clone())))
-                .collect::<serde_json::Map<_, _>>()
-                .into();
-        }
-        if schema.get("type").is_none() {
-            schema["type"] = json!("object");
-        }
-        tools.push(json!({
-            "name": method.replace('.', "_"),
-            "_method": method,
-            "description": variant["description"].as_str().unwrap_or(method),
-            "inputSchema": schema,
-        }));
-    }
-    Ok(tools)
-}
-
-fn refs(v: &Value, defs: &serde_json::Map<String, Value>, used: &mut Vec<String>) {
-    match v {
-        Value::Object(o) => {
-            if let Some(name) = o
-                .get("$ref")
-                .and_then(Value::as_str)
-                .and_then(|r| r.strip_prefix("#/$defs/"))
-                && !used.iter().any(|u| u == name)
-            {
-                used.push(name.to_string());
-                if let Some(def) = defs.get(name) {
-                    refs(def, defs, used);
-                }
-            }
-            for x in o.values() {
-                refs(x, defs, used);
-            }
-        }
-        Value::Array(a) => a.iter().for_each(|x| refs(x, defs, used)),
-        _ => {}
+        Ok(vidcut_json::mcp_use_project_success(&path, args.create))
     }
 }
 
@@ -484,12 +318,13 @@ mod tests {
         use std::collections::HashSet;
         use vidcut_json::{method_names, protocol_schema};
 
-        let listed = tools().expect("mcp tools");
+        let listed = vidcut_json::build_mcp_tools(HIDDEN).expect("mcp tools");
         let mut names = HashSet::new();
         let mut methods = HashSet::new();
         let forbidden = concat!("Re", "solve");
         assert!(!INSTRUCTIONS.contains(forbidden));
-        for tool in &listed {
+        let doc: serde_json::Value = serde_json::from_str(&listed.listed_json).expect("tools json");
+        for tool in doc["tools"].as_array().expect("tools") {
             let name = tool["name"].as_str().expect("tool name");
             assert!(names.insert(name.to_string()), "duplicate tool {name}");
             let desc = tool["description"].as_str().unwrap_or_default();
@@ -497,9 +332,9 @@ mod tests {
                 !desc.contains(forbidden),
                 "tool {name} mentions forbidden name"
             );
-            if let Some(m) = tool["_method"].as_str() {
-                methods.insert(m.to_string());
-            }
+        }
+        for m in listed.methods.values() {
+            methods.insert(m.clone());
         }
         assert!(names.contains("use_project"));
         for variant in protocol_schema()["oneOf"].as_array().expect("oneOf") {
