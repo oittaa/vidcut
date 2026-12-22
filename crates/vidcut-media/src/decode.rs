@@ -476,7 +476,7 @@ pub struct RawInput(pub vidcut_project::camera_raw::ResolvedCameraRaw);
 
 impl PartialEq for RawInput {
     fn eq(&self, other: &Self) -> bool {
-        serde_json::to_vec(&self.0).ok() == serde_json::to_vec(&other.0).ok()
+        rmp_serde::to_vec_named(&self.0).ok() == rmp_serde::to_vec_named(&other.0).ok()
     }
 }
 
@@ -484,7 +484,7 @@ impl Eq for RawInput {}
 
 impl std::hash::Hash for RawInput {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        if let Ok(bytes) = serde_json::to_vec(&self.0) {
+        if let Ok(bytes) = rmp_serde::to_vec_named(&self.0) {
             bytes.hash(state);
         }
     }

@@ -77,10 +77,12 @@ pub(crate) enum Took<'a> {
     Drag(&'a Look, egui::Pos2),
 }
 
+type TileKey = (Fonts, String, (u32, u32), Vec<u8>);
+
 #[derive(Default)]
 pub(crate) struct Tiles {
-    kept: HashMap<(Fonts, String), TextureHandle>,
-    shown: HashMap<(Fonts, String), TextureHandle>,
+    kept: HashMap<TileKey, TextureHandle>,
+    shown: HashMap<TileKey, TextureHandle>,
 }
 
 impl std::fmt::Debug for Tiles {
@@ -100,11 +102,8 @@ impl Tiles {
         size: (u32, u32),
     ) -> egui::TextureId {
         let fonts = shown_fonts(ctx);
-        let style_key = serde_json::to_string(style).unwrap_or_default();
-        let key = (
-            fonts.clone(),
-            format!("{name} {}x{} {style_key}", size.0, size.1),
-        );
+        let style_key = rmp_serde::to_vec_named(style).unwrap_or_default();
+        let key = (fonts.clone(), name.to_string(), size, style_key);
         if let Some(shown) = self.shown.get(&key) {
             return shown.id();
         }

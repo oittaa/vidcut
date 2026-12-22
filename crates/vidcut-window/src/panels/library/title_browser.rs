@@ -89,8 +89,8 @@ pub(crate) use crate::controls::labels::tab_after_click;
 pub(super) struct Browser {
     pub(super) hover_scrub: bool,
     fonts: Fonts,
-    cards: HashMap<String, Card>,
-    hovered: Option<(String, i64)>,
+    cards: HashMap<(String, Vec<u8>), Card>,
+    hovered: Option<((String, Vec<u8>), i64)>,
     animated: Tiles,
 }
 
@@ -106,11 +106,10 @@ impl Default for Browser {
     }
 }
 
-fn card_key(t: &Template) -> String {
-    format!(
-        "{} {}",
-        t.label,
-        serde_json::to_string(&t.title).unwrap_or_default()
+fn card_key(t: &Template) -> (String, Vec<u8>) {
+    (
+        t.label.clone(),
+        rmp_serde::to_vec_named(&t.title).unwrap_or_default(),
     )
 }
 
@@ -205,7 +204,7 @@ impl LibraryUi {
             return false;
         };
         let all_templates = templates(env.title_looks);
-        let keys: Vec<String> = all_templates.iter().map(card_key).collect();
+        let keys: Vec<(String, Vec<u8>)> = all_templates.iter().map(card_key).collect();
         self.titles.cards.retain(|k, _| keys.contains(k));
         let shown_templates: Vec<Template> = all_templates
             .into_iter()

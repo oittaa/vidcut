@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
-
 use crate::ops::{self};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ColorAnswer, ColorCommand, PictureCommand, Request};
@@ -159,40 +157,68 @@ pub(super) fn mask_input(
     (clip.name, clip.color, clip.color_group) = (None, None, None);
     (clip.link, clip.linked_at, clip.audio) = (None, None, None);
     (clip.render_cache, clip.versions) = (Default::default(), None);
-    let mut clip = serde_json::to_value(&clip).unwrap_or_default();
-    if let Some(fields) = clip.as_object_mut() {
-        fields.remove("id");
-    }
+    clip.id = serde::Deserialize::deserialize(serde::de::value::U64Deserializer::<
+        serde::de::value::Error,
+    >::new(0))
+    .expect("zero clip id");
     let media = p.clip_media(&c).map(|m| {
-        let mut m = serde_json::to_value(media_seen(m)).unwrap_or_default();
-        if let Some(fields) = m.as_object_mut() {
-            fields.remove("id");
-        }
+        let mut m = media_seen(m);
+        m.id = serde::Deserialize::deserialize(serde::de::value::U64Deserializer::<
+            serde::de::value::Error,
+        >::new(0))
+        .expect("zero media id");
         m
     });
     let s = &p.settings;
-    let view = json!({
-        "settings": [
-            json!(s.fps),
-            json!([s.width, s.height]),
-            json!(s.timeline_colors),
-            json!(s.scaling),
-            json!(s.resize_filter),
-            json!(s.retime),
-            json!(s.upscaler),
-            json!(s.input_lut),
-        ],
-        "media": media,
-        "compound": compounds_seen(p, &c),
-        "clip": clip,
-        "picture": picture,
-        "group": lookup::color_groups::of_clip(p, sheet_id, *id).ok().and_then(|k| k.pre.as_ref()),
-        "below": below,
-        "input": from,
-        "nodes": nodes,
-    });
+    let group = lookup::color_groups::of_clip(p, sheet_id, *id)
+        .ok()
+        .and_then(|k| k.pre.as_ref());
+    let compound = compounds_seen(p, &c);
+    #[derive(serde::Serialize)]
+    struct MaskSettings<'a> {
+        fps: vidcut_project::time::Rational,
+        size: [u32; 2],
+        timeline_colors: vidcut_project::model::TimelineColors,
+        scaling: vidcut_project::model::Scaling,
+        resize_filter: vidcut_project::model::ResizeFilter,
+        retime: vidcut_project::model::ProjectRetime,
+        upscaler: vidcut_project::model::ProjectUpscaler,
+        input_lut: &'a Option<std::path::PathBuf>,
+    }
+    #[derive(serde::Serialize)]
+    struct MaskView<'a> {
+        settings: MaskSettings<'a>,
+        media: &'a Option<vidcut_project::model::Media>,
+        compound: &'a CompoundsSeen<'a>,
+        clip: &'a vidcut_project::model::Clip,
+        picture: &'a vidcut_project::model::Picture,
+        group: Option<&'a vidcut_project::model::Copied<vidcut_project::model::Grade>>,
+        below: &'a Option<vidcut_project::model::Grade>,
+        input: &'a Option<vidcut_project::model::GradeLink>,
+        nodes: &'a [vidcut_project::model::GradeNode],
+    }
+    let view = MaskView {
+        settings: MaskSettings {
+            fps: s.fps,
+            size: [s.width, s.height],
+            timeline_colors: s.timeline_colors,
+            scaling: s.scaling,
+            resize_filter: s.resize_filter,
+            retime: s.retime,
+            upscaler: s.upscaler,
+            input_lut: &s.input_lut,
+        },
+        media: &media,
+        compound: &compound,
+        clip: &clip,
+        picture: &picture,
+        group,
+        below: &below,
+        input: &from,
+        nodes: &nodes,
+    };
     Ok(vidcut_project::fingerprint::digest(
-        &serde_json::to_vec(&view).unwrap_or_default(),
+        &rmp_serde::to_vec_named(&view).unwrap_or_default(),
     ))
 }
 
@@ -206,10 +232,30 @@ pub(super) fn media_seen(m: &vidcut_project::model::Media) -> vidcut_project::mo
     m
 }
 
-pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Value {
+#[derive(serde::Serialize)]
+pub(super) struct GroupGrades<'a>(
+    vidcut_project::model::ColorGroupId,
+    &'a Option<vidcut_project::model::Copied<vidcut_project::model::Grade>>,
+    &'a Option<vidcut_project::model::Copied<vidcut_project::model::Grade>>,
+);
+
+#[derive(serde::Serialize)]
+pub(super) struct CompoundsSeen<'a> {
+    tracks: Vec<(
+        vidcut_project::time::Rational,
+        Vec<vidcut_project::model::Track>,
+    )>,
+    media: Vec<vidcut_project::model::Media>,
+    groups: Vec<GroupGrades<'a>>,
+}
+
+pub(super) fn compounds_seen<'a>(
+    p: &'a Project,
+    c: &vidcut_project::model::Clip,
+) -> CompoundsSeen<'a> {
     let mut found: Vec<Played<'_>> = Vec::new();
     let mut media: Vec<vidcut_project::model::Media> = Vec::new();
-    let mut groups: Vec<&vidcut_project::model::ColorGroup> = Vec::new();
+    let mut groups: Vec<&'a vidcut_project::model::ColorGroup> = Vec::new();
     let mut next: Vec<Played<'_>> = p.clip_played(c).into_iter().collect();
     while let Some(k) = next.pop() {
         if found.iter().any(|f| f.id() == k.id()) {
@@ -231,20 +277,26 @@ pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Va
             }
         }
     }
-    let tracks: Vec<Value> = (found.iter())
+    let tracks = found
+        .iter()
         .map(|k| {
             let all = &k.contents().tracks;
             let mut tracks: Vec<_> = all.iter().map(|t| t.to_track()).collect();
             for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
                 c.versions = None;
             }
-            json!([k.sheet().fps, tracks])
+            (k.sheet().fps, tracks)
         })
         .collect();
-    let groups: Vec<Value> = (groups.iter())
-        .map(|g| json!([g.id, g.pre, g.post]))
+    let groups = groups
+        .iter()
+        .map(|g| GroupGrades(g.id, &g.pre, &g.post))
         .collect();
-    json!({ "tracks": tracks, "media": media, "groups": groups })
+    CompoundsSeen {
+        tracks,
+        media,
+        groups,
+    }
 }
 
 pub(super) fn mask_names(
