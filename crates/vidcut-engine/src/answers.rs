@@ -14,9 +14,7 @@ use vidcut_project::generators::Pattern;
 use serde_json::Value;
 
 use vidcut_base::{Error, Result};
-use vidcut_commands::{
-    FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request,
-};
+use vidcut_commands::{GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request};
 use vidcut_edit::editor;
 use vidcut_edit::{multicam, ops};
 use vidcut_project::lookup::index::IndexRow;
@@ -25,7 +23,7 @@ use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
     Clip, ClipId, Ease, Effect, GeneratorKind, Grade, ImageSequence, Media, Played, Project, Timed,
-    Title, TrackClip, TrackId,
+    Title, TrackId,
 };
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_settings::looks::{Look, LookKind};
@@ -225,25 +223,6 @@ impl Edits for Answers {
         selected: &[vidcut_project::model::MediaId],
     ) -> Result<SyncOpen<'a>> {
         multicam::sync_clips_files(p, bin, selected)
-    }
-
-    fn copied_range(
-        &self,
-        p: &Project,
-        sheet_id: &SheetId,
-        range: (i64, i64),
-    ) -> Result<Vec<TrackClip>> {
-        ops::copy_range_on(p, sheet_id, range.0, range.1, true)
-    }
-
-    fn copied_ranges(
-        &self,
-        p: &Project,
-        sheet_id: &SheetId,
-        ranges: &[FrameRange],
-        auto_select: bool,
-    ) -> Result<Vec<TrackClip>> {
-        ops::copy_ranges_on(p, sheet_id, ranges, auto_select)
     }
 
     fn index_rows(

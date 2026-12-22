@@ -3,7 +3,6 @@ use vidcut_project::catalog::listed;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
-use serde_json::Value;
 use vidcut_commands::{
     ClipPart, ClipRef, EditCommand, EditRippleDeleteSilence, OneOrMany, Page, Request,
     SelectionSet, TimelineCommand, ViewerMode, WindowCommand,
@@ -81,7 +80,7 @@ pub(crate) struct SilenceDialog {
     download: bool,
     cross_fade: bool,
     rev: Option<u64>,
-    reads: Option<Value>,
+    reads: Option<SilenceReads>,
 }
 
 impl SilenceDialog {
@@ -619,23 +618,39 @@ pub(crate) fn dynamic_preview(
     }
 }
 
-fn silence_reads(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -> Value {
-    let read: Vec<_> = clips
+#[derive(Debug, Clone, PartialEq)]
+struct SilenceRead {
+    start: i64,
+    duration: i64,
+    source_in: i64,
+    speed: Option<vidcut_project::model::Speed>,
+    audio: Option<vidcut_project::model::ClipAudio>,
+    media: Option<(std::path::PathBuf, vidcut_project::model::MediaInfo)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SilenceReads {
+    fps: vidcut_project::time::Rational,
+    clips: Vec<SilenceRead>,
+}
+
+fn silence_reads(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -> SilenceReads {
+    let read = clips
         .iter()
         .filter_map(|&id| p.clip(sheet_id, id))
-        .map(|c| {
-            let media = p.clip_media(&c).map(|m| (&m.path, &m.info));
-            (
-                c.start,
-                c.duration,
-                c.source_in,
-                c.clip.speed.as_ref(),
-                c.clip.audio.as_ref(),
-                media,
-            )
+        .map(|c| SilenceRead {
+            start: c.start,
+            duration: c.duration,
+            source_in: c.source_in,
+            speed: c.clip.speed.clone(),
+            audio: c.clip.audio.clone(),
+            media: p.clip_media(&c).map(|m| (m.path.clone(), m.info.clone())),
         })
         .collect();
-    serde_json::to_value((p.fps(), read)).unwrap_or(Value::Null)
+    SilenceReads {
+        fps: p.fps(),
+        clips: read,
+    }
 }
 
 pub(crate) struct ToolsEnv<'a> {

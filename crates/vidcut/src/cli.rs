@@ -1740,6 +1740,40 @@ fn value(m: &ArgMatches, p: &Param) -> Result<Option<Value>> {
     })
 }
 
+fn shell_quote(s: &str) -> String {
+    if s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_./:=@,".contains(c))
+        && !s.is_empty()
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+pub(crate) fn rpc_command(project: Option<&std::path::Path>, request: &Request) -> String {
+    let method = request.method();
+    let mut params = serde_json::to_value(request)
+        .ok()
+        .and_then(|mut v| v.as_object_mut().and_then(|o| o.remove("params")))
+        .unwrap_or_else(|| Value::Object(Default::default()));
+    if let Some(obj) = params.as_object_mut()
+        && method == "export.start"
+        && obj.get("background") == Some(&Value::Bool(false))
+    {
+        obj.remove("background");
+    }
+    let project = (!request.is_projectless()).then_some(project).flatten();
+    let params = shell_quote(&params.to_string());
+    match project {
+        Some(p) => format!(
+            "vidcut -p {} rpc {method} {params}",
+            shell_quote(&p.display().to_string())
+        ),
+        None => format!("vidcut rpc {method} {params}"),
+    }
+}
+
 pub(crate) fn command_line(project: &std::path::Path, request: &Request) -> Option<String> {
     let method = request.method();
     if CUSTOM.contains(&method.as_str()) {
@@ -1874,6 +1908,36 @@ mod tests {
     #[test]
     fn the_command_line_is_valid() {
         command().debug_assert();
+    }
+
+    #[test]
+    fn rpc_command_omits_project_flag_for_projectless_requests() {
+        let project = std::path::Path::new("show.vidcut");
+        assert_eq!(
+            rpc_command(
+                Some(project),
+                &Request::Project(vidcut_commands::ProjectCommand::PreferencesSet(
+                    Default::default()
+                )),
+            ),
+            "vidcut rpc preferences.set '{}'"
+        );
+        assert_eq!(
+            rpc_command(
+                Some(project),
+                &Request::Window(vidcut_commands::WindowCommand::PlayerToggle { viewer: None }),
+            ),
+            r#"vidcut -p show.vidcut rpc player.toggle '{"viewer":null}'"#
+        );
+        let req: Request = serde_json::from_value(serde_json::json!({
+            "method": "proxy.generate",
+            "params": { "media": "m1" }
+        }))
+        .unwrap();
+        assert_eq!(
+            rpc_command(Some(std::path::Path::new("my talk.vidcut")), &req),
+            r#"vidcut -p 'my talk.vidcut' rpc proxy.generate '{"auto":false,"media":"m1"}'"#
+        );
     }
 
     #[test]

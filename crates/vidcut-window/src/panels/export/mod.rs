@@ -15,9 +15,9 @@ use vidcut_commands::{
 use vidcut_project::export::notes::SpeechNote;
 use vidcut_project::export::{
     AAC_BITRATE, AAC_BITRATES, AudioCodec, AudioSettings, Container, DataBurnIn, EncoderChoice,
-    ExportOverride, ExportParams, ExportSettings, HdrMetadata, HdrMode, LevelsFrom, MoreOutput,
-    MoreRefused, OutputTrack, SubtitlesAs, UniqueAs, VideoCodec, VideoSettings, apply_overrides,
-    validate,
+    ExportOverride, ExportParams, ExportSettings, FirstPass, HdrMetadata, HdrMode, LevelsFrom,
+    MoreOutput, MoreRefused, Multipass, OutputTrack, SubtitlesAs, UniqueAs, VideoCodec,
+    VideoSettings, apply_overrides, validate,
 };
 use vidcut_project::model::{Bus, RenderJobId, SubtitleTrackRef, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
@@ -523,11 +523,67 @@ fn usual_profile(c: VideoCodec, planned: &Value) -> String {
     }
 }
 
-fn name<T: serde::Serialize>(v: &T) -> String {
-    serde_json::to_value(v)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_default()
+fn video_codec_name(c: VideoCodec) -> &'static str {
+    match c {
+        VideoCodec::H264 => "h264",
+        VideoCodec::Hevc => "hevc",
+        VideoCodec::Av1 => "av1",
+        VideoCodec::Vp9 => "vp9",
+        VideoCodec::Prores => "prores",
+        VideoCodec::Dnxhr => "dnxhr",
+        VideoCodec::Tiff => "tiff",
+        VideoCodec::Exr => "exr",
+    }
+}
+
+pub(super) fn audio_codec_name(c: AudioCodec) -> &'static str {
+    match c {
+        AudioCodec::Aac => "aac",
+        AudioCodec::Opus => "opus",
+        AudioCodec::Mp3 => "mp3",
+        AudioCodec::Flac => "flac",
+        AudioCodec::PcmS16 => "pcm_s16",
+        AudioCodec::PcmS24 => "pcm_s24",
+    }
+}
+
+fn encoder_name(e: EncoderChoice) -> &'static str {
+    match e {
+        EncoderChoice::Auto => "auto",
+        EncoderChoice::Cpu => "cpu",
+        EncoderChoice::Nvenc => "nvenc",
+        EncoderChoice::Amf => "amf",
+        EncoderChoice::Qsv => "qsv",
+        EncoderChoice::Vaapi => "vaapi",
+        EncoderChoice::VideoToolbox => "videotoolbox",
+        EncoderChoice::Vulkan => "vulkan",
+    }
+}
+
+fn first_pass_name(f: FirstPass) -> &'static str {
+    match f {
+        FirstPass::Fast => "fast",
+        FirstPass::Full => "full",
+    }
+}
+
+fn multipass_name(m: Multipass) -> &'static str {
+    match m {
+        Multipass::Quarter => "quarter",
+        Multipass::Full => "full",
+    }
+}
+
+fn hdr_metadata_from_str(s: &str) -> Option<HdrMetadata> {
+    match s {
+        "auto" => Some(HdrMetadata::Auto),
+        "static" => Some(HdrMetadata::Static),
+        "hdr10plus" => Some(HdrMetadata::Hdr10plus),
+        "dolby_vision" => Some(HdrMetadata::DolbyVision),
+        "all" => Some(HdrMetadata::All),
+        "none" => Some(HdrMetadata::None),
+        _ => None,
+    }
 }
 
 fn lossy(a: AudioCodec) -> bool {
@@ -599,44 +655,158 @@ fn bit_rates(codec: AudioCodec) -> std::ops::RangeInclusive<u64> {
     }
 }
 
-fn overrides(base: &ExportSettings, settings: &ExportSettings) -> Vec<String> {
-    fn raw(v: &Value) -> String {
-        match v {
-            Value::String(s) if serde_json::from_str::<Value>(s).is_err() => s.clone(),
-            other => other.to_string(),
-        }
+fn diff_overrides(base: &ExportSettings, settings: &ExportSettings) -> Vec<ExportOverride> {
+    let mut out = Vec::new();
+    if base.container != settings.container {
+        out.push(ExportOverride::Container(settings.container));
     }
-    fn diff(path: &str, a: &Value, b: &Value, out: &mut Vec<String>) {
-        match (a, b) {
-            (Value::Object(x), Value::Object(y)) => {
-                let mut keys: Vec<&String> = x.keys().chain(y.keys()).collect();
-                keys.sort();
-                keys.dedup();
-                for k in keys {
-                    let p = if path.is_empty() {
-                        k.clone()
-                    } else {
-                        format!("{path}.{k}")
-                    };
-                    diff(
-                        &p,
-                        x.get(k).unwrap_or(&Value::Null),
-                        y.get(k).unwrap_or(&Value::Null),
-                        out,
-                    );
+    if base.declick != settings.declick {
+        out.push(ExportOverride::Declick(settings.declick));
+    }
+    if base.render_speed != settings.render_speed {
+        out.push(ExportOverride::RenderSpeed(settings.render_speed));
+    }
+    match (&base.video, &settings.video) {
+        (Some(b), Some(s)) => {
+            if b.codec != s.codec {
+                out.push(ExportOverride::VideoCodec(s.codec));
+            }
+            if b.encoder != s.encoder {
+                out.push(ExportOverride::VideoEncoder(s.encoder));
+            }
+            if b.quality != s.quality {
+                out.push(ExportOverride::VideoQuality(s.quality));
+            }
+            if b.bitrate != s.bitrate {
+                out.push(ExportOverride::VideoBitrate(s.bitrate));
+            }
+            if b.speed != s.speed {
+                out.push(ExportOverride::VideoSpeed(s.speed.clone()));
+            }
+            if b.profile != s.profile {
+                out.push(ExportOverride::VideoProfile(s.profile.clone()));
+            }
+            if b.bit_depth != s.bit_depth {
+                out.push(ExportOverride::VideoBitDepth(s.bit_depth));
+            }
+            if b.width != s.width {
+                out.push(ExportOverride::VideoWidth(s.width));
+            }
+            if b.height != s.height {
+                out.push(ExportOverride::VideoHeight(s.height));
+            }
+            if b.hdr != s.hdr {
+                out.push(ExportOverride::VideoHdr(s.hdr));
+            }
+            if b.passes != s.passes {
+                out.push(ExportOverride::VideoPasses(s.passes));
+            }
+            if b.first_pass != s.first_pass {
+                out.push(ExportOverride::VideoFirstPass(s.first_pass));
+            }
+            if b.multipass != s.multipass {
+                out.push(ExportOverride::VideoMultipass(s.multipass));
+            }
+            if b.lookahead != s.lookahead {
+                out.push(ExportOverride::VideoLookahead(s.lookahead));
+            }
+            if b.hdr_metadata != s.hdr_metadata {
+                out.push(ExportOverride::VideoHdrMetadata(s.hdr_metadata));
+            }
+            if b.mastering_display != s.mastering_display {
+                out.push(ExportOverride::VideoMasteringDisplay(
+                    s.mastering_display.clone(),
+                ));
+            }
+            if b.max_cll != s.max_cll {
+                out.push(ExportOverride::VideoMaxCll(s.max_cll.clone()));
+            }
+            if b.hdr_values != s.hdr_values {
+                out.push(ExportOverride::VideoHdrValues(s.hdr_values));
+            }
+            if b.manual_hdr != s.manual_hdr {
+                let (bm, sm) = (&b.manual_hdr, &s.manual_hdr);
+                if bm.embed != sm.embed {
+                    out.push(ExportOverride::VideoManualHdrEmbed(sm.embed));
+                }
+                if bm.dolby_vision_display != sm.dolby_vision_display {
+                    out.push(ExportOverride::VideoManualHdrDolbyVisionDisplay(
+                        sm.dolby_vision_display,
+                    ));
+                }
+                if bm.hdr10plus != sm.hdr10plus {
+                    out.push(ExportOverride::VideoManualHdrHdr10plus(sm.hdr10plus));
+                }
+                if bm.primaries != sm.primaries {
+                    out.push(ExportOverride::VideoManualHdrPrimaries(sm.primaries));
+                }
+                if bm.max_nits != sm.max_nits {
+                    out.push(ExportOverride::VideoManualHdrMaxNits(sm.max_nits));
+                }
+                if bm.min_nits != sm.min_nits {
+                    out.push(ExportOverride::VideoManualHdrMinNits(sm.min_nits));
+                }
+                if bm.max_cll != sm.max_cll {
+                    out.push(ExportOverride::VideoManualHdrMaxCll(sm.max_cll));
+                }
+                if bm.max_fall != sm.max_fall {
+                    out.push(ExportOverride::VideoManualHdrMaxFall(sm.max_fall));
                 }
             }
-            _ if a == b => {}
-            _ => out.push(format!("{path}={}", raw(b))),
+            if b.alpha != s.alpha {
+                out.push(ExportOverride::VideoAlpha(s.alpha));
+            }
+            if b.alpha_mode != s.alpha_mode {
+                out.push(ExportOverride::VideoAlphaMode(s.alpha_mode));
+            }
+            if b.filename_digits != s.filename_digits {
+                out.push(ExportOverride::VideoFilenameDigits(s.filename_digits));
+            }
+            if b.first_frame != s.first_frame {
+                out.push(ExportOverride::VideoFirstFrame(s.first_frame));
+            }
+            if b.compression_level != s.compression_level {
+                out.push(ExportOverride::VideoCompressionLevel(s.compression_level));
+            }
+            if b.bypass_reencode != s.bypass_reencode {
+                out.push(ExportOverride::VideoBypassReencode(s.bypass_reencode));
+            }
+            if b.use_proxy_media != s.use_proxy_media {
+                out.push(ExportOverride::VideoUseProxyMedia(s.use_proxy_media));
+            }
+            if b.flat_pass != s.flat_pass {
+                out.push(ExportOverride::VideoFlatPass(s.flat_pass));
+            }
+            if b.force_debayer_highest_quality != s.force_debayer_highest_quality {
+                out.push(ExportOverride::VideoForceDebayerHighestQuality(
+                    s.force_debayer_highest_quality,
+                ));
+            }
         }
+        (b, s) if b != s => out.push(ExportOverride::Video(s.clone().map(Box::new))),
+        _ => {}
     }
-    let mut out = Vec::new();
-    diff(
-        "",
-        &serde_json::to_value(base).unwrap_or_default(),
-        &serde_json::to_value(settings).unwrap_or_default(),
-        &mut out,
-    );
+    match (&base.audio, &settings.audio) {
+        (Some(b), Some(s)) => {
+            if b.codec != s.codec {
+                out.push(ExportOverride::AudioCodec(s.codec));
+            }
+            if b.bitrate != s.bitrate {
+                out.push(ExportOverride::AudioBitrate(s.bitrate));
+            }
+            if b.sample_rate != s.sample_rate {
+                out.push(ExportOverride::AudioSampleRate(s.sample_rate));
+            }
+            if b.tracks != s.tracks {
+                out.push(ExportOverride::AudioTracks(s.tracks.clone()));
+            }
+            if b.loudness != s.loudness {
+                out.push(ExportOverride::AudioLoudness(s.loudness));
+            }
+        }
+        (b, s) if b != s => out.push(ExportOverride::Audio(s.clone().map(Box::new))),
+        _ => {}
+    }
     out
 }
 
@@ -982,11 +1152,7 @@ impl Render {
             v.width = base.video.as_ref().and_then(|b| b.width);
             v.height = base.video.as_ref().and_then(|b| b.height);
         }
-        p.set = overrides(&base, &settings)
-            .into_iter()
-            .map(|s| s.parse())
-            .collect::<std::result::Result<Vec<ExportOverride>, _>>()
-            .map_err(|e| e.to_string())?;
+        p.set = diff_overrides(&base, &settings);
         if !self.range.is_empty() {
             p.range = Some(RangeSpec::parse(&self.range).map_err(|e| e.to_string())?);
         }
@@ -3051,14 +3217,12 @@ fn job_details(ui: &mut egui::Ui, j: &JobInfo, rate: Option<f64>, project: Optio
         if ui.small_button("Copy Details").clicked() {
             ui.ctx().copy_text(details_text(j, rate));
         }
-        if let Some(method) = job_method(j)
-            && ui.small_button("Copy as Command").clicked()
-        {
-            ui.ctx().copy_text(crate::controls::command::vidcut_command(
-                project,
-                method,
-                &command_params(&j.params.params_json()),
-            ));
+        if job_method(j).is_some() && ui.small_button("Copy as Command").clicked() {
+            let mut req = j.params.clone();
+            if let Request::Export(ExportCommand::ExportStart(p)) = &mut *req {
+                p.background = false;
+            }
+            ui.ctx().copy_text(bridge::ask().rpc_command(project, &req));
         }
     });
     let rows = detail_rows(j, rate);
@@ -3148,14 +3312,6 @@ fn job_method(j: &JobInfo) -> Option<&'static str> {
         | JobKind::RenderCache
         | JobKind::Wipe => None,
     }
-}
-
-fn command_params(params: &Value) -> Value {
-    let mut params = params.clone();
-    if let Some(p) = params.as_object_mut() {
-        p.remove("background");
-    }
-    params
 }
 
 fn details_text(j: &JobInfo, rate: Option<f64>) -> String {
@@ -3649,7 +3805,7 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
             "export-first-pass",
             &mut v.first_pass,
             [FirstPass::Fast, FirstPass::Full],
-            |f| name(&f),
+            |f| first_pass_name(f).to_string(),
         );
     }
     if kind == Some("two_inside") {
@@ -3659,7 +3815,7 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
             "export-multipass",
             &mut v.multipass,
             [Multipass::Quarter, Multipass::Full],
-            |m| name(&m),
+            |m| multipass_name(m).to_string(),
         );
     }
     if planned["name"]
@@ -3699,13 +3855,15 @@ fn auto_label(picked: &Value, setting: &str, show: impl Fn(&Value) -> Option<Str
 }
 
 fn why_video(can: &Value, codec: VideoCodec, encoder: EncoderChoice) -> Option<String> {
-    can["video"][name(&codec)][name(&encoder)]
+    can["video"][video_codec_name(codec)][encoder_name(encoder)]
         .as_str()
         .map(String::from)
 }
 
 fn why_audio(can: &Value, codec: AudioCodec) -> Option<String> {
-    can["audio"][name(&codec)].as_str().map(String::from)
+    can["audio"][audio_codec_name(codec)]
+        .as_str()
+        .map(String::from)
 }
 
 fn choice<T: PartialEq>(
@@ -3962,11 +4120,13 @@ pub(crate) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
         });
         crate::controls::dialog::row(ui, "Codec", |ui| {
             egui::ComboBox::from_id_salt("export-more-vcodec")
-                .selected_text(name(&m.codec))
+                .selected_text(video_codec_name(m.codec))
                 .show_ui(ui, |ui| {
                     for c in video_codecs(m.container) {
                         let why = why_video(can, *c, m.encoder);
-                        if choice(ui, &mut m.codec, *c, name(c), why).changed() {
+                        if choice(ui, &mut m.codec, *c, video_codec_name(*c).to_string(), why)
+                            .changed()
+                        {
                             m.profile = None;
                         }
                     }
@@ -3992,7 +4152,7 @@ pub(crate) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
                 };
                 let encoder = |e: &EncoderChoice| match e {
                     EncoderChoice::Auto => auto.clone(),
-                    _ => name(e),
+                    _ => encoder_name(*e).to_string(),
                 };
                 egui::ComboBox::from_id_salt("export-more-encoder")
                     .selected_text(encoder(&m.encoder))
@@ -4075,11 +4235,13 @@ pub(crate) fn video_tab(
         let (out_w, out_h) = (v.width.unwrap_or(size.0), v.height.unwrap_or(size.1));
         crate::controls::dialog::row(ui, "Codec", |ui| {
             egui::ComboBox::from_id_salt("export-vcodec")
-                .selected_text(name(&v.codec))
+                .selected_text(video_codec_name(v.codec))
                 .show_ui(ui, |ui| {
                     for c in video_codecs(container) {
                         let why = why_video(can, *c, v.encoder);
-                        if choice(ui, &mut v.codec, *c, name(c), why).changed() {
+                        if choice(ui, &mut v.codec, *c, video_codec_name(*c).to_string(), why)
+                            .changed()
+                        {
                             v.profile = None;
                             fit_quality(v);
                             if fixed_format(*c) {
@@ -4093,7 +4255,7 @@ pub(crate) fn video_tab(
             let auto = auto_label(&picked, "encoder", |e| e.as_str().map(String::from));
             let encoder = |e: &EncoderChoice| match e {
                 EncoderChoice::Auto => auto.clone(),
-                _ => name(e),
+                _ => encoder_name(*e).to_string(),
             };
             egui::ComboBox::from_id_salt("export-encoder")
                 .selected_text(encoder(&v.encoder))
@@ -4332,8 +4494,8 @@ fn automatic_hdr_rows(ui: &mut egui::Ui, v: &mut VideoSettings, picked: &Value, 
         M::None => "none",
     };
     let auto = auto_label(picked, "metadata", |m| {
-        serde_json::from_value::<M>(m.clone())
-            .ok()
+        m.as_str()
+            .and_then(hdr_metadata_from_str)
             .map(|m| kind(m).to_string())
     });
     let label = |m: M| match m {
@@ -4619,11 +4781,13 @@ pub(crate) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
         };
         crate::controls::dialog::row(ui, "Codec", |ui| {
             egui::ComboBox::from_id_salt("export-acodec")
-                .selected_text(name(&a.codec))
+                .selected_text(audio_codec_name(a.codec))
                 .show_ui(ui, |ui| {
                     for c in audio_codecs(container) {
                         let why = why_audio(can, *c);
-                        if choice(ui, &mut a.codec, *c, name(c), why).changed() {
+                        if choice(ui, &mut a.codec, *c, audio_codec_name(*c).to_string(), why)
+                            .changed()
+                        {
                             a.bitrate = lossy(a.codec).then_some(usual_bitrate(a.codec));
                             fit_rate(a);
                         }
@@ -4655,7 +4819,7 @@ pub(crate) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
                         .selected_text(format!("{only} Hz"))
                         .show_ui(ui, |_| {});
                 });
-                let mut codec = name(&a.codec);
+                let mut codec = audio_codec_name(a.codec).to_string();
                 if let Some(first) = codec.get_mut(..1) {
                     first.make_ascii_uppercase();
                 }
@@ -5084,7 +5248,7 @@ mod tests {
         assert_eq!(super::sweep_span(10.0, 8.0), 10.0);
     }
 
-    use super::{auto_label, command_params, decoded_on, detail_rows, details_text, metadata_line};
+    use super::{auto_label, decoded_on, detail_rows, details_text, metadata_line};
     use crate::bridge::{JobId, JobInfo};
 
     fn job() -> JobInfo {
@@ -5156,14 +5320,6 @@ mod tests {
         assert_eq!(
             details_text(&job(), None).lines().next(),
             Some("out.mp4 (j1, running)")
-        );
-    }
-
-    #[test]
-    fn a_copied_command_waits_for_its_export() {
-        assert_eq!(
-            command_params(&json!({ "output": "a.mp4", "background": true })),
-            json!({ "output": "a.mp4" })
         );
     }
 

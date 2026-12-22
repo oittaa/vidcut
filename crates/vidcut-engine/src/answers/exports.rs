@@ -26,4 +26,8 @@ impl Exports for Answers {
     fn command_line(&self, project: &Path, request: &Request) -> Option<String> {
         crate::system::command_line(project, request)
     }
+
+    fn rpc_command(&self, project: Option<&Path>, request: &Request) -> String {
+        crate::system::rpc_command(project, request)
+    }
 }

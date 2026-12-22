@@ -5,11 +5,10 @@ use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
 use eframe::egui::{self, Key, Modifiers, RichText};
-use serde_json::Value;
 use vidcut_commands::{
-    ClipView, GuiPage, GuiPanel, OfflineCompare, Page, ProjectCommand, Request, ScrollbarMode,
-    TimecodeDisplay, TimelineCommand, TimelineOptions, TimelineRef, ViewerBackground, ViewerMode,
-    ViewerSet, WaveformStyle, WindowCommand,
+    Answer, ClipView, GuiPage, GuiPanel, OfflineCompare, Page, ProjectAnswer, ProjectCommand,
+    Request, ScrollbarMode, TimecodeDisplay, TimelineCommand, TimelineOptions, TimelineRef,
+    ViewerBackground, ViewerMode, ViewerSet, WaveformStyle, WindowCommand,
 };
 use vidcut_project::model::SheetId;
 use vidcut_project::time::TimeSpec;
@@ -283,10 +282,10 @@ impl Workspace {
             (
                 "set:gpu_accel",
                 "GPU Acceleration",
-                pref_bool(prefs, "gpu", "acceleration", true),
+                prefs.is_none_or(|p| p.gpu.acceleration),
                 pref_toggle(PreferencesPatch {
                     gpu: Some(GpuPatch {
-                        acceleration: Some(!pref_bool(prefs, "gpu", "acceleration", true)),
+                        acceleration: Some(!prefs.is_none_or(|p| p.gpu.acceleration)),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -296,10 +295,10 @@ impl Workspace {
             (
                 "set:gpu_dec",
                 "GPU Hardware Decoding",
-                pref_bool(prefs, "gpu", "decoding", true),
+                prefs.is_none_or(|p| p.gpu.decoding),
                 pref_toggle(PreferencesPatch {
                     gpu: Some(GpuPatch {
-                        decoding: Some(!pref_bool(prefs, "gpu", "decoding", true)),
+                        decoding: Some(!prefs.is_none_or(|p| p.gpu.decoding)),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -309,10 +308,10 @@ impl Workspace {
             (
                 "set:thumb_cache",
                 "Thumbnail Disk Cache",
-                pref_bool(prefs, "thumbnails", "disk_cache", true),
+                prefs.is_none_or(|p| p.thumbnails.disk_cache),
                 pref_toggle(PreferencesPatch {
                     thumbnails: Some(ThumbnailsPatch {
-                        disk_cache: Some(!pref_bool(prefs, "thumbnails", "disk_cache", true)),
+                        disk_cache: Some(!prefs.is_none_or(|p| p.thumbnails.disk_cache)),
                     }),
                     ..Default::default()
                 }),
@@ -728,8 +727,7 @@ impl Workspace {
                     .palette()
                     .prefs_state
                     .as_ref()
-                    .and_then(|v| v["preferences"]["appearance"]["theme"].as_str())
-                    .unwrap_or("classic");
+                    .map_or("classic", |p| p.appearance.theme.as_str());
                 self.pages
                     .palette()
                     .themes_cache
@@ -821,8 +819,17 @@ impl Workspace {
         {
             self.pages.palette_mut().prefs_ask = None;
             if let Ok(r) = answer {
-                self.pages.palette_mut().prefs_state =
-                    Some(r.result.to_public_json(&r.track_names));
+                let prefs = match r.result {
+                    Answer::Project(ProjectAnswer::PreferencesGet(a)) => Some(a.inner.preferences),
+                    Answer::Project(ProjectAnswer::PreferencesSet(a)) => Some(a.preferences),
+                    Answer::Project(ProjectAnswer::PreferencesReset(a)) => {
+                        Some(a.inner.preferences)
+                    }
+                    _ => None,
+                };
+                if let Some(p) = prefs {
+                    self.pages.palette_mut().prefs_state = Some(p);
+                }
             }
         }
         if let Some(answer) = self
@@ -1096,7 +1103,7 @@ impl Workspace {
             });
         if let Some(request) = copy_cli {
             let method = request.method();
-            let cmd = format_cli_command(project.as_deref(), &request);
+            let cmd = bridge::ask().rpc_command(project.as_deref(), &request);
             ctx.copy_text(cmd);
             self.say(format!("Copied CLI for {method}"));
         }
@@ -1180,7 +1187,7 @@ impl Workspace {
                         self.pages.palette_mut().prefs_state.as_mut(),
                         patch.appearance.as_ref().and_then(|a| a.theme.as_deref()),
                     ) {
-                        state["appearance"]["theme"] = Value::String(theme.to_string());
+                        state.appearance.theme = theme.to_string();
                     }
                     self.pages.palette_mut().prefs_ask =
                         Some(Ask::send_request(&self.live, ctx, request.clone()));

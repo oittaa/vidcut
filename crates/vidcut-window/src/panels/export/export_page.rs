@@ -1515,7 +1515,7 @@ impl super::ExportUi {
                     .map(channels)
                     .collect::<Vec<_>>()
                     .join(" + "),
-                super::name(&a.codec),
+                super::audio_codec_name(a.codec),
                 a.rate(p.settings.sample_rate)
             ),
             None => "Audio 0".to_string(),

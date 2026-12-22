@@ -1,14 +1,9 @@
 use eframe::egui;
-use serde_json::json;
 use vidcut_commands::{
     ClipRef, CueRef, EditCommand, EditCopy, EditCut, EditPaste, OneOrMany, Page, Request,
 };
-use vidcut_project::lookup;
-use vidcut_project::model::SheetId;
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::Action;
-
-use crate::bridge;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Clipping {
@@ -19,7 +14,6 @@ pub(crate) enum Clipping {
 
 pub(crate) struct ClipboardEnv<'a> {
     pub(crate) project: Option<&'a vidcut_project::model::Project>,
-    pub(crate) sheet_id: &'a SheetId,
     pub(crate) page: Page,
     pub(crate) prioritize_in_out: bool,
     pub(crate) source_focused: bool,
@@ -83,10 +77,9 @@ pub(crate) fn clip_selection(
             })
             .collect();
         let auto_select = env.page == Page::Edit;
-        if let Some(p) = env.project
-            && let Ok(data) = bridge::ask().copied_ranges(p, env.sheet_id, env.ranges, auto_select)
-        {
-            ctx.copy_text(json!(data).to_string());
+        if env.project.is_some() {
+            let n = env.ranges.len();
+            ctx.copy_text(count_text(n, "range", "ranges"));
         }
         let req = match how {
             Clipping::Copy => Request::Edit(EditCommand::EditCopyRanges {
@@ -105,10 +98,8 @@ pub(crate) fn clip_selection(
         return (Some(req), false);
     }
     if let Some((a, b)) = in_out_range(env.prioritize_in_out, env.page, env.project) {
-        if let Some(p) = env.project
-            && let Ok(data) = bridge::ask().copied_range(p, env.sheet_id, (a, b))
-        {
-            ctx.copy_text(json!(data).to_string());
+        if env.project.is_some() {
+            ctx.copy_text("1 range".to_string());
         }
         let range = Some(RangeSpec {
             start: TimeSpec::Frames(a),
@@ -137,10 +128,8 @@ pub(crate) fn clip_selection(
     }
     if !env.clips.is_empty() {
         let clips = env.clips.to_vec();
-        if let Some(p) = env.project
-            && let Ok(data) = lookup::copy_clips(p, env.sheet_id, &clips)
-        {
-            ctx.copy_text(json!(data).to_string());
+        if env.project.is_some() {
+            ctx.copy_text(count_text(clips.len(), "clip", "clips"));
         }
         let clips = Some(OneOrMany::Many(
             clips.into_iter().map(ClipRef::Id).collect(),
@@ -165,10 +154,8 @@ pub(crate) fn clip_selection(
     }
     if !env.cues.is_empty() {
         let cues = env.cues.to_vec();
-        if let Some(p) = env.project
-            && let Ok(data) = lookup::subtitles::copy_cues(p, env.sheet_id, &cues)
-        {
-            ctx.copy_text(json!(data).to_string());
+        if env.project.is_some() {
+            ctx.copy_text(count_text(cues.len(), "subtitle", "subtitles"));
         }
         let cues = Some(OneOrMany::Many(cues.into_iter().map(CueRef::Id).collect()));
         let req = Request::Edit(match how {
@@ -184,6 +171,14 @@ pub(crate) fn clip_selection(
         return (Some(req), false);
     }
     (None, false)
+}
+
+pub(crate) fn count_text(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
 }
 
 pub(crate) fn paste_request(

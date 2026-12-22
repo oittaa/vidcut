@@ -1142,8 +1142,7 @@ fn copy_command(ui: &mut egui::Ui, project: Option<&std::path::Path>, s: &Step) 
     if let Some(c) = &s.request
         && ui.button("Copy as Command").clicked()
     {
-        let (method, params) = c.to_json_parts();
-        let command = crate::frame::workspace::vidcut_command(project, &method, &params);
+        let command = crate::bridge::ask().rpc_command(project, &c.0);
         ui.ctx().copy_text(command);
     }
 }

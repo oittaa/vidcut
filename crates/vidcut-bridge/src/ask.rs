@@ -9,7 +9,7 @@ use vidcut_project::model::SheetId;
 use vidcut_base::Result;
 use vidcut_commands::window_state::{TimelineOptions, WindowState};
 use vidcut_commands::{
-    FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request, ViewerBackground,
+    GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request, ViewerBackground,
 };
 use vidcut_project::catalog::{File, Need};
 use vidcut_project::export::{ExportParams, ExportSettings, MoreRefused};
@@ -24,7 +24,7 @@ use vidcut_project::masks::Size;
 use vidcut_project::model::{
     AudioPlugin, Clip, ClipId, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow,
     ImageSequence, Media, Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle,
-    TextPlus, Timed, TimelineId, TimelineSpace, Title, TrackClip, TrackId, Upscaler,
+    TextPlus, Timed, TimelineId, TimelineSpace, Title, TrackId, Upscaler,
 };
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::plugins::{PluginCatalog, PluginInfo, PluginParamInfo};
@@ -167,19 +167,6 @@ pub trait Edits {
         bin: &str,
         selected: &[vidcut_project::model::MediaId],
     ) -> Result<SyncOpen<'a>>;
-    fn copied_range(
-        &self,
-        p: &Project,
-        sheet_id: &SheetId,
-        range: (i64, i64),
-    ) -> Result<Vec<TrackClip>>;
-    fn copied_ranges(
-        &self,
-        p: &Project,
-        sheet_id: &SheetId,
-        ranges: &[FrameRange],
-        auto_select: bool,
-    ) -> Result<Vec<TrackClip>>;
     fn index_rows(
         &self,
         p: &Project,
@@ -315,6 +302,7 @@ pub trait Exports {
         recorded: Option<&[PathBuf]>,
     ) -> (PathBuf, bool);
     fn command_line(&self, project: &Path, request: &Request) -> Option<String>;
+    fn rpc_command(&self, project: Option<&Path>, request: &Request) -> String;
     fn more_refused(&self, per_clip: bool, settings: &ExportSettings) -> Option<MoreRefused>;
 }
 
