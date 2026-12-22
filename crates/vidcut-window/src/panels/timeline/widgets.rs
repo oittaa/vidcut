@@ -3,6 +3,7 @@ use super::gesture::Gesture;
 use crate::controls::theme;
 use eframe::egui;
 use eframe::egui::{Align2, Pos2, Rect, RichText, Sense, pos2, vec2};
+use std::fmt;
 use vidcut_commands::{AnyTrackRef, ProjectCommand, Request, TimelineCommand, TrackSet};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, MarkPart, MediaId, Project, TrackKind, TrackView};
@@ -163,7 +164,7 @@ pub(super) fn header_button(
     ui: &mut egui::Ui,
     at: Rect,
     icon: &str,
-    name: &str,
+    name: fmt::Arguments<'_>,
     lit: bool,
 ) -> egui::Response {
     let r = ui.put(
@@ -178,7 +179,7 @@ pub(super) fn colored_header_button(
     ui: &mut egui::Ui,
     at: Rect,
     icon: &str,
-    name: &str,
+    name: fmt::Arguments<'_>,
     (lit, red): (bool, bool),
 ) -> egui::Response {
     if !red {
@@ -190,7 +191,13 @@ pub(super) fn colored_header_button(
     r
 }
 
-pub(super) fn held_header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: &str, lit: bool) {
+pub(super) fn held_header_button(
+    ui: &mut egui::Ui,
+    at: Rect,
+    icon: &str,
+    name: fmt::Arguments<'_>,
+    lit: bool,
+) {
     let text = RichText::new(icon).size(13.0).color(theme::AUTOMATION);
     let mut held = ui.new_child(egui::UiBuilder::new().max_rect(at).disabled());
     let r = held.put(at, egui::Button::selectable(lit, text));

@@ -174,10 +174,10 @@ impl crate::panels::timeline::TimelineView {
         ui: &mut egui::Ui,
     ) -> Option<Request> {
         let on = flag_target(env).is_some();
-        let current = self.options.flag_color.clone();
+        let current = self.options.flag_color.as_str();
         let items = std::iter::once(("Current Selected".to_string(), current, Action::AddFlag));
-        let colors = (MARKER_COLORS.iter().zip(Action::FLAGS))
-            .map(|(c, a)| (theme::color_title(c), c.to_string(), a));
+        let colors =
+            (MARKER_COLORS.iter().zip(Action::FLAGS)).map(|(c, a)| (theme::color_title(c), *c, a));
         let mut send = None;
         for (label, color, action) in items.chain(colors) {
             let mut button = egui::Button::new(label);
@@ -186,7 +186,7 @@ impl crate::panels::timeline::TimelineView {
             }
             if ui.add_enabled(on, button).clicked() {
                 ui.close();
-                send = add_flag_request(env, &color);
+                send = add_flag_request(env, color);
             }
         }
         send
