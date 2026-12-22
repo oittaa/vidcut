@@ -155,6 +155,30 @@ impl<T> std::fmt::Debug for PickSlot<T> {
     }
 }
 
+fn new_slot<T>(
+    ctx: &egui::Context,
+    fut: impl Future<Output = T> + Send + 'static,
+) -> Arc<Mutex<PickSlot<T>>> {
+    Arc::new(Mutex::new(PickSlot {
+        fut: Some(Box::pin(fut)),
+        wake: Arc::new(WakeCtx(ctx.clone())),
+    }))
+}
+
+fn take_slot<T>(slot: &Mutex<PickSlot<T>>) -> Option<T> {
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    let waker = Waker::from(slot.wake.clone());
+    let fut = slot.fut.as_mut()?;
+    let mut cx = Context::from_waker(&waker);
+    match fut.as_mut().poll(&mut cx) {
+        Poll::Ready(val) => {
+            slot.fut = None;
+            Some(val)
+        }
+        Poll::Pending => None,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Picked(Arc<Mutex<PickSlot<Option<PathBuf>>>>);
 
@@ -163,10 +187,7 @@ impl Picked {
         ctx: &egui::Context,
         fut: impl Future<Output = Option<PathBuf>> + Send + 'static,
     ) -> Self {
-        Self(Arc::new(Mutex::new(PickSlot {
-            fut: Some(Box::pin(fut)),
-            wake: Arc::new(WakeCtx(ctx.clone())),
-        })))
+        Self(new_slot(ctx, fut))
     }
 
     pub(crate) fn file(ctx: &egui::Context, title: &str) -> Self {
@@ -186,17 +207,7 @@ impl Picked {
     }
 
     pub(crate) fn take(&self) -> Option<Option<PathBuf>> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let waker = Waker::from(slot.wake.clone());
-        let fut = slot.fut.as_mut()?;
-        let mut cx = Context::from_waker(&waker);
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Ready(val) => {
-                slot.fut = None;
-                Some(val)
-            }
-            Poll::Pending => None,
-        }
+        take_slot(&self.0)
     }
 }
 
@@ -208,24 +219,11 @@ impl PickedFiles {
         ctx: &egui::Context,
         fut: impl Future<Output = Vec<PathBuf>> + Send + 'static,
     ) -> Self {
-        Self(Arc::new(Mutex::new(PickSlot {
-            fut: Some(Box::pin(fut)),
-            wake: Arc::new(WakeCtx(ctx.clone())),
-        })))
+        Self(new_slot(ctx, fut))
     }
 
     pub(crate) fn take(&self) -> Option<Vec<PathBuf>> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let waker = Waker::from(slot.wake.clone());
-        let fut = slot.fut.as_mut()?;
-        let mut cx = Context::from_waker(&waker);
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Ready(val) => {
-                slot.fut = None;
-                Some(val)
-            }
-            Poll::Pending => None,
-        }
+        take_slot(&self.0)
     }
 }
 

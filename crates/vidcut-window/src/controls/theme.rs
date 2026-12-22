@@ -743,9 +743,13 @@ pub(crate) fn same_color<'a>(mut colors: impl Iterator<Item = Option<&'a str>>) 
     colors.all(|c| c == Some(first)).then_some(first)
 }
 
-pub(crate) fn clip_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+fn color_swatch_menu<'a>(
+    ui: &mut egui::Ui,
+    current: Option<&str>,
+    colors: impl IntoIterator<Item = &'a (&'a str, [u8; 3])>,
+) -> Option<String> {
     let mut picked = None;
-    for (name, [r, g, b]) in lookup::CLIP_COLORS {
+    for (name, [r, g, b]) in colors {
         let title = color_title(name);
         let clicked = ui
             .horizontal(|ui| {
@@ -764,6 +768,11 @@ pub(crate) fn clip_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Optio
             picked = Some(name.to_string());
         }
     }
+    picked
+}
+
+pub(crate) fn clip_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+    let mut picked = color_swatch_menu(ui, current, lookup::CLIP_COLORS);
     ui.separator();
     if ui.button("Clear Color").clicked() {
         picked = Some(String::new());
@@ -779,24 +788,8 @@ pub(crate) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Opti
     {
         picked = Some(String::new());
     }
-    for (name, [r, g, b]) in lookup::track_colors() {
-        let title = color_title(name);
-        let clicked = ui
-            .horizontal(|ui| {
-                let (swatch, _) =
-                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                ui.painter().rect_filled(
-                    swatch,
-                    CornerRadius::same(2),
-                    Color32::from_rgb(*r, *g, *b),
-                );
-                ui.add(egui::Button::selectable(current == Some(*name), title))
-                    .clicked()
-            })
-            .inner;
-        if clicked {
-            picked = Some(name.to_string());
-        }
+    if let Some(color) = color_swatch_menu(ui, current, lookup::track_colors()) {
+        picked = Some(color);
     }
     picked
 }
