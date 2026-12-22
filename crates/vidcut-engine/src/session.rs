@@ -463,21 +463,19 @@ impl Ready {
     ) -> Result<Self> {
         let go_on = || control.wait_if_paused().map_err(export::from_av);
         let env = AvEnv::for_project(path, prefs.clone(), caches.clone());
-        let mut p = p.clone();
-        if let Some(first) = masks_first(
-            &p,
-            sheet_id,
-            &env.proxy_dir(),
-            std::iter::once((&p, params)),
-        ) {
-            let mut editor = Editor::new(p, Default::default());
-            let settings = env.settings_for(&first);
-            crate::env::apply_sync(&mut editor, Envelope::new(first), &settings, &env, None)?;
-            p = editor.project().clone();
-        }
-        vidcut_edit::editor::masks_refreshed(&mut p, sheet_id);
-        let mut prepared = export::prepare(&p, sheet_id, params, None, &env.proxy_dir())?;
-        let subtitles = export::subtitles_beside(&p, sheet_id, &prepared, params)?;
+        let mut editor;
+        let first = masks_first(p, sheet_id, &env.proxy_dir(), std::iter::once((p, params)));
+        let p = match first {
+            Some(first) => {
+                editor = Editor::new(p.clone(), Default::default());
+                let settings = env.settings_for(&first);
+                crate::env::apply_sync(&mut editor, Envelope::new(first), &settings, &env, None)?;
+                editor.project()
+            }
+            None => p,
+        };
+        let mut prepared = export::prepare(p, sheet_id, params, None, &env.proxy_dir())?;
+        let subtitles = export::subtitles_beside(p, sheet_id, &prepared, params)?;
         export::refuse_existing(&subtitles, params.overwrite)?;
         let models = vidcut_storage::models::dir();
         if prepared.settings.audio.is_some()
@@ -487,12 +485,12 @@ impl Ready {
             vidcut_ai::isolate::get_ready(&models, params.download).map_err(export::from_av)?;
         }
         let plans = || prepared.outputs.iter().map(|o| &o.plan);
-        crate::ai_models::check_upscale(&p, plans(), &models, params.download)
+        crate::ai_models::check_upscale(p, plans(), &models, params.download)
             .map_err(export::from_av)?;
-        crate::ai_models::check_interpolate(&p, plans(), &models, params.download)
+        crate::ai_models::check_interpolate(p, plans(), &models, params.download)
             .map_err(export::from_av)?;
         if prepared.settings.video.is_some() {
-            masks_remade(&p, sheet_id, &env, params.download, &go_on)?;
+            masks_remade(p, sheet_id, &env, params.download, &go_on)?;
         }
         if prepared.settings.audio.is_some() {
             env.with_audio_sources(|sources| -> Result<()> {
@@ -500,7 +498,7 @@ impl Ready {
                 for o in &mut prepared.outputs {
                     vidcut_plan::render::ducking::hear(
                         &mut o.plan,
-                        &p,
+                        p,
                         &mut |m, stream, detect| {
                             go_on()?;
                             measure(m, stream, detect)
@@ -550,7 +548,7 @@ impl Ready {
         };
         export::choose_colors(
             &mut prepared,
-            &p,
+            p,
             sheet_id,
             &available,
             Some(export::Measuring {
@@ -596,12 +594,9 @@ pub(crate) fn masks_made(
     sheet_id: &SheetId,
     path: &Path,
     prefs: &Arc<vidcut_settings::preferences::Preferences>,
-) -> Result<Project> {
+) -> Result<()> {
     let env = AvEnv::for_project(path, prefs.clone(), Arc::default());
-    let mut p = project.clone();
-    vidcut_edit::editor::masks_refreshed(&mut p, sheet_id);
-    masks_remade(&p, sheet_id, &env, false, &|| Ok(()))?;
-    Ok(p)
+    masks_remade(project, sheet_id, &env, false, &|| Ok(()))
 }
 
 pub(crate) fn create_from_otio(

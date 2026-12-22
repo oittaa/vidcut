@@ -17,6 +17,8 @@ use crate::validate;
 
 use super::diff::label_of;
 use super::edit::{Pass, run};
+#[cfg(debug_assertions)]
+use super::masks::unnamed;
 use super::query::query;
 use super::resolve::{drop_unused_removed, need_timeline, uses_powergrades};
 use super::*;
@@ -32,7 +34,7 @@ fn powergrades_moved(
 }
 
 pub struct Editor {
-    project: Project,
+    project: Arc<Project>,
     history: History,
     moved: Vec<Moved>,
     pending_writes: Vec<WriteSlice>,
@@ -49,12 +51,12 @@ pub(super) type PgDeltaOp = (vidcut_project::model::PowerGradesDelta, bool);
 pub(super) type Stepped = (Project, History, Vec<Shared<Step>>, Vec<PgDeltaOp>);
 
 impl Editor {
-    pub fn new(project: Project, mut history: History) -> Self {
+    pub fn new(project: impl Into<Arc<Project>>, mut history: History) -> Self {
         history.undo.drain(..over(history.undo.len()));
         let steps = history.undo.iter().chain(&history.redo);
         let last = steps.filter_map(|e| e.step.id).max().unwrap_or(0);
         Self {
-            project,
+            project: finished(project.into()),
             history,
             moved: Vec::new(),
             pending_writes: Vec::new(),
@@ -72,14 +74,25 @@ impl Editor {
         self.opened = Some(ms);
     }
 
-    pub fn on_db(project: Project, db: Arc<dyn HistoryStore>, meta: &HistoryMeta) -> Self {
-        Self {
+    pub fn on_db(
+        project: impl Into<Arc<Project>>,
+        db: Arc<dyn HistoryStore>,
+        meta: &HistoryMeta,
+    ) -> Self {
+        let loaded = project.into();
+        let mut editor = Self {
             db: Some(db),
             base_counts: (meta.undo, meta.redo),
             db_generation: meta.generation,
             next_step: meta.next,
-            ..Self::new(project, History::default())
+            ..Self::new(loaded.clone(), History::default())
+        };
+        if !Arc::ptr_eq(&loaded, &editor.project) {
+            let now = &editor.project;
+            let diff = vidcut_commands::project_diff::compare_on(&loaded, &now.open_sheet(), now);
+            editor.record_write(diff, 0);
         }
+        editor
     }
 
     pub fn close_db(&self) {
@@ -92,16 +105,17 @@ impl Editor {
         &self.project
     }
 
+    pub fn shared_project(&self) -> &Arc<Project> {
+        &self.project
+    }
+
     pub fn take_writes(&mut self) -> Vec<WriteSlice> {
         std::mem::take(&mut self.pending_writes)
     }
 
-    fn record_write(&mut self, mut diff: ProjectDiff, rev_changed: bool, from_moved: usize) {
+    fn record_write(&mut self, diff: ProjectDiff, from_moved: usize) {
         if self.db.is_none() {
             return;
-        }
-        if rev_changed {
-            diff.rev_changed = true;
         }
         self.pending_writes.push(WriteSlice {
             project: self.project.clone(),
@@ -225,7 +239,7 @@ impl Editor {
 
     pub fn project_at(&self, step: usize) -> Result<Project> {
         let (u, _) = self.history_counts();
-        self.project_between(self.project.clone(), u, step)
+        self.project_between((*self.project).clone(), u, step)
     }
 
     pub(crate) fn project_between(
@@ -485,7 +499,7 @@ impl Editor {
             vidcut_project::model::PowerGrades::default()
         };
         let mut working_pg = pg_before.clone();
-        let mut working = self.project.clone();
+        let mut working = (*self.project).clone();
         let mut parts = Vec::new();
         let (result, track_names) = match run(
             &mut working,
@@ -503,11 +517,7 @@ impl Editor {
         let sheet_id = &working.open_sheet();
         ops::linked::end_lone(&mut working, sheet_id);
         ops::shared::after_edit(&self.project, &mut working);
-        if masked(&working, sheet_id) {
-            masks_refreshed(&mut working, sheet_id);
-        }
         ops::grade_versions::linked(&self.project, &mut working);
-        ops::clip_filter::after_edit(&self.project, &mut working, now_ms);
         let sheet_id = &need_timeline(&mut working, sheet_id)?;
         let label = match (&request, parts.as_slice()) {
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [one]) => one.clone(),
@@ -544,7 +554,7 @@ impl Editor {
         debug_assert!(
             vidcut_project::transitions::prune(&mut working.clone(), sheet_id) == 0
                 || vidcut_project::transitions::prune(
-                    &mut self.project.clone(),
+                    &mut (*self.project).clone(),
                     &self.project.open_sheet()
                 ) > 0,
             "an edit left a transition that doesn't fit"
@@ -558,6 +568,10 @@ impl Editor {
         );
         ops::layers::settle(&mut working, sheet_id);
         drop_unused_removed(&mut working);
+        working.rev = self.project.rev + 1;
+        working.edited = Some(now_ms);
+        let mut working = finished(working.into());
+        ops::clip_filter::after_edit(&self.project, Arc::make_mut(&mut working), now_ms);
         let pg_pending = (use_pg && !dry_run)
             .then(|| PowerGradesDelta::between(&pg_before, &working_pg))
             .flatten();
@@ -643,11 +657,6 @@ impl Editor {
         }
         let (clips, spans) = p_diff.places.clone();
         let change = ProjectChange::from_diff(&self.project, &working, &p_diff).unwrap_or_default();
-        let next_project = Project {
-            rev: self.project.rev + 1,
-            edited: Some(now_ms),
-            ..working
-        };
         let step = Step {
             time: Some(now_ms),
             opened: self.opened,
@@ -656,7 +665,7 @@ impl Editor {
             ..step
         };
         let response = Response {
-            rev: next_project.rev,
+            rev: working.rev,
             changes,
             result,
             track_names,
@@ -667,7 +676,7 @@ impl Editor {
         };
         Ok(EditOutcome::Done(Box::new(EditOutput {
             base_rev: self.project.rev,
-            project: next_project,
+            project: working,
             response,
             step: Some(step),
             effects: EditEffects {
@@ -719,7 +728,7 @@ impl Editor {
             change,
             powergrades,
         });
-        self.record_write(output.diff, true, from_moved);
+        self.record_write(output.diff, from_moved);
         Ok(output.response)
     }
 
@@ -775,7 +784,7 @@ impl Editor {
             }
             let from_moved = self.moved.len();
             self.go(moved);
-            self.record_write(ProjectDiff::default(), false, from_moved);
+            self.record_write(ProjectDiff::default(), from_moved);
         }
         let answer = vidcut_commands::HistoryMarkAnswer {
             step: at,
@@ -823,7 +832,7 @@ impl Editor {
                 let (p, _, _, pg) = self.stepped((after - u) as u32, false)?;
                 (p, Some(Moved::Redo((after - u) as u32)), pg)
             }
-            std::cmp::Ordering::Equal => (self.project.clone(), None, Vec::new()),
+            std::cmp::Ordering::Equal => ((*self.project).clone(), None, Vec::new()),
         };
         let mut moved: Vec<Moved> = back.into_iter().collect();
         let at = climb_with_pg(
@@ -833,6 +842,9 @@ impl Editor {
             &mut moved,
             Some(&mut pg_ops),
         )?;
+        project.rev = self.project.rev + 1;
+        project.edited = Some(now_ms);
+        let project = finished(project.into());
         let labels: Vec<&str> = chain
             .iter()
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
@@ -862,8 +874,6 @@ impl Editor {
             });
         }
         powergrades_moved(&pg_ops, apply_pg)?;
-        project.rev = self.project.rev + 1;
-        project.edited = Some(now_ms);
         let from_moved = self.moved.len();
         self.project = project;
         for mut m in moved {
@@ -872,7 +882,7 @@ impl Editor {
             }
             self.go(m);
         }
-        self.record_write(diff, true, from_moved);
+        self.record_write(diff, from_moved);
         Ok(Response {
             rev: self.project.rev,
             changes,
@@ -932,7 +942,7 @@ impl Editor {
                 if undo { "undo" } else { "redo" }
             )));
         }
-        let mut project = self.project.clone();
+        let mut project = (*self.project).clone();
         let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
         let mut history = match self.db {
             None => self.history.clone(),
@@ -968,13 +978,15 @@ impl Editor {
         #[cfg(debug_assertions)]
         {
             let mut back = project.clone();
-            let mut orig = self.project.clone();
+            let mut orig = (*self.project).clone();
             for entry in applied.iter().rev() {
                 entry.change.apply(&mut back, undo).map_err(fits)?;
                 entry
                     .change
                     .clear_recreated_render_state(&mut back, &mut orig);
             }
+            unnamed(&mut back);
+            unnamed(&mut orig);
             assert!(
                 same_content(&back, &orig),
                 "the undo step does not reverse cleanly"
@@ -984,7 +996,7 @@ impl Editor {
     }
 
     fn recorded(&mut self, request: &Request, dry_run: bool) -> Result<Response> {
-        let mut working = self.project.clone();
+        let mut working = (*self.project).clone();
         let sheet_id = &working.open_sheet();
         let Request::Export(ExportCommand::RenderEnded {
             job,
@@ -996,13 +1008,14 @@ impl Editor {
         };
         let result =
             super::export::render_ended(&mut working, *job, status.clone(), rendered_clips)?;
+        working.rev = self.project.rev + 1;
+        let working = finished(working.into());
         let diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &working);
         let changes = diff.changes.clone();
         if !dry_run {
             let from_moved = self.moved.len();
-            working.rev = self.project.rev + 1;
             self.project = working;
-            self.record_write(diff, true, from_moved);
+            self.record_write(diff, from_moved);
         }
         Ok(Response {
             rev: self.project.rev,
@@ -1025,6 +1038,9 @@ impl Editor {
         apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
     ) -> Result<Response> {
         let (mut project, history, moved, pg_ops) = self.stepped(steps, undo)?;
+        project.rev = self.project.rev + 1;
+        project.edited = Some(now_ms);
+        let project = finished(project.into());
         let diff = vidcut_commands::project_diff::compare_on(
             &self.project,
             &project.open_sheet(),
@@ -1081,8 +1097,6 @@ impl Editor {
             });
         }
         powergrades_moved(&pg_ops, apply_pg)?;
-        project.rev = self.project.rev + 1;
-        project.edited = Some(now_ms);
         let from_moved = self.moved.len();
         self.project = project;
         if self.db.is_none() {
@@ -1093,7 +1107,7 @@ impl Editor {
         } else {
             Moved::Redo(steps)
         });
-        self.record_write(diff, true, from_moved);
+        self.record_write(diff, from_moved);
         Ok(Response {
             rev: self.project.rev,
             changes,

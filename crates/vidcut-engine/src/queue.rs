@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use vidcut_project::model::SheetId;
 
@@ -8,6 +9,7 @@ use vidcut_bridge::ProjectQueue;
 use vidcut_commands::{
     Answer, Envelope, ExportAnswer, RenderListAnswer, RenderStartAnswer, Request, TimelineAnswer,
 };
+use vidcut_edit::editor::finished;
 use vidcut_edit::ops::render;
 use vidcut_project::export::ExportParams;
 use vidcut_project::lookup;
@@ -45,7 +47,8 @@ pub(crate) fn plan(
                 continue;
             }
         }
-        let project = lookup::render::source(p, job)?;
+        let source = lookup::render::source(p, job)?;
+        let project = Arc::unwrap_or_clone(finished(source.into()));
         let mut params = job.export.clone();
         params.background = false;
         params.overwrite |= replace || (done && again == Some(true));

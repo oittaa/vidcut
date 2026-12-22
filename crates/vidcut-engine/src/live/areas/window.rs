@@ -1611,9 +1611,9 @@ pub(super) fn run_project_task(
                 ));
             }
             let a = pieces.record("renderer", || -> Result<_> {
-                let p = crate::session::masks_made(project, sheet_id, path, prefs)?;
+                crate::session::masks_made(project, sheet_id, path, prefs)?;
                 crate::live::draw::render(
-                    &p,
+                    project,
                     sheet_id,
                     at,
                     out,
@@ -1639,9 +1639,9 @@ pub(super) fn run_project_task(
         })) => {
             let generator = vidcut_edit::ops::generators::source_of(*generator, settings)?;
             let a = pieces.record("export", || -> Result<_> {
-                let p = crate::session::masks_made(project, sheet_id, path, prefs)?;
+                crate::session::masks_made(project, sheet_id, path, prefs)?;
                 crate::export::frame(
-                    &p,
+                    project,
                     sheet_id,
                     at,
                     out,
@@ -1666,12 +1666,12 @@ pub(super) fn run_project_task(
             height,
         })) => {
             let a = pieces.record("renderer", || -> Result<_> {
-                let p = crate::session::masks_made(project, sheet_id, path, prefs)?;
+                crate::session::masks_made(project, sheet_id, path, prefs)?;
                 if let Some(e) = load_error {
                     return Err(e.clone());
                 }
                 crate::live::draw::scope(
-                    &p,
+                    project,
                     sheet_id,
                     at,
                     out,

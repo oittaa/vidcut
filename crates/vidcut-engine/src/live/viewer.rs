@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
@@ -28,7 +27,7 @@ impl Live {
         let sheet_id = &self.sheet();
         let project = match self.project.snap() {
             Some(s) => s.project.clone(),
-            None => Arc::new(self.project.project()?.clone()),
+            None => self.project.shared_project()?.clone(),
         };
         let p = &*project;
         self.workspace.normalize_pool_bin(p);

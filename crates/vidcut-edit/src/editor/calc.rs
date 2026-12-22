@@ -1076,7 +1076,7 @@ pub struct EditEffects {
 #[derive(Debug)]
 pub struct EditOutput {
     pub base_rev: u64,
-    pub project: Project,
+    pub project: Arc<Project>,
     pub response: Response,
     pub step: Option<Step>,
     pub effects: EditEffects,

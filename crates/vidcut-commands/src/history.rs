@@ -1,6 +1,6 @@
 mod change;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::ByBytes;
@@ -179,7 +179,7 @@ impl Moved {
 
 #[derive(Debug, Clone)]
 pub struct WriteSlice {
-    pub project: Project,
+    pub project: Arc<Project>,
     pub diff: Option<crate::project_diff::ProjectDiff>,
     pub moves: Vec<Moved>,
     pub generation: u64,

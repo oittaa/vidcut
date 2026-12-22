@@ -263,12 +263,13 @@ impl ProjectOwner {
     }
 
     pub(in crate::live) fn project(&self) -> Option<&Project> {
-        self.open.as_ref().map(OpenProject::project).or_else(|| {
-            self.headless
-                .as_ref()
-                .and_then(|h| h.loaded.as_ref())
-                .map(|(_, e)| e.project())
-        })
+        self.shared_project().map(Arc::as_ref)
+    }
+
+    pub(in crate::live) fn shared_project(&self) -> Option<&Arc<Project>> {
+        let headless = || self.headless.as_ref()?.loaded.as_ref().map(|(_, e)| e);
+        let editor = self.open.as_ref().map(|o| &o.editor).or_else(headless);
+        editor.map(Editor::shared_project)
     }
 
     pub(in crate::live) fn snap(&self) -> Option<&ProjectSnap> {
@@ -485,7 +486,7 @@ impl ProjectOwner {
                 Err(e) => errors.push(e.message),
             }
         }
-        let p = open.project();
+        let project = open.editor.shared_project().clone();
         let shown = self.snap.as_ref().filter(|s| s.path == path);
         let had_snap = shown.is_some();
         let (same_media, same_settings) = match (change, shown) {
@@ -495,12 +496,9 @@ impl ProjectOwner {
         };
         let fonts = match (shown, same_media) {
             (Some(s), true) => s.fonts.clone(),
-            _ => crate::present_fonts(p).into(),
+            _ => crate::present_fonts(&project).into(),
         };
         let fonts_changed = self.snap.as_ref().is_none_or(|s| s.fonts != fonts);
-        let mut fresh = p.clone();
-        vidcut_edit::editor::masks_refreshed(&mut fresh, sheet_id);
-        let project = Arc::new(fresh);
         let history = match open.steps() {
             Ok(steps) => steps,
             Err(e) => {
@@ -663,7 +661,7 @@ impl ProjectOwner {
         let work = HistoryPreviewWork {
             store: (*open.store).clone(),
             saving: open.until_saved(),
-            project: open.project().clone(),
+            project: open.editor.shared_project().clone(),
             at,
             rev,
             past: self.past.take().unwrap_or_default(),
@@ -1047,17 +1045,9 @@ impl OpenProject {
 }
 
 fn take_diff(slices: &[WriteSlice]) -> Option<Box<ProjectDiff>> {
-    match slices {
-        [] => None,
-        [slice] => {
-            assert!(slice.diff.is_some(), "WriteSlice missing diff");
-            slice.diff.clone().map(Box::new)
-        }
-        other => panic!(
-            "expected at most one WriteSlice per edit, got {}",
-            other.len()
-        ),
-    }
+    let slice = slices.last()?;
+    assert!(slice.diff.is_some(), "WriteSlice missing diff");
+    slice.diff.clone().map(Box::new)
 }
 
 fn apply_written(editor: &mut Editor, written: Vec<Written>) {

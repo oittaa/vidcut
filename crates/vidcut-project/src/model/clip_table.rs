@@ -284,7 +284,10 @@ impl ClipTable {
     fn follow_opened(&mut self) {
         if !self.opened.is_empty() {
             for no in std::mem::take(&mut *self.opened) {
-                self.follow(ClipNo(no));
+                let no = ClipNo(no);
+                self.follow(no);
+                self.hold(no);
+                self.mask(no);
             }
         }
     }
@@ -387,6 +390,16 @@ impl ClipTable {
             true => drop(self.masks.insert(no.0)),
             false => drop(self.masks.remove(&no.0)),
         }
+    }
+
+    pub(crate) fn masked(&self) -> Vec<ClipNo> {
+        let all: BTreeSet<u32> = self.masks.union(&self.opened).copied().collect();
+        all.into_iter().map(ClipNo).collect()
+    }
+
+    pub(crate) fn playing(&self) -> impl Iterator<Item = &Clip> {
+        let held = self.ends.iter().map(|end| end.2);
+        (held.chain(self.opened.iter().copied())).map(|no| self.get(ClipNo(no)))
     }
 
     pub(crate) fn may_be_masked(&self) -> bool {

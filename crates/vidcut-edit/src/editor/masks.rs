@@ -1,5 +1,6 @@
-use std::collections::HashMap;
-use vidcut_project::model::SheetId;
+use std::sync::Arc;
+
+use vidcut_project::model::{ClipAt, SheetId};
 
 use crate::ops::{self};
 use vidcut_base::error::{Error, Result};
@@ -157,6 +158,7 @@ pub(super) fn mask_input(
     (clip.name, clip.color, clip.color_group) = (None, None, None);
     (clip.link, clip.linked_at, clip.audio) = (None, None, None);
     (clip.render_cache, clip.versions) = (Default::default(), None);
+    (clip.rendered, clip.grade_modified) = (false, None);
     clip.id = serde::Deserialize::deserialize(serde::de::value::U64Deserializer::<
         serde::de::value::Error,
     >::new(0))
@@ -283,7 +285,7 @@ pub(super) fn compounds_seen<'a>(
             let all = &k.contents().tracks;
             let mut tracks: Vec<_> = all.iter().map(|t| t.to_track()).collect();
             for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
-                c.versions = None;
+                (c.versions, c.rendered, c.grade_modified) = (None, false, None);
             }
             (k.sheet().fps, tracks)
         })
@@ -322,114 +324,108 @@ pub(super) fn graded(c: &vidcut_project::model::Clip) -> Option<&vidcut_project:
     c.picture.as_ref().and_then(|v| v.grade.as_ref())
 }
 
-pub(super) fn mask_count(tracks: &vidcut_project::model::Tracks) -> usize {
-    let clips = tracks.every_clip();
-    let nodes = clips
-        .filter_map(|c| graded(c.clip))
-        .flat_map(|g| g.every_node());
-    nodes.filter(|d| d.magic_mask.is_some()).count()
-}
-
 pub fn masked(p: &Project, sheet_id: &SheetId) -> bool {
     let mut sheets =
         std::iter::once(p.tracks(sheet_id)).chain(p.compounds.iter().map(|k| &k.sheet.tracks));
     sheets.any(vidcut_project::model::Tracks::may_be_masked)
 }
 
-pub fn masks_refreshed(p: &mut Project, sheet_id: &SheetId) -> bool {
-    if !masked(p, sheet_id) {
-        return false;
-    }
-    let mut changed = false;
+pub fn finished(mut p: Arc<Project>) -> Arc<Project> {
     for _ in 0..=p.compounds.len() {
-        let mut renamed = sheet_refreshed(p, sheet_id);
-        for id in played_compounds(p, sheet_id) {
-            let mut inside = p.clone();
-            let compound = &SheetId::Compound(id);
-            if ops::compound::open_alone(&mut inside, id).is_err()
-                || !sheet_refreshed(&mut inside, compound)
-            {
-                continue;
+        let inside = played_compounds(&p, &p.open_sheet());
+        let compounds = inside
+            .into_iter()
+            .rev()
+            .filter(|id| p.compound(*id).is_some());
+        let inside = compounds.map(SheetId::Compound);
+        let sheets: Vec<SheetId> = inside.chain([p.open_sheet()]).collect();
+        let mut renamed = false;
+        for sheet_id in &sheets {
+            for at in p.tracks(sheet_id).masked() {
+                renamed |= clip_named(&mut p, sheet_id, at);
             }
-            let fresh: HashMap<ClipId, &vidcut_project::model::Clip> =
-                (inside.tracks(compound).every_clip())
-                    .map(|f| (f.id, f.clip))
-                    .collect();
-            if let Some(k) = p.compound_mut(id) {
-                k.sheet.tracks.each_clip(
-                    |c| fresh.contains_key(&c.id),
-                    |c| {
-                        if let Some(f) = fresh.get(&c.id) {
-                            c.picture = f.picture.clone();
-                        }
-                    },
-                );
-            }
-            renamed = true;
         }
         if !renamed {
             break;
         }
-        changed = true;
     }
-    changed
+    p
 }
 
-pub(super) fn sheet_refreshed(p: &mut Project, sheet_id: &SheetId) -> bool {
-    let count = mask_count(p.tracks(sheet_id));
-    let mut failed: Vec<(lookup::grade::GradeOf, u32)> = Vec::new();
+fn clip_named(p: &mut Arc<Project>, sheet_id: &SheetId, at: ClipAt) -> bool {
+    let row = p.tracks(sheet_id).at(at.track).row(at.layer);
+    let Some(c) = row.and_then(|row| row.get(at.clip)) else {
+        return false;
+    };
+    let id = c.id;
+    let layers = graded(c.clip).into_iter();
+    let layers = layers.flat_map(|whole| std::iter::once(whole).chain(&whole.layers));
+    let masks: Vec<(usize, usize)> = layers
+        .enumerate()
+        .flat_map(|(i, g)| {
+            (0..g.nodes.len())
+                .map(move |k| (i, k))
+                .filter(|x| mapped(&g.nodes[x.1]))
+        })
+        .collect();
     let mut renamed = false;
-    for _ in 0..count * count + count {
-        let Some((of, n, mut mask, names)) = stale_mask(p, sheet_id, &failed) else {
+    for _ in &masks {
+        let mut again = false;
+        for &(i, k) in &masks {
+            let on = (&lookup::grade::GradeOf::Clip(id, i + 1), k as u32 + 1);
+            let whole = p.clip(sheet_id, id).and_then(|c| graded(c.clip));
+            let mask = whole.and_then(|g| layer_at(g, i)?.nodes.get(k)?.magic_mask.as_ref());
+            let Some((mask, names)) = mask.and_then(|m| Some((m, mask_names(p, sheet_id, on, m)?)))
+            else {
+                continue;
+            };
+            if (mask.maps.iter().map(|m| &m.name)).eq(&names) {
+                continue;
+            }
+            let mut c = Arc::make_mut(p).tracks_mut(sheet_id).edit(at);
+            let whole = c.picture.as_mut().and_then(|x| x.grade.as_mut());
+            let layer = whole.and_then(|g| match i {
+                0 => Some(g),
+                i => g.layers.get_mut(i - 1),
+            });
+            let mask = layer.and_then(|g| g.nodes.get_mut(k)?.magic_mask.as_mut());
+            for (m, name) in mask.into_iter().flat_map(|m| &mut m.maps).zip(names) {
+                m.name = name;
+            }
+            again = true;
+        }
+        if !again {
             break;
-        };
-        for (m, name) in mask.maps.iter_mut().zip(names) {
-            m.name = name;
         }
-        match ops::grade_masks::put(p, sheet_id, &of, n, mask) {
-            Ok(()) => renamed = true,
-            Err(_) => failed.push((of, n)),
-        }
+        renamed = true;
     }
     renamed
 }
 
-pub(super) type StaleMask = (
-    lookup::grade::GradeOf,
-    u32,
-    vidcut_project::model::MagicMask,
-    Vec<String>,
-);
+fn mapped(d: &vidcut_project::model::GradeNode) -> bool {
+    d.magic_mask.as_ref().is_some_and(|m| !m.maps.is_empty())
+}
 
-pub(super) fn stale_mask(
-    p: &Project,
-    sheet_id: &SheetId,
-    failed: &[(lookup::grade::GradeOf, u32)],
-) -> Option<StaleMask> {
-    for c in p.tracks(sheet_id).every_clip() {
-        let Some(whole) = graded(c.clip) else {
-            continue;
-        };
-        for (i, g) in std::iter::once(whole).chain(&whole.layers).enumerate() {
-            let of = lookup::grade::GradeOf::Clip(c.id, i + 1);
-            for (k, d) in g.nodes.iter().enumerate() {
-                let n = k as u32 + 1;
-                let Some(mask) = &d.magic_mask else {
-                    continue;
-                };
-                if failed.iter().any(|(o, m)| *o == of && *m == n) {
-                    continue;
-                }
-                let Some(names) = mask_names(p, sheet_id, (&of, n), mask) else {
-                    continue;
-                };
-                if !(mask.maps.iter().map(|m| &m.name)).eq(&names) {
-                    return Some((of, n, mask.clone(), names));
-                }
-            }
-        }
+fn layer_at(
+    whole: &vidcut_project::model::Grade,
+    i: usize,
+) -> Option<&vidcut_project::model::Grade> {
+    match i {
+        0 => Some(whole),
+        i => whole.layers.get(i - 1),
     }
-    None
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn unnamed(p: &mut Project) {
+    ops::shared::each_node(
+        p,
+        |d, _| mapped(d),
+        |d, _| {
+            let maps = d.magic_mask.iter_mut().flat_map(|m| &mut m.maps);
+            maps.for_each(|m| m.name.clear());
+        },
+    );
 }
 
 pub fn masks_made_only(p: &mut Project, has_mask: &dyn Fn(&str) -> bool) {
@@ -1107,8 +1103,8 @@ pub(super) fn played_compounds(p: &Project, sheet_id: &SheetId) -> Vec<TimelineI
     let mut found: Vec<TimelineId> = Vec::new();
     let mut sheets: Vec<&vidcut_project::model::Tracks> = vec![p.tracks(sheet_id)];
     while let Some(tracks) = sheets.pop() {
-        let clips = tracks.every_clip().filter(|c| c.enabled);
-        for k in clips.filter_map(|c| p.clip_played(c.clip)) {
+        let clips = tracks.playing().filter(|c| c.enabled);
+        for k in clips.filter_map(|c| p.clip_played(c)) {
             if !found.contains(&k.id()) {
                 found.push(k.id());
                 sheets.push(k.contents().tracks);
@@ -1125,7 +1121,11 @@ pub fn mask_remakes(
     has_mask: &dyn Fn(&str) -> bool,
 ) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
     let mut needs = sheet_remakes(p, sheet_id, download, has_mask);
-    for id in played_compounds(p, sheet_id) {
+    let masked = |id: &TimelineId| {
+        let compound = p.compound(*id);
+        compound.is_some_and(|k| k.sheet.tracks.may_be_masked())
+    };
+    for id in played_compounds(p, sheet_id).into_iter().filter(masked) {
         let mut inside = p.clone();
         if ops::compound::open_alone(&mut inside, id).is_ok() {
             let (clicks, tracks) =
@@ -1222,7 +1222,10 @@ pub(super) fn sheet_remakes(
 ) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
     let mut needs = Vec::new();
     let mut tracks = Vec::new();
-    let clips = p.tracks(sheet_id).every_clip().filter(|c| c.enabled);
+    let tracks_of = p.tracks(sheet_id);
+    let clips = tracks_of.masked().into_iter();
+    let clips = clips.filter_map(|at| tracks_of.at(at.track).row(at.layer)?.get(at.clip));
+    let clips = clips.filter(|c| c.enabled);
     for c in clips {
         let Some(whole) = c.picture.as_ref().and_then(|v| v.grade.as_ref()) else {
             continue;
@@ -1231,17 +1234,10 @@ pub(super) fn sheet_remakes(
         for (i, g) in layers.enumerate() {
             let of = lookup::grade::GradeOf::Clip(c.id, i + 1);
             for (k, d) in g.nodes.iter().enumerate() {
-                let Some(stored) = &d.magic_mask else {
+                let Some(mask) = &d.magic_mask else {
                     continue;
                 };
                 let on = (&of, k as u32 + 1);
-                let names = mask_names(p, sheet_id, on, stored).unwrap_or_default();
-                let mut mask = stored.clone();
-                mask.maps = (mask.maps.into_iter().zip(names))
-                    .filter(|(m, v)| m.name == *v)
-                    .map(|(m, _)| m)
-                    .collect();
-                let mask = &mask;
                 let mut froms: Vec<i64> = (mask.maps.iter())
                     .filter(|m| !has_mask(&m.name))
                     .filter_map(|m| m.from)
