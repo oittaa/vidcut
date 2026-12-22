@@ -197,12 +197,12 @@ fn the_folder_notice_names_the_files_skipped() {
 
 fn request(method: &str, params: Value) -> Request {
     let call = json!({"method": method, "params": params});
-    Envelope::from_json(call).unwrap().request
+    vidcut_json::envelope_from_json(call).unwrap().request
 }
 
 #[test]
 fn time_words_binds_playhead_in_a_cue_reference() {
-    let env = Envelope::from_json(json!({
+    let env = vidcut_json::envelope_from_json(json!({
         "method": "subtitles.time_words",
         "params": {"cues": "S1@playhead"}
     }))
@@ -401,9 +401,10 @@ impl Renderer for NoRenderer {
 fn call(h: &Handle, method: &str, params: Value) -> Value {
     let request: Request = serde_json::from_value(json!({ "method": method, "params": params }))
         .expect("valid request");
-    h.call(Envelope::new(request), Origin::Ipc, None, &mut |_| true)
-        .expect("request succeeded")
-        .result_public_json()
+    let resp = h
+        .call(Envelope::new(request), Origin::Ipc, None, &mut |_| true)
+        .expect("request succeeded");
+    vidcut_json::response_result_public_json(&resp)
 }
 
 fn start_nested_live(
@@ -591,17 +592,13 @@ fn gui_layout_dry_run_toggles_and_missing_delete_fail_cleanly() {
         locked: Some(true),
     }));
     e1.dry_run = true;
-    let r1 = handle
-        .call(e1, Origin::Ipc, None, &mut |_| true)
-        .unwrap()
-        .result_public_json();
+    let r1_resp = handle.call(e1, Origin::Ipc, None, &mut |_| true).unwrap();
+    let r1 = vidcut_json::response_result_public_json(&r1_resp);
     assert_eq!(r1["locked"], json!(true));
     let mut e2 = Envelope::new(Request::Window(WindowCommand::GuiLayoutReset {}));
     e2.dry_run = true;
-    let r2 = handle
-        .call(e2, Origin::Ipc, None, &mut |_| true)
-        .unwrap()
-        .result_public_json();
+    let r2_resp = handle.call(e2, Origin::Ipc, None, &mut |_| true).unwrap();
+    let r2 = vidcut_json::response_result_public_json(&r2_resp);
     assert_eq!(r2["reset"], json!(true));
     let missing = Request::Window(WindowCommand::GuiLayoutDelete {
         name: "missing_layout_999".into(),
@@ -738,10 +735,10 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
         pinned: Some(true),
     }));
     pin_env.dry_run = true;
-    let pin_res = handle
+    let pin_resp = handle
         .call(pin_env, Origin::Ipc, None, &mut |_| true)
-        .unwrap()
-        .result_public_json();
+        .unwrap();
+    let pin_res = vidcut_json::response_result_public_json(&pin_resp);
     assert_eq!(pin_res, json!({ "pinned": true, "clip": c1 }));
     handle.shutdown();
     thread.join().unwrap();

@@ -16,7 +16,11 @@ pub(super) fn print(r: &Response, answer: &SubtitlesAnswer) {
         SubtitlesAnswer::Retime(a) => retime(r, a),
         other => println!(
             "{}",
-            serde_json::to_string_pretty(&other.to_public_json(&r.track_names)).unwrap_or_default()
+            serde_json::to_string_pretty(&vidcut_json::answer_to_public_json(
+                &vidcut_commands::Answer::Subtitles(other.clone()),
+                &r.track_names
+            ))
+            .unwrap_or_default()
         ),
     }
 }

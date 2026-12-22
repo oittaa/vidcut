@@ -5382,6 +5382,7 @@ dependencies = [
  "vidcut-commands",
  "vidcut-edit",
  "vidcut-engine",
+ "vidcut-json",
  "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
@@ -5520,6 +5521,7 @@ dependencies = [
  "vidcut-base",
  "vidcut-commands",
  "vidcut-interop",
+ "vidcut-json",
  "vidcut-plan",
  "vidcut-project",
  "vidcut-settings",
@@ -5548,6 +5550,7 @@ dependencies = [
  "vidcut-edit",
  "vidcut-export",
  "vidcut-interop",
+ "vidcut-json",
  "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
@@ -5594,11 +5597,25 @@ dependencies = [
  "vidcut-base",
  "vidcut-commands",
  "vidcut-edit",
+ "vidcut-json",
  "vidcut-plan",
  "vidcut-project",
  "vidcut-settings",
  "vidcut-system",
  "zip",
+]
+
+[[package]]
+name = "vidcut-json"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "vidcut-base",
+ "vidcut-commands",
+ "vidcut-project",
+ "vidcut-settings",
 ]
 
 [[package]]
@@ -5657,6 +5674,7 @@ dependencies = [
  "vidcut-commands",
  "vidcut-edit",
  "vidcut-interop",
+ "vidcut-json",
  "vidcut-project",
  "vidcut-settings",
  "vidcut-system",
@@ -5800,6 +5818,7 @@ dependencies = [
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-engine",
+ "vidcut-json",
  "vidcut-log",
  "vidcut-project",
  "vidcut-settings",

@@ -95,8 +95,11 @@ pub(super) fn print(method: &str, r: &Response, answer: &TimelineAnswer) {
         | TimelineAnswer::TapeMarksClear
         | TimelineAnswer::Index(_) => println!(
             "{}",
-            serde_json::to_string_pretty(&answer.to_public_json(&r.track_names))
-                .unwrap_or_default()
+            serde_json::to_string_pretty(&vidcut_json::answer_to_public_json(
+                &vidcut_commands::Answer::Timeline(answer.clone()),
+                &r.track_names
+            ))
+            .unwrap_or_default()
         ),
     }
 }

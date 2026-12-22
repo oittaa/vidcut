@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use vidcut_base::{Error, Result};
+use serde_json::Value;
+use vidcut_base::Error;
 use vidcut_project::export::color::ColorChoice;
 use vidcut_project::export::metadata::MetadataChoice;
 use vidcut_project::export::notes::{
@@ -13,7 +13,6 @@ use vidcut_project::export::{Copied, DataBurnIn, ExportSettings, HdrMetadata, Hd
 use vidcut_project::model::{RenderJob, RenderJobId, RenderStatus, TimelineId};
 use vidcut_project::shared::SharedVec;
 
-use super::json_err;
 use crate::types::{JobId, JobKind};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -527,90 +526,5 @@ impl ExportAnswer {
                 | Self::RenderClearStatus
                 | Self::RenderEnded
         )
-    }
-
-    pub fn to_ipc_json(&self) -> Value {
-        match self {
-            Self::Plan(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Start(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::RenderAdd(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::RenderUpdate(RenderUpdateAnswer::Updated) => Value::Null,
-            Self::RenderUpdate(RenderUpdateAnswer::Existing { existing }) => {
-                json!({ "existing": existing })
-            }
-            Self::RenderList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::RenderStart(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::RenderRemove(a) | Self::RenderClear(a) => {
-                serde_json::to_value(a).unwrap_or_default()
-            }
-            Self::RenderMove | Self::RenderRename | Self::RenderClearStatus | Self::RenderEnded => {
-                Value::Null
-            }
-            Self::JobsList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::JobsGet(a)
-            | Self::JobsCancel(a)
-            | Self::JobsPause(a)
-            | Self::JobsResume(a)
-            | Self::JobsRewind(a)
-            | Self::JobsWait(a) => serde_json::to_value(a).unwrap_or_default(),
-        }
-    }
-
-    pub fn to_public_json(&self) -> Value {
-        self.to_ipc_json()
-    }
-
-    pub fn from_ipc_json(method: &str, value: Value) -> Result<Self> {
-        Ok(match method {
-            "export.plan" => Self::Plan(Box::new(serde_json::from_value(value).map_err(json_err)?)),
-            "export.start" => {
-                Self::Start(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "render.add" => Self::RenderAdd(serde_json::from_value(value).map_err(json_err)?),
-            "render.update" => {
-                if value.is_null() {
-                    Self::RenderUpdate(RenderUpdateAnswer::Updated)
-                } else {
-                    #[derive(Deserialize)]
-                    struct Existing {
-                        existing: Vec<PathBuf>,
-                    }
-                    let e: Existing = serde_json::from_value(value).map_err(json_err)?;
-                    Self::RenderUpdate(RenderUpdateAnswer::Existing {
-                        existing: e.existing,
-                    })
-                }
-            }
-            "render.list" => Self::RenderList(serde_json::from_value(value).map_err(json_err)?),
-            "render.start" => Self::RenderStart(serde_json::from_value(value).map_err(json_err)?),
-            "render.remove" => Self::RenderRemove(serde_json::from_value(value).map_err(json_err)?),
-            "render.move" => Self::RenderMove,
-            "render.rename" => Self::RenderRename,
-            "render.clear" => Self::RenderClear(serde_json::from_value(value).map_err(json_err)?),
-            "render.clear_status" => Self::RenderClearStatus,
-            "render.ended" => Self::RenderEnded,
-            "jobs.list" => Self::JobsList(serde_json::from_value(value).map_err(json_err)?),
-            "jobs.get" => Self::JobsGet(Box::new(serde_json::from_value(value).map_err(json_err)?)),
-            "jobs.cancel" => {
-                Self::JobsCancel(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "jobs.pause" => {
-                Self::JobsPause(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "jobs.resume" => {
-                Self::JobsResume(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "jobs.rewind" => {
-                Self::JobsRewind(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "jobs.wait" => {
-                Self::JobsWait(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            other => {
-                return Err(Error::internal(format!(
-                    "unknown export answer for {other}"
-                )));
-            }
-        })
     }
 }

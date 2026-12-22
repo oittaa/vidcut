@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
     Answer, ColorAnswer, Envelope, ExportAnswer, ExportMediaResult, ExportNote, ExportStartAnswer,
@@ -716,23 +716,7 @@ pub(crate) fn describe_plugins(
 }
 
 pub fn schema(method: Option<&str>) -> Result<Value> {
-    let root = vidcut_commands::protocol_schema();
-    let Some(method) = method else {
-        return Ok(root.clone());
-    };
-    let variant = root
-        .get("oneOf")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|v| vidcut_commands::method_names(v).contains(&method))
-        .ok_or_else(|| Error::not_found(format!("unknown method {method:?}")))?;
-    Ok(json!({
-        "method": method,
-        "description": variant.get("description"),
-        "params": variant["properties"].get("params"),
-        "$defs": root.get("$defs"),
-    }))
+    vidcut_json::schema_for_method(method)
 }
 
 fn display_gpus() -> Vec<String> {

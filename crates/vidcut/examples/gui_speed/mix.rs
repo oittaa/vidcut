@@ -39,7 +39,7 @@ impl Mix {
                 0,
                 |_| Ok(()),
             )
-            .map(|done| done.result_public_json())
+            .map(|done| vidcut_json::response_result_public_json(&done))
             .map_err(|e| anyhow!("{method}: {}", e.message))
     }
 

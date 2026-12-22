@@ -1,0 +1,19 @@
+[package]
+name = "vidcut-json"
+description = "The JSON edge of vidcut: reads commands, reads and writes answers, and gives the schema"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+vidcut-base.workspace = true
+vidcut-project.workspace = true
+vidcut-settings.workspace = true
+vidcut-commands.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+
+[lints]
+workspace = true

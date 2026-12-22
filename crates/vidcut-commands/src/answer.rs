@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use vidcut_base::{Error, Result};
 use vidcut_project::model::{AnyTrackId, SubtitleTrackId, TrackId};
 
 pub mod color;
@@ -102,138 +100,6 @@ impl Answer {
             || matches!(self, Self::Window(w) if w.is_null())
     }
 
-    pub fn to_public_json(&self, names: &TrackNames) -> Value {
-        match self {
-            Self::Color(c) => c.to_public_json(),
-            Self::Edit(e) => e.to_public_json(names),
-            Self::Export(e) => e.to_public_json(),
-            Self::Media(m) => m.to_public_json(names),
-            Self::Picture(p) => p.to_public_json(names),
-            Self::Sound(s) => s.to_public_json(names),
-            Self::Project(p) => p.to_public_json(names),
-            Self::Subtitles(s) => s.to_public_json(names),
-            Self::Timeline(t) => t.to_public_json(names),
-            Self::Window(w) => w.to_public_json(names),
-        }
-    }
-
-    pub fn to_ipc_json(&self) -> Value {
-        match self {
-            Self::Color(c) => c.to_ipc_json(),
-            Self::Edit(e) => e.to_ipc_json(),
-            Self::Export(e) => e.to_ipc_json(),
-            Self::Media(m) => m.to_ipc_json(),
-            Self::Picture(p) => p.to_ipc_json(),
-            Self::Sound(s) => s.to_ipc_json(),
-            Self::Project(p) => p.to_ipc_json(),
-            Self::Subtitles(s) => s.to_ipc_json(),
-            Self::Timeline(t) => t.to_ipc_json(),
-            Self::Window(w) => w.to_ipc_json(),
-        }
-    }
-
-    pub fn from_ipc_json(method: &str, value: Value) -> Result<Self> {
-        if color::is_color_method(method) {
-            return ColorAnswer::from_ipc_json(method, value).map(Self::Color);
-        }
-        if matches!(
-            method,
-            "export.plan"
-                | "export.start"
-                | "render.add"
-                | "render.update"
-                | "render.list"
-                | "render.start"
-                | "render.remove"
-                | "render.move"
-                | "render.rename"
-                | "render.clear"
-                | "render.clear_status"
-                | "render.ended"
-                | "jobs.list"
-                | "jobs.get"
-                | "jobs.cancel"
-                | "jobs.pause"
-                | "jobs.resume"
-                | "jobs.rewind"
-                | "jobs.wait"
-        ) {
-            return ExportAnswer::from_ipc_json(method, value).map(Self::Export);
-        }
-        if matches!(
-            method,
-            "speakers.list"
-                | "speakers.set"
-                | "speakers.join"
-                | "speakers.link"
-                | "speakers.assign"
-                | "speakers.match"
-                | "speakers.reset"
-                | "bus.list"
-                | "bus.add"
-                | "bus.set"
-                | "bus.remove"
-                | "send.add"
-                | "send.set"
-                | "send.remove"
-                | "automation.list"
-                | "automation.button"
-                | "automation.add"
-                | "automation.set"
-                | "automation.remove"
-                | "automation.nudge"
-                | "automation.trim"
-                | "automation.draw"
-                | "automation.copy"
-                | "automation.cut"
-                | "automation.paste"
-                | "automation.record"
-                | "automation.clear"
-                | "vca.list"
-                | "vca.assign"
-                | "vca.set"
-                | "dynamics.presets.list"
-                | "dynamics.presets.save"
-                | "dynamics.presets.delete"
-                | "mixer.preview"
-                | "loudness.get"
-                | "loudness.set"
-                | "loudness.reset"
-        ) {
-            return SoundAnswer::from_ipc_json(method, value).map(Self::Sound);
-        }
-        if edit::is_edit_method(method) {
-            return EditAnswer::from_ipc_json(method, value).map(Self::Edit);
-        }
-        if picture::is_picture_method(method) {
-            return PictureAnswer::from_ipc_json(method, value).map(Self::Picture);
-        }
-        if project::is_project_method(method) {
-            return ProjectAnswer::from_ipc_json(method, value).map(Self::Project);
-        }
-        if let Some(sub) = method.strip_prefix("subtitles.") {
-            return SubtitlesAnswer::from_ipc_json(sub, value).map(Self::Subtitles);
-        }
-        if let Some(res) = MediaAnswer::from_ipc_json(method, value.clone()) {
-            return res.map(Self::Media);
-        }
-        if method.starts_with("multicam.")
-            || method.starts_with("tape.marks.")
-            || method.starts_with("timeline.")
-            || method.starts_with("track.")
-            || method.starts_with("marks.")
-            || method.starts_with("index.layouts.")
-            || method.starts_with("markers.")
-            || method.starts_with("selection.")
-        {
-            return TimelineAnswer::from_ipc_json(method, value).map(Self::Timeline);
-        }
-        if window::is_window_method(method) {
-            return WindowAnswer::from_ipc_json(method, value).map(Self::Window);
-        }
-        Err(Error::internal(format!("unknown method {method}")))
-    }
-
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::Edit(e) => e.warning_messages(),
@@ -274,8 +140,4 @@ impl Answer {
             _ => Vec::new(),
         }
     }
-}
-
-pub(crate) fn json_err(e: serde_json::Error) -> Error {
-    Error::internal(e.to_string())
 }

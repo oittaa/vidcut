@@ -51,13 +51,19 @@ pub(super) fn print(method: &str, r: &Response, answer: &PictureAnswer) {
         }
         PictureAnswer::TitlesAdd(a) => print_json(&titles_add_json(a, r)),
         other => {
-            print_json(&other.to_public_json(&r.track_names));
+            print_json(&vidcut_json::answer_to_public_json(
+                &vidcut_commands::Answer::Picture(other.clone()),
+                &r.track_names,
+            ));
         }
     }
 }
 
 fn titles_add_json(a: &ClipOnTrackAnswer, r: &Response) -> Value {
-    PictureAnswer::TitlesAdd(*a).to_public_json(&r.track_names)
+    vidcut_json::answer_to_public_json(
+        &vidcut_commands::Answer::Picture(PictureAnswer::TitlesAdd(*a)),
+        &r.track_names,
+    )
 }
 
 fn print_json(v: &Value) {

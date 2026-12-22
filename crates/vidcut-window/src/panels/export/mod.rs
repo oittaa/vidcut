@@ -1340,7 +1340,14 @@ impl ExportUi {
         {
             self.encodable_ask = None;
             match r {
-                Ok(r) => self.encodable = r.result.to_public_json(&r.track_names),
+                Ok(r) => {
+                    self.encodable = match r.result {
+                        vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::EncodersList(a),
+                        ) => serde_json::to_value(a).unwrap_or_default(),
+                        _ => Value::Null,
+                    };
+                }
                 Err(e) => out.say = Some(format!("encoders: {}", e.message)),
             }
         }
@@ -2073,7 +2080,15 @@ impl ExportUi {
             && let Some(r) = ask.take()
         {
             d.plan = None;
-            d.plan_result = Some(r.map(|r| r.result_public_json()).map_err(|e| e.message));
+            d.plan_result = Some(
+                r.map(|r| match r.result {
+                    vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Plan(p)) => {
+                        serde_json::to_value(p).unwrap_or_default()
+                    }
+                    _ => Value::Null,
+                })
+                .map_err(|e| e.message),
+            );
         }
         if d.plan.is_some() {
             return;
@@ -5252,10 +5267,9 @@ mod tests {
     use crate::bridge::{JobId, JobInfo};
 
     fn job() -> JobInfo {
-        let req =
-            vidcut_commands::Envelope::from_rpc("export.start", Some(r#"{"output":"out.mp4"}"#))
-                .unwrap()
-                .request;
+        let req = vidcut_json::envelope_from_rpc("export.start", Some(r#"{"output":"out.mp4"}"#))
+            .unwrap()
+            .request;
         JobInfo::new(JobId::new(1), "gui", req)
     }
 

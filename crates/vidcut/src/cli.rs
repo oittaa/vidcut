@@ -6,10 +6,8 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use vidcut_base::{Error, Result};
-use vidcut_commands::{
-    Client, ClientKind, Envelope, ProjectCommand, Request, method_names, protocol_schema,
-    resolve_ref,
-};
+use vidcut_commands::{Client, ClientKind, Envelope, ProjectCommand, Request};
+use vidcut_json::{method_names, protocol_schema, resolve_ref};
 
 const POSITIONAL: &[(&str, &[&str])] = &[
     ("keys.list", &["key"]),
@@ -1633,7 +1631,7 @@ impl Cli {
                     serde_json::from_str::<&RawValue>(p)
                         .map_err(|e| Error::usage(format!("params: {e}")))?;
                 }
-                let mut env = Envelope::from_rpc(method, params.map(String::as_str))?;
+                let mut env = vidcut_json::envelope_from_rpc(method, params.map(String::as_str))?;
                 env.if_rev = env.if_rev.or(self.if_rev);
                 env.dry_run |= self.dry_run;
                 env.client.get_or_insert_with(|| self.client());
@@ -1658,7 +1656,7 @@ impl Cli {
                     .cloned()
                     .collect();
                 let patch = vidcut_settings::preferences::PreferencesPatch::from_pairs(&values)?;
-                Request::from_parts("preferences.set", Some(json!(patch)))?
+                vidcut_json::request_from_parts("preferences.set", Some(json!(patch)))?
             }
             _ => {
                 let name = names
@@ -1681,7 +1679,7 @@ impl Cli {
                         .map_err(|e| Error::usage(format!("stdin: {e}")))?;
                     params.insert("key".into(), Value::String(key.trim().to_string()));
                 }
-                Request::from_parts(&method.name, Some(Value::Object(params)))?
+                vidcut_json::request_from_parts(&method.name, Some(Value::Object(params)))?
             }
         };
         Ok(Some(Action::Run(Box::new(self.envelope(request)?))))
@@ -1867,7 +1865,7 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
     values
         .into_iter()
         .map(|(i, raw)| {
-            let e = raw.get().parse::<Envelope>().map_err(|e| {
+            let e = vidcut_json::envelope_from_str(raw.get()).map_err(|e| {
                 Error::new(e.code, format!("{file} entry {}: {}", i + 1, e.message))
             })?;
             if e.if_rev.is_some() || e.dry_run {

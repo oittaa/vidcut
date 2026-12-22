@@ -62,7 +62,11 @@ pub(super) fn print(method: &str, r: &Response, answer: &ExportAnswer) {
         }
         ExportAnswer::RenderList(_) | ExportAnswer::RenderStart(_) => println!(
             "{}",
-            serde_json::to_string_pretty(&answer.to_public_json()).unwrap_or_default()
+            serde_json::to_string_pretty(&vidcut_json::answer_to_public_json(
+                &vidcut_commands::Answer::Export(answer.clone()),
+                &r.track_names
+            ))
+            .unwrap_or_default()
         ),
         ExportAnswer::JobsList(jobs) => {
             if jobs.is_empty() {

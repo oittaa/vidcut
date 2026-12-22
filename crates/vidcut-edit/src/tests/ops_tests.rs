@@ -1194,7 +1194,7 @@ fn edit_gap_delete_ripples_only_tracks_with_sync_lock_on() {
         "track.set",
         json!({"track": "A2", "sync_lock": true, "auto_select": false}),
     ));
-    let env = vidcut_commands::Envelope::from_json(req(
+    let env = vidcut_json::envelope_from_json(req(
         "edit.delete_range",
         json!({"range": "50f..100f", "across": true, "track": "V1"}),
     ))
@@ -1206,7 +1206,10 @@ fn edit_gap_delete_ripples_only_tracks_with_sync_lock_on() {
     assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (50, 100)]);
     assert_eq!(spans_of(&f, "V2"), vec![(0, 150)]);
     assert_eq!(spans_of(&f, "A2"), vec![(0, 50), (50, 100)]);
-    assert_eq!(out.result_public_json()["playhead"], json!(70));
+    assert_eq!(
+        vidcut_json::response_result_public_json(&out)["playhead"],
+        json!(70)
+    );
 }
 
 #[test]

@@ -287,38 +287,6 @@ impl JobInfo {
         }
         active
     }
-
-    pub fn report(&self) -> JobReport {
-        JobReport {
-            id: self.id,
-            kind: self.kind,
-            title: self.title.clone(),
-            origin: self.origin.to_string(),
-            params: self.params.params_json(),
-            state: self.state,
-            outputs: self.outputs.clone(),
-            output: self.output,
-            frames: self.frames,
-            total: self.total,
-            pass: self.pass,
-            passes: self.passes,
-            measuring: self.measuring,
-            stage: self.stage,
-            progress: self.progress,
-            elapsed: self.elapsed,
-            eta: self.eta,
-            started: self.started,
-            finished: self.finished,
-            result: self.result.as_deref().map(Response::result_public_json),
-            error: self.error.clone(),
-            details: self.details.clone(),
-            render: self.render,
-            timeline: self.timeline,
-            range: self.range,
-            rewindable: self.rewindable,
-            notes: self.notes.clone(),
-        }
-    }
 }
 
 #[cfg(test)]

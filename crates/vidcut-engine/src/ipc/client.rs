@@ -120,7 +120,7 @@ fn read_answer(
             }
             continue;
         }
-        return Response::from_ipc_json(method, v["result"].clone())
+        return vidcut_json::response_from_ipc_json(method, v["result"].clone())
             .map_err(|e| Error::internal(format!("bad reply from the vidcut GUI: {e}")));
     }
 }

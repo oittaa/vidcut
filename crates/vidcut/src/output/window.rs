@@ -129,7 +129,11 @@ pub(super) fn print(method: &str, r: &Response, answer: &WindowAnswer) {
         | WindowAnswer::GuiKeyframes(s) => print_gui_state(s, &r.track_names),
         other => println!(
             "{}",
-            serde_json::to_string_pretty(&other.to_public_json(&r.track_names)).unwrap_or_default()
+            serde_json::to_string_pretty(&vidcut_json::answer_to_public_json(
+                &vidcut_commands::Answer::Window(other.clone()),
+                &r.track_names
+            ))
+            .unwrap_or_default()
         ),
     }
 }

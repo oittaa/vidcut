@@ -2,7 +2,6 @@ use crate::test_support::{FakeEnv, media_info, track};
 use serde_json::Value;
 use serde_json::json;
 use std::path::PathBuf;
-use vidcut_commands::Envelope;
 use vidcut_edit::editor::Editor;
 use vidcut_edit::multicam::*;
 use vidcut_interop::otio::{Locations, export, import};
@@ -19,10 +18,10 @@ use vidcut_project::model::{AudioInfo, MediaTags, Settings, StartTimecode, Strea
 use vidcut_project::time::Rational;
 
 fn ok(ed: &mut Editor, env: &FakeEnv, method: &str, params: Value) -> Value {
-    let req = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
-    env.apply_with_env(ed, req, None)
-        .unwrap()
-        .result_public_json()
+    let req =
+        vidcut_json::envelope_from_json(json!({ "method": method, "params": params })).unwrap();
+    let resp = env.apply_with_env(ed, req, None).unwrap();
+    vidcut_json::response_result_public_json(&resp)
 }
 
 fn add_file(ed: &mut Editor, env: &FakeEnv, path: &str) -> MediaId {

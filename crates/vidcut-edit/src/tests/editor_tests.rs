@@ -7,11 +7,10 @@ use vidcut_project::model::ClipId;
 fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let t1 = f.editor.project().open_id().unwrap();
-    let make = Envelope::from_json(json!({
+    let make = vidcut_json::envelope_from_json(json!({
         "method": "timeline.new",
         "params": { "name": "Source" }
     }))
@@ -22,7 +21,7 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
         .unwrap();
     let t2 = f.editor.project().open_id().unwrap();
     let c = f.append("m1", 0, 30);
-    let back = Envelope::from_json(json!({
+    let back = vidcut_json::envelope_from_json(json!({
         "method": "timeline.open",
         "params": { "timeline": t1 }
     }))
@@ -32,7 +31,7 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
         .apply(back, &f.env.settings(), None, 0, |_| Ok(()))
         .unwrap();
 
-    let copy = Envelope::from_json(json!({
+    let copy = vidcut_json::envelope_from_json(json!({
         "method": "edit.copy",
         "params": { "clips": [c], "timeline": t2 }
     }))
@@ -42,7 +41,7 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
         .apply(copy, &f.env.settings(), None, 0, |_| Ok(()))
         .unwrap();
     assert_eq!(
-        copied.result_public_json()["clips"]
+        vidcut_json::response_result_public_json(&copied)["clips"]
             .as_array()
             .unwrap()
             .len(),
@@ -55,11 +54,10 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
 fn media_marks_on_timeline_undo_and_sync_nested() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let t1 = f.editor.project().open_id().unwrap();
-    let make = Envelope::from_json(json!({
+    let make = vidcut_json::envelope_from_json(json!({
         "method": "timeline.new",
         "params": { "name": "Source" }
     }))
@@ -70,7 +68,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
         .unwrap();
     let t2 = f.editor.project().open_id().unwrap();
     let _ = f.append("m1", 0, 60);
-    let back = Envelope::from_json(json!({
+    let back = vidcut_json::envelope_from_json(json!({
         "method": "timeline.open",
         "params": { "timeline": t1 }
     }))
@@ -80,7 +78,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
         .apply(back, &f.env.settings(), None, 0, |_| Ok(()))
         .unwrap();
 
-    let set = Envelope::from_json(json!({
+    let set = vidcut_json::envelope_from_json(json!({
         "method": "media.marks.set",
         "params": { "timeline": t2, "in": "10f", "out": "40f" }
     }))
@@ -93,7 +91,8 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (10, 40));
 
-    let undo = Envelope::from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
+    let undo =
+        vidcut_json::envelope_from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
     let _ = f
         .editor
         .apply(undo, &f.env.settings(), None, 0, |_| Ok(()))
@@ -102,7 +101,8 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (0, 60));
 
-    let redo = Envelope::from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
+    let redo =
+        vidcut_json::envelope_from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
     let _ = f
         .editor
         .apply(redo, &f.env.settings(), None, 0, |_| Ok(()))
@@ -111,7 +111,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (10, 40));
 
-    let clear = Envelope::from_json(json!({
+    let clear = vidcut_json::envelope_from_json(json!({
         "method": "media.marks.clear",
         "params": { "timeline": t2 }
     }))
@@ -129,11 +129,10 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
 fn edit_paste_exact_tracks_ignores_auto_select_off() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let c = f.append("m1", 0, 30);
-    let add = Envelope::from_json(json!({
+    let add = vidcut_json::envelope_from_json(json!({
         "method": "track.add",
         "params": { "kind": "video" }
     }))
@@ -142,7 +141,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
         .editor
         .apply(add, &f.env.settings(), None, 0, |_| Ok(()))
         .unwrap();
-    let off = Envelope::from_json(json!({
+    let off = vidcut_json::envelope_from_json(json!({
         "method": "track.set",
         "params": { "track": "V2", "auto_select": false }
     }))
@@ -152,19 +151,18 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
         .apply(off, &f.env.settings(), None, 0, |_| Ok(()))
         .unwrap();
 
-    let copy = Envelope::from_json(json!({
+    let copy = vidcut_json::envelope_from_json(json!({
         "method": "edit.copy",
         "params": { "clips": [c] }
     }))
     .unwrap();
-    let mut clips = f
+    let copy_resp = f
         .editor
         .apply(copy, &f.env.settings(), None, 0, |_| Ok(()))
-        .unwrap()
-        .result_public_json()["clips"]
-        .clone();
+        .unwrap();
+    let mut clips = vidcut_json::response_result_public_json(&copy_resp)["clips"].clone();
     clips[0]["track"] = json!("V2");
-    let paste = Envelope::from_json(json!({
+    let paste = vidcut_json::envelope_from_json(json!({
         "method": "edit.paste",
         "params": {
             "clips": [clips[0].clone()],
@@ -178,7 +176,8 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
         .editor
         .apply(paste, &f.env.settings(), None, 0, |_| Ok(()))
         .unwrap();
-    let id = ClipId::deserialize(&pasted.result_public_json()["clips"][0]).unwrap();
+    let id = ClipId::deserialize(&vidcut_json::response_result_public_json(&pasted)["clips"][0])
+        .unwrap();
     let (ti, _) = f.editor.project().find_clip(&f.sheet(), id).unwrap();
     assert_eq!(f.editor.project().tracks(&f.sheet()).at(ti).place(), "V2");
 }
@@ -291,12 +290,11 @@ fn edit_paste_with_at_and_duration_trims_to_range() {
 fn edit_cut_range_across_respects_position_lock_and_lift() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, false)]);
     f.append("m1", 0, 60);
     f.ok(json!({ "method": "project.set", "params": { "position_lock": true } }));
-    let req = Envelope::from_json(json!({
+    let req = vidcut_json::envelope_from_json(json!({
         "method": "edit.cut",
         "params": { "range": "10f..30f", "auto_select": true, "across": true }
     }))
@@ -305,7 +303,11 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
         .editor
         .apply(req, &f.env.settings(), Some(50), 0, |_| Ok(()))
         .unwrap();
-    assert!(cut.result_public_json().get("playhead").is_none());
+    assert!(
+        vidcut_json::response_result_public_json(&cut)
+            .get("playhead")
+            .is_none()
+    );
     let v1: Vec<(i64, i64)> = crate::test_support::track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
         .clips
@@ -316,7 +318,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
 
     let mut f2 = Fixture::new(&[(10.0, false)]);
     f2.append("m1", 0, 60);
-    let req = Envelope::from_json(json!({
+    let req = vidcut_json::envelope_from_json(json!({
         "method": "edit.cut",
         "params": {
             "range": "10f..30f",
@@ -330,7 +332,11 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
         .editor
         .apply(req, &f2.env.settings(), Some(50), 0, |_| Ok(()))
         .unwrap();
-    assert!(cut.result_public_json().get("playhead").is_none());
+    assert!(
+        vidcut_json::response_result_public_json(&cut)
+            .get("playhead")
+            .is_none()
+    );
     let v1: Vec<(i64, i64)> = crate::test_support::track(f2.editor.project(), &f2.sheet(), "V1")
         .unwrap()
         .clips
@@ -344,13 +350,12 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
 fn project_and_timeline_resize_filter_round_trip() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_commands::Envelope;
     use vidcut_project::model::ResizeFilter;
 
     let mut f = Fixture::new(&[(4.0, false)]);
     let _ = f.append("m1", 0, 30);
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Sharper);
-    let set_proj = Envelope::from_json(json!({
+    let set_proj = vidcut_json::envelope_from_json(json!({
         "method": "project.set",
         "params": { "resize_filter": "lanczos" }
     }))
@@ -362,7 +367,7 @@ fn project_and_timeline_resize_filter_round_trip() {
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Lanczos);
     let plan = vidcut_plan::render::flatten_video(f.editor.project(), &f.sheet(), 0, 1).unwrap();
     assert_eq!(plan.resize_filter, ResizeFilter::Lanczos);
-    let new_tl = Envelope::from_json(json!({
+    let new_tl = vidcut_json::envelope_from_json(json!({
         "method": "timeline.new",
         "params": { "name": "BoxTL", "own": { "resize_filter": "box" } }
     }))
@@ -381,12 +386,12 @@ fn project_and_timeline_resize_filter_round_trip() {
 fn offline_ref_link_offset_lock_undo_and_unlink() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_commands::Envelope;
     use vidcut_project::model::OfflineRef;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let send = |f: &mut Fixture, method: &str, params: serde_json::Value| {
-        let req = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
+        let req =
+            vidcut_json::envelope_from_json(json!({ "method": method, "params": params })).unwrap();
         f.env.apply_with_env(&mut f.editor, req, None)
     };
     send(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
@@ -421,7 +426,7 @@ fn offline_ref_link_offset_lock_undo_and_unlink() {
     assert!(f.editor.project().offline_ref().unwrap().offset_locked);
 
     let got = send(&mut f, "timeline.get", json!({})).unwrap();
-    let got_json = got.result.to_public_json(&got.track_names);
+    let got_json = vidcut_json::answer_to_public_json(&got.result, &got.track_names);
     assert_eq!(got_json["offline_ref"]["media"], json!("m1"));
     assert_eq!(got_json["offline_ref"]["offset"], json!(15));
     assert_eq!(got_json["offline_ref"]["offset_locked"], json!(true));
@@ -467,9 +472,9 @@ fn offline_ref_frame_aligns_timecode_and_offset() {
 #[test]
 fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     use serde_json::json;
-    use vidcut_commands::{Envelope, GuiPanel, OfflineCompare, Request, ScrollbarMode};
+    use vidcut_commands::{GuiPanel, OfflineCompare, Request, ScrollbarMode};
 
-    let tl = Envelope::from_json(json!({
+    let tl = vidcut_json::envelope_from_json(json!({
         "method": "gui.timeline",
         "params": { "scrollbar_mode": "filmstrip", "offline_compare": "difference" }
     }))
@@ -482,7 +487,7 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
         other => panic!("unexpected {other:?}"),
     }
 
-    let wf = Envelope::from_json(json!({
+    let wf = vidcut_json::envelope_from_json(json!({
         "method": "gui.timeline",
         "params": { "waveform_style": "tonal" }
     }))
@@ -497,7 +502,7 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
         other => panic!("unexpected {other:?}"),
     }
 
-    let off = Envelope::from_json(json!({
+    let off = vidcut_json::envelope_from_json(json!({
         "method": "gui.offline_ref",
         "params": { "compare": "mix", "position": 0.35, "invert": true }
     }))
@@ -515,7 +520,7 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
         other => panic!("unexpected {other:?}"),
     }
 
-    let show = Envelope::from_json(json!({
+    let show = vidcut_json::envelope_from_json(json!({
         "method": "gui.show",
         "params": { "panel": "offline" }
     }))
@@ -534,7 +539,7 @@ fn send_req(
     method: &str,
     params: serde_json::Value,
 ) -> vidcut_base::error::Result<vidcut_commands::Response> {
-    let req = vidcut_commands::Envelope::from_json(serde_json::json!({
+    let req = vidcut_json::envelope_from_json(serde_json::json!({
         "method": method,
         "params": params
     }))
@@ -552,7 +557,10 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     let open = f.editor.project().open_id().unwrap();
     send_req(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
     let info = send_req(&mut f, "media.get", json!({ "media": "m1" })).unwrap();
-    assert_eq!(info.result_public_json()["used_by"], json!([open]));
+    assert_eq!(
+        vidcut_json::response_result_public_json(&info)["used_by"],
+        json!([open])
+    );
 
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
     assert!(f.editor.project().files_used().contains(&m1));

@@ -264,7 +264,10 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
                 println!("{encoder:<w0$}  {pixel:<w1$}  {device:<w2$}  {ok}");
             }
         }
-        other => pretty(&other.to_public_json(&r.track_names)),
+        other => pretty(&vidcut_json::answer_to_public_json(
+            &vidcut_commands::Answer::Project(other.clone()),
+            &r.track_names,
+        )),
     }
 }
 
