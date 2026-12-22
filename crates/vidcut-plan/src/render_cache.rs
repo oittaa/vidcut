@@ -33,9 +33,9 @@ impl Look {
             false => (s.width, s.height),
         };
         let codec = match (chosen, s.use_proxies) {
-            (CacheCodec::Auto, true) => format!("proxy {}", serde_json::json!(proxies.1)),
+            (CacheCodec::Auto, true) => format!("proxy \"{}\"", proxies.1.id()),
             (CacheCodec::Auto, false) => "auto".to_string(),
-            (c, _) => serde_json::json!(c).to_string(),
+            (c, _) => format!("\"{}\"", c.id()),
         };
         Self {
             width,

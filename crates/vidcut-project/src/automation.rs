@@ -93,6 +93,13 @@ pub enum RecordMode {
 }
 
 impl RecordMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Write => "write",
+            Self::Trim => "trim",
+        }
+    }
+
     pub(crate) fn is_write(&self) -> bool {
         *self == Self::Write
     }
@@ -117,6 +124,17 @@ pub enum Touch {
 }
 
 impl Touch {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Latch => "latch",
+            Self::Snap => "snap",
+            Self::SnapLatch => "snap_latch",
+        }
+    }
+}
+
+impl Touch {
     pub(crate) fn is_off(&self) -> bool {
         *self == Self::Off
     }
@@ -135,6 +153,16 @@ pub enum OnStop {
     Hold,
     /// Return: the last value goes back to the line over the Glide Time.
     Return,
+}
+
+impl OnStop {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Event => "event",
+            Self::Hold => "hold",
+            Self::Return => "return",
+        }
+    }
 }
 
 impl OnStop {

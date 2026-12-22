@@ -114,6 +114,26 @@ impl CacheCodec {
             Self::Av1 => "AV1",
         }
     }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Float16 => "float16",
+            Self::ProresProxy => "prores_proxy",
+            Self::ProresLt => "prores_lt",
+            Self::Prores422 => "prores_422",
+            Self::ProresHq => "prores_hq",
+            Self::Prores4444 => "prores_4444",
+            Self::Prores4444Xq => "prores_4444_xq",
+            Self::DnxhrLb => "dnxhr_lb",
+            Self::DnxhrSq => "dnxhr_sq",
+            Self::DnxhrHq => "dnxhr_hq",
+            Self::DnxhrHqx => "dnxhr_hqx",
+            Self::Dnxhr444 => "dnxhr_444",
+            Self::Hevc => "hevc",
+            Self::Av1 => "av1",
+        }
+    }
 }
 
 impl Default for RenderCachePrefs {
@@ -158,6 +178,31 @@ pub enum ProxyCodec {
     Hevc,
     /// H.264: on a hardware encoder when there is one, else with x264.
     H264,
+}
+
+impl ProxyCodec {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Dnxhr => "dnxhr",
+            Self::Prores => "prores",
+            Self::Av1 => "av1",
+            Self::Hevc => "hevc",
+            Self::H264 => "h264",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "auto" => Some(Self::Auto),
+            "dnxhr" => Some(Self::Dnxhr),
+            "prores" => Some(Self::Prores),
+            "av1" => Some(Self::Av1),
+            "hevc" => Some(Self::Hevc),
+            "h264" => Some(Self::H264),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]

@@ -325,6 +325,16 @@ pub enum StabilizeMode {
 }
 
 impl StabilizeMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Perspective => "perspective",
+            Self::Similarity => "similarity",
+            Self::Translation => "translation",
+        }
+    }
+}
+
+impl StabilizeMode {
     pub const ALL: [Self; 3] = [Self::Perspective, Self::Similarity, Self::Translation];
 
     pub fn is_usual(&self) -> bool {
@@ -583,6 +593,15 @@ pub enum Ease {
 
 impl Ease {
     pub const ALL: [Ease; 4] = [Ease::Linear, Ease::EaseIn, Ease::EaseOut, Ease::EaseInOut];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::EaseIn => "ease_in",
+            Self::EaseOut => "ease_out",
+            Self::EaseInOut => "ease_in_out",
+        }
+    }
 
     pub fn is_linear(&self) -> bool {
         *self == Self::Linear
@@ -942,6 +961,43 @@ impl CompositeMode {
 
     pub fn is_normal(&self) -> bool {
         *self == Self::Normal
+    }
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Add => "add",
+            Self::Subtract => "subtract",
+            Self::Difference => "difference",
+            Self::Multiply => "multiply",
+            Self::Screen => "screen",
+            Self::Overlay => "overlay",
+            Self::Hardlight => "hardlight",
+            Self::Softlight => "softlight",
+            Self::Darken => "darken",
+            Self::Lighten => "lighten",
+            Self::ColorDodge => "color_dodge",
+            Self::ColorBurn => "color_burn",
+            Self::Exclusion => "exclusion",
+            Self::Hue => "hue",
+            Self::Saturation => "saturation",
+            Self::Color => "color",
+            Self::Luminosity => "luminosity",
+            Self::Divide => "divide",
+            Self::LinearDodge => "linear_dodge",
+            Self::LinearBurn => "linear_burn",
+            Self::LinearLight => "linear_light",
+            Self::VividLight => "vivid_light",
+            Self::PinLight => "pin_light",
+            Self::HardMix => "hard_mix",
+            Self::LighterColor => "lighter_color",
+            Self::DarkerColor => "darker_color",
+            Self::Foreground => "foreground",
+            Self::Alpha => "alpha",
+            Self::InvertedAlpha => "inverted_alpha",
+            Self::Lum => "lum",
+            Self::InvertedLum => "inverted_lum",
+        }
     }
 
     pub fn is_mask(self) -> bool {

@@ -1,11 +1,8 @@
 use std::collections::BTreeMap;
 
-use serde::Serialize;
-use serde_json::Value;
-
 use super::Words;
 use vidcut_commands::{
-    AnyTrackRef, ClipRef, CueRef, OneOrMany, PictureChange, ProjectSet, TitlesChange, TrackOrBusRef,
+    AnyTrackRef, ClipRef, CueRef, OneOrMany, PictureChange, ProjectSet, TitlesChange,
 };
 use vidcut_project::duck::{AMOUNT_DB, HOLD_MS, LOOKAHEAD_MS, RECOVERY_MS, RISE_MS, THRESHOLD_DB};
 use vidcut_project::lookup;
@@ -267,26 +264,11 @@ impl<'a, T> Set<'a, T> {
         true
     }
 
-    fn put_serde<V: Serialize>(
-        &mut self,
-        name: impl Into<String>,
-        new: Option<&V>,
-        show: impl Fn(&Value) -> String,
-        old: impl Fn(&T) -> Option<Value>,
-    ) -> bool {
-        let Some(new) = new else {
-            return false;
-        };
-        let Ok(new_v) = serde_json::to_value(new) else {
-            return false;
-        };
-        let to_shown = |v: Option<Value>| match v {
-            Some(x) if !x.is_null() => Shown::of(show(&x)),
-            _ => Shown::usual(),
-        };
-        let olds = self.of.iter().map(|x| to_shown(old(x))).collect();
-        self.f.shown(name, olds, to_shown(Some(new_v)));
-        true
+    fn put_changed(&mut self, name: impl Into<String>, present: bool) {
+        if present {
+            self.f.shown(name, Vec::new(), Shown::of("updated"));
+            self.f.quiet();
+        }
     }
 
     fn zooms(
@@ -345,14 +327,6 @@ impl<'a, T> Set<'a, T> {
             Shown::of(show(s))
         };
         self.f.shown(name, Vec::new(), shown);
-    }
-}
-
-fn serde_str<T: Serialize>(v: &T) -> String {
-    match serde_json::to_value(v) {
-        Ok(Value::String(s)) => s,
-        Ok(other) => other.to_string(),
-        Err(_) => String::new(),
     }
 }
 
@@ -465,7 +439,7 @@ fn quote_text(s: &str) -> String {
 fn ease_str(e: Ease) -> String {
     match e {
         Ease::EaseInOut => "Ease In and Out".into(),
-        _ => word(&serde_str(&e)),
+        _ => word(e.id()),
     }
 }
 
@@ -493,13 +467,15 @@ fn rate(r: Rational) -> String {
     r.decimal()
 }
 
-fn raw_value(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => on(*b).into(),
-        Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), trim),
-        other => other.to_string(),
-    }
+fn bus_outputs(outputs: &[BusId]) -> String {
+    format!(
+        "[{}]",
+        outputs
+            .iter()
+            .map(|b| format!("\"{b}\""))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
 }
 
 const STYLE: [(&str, &str); 32] = [
@@ -607,7 +583,7 @@ fn title_style_leaves(st: &TitleStyle) -> BTreeMap<&'static str, StyleLeaf> {
         out.insert("tracking", StyleLeaf::Num(t));
     }
     if let Some(c) = st.case {
-        out.insert("case", StyleLeaf::Str(serde_str(&c)));
+        out.insert("case", StyleLeaf::Str(c.word().into()));
     }
     if let Some(c) = &st.color {
         out.insert("color", StyleLeaf::Str(c.clone()));
@@ -663,7 +639,7 @@ fn subtitle_style_leaves(st: &SubtitleStyle) -> BTreeMap<&'static str, StyleLeaf
         out.insert("bold", StyleLeaf::Bool(b));
     }
     if let Some(c) = st.case {
-        out.insert("case", StyleLeaf::Str(serde_str(&c)));
+        out.insert("case", StyleLeaf::Str(c.id().into()));
     }
     if let Some(sh) = &st.shadow {
         push_shadow(&mut out, sh);
@@ -671,7 +647,7 @@ fn subtitle_style_leaves(st: &SubtitleStyle) -> BTreeMap<&'static str, StyleLeaf
     if let Some(w) = &st.words {
         out.insert("words", StyleLeaf::Bool(true));
         if let Some(s) = w.show {
-            out.insert("words.show", StyleLeaf::Str(serde_str(&s)));
+            out.insert("words.show", StyleLeaf::Str(s.id().into()));
         }
         if let Some(c) = &w.color {
             out.insert("words.color", StyleLeaf::Str(c.clone()));
@@ -681,16 +657,16 @@ fn subtitle_style_leaves(st: &SubtitleStyle) -> BTreeMap<&'static str, StyleLeaf
         }
     }
     if let Some(s) = st.speaker_color {
-        out.insert("speaker_color", StyleLeaf::Str(serde_str(&s)));
+        out.insert("speaker_color", StyleLeaf::Str(s.id().into()));
     }
     if let Some(a) = st.align {
-        out.insert("align", StyleLeaf::Str(serde_str(&a)));
+        out.insert("align", StyleLeaf::Str(a.id().into()));
     }
     if let Some(p) = st.position {
         out.insert("position", StyleLeaf::Pair(p));
     }
     if let Some(a) = st.anchor {
-        out.insert("anchor", StyleLeaf::Str(serde_str(&a)));
+        out.insert("anchor", StyleLeaf::Str(a.id().into()));
     }
     out
 }
@@ -819,7 +795,7 @@ pub(crate) fn title_set(
     s.put_val(
         "Kind",
         p.kind,
-        |k: TitleKind| word(&serde_str(&k)),
+        |k: TitleKind| word(k.id()),
         |t| Some(t.kind),
     );
     let first = s.of.first().copied();
@@ -828,7 +804,7 @@ pub(crate) fn title_set(
         "Align",
         p.align,
         align,
-        |a: TitleAlign| word(&serde_str(&a)),
+        |a: TitleAlign| word(a.id()),
         |t| t.align,
     );
     let anchor = first
@@ -837,7 +813,7 @@ pub(crate) fn title_set(
         "Anchor",
         p.anchor,
         anchor,
-        |a: TitleAnchor| word(&serde_str(&a)),
+        |a: TitleAnchor| word(a.id()),
         |t| t.anchor,
     );
     if let Some(st) = &p.style {
@@ -938,8 +914,18 @@ pub(crate) fn cue_set(w: &Words<'_>, sheet_id: &SheetId, p: CueSet<'_>) -> Strin
         let old_shown = |c: &vidcut_project::model::Cue| {
             if c.words.is_empty() {
                 Shown::usual()
+            } else if c.words.iter().all(|w| w.style.is_none())
+                && c.words.iter().all(|w| w.at.is_some())
+            {
+                let list = c
+                    .words
+                    .iter()
+                    .filter_map(|w| w.at.map(|n| n.to_string()))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                Shown::of(format!("[{list}]"))
             } else {
-                Shown::of(serde_json::to_string(&c.words).unwrap_or_default())
+                Shown::of(format!("{:?}", c.words))
             }
         };
         let olds = s.of.iter().map(|c| old_shown(c)).collect();
@@ -1043,7 +1029,7 @@ pub(crate) fn picture_set(
         "Composite Mode",
         p.composite_mode,
         Some(CompositeMode::Normal),
-        |m: CompositeMode| word(&serde_str(&m)),
+        |m: CompositeMode| word(m.id()),
         |q| q.composite_mode,
     );
     s.put_usual("Opacity", p.opacity, Some(1.0), percent, |q| q.opacity);
@@ -1069,37 +1055,37 @@ pub(crate) fn picture_set(
             && s.of.iter().all(|q| q.dynamic_zoom.is_some())
         {
             let was = |q: &Picture| q.dynamic_zoom.unwrap_or_default();
-            let zv = serde_json::to_value(z).unwrap_or_default();
-            for (side, label, side_of) in [
+            for (label, next, side_of) in [
                 (
-                    "start",
                     "Start",
+                    z.start.as_ref(),
                     (|d: DynamicZoom| d.start) as fn(DynamicZoom) -> vidcut_project::model::ZoomBox,
                 ),
-                ("end", "End", |d| d.end),
+                ("End", z.end.as_ref(), |d| d.end),
             ] {
-                if let Some(size) = zv[side]["size"].as_f64() {
-                    let olds =
-                        s.of.iter()
-                            .map(|q| Shown::of(percent(1.0 / side_of(was(q)).size)))
-                            .collect();
-                    s.f.shown(
-                        format!("{label} Zoom"),
-                        olds,
-                        Shown::of(percent(1.0 / size)),
-                    );
-                }
-                if let Some(center) = zv[side]["center"].as_array() {
-                    let c: Vec<f64> = center.iter().filter_map(Value::as_f64).collect();
-                    let olds =
-                        s.of.iter()
-                            .map(|q| Shown::of(percents_slice(&side_of(was(q)).center)))
-                            .collect();
-                    s.f.shown(
-                        format!("{label} Position"),
-                        olds,
-                        Shown::of(percents_slice(&c)),
-                    );
+                if let Some(box_set) = next {
+                    if let Some(size) = box_set.size {
+                        let olds =
+                            s.of.iter()
+                                .map(|q| Shown::of(percent(1.0 / side_of(was(q)).size)))
+                                .collect();
+                        s.f.shown(
+                            format!("{label} Zoom"),
+                            olds,
+                            Shown::of(percent(1.0 / size)),
+                        );
+                    }
+                    if let Some(center) = box_set.center {
+                        let olds =
+                            s.of.iter()
+                                .map(|q| Shown::of(percents_slice(&side_of(was(q)).center)))
+                                .collect();
+                        s.f.shown(
+                            format!("{label} Position"),
+                            olds,
+                            Shown::of(percents_slice(&center)),
+                        );
+                    }
                 }
             }
             if let Some(e) = z.ease {
@@ -1116,12 +1102,7 @@ pub(crate) fn picture_set(
         s.put_bool("Stabilization", st.on, None, on_str, |q| {
             Some(q.stabilization.as_ref().is_none_or(|x| !x.off))
         });
-        s.put_val(
-            "Mode",
-            st.mode,
-            |m| word(&serde_str(&m)),
-            |q| Some(of(q).mode),
-        );
+        s.put_val("Mode", st.mode, |m| word(m.id()), |q| Some(of(q).mode));
         s.put_bool("Camera Lock", st.camera_lock, None, on_str, |q| {
             Some(of(q).camera_lock)
         });
@@ -1255,68 +1236,26 @@ pub(crate) fn track_set(w: &Words<'_>, sheet_id: &SheetId, p: TrackSet<'_>) -> S
     s.put_bool("Video", p.video_enabled, None, on_str, |t| {
         Some(t.as_av()?.2.video_enabled)
     });
-    s.put_serde(
-        "Dialogue Leveler",
-        p.dialogue_leveler.as_ref().and_then(Option::as_ref),
-        raw_value,
-        |t| {
-            t.as_av()?
-                .2
-                .dialogue_leveler
-                .as_ref()
-                .and_then(|v| serde_json::to_value(v).ok())
-        },
-    );
-    let dyn_set = p.dynamics.as_ref().and_then(Option::as_deref).map(|d| {
-        let mut copy = d.clone();
-        if let Some(Some(src)) = copy.sidechain.as_mut().and_then(|c| c.source.as_mut()) {
-            *src = TrackOrBusRef::Name(w.track_or_bus_name(sheet_id, src));
-        }
-        copy
-    });
-    s.put_serde("Dynamics", dyn_set.as_ref(), raw_value, |t| {
-        let (pr, sh, tr) = t.as_av()?;
-        tr.dynamics
-            .as_ref()
-            .map(|d| pr.tracks(sh).write_dynamics(d))
-            .and_then(|d| serde_json::to_value(d).ok())
-    });
-    s.put_serde(
-        "Equalizer",
-        p.equalizer.as_ref().and_then(Option::as_ref),
-        raw_value,
-        |t| {
-            t.as_av()?
-                .2
-                .equalizer
-                .as_ref()
-                .and_then(|v| serde_json::to_value(v).ok())
-        },
-    );
+    s.put_changed("Dialogue Leveler", p.dialogue_leveler.is_some());
+    s.put_changed("Dynamics", p.dynamics.is_some());
+    s.put_changed("Equalizer", p.equalizer.is_some());
     s.put_val("Pan", p.pan, number, |t| Some(t.as_av()?.2.pan));
     s.put_bool("Pan On", p.pan_on, None, on_str, |t| {
         Some(t.as_av()?.2.pan_on)
     });
-    s.put_val(
-        "Track Type",
-        p.format,
-        |f| serde_str(&f),
-        |t| Some(t.as_av()?.2.format),
-    );
-    s.put_slice(
-        "Bus Outputs",
-        p.outputs,
-        None,
-        |o| serde_json::to_string(o).unwrap_or_default(),
-        |t| Some(t.as_av()?.2.head.outputs.as_slice()),
-    );
+    s.put_val("Track Type", p.format, TrackFormat::name, |t| {
+        Some(t.as_av()?.2.format)
+    });
+    s.put_slice("Bus Outputs", p.outputs, None, bus_outputs, |t| {
+        Some(t.as_av()?.2.head.outputs.as_slice())
+    });
     s.put_bool("Effects In", p.effects_in, None, on_str, |t| {
         Some(t.as_av()?.2.effects_in)
     });
     s.put_val(
         "Effects Order",
         p.effects_order,
-        |o| serde_str(&o),
+        |o| o.id().into(),
         |t| Some(t.as_av()?.2.effects_order),
     );
     s.put_val("Trim", p.trim_db, decibels, |t| Some(t.as_av()?.2.trim_db));
@@ -1392,20 +1331,16 @@ pub(crate) struct BusSet<'a> {
     pub(crate) dynamics: &'a Option<Option<Box<TrackDynamicsSet>>>,
 }
 
-pub(crate) fn bus_set(w: &Words<'_>, sheet_id: &SheetId, p: BusSet<'_>) -> String {
+pub(crate) fn bus_set(w: &Words<'_>, _sheet_id: &SheetId, p: BusSet<'_>) -> String {
     let old = w.project.and_then(|pr| pr.bus(p.bus));
     let mut s = Set::new(Fields::new(p.bus.to_string(), "Bus"), old.iter().collect());
     s.put_str("Name", p.name, None, quote_text, |b| Some(b.name.as_str()));
-    s.put_val("Format", p.format, |f| serde_str(&f), |b| Some(b.format));
+    s.put_val("Format", p.format, TrackFormat::name, |b| Some(b.format));
     s.put_val("Volume", p.volume_db, decibels, |b| Some(b.volume_db));
     s.put_bool("Mute", p.muted, None, on_str, |b| Some(b.muted));
-    s.put_slice(
-        "Bus Outputs",
-        p.outputs,
-        None,
-        |o| serde_json::to_string(o).unwrap_or_default(),
-        |b| Some(b.outputs.as_slice()),
-    );
+    s.put_slice("Bus Outputs", p.outputs, None, bus_outputs, |b| {
+        Some(b.outputs.as_slice())
+    });
     s.put_val("Pan", p.pan, number, |b| Some(b.pan));
     s.put_bool("Effects In", p.effects_in, None, on_str, |b| {
         Some(b.effects_in)
@@ -1413,26 +1348,13 @@ pub(crate) fn bus_set(w: &Words<'_>, sheet_id: &SheetId, p: BusSet<'_>) -> Strin
     s.put_val(
         "Effects Order",
         p.effects_order,
-        |o| serde_str(&o),
+        |o| o.id().into(),
         |b| Some(b.effects_order),
     );
     s.put_slice("Effects", p.inserts, None, effect_names, |b| {
         Some(b.inserts.as_slice())
     });
-    let dyn_set = p.dynamics.as_ref().and_then(Option::as_deref).map(|d| {
-        let mut copy = d.clone();
-        if let Some(Some(src)) = copy.sidechain.as_mut().and_then(|c| c.source.as_mut()) {
-            *src = TrackOrBusRef::Name(w.track_or_bus_name(sheet_id, src));
-        }
-        copy
-    });
-    s.put_serde("Dynamics", dyn_set.as_ref(), raw_value, |b| {
-        let pr = w.project?;
-        b.dynamics
-            .as_ref()
-            .map(|d| pr.tracks(sheet_id).write_dynamics(d))
-            .and_then(|d| serde_json::to_value(d).ok())
-    });
+    s.put_changed("Dynamics", p.dynamics.is_some());
     s.f.text()
 }
 
@@ -1515,90 +1437,13 @@ pub(crate) fn clip_set(w: &Words<'_>, sheet_id: &SheetId, p: ClipSet<'_>) -> Str
     s.put_bool("Pan On", p.pan_on, None, on_str, |c| {
         Some(c.audio.as_ref()?.pan_on)
     });
-    s.put_serde(
-        "Equalizer",
-        p.equalizer.as_ref().and_then(Option::as_ref),
-        raw_value,
-        |c| {
-            c.audio
-                .as_ref()?
-                .equalizer
-                .as_ref()
-                .and_then(|v| serde_json::to_value(v).ok())
-        },
-    );
-    s.put_serde(
-        "Dialogue Leveler",
-        p.dialogue_leveler.as_ref().and_then(Option::as_ref),
-        raw_value,
-        |c| {
-            c.audio
-                .as_ref()?
-                .dialogue_leveler
-                .as_ref()
-                .and_then(|v| serde_json::to_value(v).ok())
-        },
-    );
-    s.put_serde(
-        "Compressor",
-        p.compressor.as_ref().and_then(Option::as_ref),
-        raw_value,
-        |c| {
-            c.audio
-                .as_ref()?
-                .compressor
-                .as_ref()
-                .and_then(|v| serde_json::to_value(v).ok())
-        },
-    );
-    s.put_serde(
-        "Noise Reduction",
-        p.noise_reduction.as_ref().and_then(Option::as_ref),
-        raw_value,
-        |c| {
-            c.audio
-                .as_ref()?
-                .noise_reduction
-                .as_ref()
-                .and_then(|v| serde_json::to_value(v).ok())
-        },
-    );
-    s.put_serde(
-        "Reverb",
-        p.reverb.as_ref().and_then(Option::as_ref),
-        raw_value,
-        |c| {
-            c.audio
-                .as_ref()?
-                .reverb
-                .as_ref()
-                .and_then(|v| serde_json::to_value(v).ok())
-        },
-    );
-    s.put_serde(
-        "Fade In",
-        p.fade_in.as_ref().and_then(Option::as_ref),
-        raw_value,
-        |c| {
-            c.audio
-                .as_ref()?
-                .fade_in
-                .as_ref()
-                .and_then(|v| serde_json::to_value(v).ok())
-        },
-    );
-    s.put_serde(
-        "Fade Out",
-        p.fade_out.as_ref().and_then(Option::as_ref),
-        raw_value,
-        |c| {
-            c.audio
-                .as_ref()?
-                .fade_out
-                .as_ref()
-                .and_then(|v| serde_json::to_value(v).ok())
-        },
-    );
+    s.put_changed("Equalizer", p.equalizer.is_some());
+    s.put_changed("Dialogue Leveler", p.dialogue_leveler.is_some());
+    s.put_changed("Compressor", p.compressor.is_some());
+    s.put_changed("Noise Reduction", p.noise_reduction.is_some());
+    s.put_changed("Reverb", p.reverb.is_some());
+    s.put_changed("Fade In", p.fade_in.is_some());
+    s.put_changed("Fade Out", p.fade_out.is_some());
     if s.put_str("Name", p.name, None, quote_text, |c| c.name.as_deref()) && named {
         s.f.naming();
     }
@@ -1618,7 +1463,7 @@ pub(crate) fn clip_set(w: &Words<'_>, sheet_id: &SheetId, p: ClipSet<'_>) -> Str
     s.put_val(
         "Render Cache",
         p.render_cache,
-        |r: ClipCache| word(&serde_str(&r)),
+        |r: ClipCache| r.title().into(),
         |c| Some(c.render_cache),
     );
     let project = w.project;
@@ -1680,7 +1525,7 @@ pub(crate) fn media_set(w: &Words<'_>, p: MediaSet<'_>) -> String {
     s.put_val(
         "Alpha Mode",
         p.alpha_mode,
-        |a: AlphaMode| word(&serde_str(&a)),
+        |a: AlphaMode| word(a.id()),
         |m| Some(m.alpha_mode),
     );
     s.put_bool("Upscale", p.upscale, None, on_off_str, |m| {
@@ -1689,13 +1534,13 @@ pub(crate) fn media_set(w: &Words<'_>, p: MediaSet<'_>) -> String {
     s.put_val(
         "Sharpness",
         p.sharpness,
-        |sh: Sharpness| word(&serde_str(&sh)),
+        |sh: Sharpness| word(sh.id()),
         |m| Some(m.upscale.sharpness),
     );
     s.put_val(
         "Upscaler",
         p.upscaler,
-        |u: MediaUpscaler| upscaler_str(&serde_str(&u)),
+        |u: MediaUpscaler| upscaler_str(u.id()),
         |m| Some(m.upscale.upscaler),
     );
     s.f.text()
@@ -1839,19 +1684,19 @@ pub(crate) fn project_set(w: &Words<'_>, p: &ProjectSet) -> String {
     s.put_val(
         "Automation Mode",
         p.automation_mode,
-        |m| word(&serde_str(&m)),
+        |m| word(m.id()),
         |x| Some(x.automation_mode),
     );
     s.put_val(
         "Touch",
         p.automation_touch,
-        |t| word(&serde_str(&t)),
+        |t| word(t.id()),
         |x| Some(x.automation_touch),
     );
     s.put_val(
         "On Stop",
         p.automation_on_stop,
-        |o| word(&serde_str(&o)),
+        |o| word(o.id()),
         |x| Some(x.automation_on_stop),
     );
     s.put_slice(
@@ -1863,7 +1708,7 @@ pub(crate) fn project_set(w: &Words<'_>, p: &ProjectSet) -> String {
                 "none".into()
             } else {
                 list.iter()
-                    .map(|e| word(&serde_str(e)))
+                    .map(|e| e.title())
                     .collect::<Vec<_>>()
                     .join(", ")
             }
@@ -1938,13 +1783,13 @@ pub(crate) fn project_set(w: &Words<'_>, p: &ProjectSet) -> String {
     s.put_val(
         "Upscaler",
         p.upscaler,
-        |u: ProjectUpscaler| upscaler_str(&serde_str(&u)),
+        |u: ProjectUpscaler| upscaler_str(u.id()),
         |x| Some(x.upscaler),
     );
     s.put_val(
         "Render Cache",
         p.render_cache,
-        |r: RenderCache| word(&serde_str(&r)),
+        |r: RenderCache| r.title().into(),
         |x| Some(x.render_cache),
     );
     s.put_path("Input LUT", p.input_lut.as_deref(), quote_text, |x| {
@@ -1998,7 +1843,7 @@ pub(crate) fn project_set(w: &Words<'_>, p: &ProjectSet) -> String {
             } else {
                 format!("{} words", list.len())
             },
-            value: serde_json::to_string(list).unwrap_or_default(),
+            value: list.join("\0"),
         },
         None => Shown::usual(),
     };
@@ -2153,11 +1998,11 @@ fn ducking(
         let olds = before
             .iter()
             .map(|d| match d.as_ref().and_then(|d| d.detect) {
-                Some(x) => Shown::of(word(&serde_str(&x))),
+                Some(x) => Shown::of(word(x.id())),
                 None => Shown::usual_as(word("speech")),
             })
             .collect();
-        f.shown("Detect", olds, Shown::of(word(&serde_str(&detect))));
+        f.shown("Detect", olds, Shown::of(word(detect.id())));
     }
     duck_num(
         f,

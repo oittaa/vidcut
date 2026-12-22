@@ -61,6 +61,27 @@ pub enum NormalizeMode {
     TencentVideo,
 }
 
+impl NormalizeMode {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::SamplePeak => "sample_peak",
+            Self::TruePeak => "true_peak",
+            Self::Bs1770v1 => "bs1770_1",
+            Self::Bs1770v4 => "bs1770_4",
+            Self::AtscA85 => "atsc_a85",
+            Self::EbuR128 => "ebu_r128",
+            Self::Op59 => "op59",
+            Self::TrB32 => "tr_b32",
+            Self::Agcom => "agcom",
+            Self::Netflix => "netflix",
+            Self::Youtube => "youtube",
+            Self::DisneyStereo => "disney_stereo",
+            Self::DisneySurround => "disney_surround",
+            Self::TencentVideo => "tencent_video",
+        }
+    }
+}
+
 /// A skew of keyframes inside a Shape Box: maps points in `[from_t, from_v]`
 /// bilinearly into the quadrilateral given by `corners`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -977,10 +977,7 @@ pub(super) fn run_media_transcribe(
         return Err(Error::invalid(format!(
             "{} doesn't time each word, and Transcribe Audio keeps only words \
              with their times: use parakeet-ultra",
-            serde_json::to_value(asked.model)
-                .ok()
-                .and_then(|v| v.as_str().map(String::from))
-                .unwrap_or_default()
+            asked.model.id()
         ))
         .into());
     }

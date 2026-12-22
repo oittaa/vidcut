@@ -628,6 +628,18 @@ pub enum PointOutput {
     SteadyAxis,
 }
 
+impl PointOutput {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::OffsetPosition => "offset_position",
+            Self::PerspectiveOffsetPosition => "perspective_offset_position",
+            Self::SteadyPosition => "steady_position",
+            Self::UnsteadyPosition => "unsteady_position",
+            Self::SteadyAxis => "steady_axis",
+        }
+    }
+}
+
 /// A number of a node that follows an output of a tracker.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NumberConnect {
@@ -658,6 +670,17 @@ pub enum NumberOutput {
     UnsteadyAngle,
     /// 1 / `steady_size`.
     UnsteadySize,
+}
+
+impl NumberOutput {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::SteadyAngle => "steady_angle",
+            Self::SteadySize => "steady_size",
+            Self::UnsteadyAngle => "unsteady_angle",
+            Self::UnsteadySize => "unsteady_size",
+        }
+    }
 }
 
 /// A merge of the picture on the `foreground` of its node over the

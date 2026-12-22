@@ -14,7 +14,7 @@ use vidcut_project::model::{ClipId, PowerGrades, Project, SheetId, SubtitleTrack
 use vidcut_project::shared::Shared;
 use vidcut_project::time::Rational;
 
-use crate::describe::{Words, compact_request, fallback, file_name, serde_str, set};
+use crate::describe::{Words, fallback, file_name, set};
 
 use super::Labels;
 use super::calc::{Ask, CalcCtx};
@@ -406,14 +406,25 @@ pub(crate) fn describe(
         ProjectCommand::ProjectOpen(p) => format!("Open {}", file_name(&p.path)),
         ProjectCommand::ProjectCreate(p) => format!("Create {}", file_name(&p.path)),
         ProjectCommand::ServicesSetKey { service, .. } => {
-            format!("Keep the key of {}", serde_str(service))
+            format!("Keep the key of {}", service.id())
         }
         ProjectCommand::PresetsSave(p) => format!("Save preset {}", p.name),
         ProjectCommand::PresetsDelete { name } => format!("Delete preset {name}"),
-        ProjectCommand::PreferencesSet(_) => format!("Preferences: {}", compact_request(request)),
-        ProjectCommand::KeysSet { .. } => format!("Keys: {}", compact_request(request)),
+        ProjectCommand::PreferencesSet(_) => "Preferences".into(),
+        ProjectCommand::KeysSet { action, keys } => {
+            if keys.is_empty() {
+                format!("Keys: action {}", action.name())
+            } else {
+                let list = keys
+                    .iter()
+                    .map(|k| k.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("Keys: action {}, keys {list}", action.name())
+            }
+        }
         ProjectCommand::KeysReset { action } => match action {
-            Some(a) => format!("Default keys of {}", serde_str(a)),
+            Some(a) => format!("Default keys of {}", a.name()),
             None => "Default keys".into(),
         },
         ProjectCommand::HistoryUndo(_) => "Undo".into(),
