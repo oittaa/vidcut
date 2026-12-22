@@ -42,7 +42,7 @@ impl TextModifier {
 }
 
 impl CharacterLevelStyling {
-    pub const MAX_STYLES: usize = 4096;
+    pub(crate) const MAX_STYLES: usize = 4096;
 }
 
 impl CharacterShading {
@@ -490,7 +490,7 @@ impl FollowerModifier {
     pub const FIRST_USUAL: u32 = 0;
     pub const LAST_USUAL: u32 = 20;
     pub const INDEX_MAX: u32 = 1_000_000;
-    pub const MAX_MANUAL_DELAYS: usize = 4096;
+    pub(crate) const MAX_MANUAL_DELAYS: usize = 4096;
 
     pub fn range_mode(&self) -> FollowerRange {
         self.range.unwrap_or_default()
@@ -537,9 +537,9 @@ impl FollowerModifier {
 }
 
 impl TextScrambleModifier {
-    pub const SUBSTITUTE_USUAL: &'static str =
+    pub(crate) const SUBSTITUTE_USUAL: &'static str =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    pub const RANDOMNESSES: Range = (0.0, 1e6);
+    pub(crate) const RANDOMNESSES: Range = (0.0, 1e6);
 
     pub(crate) fn amount(&self) -> f64 {
         self.randomness.unwrap_or(0.0)
@@ -554,7 +554,7 @@ impl TextScrambleModifier {
 
 impl TextTimerModifier {
     pub const START_MINS_USUAL: u32 = 1;
-    pub const START_FRAMES: (i64, i64) = (-1_000_000, 1_000_000);
+    pub(crate) const START_FRAMES: (i64, i64) = (-1_000_000, 1_000_000);
 
     pub fn timer_mode(&self) -> TextTimerMode {
         self.mode.unwrap_or_default()

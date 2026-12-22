@@ -16,7 +16,7 @@ use vidcut_project::model::{
 use vidcut_project::voices::{KnownVoice, Library as VoiceLibrary, VoiceSample};
 use vidcut_settings::window::{MixerOptions, PoolOptions, SavedFolders, WindowPlacement};
 
-pub const FILE_NAME: &str = "app.db";
+pub(crate) const FILE_NAME: &str = "app.db";
 const APP_ID: i32 = 0x5643_4150;
 const SCHEMA_VERSION: i32 = 2;
 const RECENT_LIMIT: usize = 10;

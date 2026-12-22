@@ -11,7 +11,7 @@ use vidcut_project::model::PluginFormat;
 use vidcut_project::plugins::{FailedPlugin, PluginCatalog, PluginInfo, ScannedFile};
 use vidcut_project::render_cache::MadeRecord;
 
-pub const FILE_NAME: &str = "cache.db";
+pub(crate) const FILE_NAME: &str = "cache.db";
 const APP_ID: i32 = 0x5643_4344;
 const SCHEMA_VERSION: i32 = 2;
 

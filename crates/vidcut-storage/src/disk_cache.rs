@@ -132,7 +132,7 @@ pub struct Usage {
     pub disk: Option<Disk>,
 }
 
-pub const REBUILD_EVERY: Duration = Duration::from_secs(60 * 60);
+pub(crate) const REBUILD_EVERY: Duration = Duration::from_secs(60 * 60);
 
 const UNFINISHED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 

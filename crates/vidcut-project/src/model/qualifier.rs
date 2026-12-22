@@ -63,7 +63,7 @@ const QUALIFIER_CLEAN_SCALE: f64 = 0.6;
 const QUALIFIER_CLEAN_WEIGHT_POWER: f64 = 0.15;
 const QUALIFIER_MORPH_DIVISOR: f64 = 20.0;
 
-pub const MAX_QUALIFIER_STROKES: usize = 64;
+pub(crate) const MAX_QUALIFIER_STROKES: usize = 64;
 const MAX_STROKE_SAMPLES: usize = 32;
 const MAX_STROKE_POINTS: usize = 128;
 

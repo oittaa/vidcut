@@ -193,55 +193,117 @@ if [[ -n "$old_ffmpeg" ]]; then
 fi
 
 step "crate dependency boundaries"
-# Who may use whom, so that a small change compiles little. `vidcut` joins the
-# window and the engine and may use all of them. The window's tests also use
-# the engine.
+# Parsed directly from the table of parts in docs/architecture.md.
 dep_err=$(
-  LC_ALL=C awk '
-    BEGIN {
-      may["vidcut-log"] = ""
-      may["vidcut-base"] = ""
-      may["vidcut-system"] = "base|log"
-      may["vidcut-project"] = "base|log"
-      may["vidcut-settings"] = "base|log|project"
-      may["vidcut-plan"] = "base|log|project"
-      may["vidcut-commands"] = "base|log|project|settings|plan"
-      may["vidcut-json"] = "base|log|project|settings|commands"
-      may["vidcut-edit"] = "base|log|project|settings|commands"
-      may["vidcut-interop"] = "base|log|system|project"
-      may["vidcut-bridge"] = "base|log|project|settings|commands"
-      may["vidcut-storage"] = "base|log|system|project|settings|commands"
-      may["vidcut-media"] = "base|log|system|project"
-      may["vidcut-plugins"] = "base|log|system|project"
-      may["vidcut-ai"] = "base|log|system|project|media"
-      may["vidcut-draw"] = "base|log|system|project|plan|media"
-      may["vidcut-render"] = "base|log|system|project|plan|media|plugins|ai|draw"
-      may["vidcut-play"] = "base|log|system|project|plan|media|render"
-      may["vidcut-export"] = "base|log|system|project|plan|media|render"
-      may["vidcut-analysis"] = "base|log|system|project|plan|media|ai|render"
-      may["vidcut-window"] = "base|log|project|settings|commands|bridge"
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play|export|analysis"
-      no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
-      no["vidcut-export"] = no["vidcut-analysis"] = "eframe|egui|clap|toml|cpal"
-      no["vidcut-plugins"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
-      no["vidcut-render"] = "eframe|egui|clap|toml|cpal|ffmpeg-next"
-      no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"
-      no["vidcut-window"] = "clap|ffmpeg-next|cpal|toml"
-      no["vidcut-settings"] = "ffmpeg-next|wgpu|eframe|egui|cpal"
-      no["vidcut-interop"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
-      no["vidcut-json"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
-      no["vidcut-storage"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
-    }
-    FNR == 1 { split(FILENAME, path, "/"); part = path[2]; dev = 0 }
-    /^\[/ { dev = ($0 ~ /dev-dependencies/) }
-    dev || !/^[a-z]/ || part !~ /^vidcut-/ { next }
-    {
-      uses = $0
-      sub(/[ \t.=].*/, "", uses)
-      others = (part in no) ? no[part] : "ffmpeg-next|wgpu|eframe|egui|cpal|toml"
-      if (uses ~ /^vidcut(-|$)/ ? uses !~ ("^vidcut-(" may[part] ")$") : uses ~ ("^(" others ")$"))
-        printf "%s:%d: %s must not depend on %s\n", FILENAME, FNR, part, uses
-    }' crates/*/Cargo.toml
+  py=$(command -v python3 || command -v python); "$py" - <<'PY'
+import re
+from pathlib import Path
+
+doc = Path("docs/architecture.md").read_text(encoding="utf-8")
+parts = {}
+raw_may = {}
+in_table = False
+for line in doc.splitlines():
+    if line.strip().startswith("| Part | Crate | Its task | Can use |"):
+        in_table = True
+        continue
+    if in_table:
+        if not line.strip().startswith("|"):
+            break
+        cols = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cols) != 4 or cols[0].startswith("---"):
+            continue
+        part, crate_col, _, can_use = cols
+        m = re.search(r"`([^`]+)`", crate_col)
+        if not m:
+            continue
+        crate = m.group(1)
+        parts[part.lower()] = crate
+        raw_may[crate] = can_use
+
+if not parts:
+    print("docs/architecture.md: could not parse table of parts")
+    raise SystemExit(0)
+
+aliases = {
+    "data": "data model",
+    "plan": "drawing plan",
+    "interop": "interop edge",
+    "ai": "ai",
+}
+
+may = {}
+for crate, can_use in raw_may.items():
+    allowed = set()
+    s = can_use.strip().lower()
+    if s == "none":
+        pass
+    elif s == "only the helpers and the log":
+        allowed.add(parts["helpers"])
+        allowed.add(parts["log"])
+    else:
+        for tok in [t.strip() for t in s.split(",") if t.strip()]:
+            key = aliases.get(tok, tok)
+            if key not in parts:
+                print(f"docs/architecture.md: unknown part '{tok}' for {crate}")
+            else:
+                allowed.add(parts[key])
+        if crate not in ("transcribe-cpp-sys", "vidcut-base", "vidcut-log"):
+            allowed.add(parts["helpers"])
+            allowed.add(parts["log"])
+    may[crate] = allowed
+
+no = {
+    "vidcut-media": {"eframe", "egui", "clap", "toml"},
+    "vidcut-ai": {"eframe", "egui", "clap", "toml"},
+    "vidcut-draw": {"eframe", "egui", "clap", "toml"},
+    "vidcut-play": {"eframe", "egui", "clap", "toml"},
+    "vidcut-engine": {"eframe", "egui", "clap", "toml"},
+    "vidcut-export": {"eframe", "egui", "clap", "toml", "cpal"},
+    "vidcut-analysis": {"eframe", "egui", "clap", "toml", "cpal"},
+    "vidcut-plugins": {"ffmpeg-next", "wgpu", "eframe", "egui", "cpal", "toml", "clap"},
+    "vidcut-render": {"eframe", "egui", "clap", "toml", "cpal", "ffmpeg-next"},
+    "vidcut-bridge": {"eframe", "egui", "clap", "ffmpeg-next", "cpal", "toml"},
+    "vidcut-window": {"clap", "ffmpeg-next", "cpal", "toml"},
+    "vidcut-settings": {"ffmpeg-next", "wgpu", "eframe", "egui", "cpal"},
+    "vidcut-interop": {"ffmpeg-next", "wgpu", "eframe", "egui", "cpal", "toml", "clap"},
+    "vidcut-json": {"ffmpeg-next", "wgpu", "eframe", "egui", "cpal", "toml", "clap"},
+    "vidcut-storage": {"ffmpeg-next", "wgpu", "eframe", "egui", "cpal", "toml", "clap"},
+    "vidcut": {"ffmpeg-next", "wgpu", "cpal", "toml"},
+}
+default_no = {"ffmpeg-next", "wgpu", "eframe", "egui", "cpal", "toml"}
+
+for toml in sorted(Path("crates").glob("*/Cargo.toml")):
+    crate = toml.parent.name
+    if crate == "vidcut" or crate.startswith("vidcut-"):
+        if crate not in may:
+            print(f"{toml.as_posix()}: crate {crate} missing from docs/architecture.md table")
+            continue
+    else:
+        continue
+    section = ""
+    for ln_no, line in enumerate(toml.read_text(encoding="utf-8").splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("["):
+            section = s
+            continue
+        is_dep = section == "[dependencies]" or (
+            section.startswith("[target.") and section.endswith(".dependencies]")
+        )
+        if not is_dep:
+            continue
+        m = re.match(r"^([A-Za-z0-9_-]+)\s*[.=]", s)
+        if not m:
+            continue
+        dep = m.group(1)
+        if dep == "vidcut" or dep.startswith("vidcut-"):
+            if dep not in may[crate]:
+                print(f"{toml.as_posix()}:{ln_no}: {crate} must not depend on {dep}")
+        elif dep in no.get(crate, default_no):
+            print(f"{toml.as_posix()}:{ln_no}: {crate} must not depend on {dep}")
+PY
 )
 if [[ -n "$dep_err" ]]; then
   echo "crate dependency boundary violation:" >&2
@@ -665,7 +727,7 @@ if [[ -n "$win_sys_err" ]]; then
   exit 1
 fi
 
-step "window four layers (step 26)"
+step "window four layers"
 win_root_err=$(
   find crates/vidcut-window/src -mindepth 1 -maxdepth 1 \
     ! -name lib.rs ! -name bridge.rs \
@@ -714,6 +776,7 @@ def strip_cfg_test(s: str) -> str:
                     continue
             break
         depth = 0
+        paren = 0
         opened = False
         while j < n:
             c = s[j]
@@ -725,7 +788,11 @@ def strip_cfg_test(s: str) -> str:
                     j += 1
                 j += 1
                 continue
-            if c == "{":
+            if c == "(":
+                paren += 1
+            elif c == ")" and paren > 0:
+                paren -= 1
+            elif c == "{":
                 depth += 1
                 opened = True
             elif c == "}":
@@ -736,7 +803,7 @@ def strip_cfg_test(s: str) -> str:
                         break
                 else:
                     break
-            elif not opened and c in ";,":
+            elif not opened and paren == 0 and c in ";,":
                 j += 1
                 break
             j += 1
@@ -769,7 +836,7 @@ for e in sorted(found):
 PY
 )
 if [[ -n "$win_layer_err" ]]; then
-  echo "vidcut-window layer boundary violation (step 26):" >&2
+  echo "vidcut-window layer boundary violation:" >&2
   printf '%s\n' "$win_layer_err" | sed 's/^/  /' >&2
   exit 1
 fi
@@ -916,116 +983,43 @@ if [[ -n "$answer_json" ]]; then
   exit 1
 fi
 
-step "no serde_json in vidcut-bridge"
-bridge_serde_json=$(
-  grep -E '^crates/vidcut-bridge/(Cargo\.toml|src/.*\.rs)$' "$tmp_check/all_files" \
-    | LC_ALL=C xargs awk '/serde_json/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }'
-)
-if [[ -n "$bridge_serde_json" ]]; then
-  echo "vidcut-bridge must not use serde_json:" >&2
-  printf '%s\n' "$bridge_serde_json" | sed 's/^/  /' >&2
-  exit 1
-fi
-
-step "undo steps use no serde_json"
-undo_serde_json=$(
-  grep -E '^(crates/vidcut-commands/src/(history\.rs|history/.*\.rs|steps\.rs)|crates/vidcut-storage/src/history\.rs)$' "$tmp_check/rs_files" \
-    | LC_ALL=C xargs awk '/serde_json|json!/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }'
-)
-if [[ -n "$undo_serde_json" ]]; then
-  echo "undo steps must not use serde_json or json!:" >&2
-  printf '%s\n' "$undo_serde_json" | sed 's/^/  /' >&2
-  exit 1
-fi
-
-step "no serde_json in vidcut-storage"
-storage_serde_json=$(
-  grep -E '^crates/vidcut-storage/(Cargo\.toml|src/.*\.rs)$' "$tmp_check/all_files" \
-    | LC_ALL=C xargs awk '/serde_json|json!/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }'
-)
-if [[ -n "$storage_serde_json" ]]; then
-  echo "vidcut-storage must not use serde_json or json!:" >&2
-  printf '%s\n' "$storage_serde_json" | sed 's/^/  /' >&2
-  exit 1
-fi
-
-step "no serde_json in step 27 cleaned files"
-step27_json_err=$(
+step "only JSON edge, interop edge and rule 10 formats use serde_json"
+serde_json_err=$(
   py=$(command -v python3 || command -v python); "$py" - <<'PY'
 import re
 from pathlib import Path
 
-files = [
-    "crates/vidcut-edit/src/ops/ripple.rs",
-    "crates/vidcut-edit/src/ops/normalize.rs",
-    "crates/vidcut-edit/src/editor/speech.rs",
-    "crates/vidcut-edit/src/describe.rs",
-    "crates/vidcut-edit/src/describe/set.rs",
-    "crates/vidcut-project/src/catalog.rs",
-    "crates/vidcut-project/src/duck.rs",
-    "crates/vidcut-project/src/effect_keys.rs",
-    "crates/vidcut-project/src/lookup/buses.rs",
-    "crates/vidcut-project/src/lookup/grade.rs",
-    "crates/vidcut-project/src/lookup/input_sizing.rs",
-    "crates/vidcut-project/src/lookup/picture.rs",
-    "crates/vidcut-project/src/model/copied.rs",
-    "crates/vidcut-project/src/nesting.rs",
-    "crates/vidcut-project/src/shared.rs",
-    "crates/vidcut-edit/src/ops/automation.rs",
-    "crates/vidcut-edit/src/ops/effect.rs",
-    "crates/vidcut-edit/src/ops/picture.rs",
-    "crates/vidcut-edit/src/ops/plugins.rs",
-    "crates/vidcut-edit/src/ops/render.rs",
-    "crates/vidcut-edit/src/ops/transition.rs",
-    "crates/vidcut-edit/src/ops/vcas.rs",
-    "crates/vidcut-edit/src/multicam.rs",
-    "crates/vidcut-edit/src/ops/comp.rs",
-    "crates/vidcut-edit/src/ops/compound.rs",
-    "crates/vidcut-edit/src/ops/keyframes.rs",
-    "crates/vidcut-edit/src/ops/motion.rs",
-    "crates/vidcut-edit/src/ops/timelines.rs",
-    "crates/vidcut-edit/src/editor/diff.rs",
-    "crates/vidcut-edit/src/editor/edit_cmd.rs",
-    "crates/vidcut-edit/src/editor/picture.rs",
-    "crates/vidcut-edit/src/editor/resolve.rs",
-    "crates/vidcut-edit/src/editor/masks.rs",
-    "crates/vidcut-window/src/panels/library/title_browser.rs",
-    "crates/vidcut-window/src/controls/look_tiles.rs",
-    "crates/vidcut-window/src/panels/export/thumbnail_timeline.rs",
-    "crates/vidcut-plan/src/render/plan.rs",
-    "crates/vidcut-plan/src/render_cache.rs",
-    "crates/vidcut-media/src/decode.rs",
-    "crates/vidcut-plugins/src/worker.rs",
-    "crates/vidcut-window/src/controls/command.rs",
-    "crates/vidcut-window/src/frame/dialogs/preferences.rs",
-    "crates/vidcut-window/src/frame/pages/palette.rs",
-    "crates/vidcut-window/src/pages/palette.rs",
-    "crates/vidcut-window/src/panels/timeline/clipboard.rs",
-    "crates/vidcut-window/src/panels/timeline/stacked.rs",
-    "crates/vidcut-window/src/panels/timeline/tools.rs",
-    "crates/vidcut-bridge/src/ask.rs",
-    "crates/vidcut-edit/src/editor/state.rs",
-    "crates/vidcut-edit/src/ops/buses.rs",
-    "crates/vidcut-edit/src/ops/input_sizing.rs",
-    "crates/vidcut-engine/src/answers/exports.rs",
-    "crates/vidcut-engine/src/live/dispatch.rs",
-    "crates/vidcut-engine/src/system.rs",
-    "crates/vidcut-project/src/automation.rs",
-    "crates/vidcut-project/src/model/audio.rs",
-    "crates/vidcut-project/src/model/comp.rs",
-    "crates/vidcut-project/src/model/edits.rs",
-    "crates/vidcut-project/src/model/effects.rs",
-    "crates/vidcut-project/src/model/keys.rs",
-    "crates/vidcut-project/src/model/media.rs",
-    "crates/vidcut-project/src/model/picture.rs",
-    "crates/vidcut-project/src/model/subtitles.rs",
-    "crates/vidcut-project/src/model/titles.rs",
-    "crates/vidcut-project/src/render_cache.rs",
-    "crates/vidcut-project/src/speech.rs",
-    "crates/vidcut-window/src/frame/dialogs/history.rs",
-    "crates/vidcut-window/src/frame/workspace.rs",
-    "crates/vidcut/src/lib.rs",
-]
+allowed_crates = {
+    "vidcut-json",
+    "vidcut-interop",
+    "vidcut-ai",
+    "vidcut-draw",
+    "vidcut-media",
+}
+rule10_files = {
+    "crates/vidcut-ai/src/speech_api.rs",
+    "crates/vidcut-ai/src/weights.rs",
+    "crates/vidcut-draw/src/auto_color.rs",
+    "crates/vidcut-media/src/decode/braw.rs",
+}
+
+for toml in sorted(Path("crates").glob("*/Cargo.toml")):
+    crate = toml.parent.name
+    if crate in allowed_crates:
+        continue
+    section = ""
+    for ln_no, line in enumerate(toml.read_text(encoding="utf-8").splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("["):
+            section = s
+            continue
+        is_dep = section == "[dependencies]" or (
+            section.startswith("[target.") and section.endswith(".dependencies]")
+        )
+        if is_dep and re.match(r"^serde_json\s*[.=]", s):
+            print(f"{toml.as_posix()}:{ln_no}: {crate} must not list serde_json as a normal dependency")
 
 def strip_cfg_test(s: str) -> str:
     out = []
@@ -1057,6 +1051,7 @@ def strip_cfg_test(s: str) -> str:
                     continue
             break
         depth = 0
+        paren = 0
         opened = False
         while j < n:
             c = s[j]
@@ -1068,7 +1063,11 @@ def strip_cfg_test(s: str) -> str:
                     j += 1
                 j += 1
                 continue
-            if c == "{":
+            if c == "(":
+                paren += 1
+            elif c == ")" and paren > 0:
+                paren -= 1
+            elif c == "{":
                 depth += 1
                 opened = True
             elif c == "}":
@@ -1079,33 +1078,32 @@ def strip_cfg_test(s: str) -> str:
                         break
                 else:
                     break
-            elif not opened and c in ";,":
+            elif not opened and paren == 0 and c in ";,":
                 j += 1
                 break
             j += 1
         i = j
     return "".join(out)
 
-for rel in files:
-    p = Path(rel)
-    if not p.exists():
-        print(f"{rel}: missing file")
+test_path_re = re.compile(r"/(examples|tests|benches)/|/(tests|[a-z0-9_]+_tests)\.rs$")
+for p in sorted(Path("crates").glob("*/src/**/*.rs")):
+    rel = p.as_posix()
+    crate = p.parts[1]
+    if crate in ("vidcut-json", "vidcut-interop"):
+        continue
+    if rel in rule10_files:
+        continue
+    if test_path_re.search(rel):
         continue
     text = strip_cfg_test(p.read_text(encoding="utf-8"))
     for mm in re.finditer(r"\bserde_json\b|\bjson!", text):
         ln = text.count("\n", 0, mm.start()) + 1
         print(f"{rel}:{ln}: {mm.group(0)}")
-
-for p in sorted(Path("crates/vidcut-window/src").rglob("*.rs")):
-    text = strip_cfg_test(p.read_text(encoding="utf-8"))
-    for mm in re.finditer(r"\bjson!", text):
-        ln = text.count("\n", 0, mm.start()) + 1
-        print(f"{p.as_posix()}:{ln}: json!")
 PY
 )
-if [[ -n "$step27_json_err" ]]; then
-  echo "step 27 cleaned files must not use serde_json or json! outside #[cfg(test)]:" >&2
-  printf '%s\n' "$step27_json_err" | sed 's/^/  /' >&2
+if [[ -n "$serde_json_err" ]]; then
+  echo "serde_json/json! outside vidcut-json, vidcut-interop, and rule 10 format files:" >&2
+  printf '%s\n' "$serde_json_err" | sed 's/^/  /' >&2
   exit 1
 fi
 

@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod commands;
 
-pub use commands::{COMMANDS_KEPT, Command, Kept, Piece, commands_after, format_pieces, keep};
+pub use commands::{Command, Kept, Piece, commands_after, format_pieces, keep};
 pub use tracing::{Level, debug, enabled, error, info, trace, warn};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{FilterExt, Targets, filter_fn};
@@ -14,11 +14,11 @@ use tracing_subscriber::fmt::{self, MakeWriter};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-pub const LOG_BYTES: u64 = 64 << 20;
-pub const LOG_FILES: usize = 100;
-pub const LINE_MOST: usize = 4096;
+pub(crate) const LOG_BYTES: u64 = 64 << 20;
+pub(crate) const LOG_FILES: usize = 100;
+pub(crate) const LINE_MOST: usize = 4096;
 const PART_BYTES: u64 = LOG_BYTES / 8;
-pub const SETTING: &str = "VIDCUT_LOG";
+pub(crate) const SETTING: &str = "VIDCUT_LOG";
 
 pub fn init(folder: PathBuf) {
     let set = std::env::var(SETTING).ok().filter(|s| !s.trim().is_empty());

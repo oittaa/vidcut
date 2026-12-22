@@ -1,11 +1,11 @@
-pub mod answer;
-pub mod cli;
-pub mod export_override;
-pub mod mcp;
-pub mod preferences;
-pub mod protocol;
-pub mod schema;
-pub mod wire;
+mod answer;
+mod cli;
+mod export_override;
+mod mcp;
+mod preferences;
+mod protocol;
+mod schema;
+mod wire;
 
 pub use answer::answer_to_public_json;
 pub use cli::{CliKind, CliMethod, CliParam, cli_methods};

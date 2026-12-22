@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-pub const COMMANDS_KEPT: usize = 500;
+pub(crate) const COMMANDS_KEPT: usize = 500;
 
 #[derive(Debug, Clone)]
 pub struct Piece {

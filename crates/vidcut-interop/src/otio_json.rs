@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-pub const VIDCUT: &str = "vidcut";
+pub(crate) const VIDCUT: &str = "vidcut";
 
 pub const EDITOR: &str = "Resolve_OTIO";
 
@@ -40,7 +40,7 @@ pub(crate) fn is_timeline_stack(v: &Value) -> bool {
     v["metadata"][EDITOR]["Sequence Type"] == TIMELINE_CLIP
 }
 
-pub const TIMELINE_CLIP: &str = "Timeline Clip";
+pub(crate) const TIMELINE_CLIP: &str = "Timeline Clip";
 
 pub fn no_media() -> Value {
     json!({
@@ -52,7 +52,7 @@ pub fn no_media() -> Value {
     })
 }
 
-pub const MULTICAM: &str = "Multicam Clip";
+pub(crate) const MULTICAM: &str = "Multicam Clip";
 
 pub(crate) fn is_multicam(item: &Value) -> bool {
     schema(item).starts_with("Stack")
