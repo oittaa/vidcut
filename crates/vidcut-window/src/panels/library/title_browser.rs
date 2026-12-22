@@ -3,8 +3,8 @@ use std::collections::HashMap;
 
 use crate::bridge::{self, Fonts};
 use eframe::egui::{
-    self, Align, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextStyle,
-    TextureHandle, TextureId, TextureOptions, vec2,
+    self, Align, Color32, Layout, Pos2, Rect, RichText, Sense, TextStyle, TextureHandle, TextureId,
+    TextureOptions, vec2,
 };
 use vidcut_commands::Page;
 use vidcut_project::letters::Sprite;
@@ -13,7 +13,6 @@ use vidcut_settings::looks::{Look, Styled};
 
 use crate::controls::fonts::shown_fonts;
 use crate::controls::look_tiles::{Tiles, Took, picture};
-use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::panels::library::{
     LibraryAction, LibraryDrag, LibraryEnv, LibraryUi, cards_area, favorite_star, title_key,
@@ -270,13 +269,8 @@ impl LibraryUi {
                             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                             Color32::WHITE,
                         );
+                        super::hover_card_stroke(ui, rect, resp.hovered());
                         if resp.hovered() {
-                            ui.painter().rect_stroke(
-                                rect,
-                                2.0,
-                                Stroke::new(1.5, theme::colors().accent),
-                                StrokeKind::Inside,
-                            );
                             hovered = Some((t, (fraction * STEPS).round() as i64));
                         }
                         if favorite_star(ui, rect, resp.hovered(), is_fav, &key) {

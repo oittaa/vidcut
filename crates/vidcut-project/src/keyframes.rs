@@ -5,8 +5,8 @@ use crate::clip_effects::rounded;
 use crate::effect_keys::Keyed;
 use crate::fader::{GAIN, PAN};
 use crate::model::{
-    Clip, ClipAudio, Composition, Crop, Ease, Effect, Grade, Handle, KeyRepeat, KeyStep, Keyframe,
-    Node, Picture, PositionHandles, Timed, Title, TitleKind,
+    Clip, ClipAudio, Composition, Crop, Ease, Effect, Grade, Handle, KeyParam, KeyRepeat, KeyStep,
+    Keyframe, Node, Picture, PositionHandles, Timed, Title, TitleKind,
 };
 use crate::shared::Shared;
 use crate::time::Rational;
@@ -646,6 +646,28 @@ pub enum PictureValue {
 }
 
 impl PictureValue {
+    pub fn key_param(self) -> KeyParam {
+        match self {
+            PictureValue::Position => KeyParam::Position,
+            PictureValue::Zoom => KeyParam::Zoom,
+            PictureValue::Rotation => KeyParam::Rotation,
+            PictureValue::Anchor => KeyParam::Anchor,
+            PictureValue::Pitch => KeyParam::Pitch,
+            PictureValue::Yaw => KeyParam::Yaw,
+            PictureValue::CropLeft => KeyParam::CropLeft,
+            PictureValue::CropRight => KeyParam::CropRight,
+            PictureValue::CropTop => KeyParam::CropTop,
+            PictureValue::CropBottom => KeyParam::CropBottom,
+            PictureValue::CropSoftness => KeyParam::CropSoftness,
+            PictureValue::Distortion => KeyParam::Distortion,
+            PictureValue::Opacity => KeyParam::Opacity,
+            PictureValue::PositionX => KeyParam::PositionX,
+            PictureValue::PositionY => KeyParam::PositionY,
+            PictureValue::ZoomX => KeyParam::ZoomX,
+            PictureValue::ZoomY => KeyParam::ZoomY,
+        }
+    }
+
     pub const ALL: [PictureValue; 13] = [
         PictureValue::Position,
         PictureValue::Zoom,

@@ -967,12 +967,7 @@ impl crate::panels::timeline::TimelineView {
                 _ => None,
             };
             if let Some(kind) = pointer {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-                let painter = ui.ctx().layer_painter(egui::LayerId::new(
-                    egui::Order::Tooltip,
-                    egui::Id::unique("timeline-pointer"),
-                ));
-                paint::trim_pointer(&painter, pos, kind);
+                paint::show_trim_pointer(ui, pos, kind);
             }
         }
 

@@ -47,27 +47,6 @@ pub fn filmstrip_cached(
     filmstrip_inner(source, count, max_w, max_h, None, decoder, look, caches)
 }
 
-pub fn filmstrip_pictures(
-    source: &vidcut_media::decode::Input,
-    pictures: u64,
-    count: usize,
-    max_w: u32,
-    max_h: u32,
-    decoder: Option<&vidcut_media::hw::GpuDecoder>,
-    look: Look<'_>,
-) -> Result<(Vec<Image>, Vec<f64>)> {
-    filmstrip_pictures_cached(
-        source,
-        pictures,
-        count,
-        max_w,
-        max_h,
-        decoder,
-        look,
-        &vidcut_media::MediaCaches::default(),
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn filmstrip_pictures_cached(
     source: &vidcut_media::decode::Input,

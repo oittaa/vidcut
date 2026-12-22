@@ -7566,15 +7566,7 @@ impl Workspace {
         let layer = self.shown_layer();
         let color_clip = self.color_clip();
         let env = crate::panels::gallery::GalleryPanelEnv {
-            snap: crate::panels::gallery::GallerySnap {
-                project: project.as_deref(),
-                powergrades: &self.snap.powergrades,
-                still_dir: &self.snap.still_dir,
-                powergrades_dir: &self.snap.powergrades_dir,
-                selected_stills: &self.snap.selection.stills,
-                selected_clips: &self.snap.selection.clips,
-                position: self.snap.timeline.position,
-            },
+            snap: build_gallery_snap(&self.snap, project.as_deref()),
             project: project.clone(),
             project_path: self.snap.project.as_ref().map(|p| p.path.as_path()),
             level,

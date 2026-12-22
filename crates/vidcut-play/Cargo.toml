@@ -16,8 +16,5 @@ vidcut-media.workspace = true
 vidcut-render.workspace = true
 cpal.workspace = true
 
-[dev-dependencies]
-tempfile.workspace = true
-
 [lints]
 workspace = true

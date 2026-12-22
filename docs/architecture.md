@@ -237,3 +237,10 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 10. Three JSON formats stay in the parts that read them: speech services, the headers of AI model files, and Blackmagic RAW side files.
 11. Code sends an error to its caller or logs it. Code discards an error only when this has no bad effect.
 12. A project has one owner at a time, and only the owner writes to its file. A vidcut with a window is the owner while it has the project open. Without a window, a command is the owner only while it reads the project, or makes and saves an edit.
+
+## Rules for each PR
+
+- Move code in one commit or PR, and change its operation in a different commit or PR.
+- The same commands give the same JSON answers before and after a PR. The PR shows each difference in a list.
+- A PR that sets a rule for subsequent code adds a check for that rule to `check.sh`. Examples are which part can use which part, and where code can use JSON. Do not add a check that gives an error only for the name of removed code.
+- When a PR changes how vidcut operates, a review does not stop it for a difference that a user cannot see or hear. But a review stops it for a defect that can break a project.
