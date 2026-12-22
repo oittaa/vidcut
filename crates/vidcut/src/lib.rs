@@ -17,6 +17,7 @@ pub fn ready() {
     system::run_by(Program {
         build: env!("VIDCUT_BUILD"),
         command_line: cli::command_line,
+        rpc_command: cli::rpc_command,
     });
 }
 

@@ -1,18 +1,15 @@
 use std::collections::VecDeque;
-use std::path::Path;
 
 use eframe::egui::{self, text::LayoutJob};
-use serde_json::Value;
 use vidcut_commands::{
     EditCommand, GuiPanel, GuiShow, OneOrMany, PlayerStep, ProjectCommand, Request,
     TimecodeDisplay, TimelineCommand, ViewerBackground, WindowCommand,
 };
 use vidcut_project::time::{Keyword, TimeSpec};
-use vidcut_settings::preferences::ShuttleAudio;
+use vidcut_settings::preferences::{Preferences, ShuttleAudio};
 use vidcut_settings::shortcuts::Action;
 
 use crate::controls::ask::Ask;
-use crate::controls::command::vidcut_command;
 
 pub(crate) const MRU_CAP: usize = 20;
 
@@ -99,7 +96,7 @@ pub(crate) struct PaletteState {
     pub(crate) picker: Option<SubPicker>,
     pub(crate) recent: VecDeque<String>,
     pub(crate) prefs_ask: Option<Ask>,
-    pub(crate) prefs_state: Option<Value>,
+    pub(crate) prefs_state: Option<Preferences>,
     pub(crate) rebind_ask: Option<Ask>,
     pub(crate) capturing: Option<Action>,
     pub(crate) capture_error: Option<String>,
@@ -203,19 +200,6 @@ pub(crate) fn fuzzy_score(query: &str, haystack: &str) -> Option<(i32, Vec<usize
     } else {
         None
     }
-}
-
-pub(crate) fn format_cli_command(project: Option<&Path>, request: &Request) -> String {
-    let method = request.method();
-    let mut params = serde_json::to_value(request)
-        .ok()
-        .and_then(|mut v| v.as_object_mut().and_then(|o| o.remove("params")))
-        .unwrap_or_else(|| Value::Object(Default::default()));
-    if let Some(obj) = params.as_object_mut() {
-        obj.retain(|_, v| !v.is_null());
-    }
-    let project = (!request.is_projectless()).then_some(project).flatten();
-    vidcut_command(project, &method, &params)
 }
 
 pub(crate) fn split_query(raw: &str, current: PaletteFilter) -> (PaletteFilter, &str) {
@@ -349,12 +333,6 @@ pub(crate) fn tc_display_label(tc: TimecodeDisplay) -> &'static str {
     }
 }
 
-pub(crate) fn pref_bool(state: Option<&Value>, group: &str, key: &str, default: bool) -> bool {
-    state
-        .and_then(|v| v["preferences"][group][key].as_bool())
-        .unwrap_or(default)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,25 +360,6 @@ mod tests {
         assert_eq!(
             split_query("/ color", PaletteFilter::All),
             (PaletteFilter::Navigate, "color")
-        );
-    }
-
-    #[test]
-    fn cli_command_omits_project_flag_for_projectless_requests() {
-        let project = Path::new("show.vidcut");
-        assert_eq!(
-            format_cli_command(
-                Some(project),
-                &Request::Project(ProjectCommand::PreferencesSet(Default::default())),
-            ),
-            "vidcut rpc preferences.set '{}'"
-        );
-        assert_eq!(
-            format_cli_command(
-                Some(project),
-                &Request::Window(WindowCommand::PlayerToggle { viewer: None }),
-            ),
-            "vidcut -p show.vidcut rpc player.toggle '{}'"
         );
     }
 
@@ -446,11 +405,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn pref_bool_uses_default_when_unset() {
-        assert!(pref_bool(None, "gpu", "acceleration", true));
-        assert!(!pref_bool(None, "gpu", "acceleration", false));
     }
 }

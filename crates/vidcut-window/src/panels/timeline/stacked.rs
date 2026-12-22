@@ -8,7 +8,6 @@ use eframe::egui::{
     RichText, Sense, Stroke, StrokeKind, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
-use serde_json::json;
 use vidcut_commands::{
     ClipRef, EditCommand, EditCopy, EditPaste, MediaCommand, OneOrMany, PoolSet, ProjectCommand,
     Request, SelectionSet, StackedTimelineAction, TimelineCommand, TimelineRef, ViewerLoad,
@@ -908,10 +907,9 @@ impl crate::panels::timeline::TimelineView {
         let clips = self.stacked.source_selection.clone();
         let copy_clips = clips.iter().copied().map(ClipRef::Id).collect();
         if let Some(p) = project
-            && let Some(src) = project_for_timeline(p, tl_id)
-            && let Ok(data) = lookup::copy_clips(&src, &src.open_sheet(), &clips)
+            && project_for_timeline(p, tl_id).is_some()
         {
-            ctx.copy_text(json!(data).to_string());
+            ctx.copy_text(super::clipboard::count_text(clips.len(), "clip", "clips"));
         }
         Some(Request::Edit(EditCommand::EditCopy(EditCopy {
             clips: Some(OneOrMany::Many(copy_clips)),
@@ -2449,6 +2447,7 @@ impl crate::panels::timeline::TimelineView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vidcut_project::model::{NextIds, Settings};
 
     fn two_timeline_project() -> (Project, TimelineId, TimelineId) {

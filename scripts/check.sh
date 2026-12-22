@@ -994,6 +994,13 @@ files = [
     "crates/vidcut-plan/src/render_cache.rs",
     "crates/vidcut-media/src/decode.rs",
     "crates/vidcut-plugins/src/worker.rs",
+    "crates/vidcut-window/src/controls/command.rs",
+    "crates/vidcut-window/src/frame/dialogs/preferences.rs",
+    "crates/vidcut-window/src/frame/pages/palette.rs",
+    "crates/vidcut-window/src/pages/palette.rs",
+    "crates/vidcut-window/src/panels/timeline/clipboard.rs",
+    "crates/vidcut-window/src/panels/timeline/stacked.rs",
+    "crates/vidcut-window/src/panels/timeline/tools.rs",
 ]
 
 def strip_cfg_test(s: str) -> str:
@@ -1064,6 +1071,12 @@ for rel in files:
     for mm in re.finditer(r"\bserde_json\b|\bjson!", text):
         ln = text.count("\n", 0, mm.start()) + 1
         print(f"{rel}:{ln}: {mm.group(0)}")
+
+for p in sorted(Path("crates/vidcut-window/src").rglob("*.rs")):
+    text = strip_cfg_test(p.read_text(encoding="utf-8"))
+    for mm in re.finditer(r"\bjson!", text):
+        ln = text.count("\n", 0, mm.start()) + 1
+        print(f"{p.as_posix()}:{ln}: json!")
 PY
 )
 if [[ -n "$step27_json_err" ]]; then

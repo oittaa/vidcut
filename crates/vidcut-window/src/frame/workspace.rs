@@ -8453,13 +8453,12 @@ impl Workspace {
 
     pub(crate) fn clip_selection(
         &mut self,
-        sheet_id: &SheetId,
+        _sheet_id: &SheetId,
         ctx: &egui::Context,
         how: crate::panels::timeline::clipboard::Clipping,
     ) {
         let env = crate::panels::timeline::clipboard::ClipboardEnv {
             project: self.project(),
-            sheet_id,
             page: self.desk.page,
             prioritize_in_out: self.snap.prioritize_in_out_paste,
             source_focused: self.source_timeline_focused(),
@@ -12392,8 +12391,6 @@ fn range_text_of(app: &Workspace, source: &vidcut_commands::SourceParams) -> Str
 
 pub(crate) const BOTTOM_SHARE: f32 = 0.6;
 
-pub(crate) use crate::controls::command::vidcut_command;
-
 pub(crate) use crate::controls::theme::dim;
 
 pub(crate) struct ViewState {
@@ -12481,21 +12478,9 @@ pub(crate) use crate::panels::timeline::actions::follow_selection;
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipId, decoding, follow_selection, vidcut_command};
+    use super::{ClipId, decoding, follow_selection};
     use crate::panels::timeline::FollowKey;
     use vidcut_project::model::{NextIds, TimelineId};
-
-    #[test]
-    fn a_command_for_a_project_with_a_space_quotes_both() {
-        assert_eq!(
-            vidcut_command(
-                Some(std::path::Path::new("my talk.vidcut")),
-                "proxy.generate",
-                &serde_json::json!({ "media": "m1" })
-            ),
-            r#"vidcut -p 'my talk.vidcut' rpc proxy.generate '{"media":"m1"}'"#
-        );
-    }
 
     #[test]
     fn the_status_bar_says_where_the_viewer_decodes() {

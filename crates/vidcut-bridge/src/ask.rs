@@ -315,6 +315,7 @@ pub trait Exports {
         recorded: Option<&[PathBuf]>,
     ) -> (PathBuf, bool);
     fn command_line(&self, project: &Path, request: &Request) -> Option<String>;
+    fn rpc_command(&self, project: Option<&Path>, request: &Request) -> String;
     fn more_refused(&self, per_clip: bool, settings: &ExportSettings) -> Option<MoreRefused>;
 }
 

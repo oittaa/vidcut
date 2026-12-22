@@ -6,6 +6,7 @@ use vidcut_commands::Request;
 pub struct Program {
     pub build: &'static str,
     pub command_line: fn(&Path, &Request) -> Option<String>,
+    pub rpc_command: fn(Option<&Path>, &Request) -> String,
 }
 
 static PROGRAM: OnceLock<Program> = OnceLock::new();
@@ -20,6 +21,13 @@ pub fn build() -> &'static str {
 
 pub(crate) fn command_line(project: &Path, request: &Request) -> Option<String> {
     (PROGRAM.get()?.command_line)(project, request)
+}
+
+pub(crate) fn rpc_command(project: Option<&Path>, request: &Request) -> String {
+    match PROGRAM.get() {
+        Some(p) => (p.rpc_command)(project, request),
+        None => format!("vidcut rpc {}", request.method()),
+    }
 }
 
 pub fn version() -> String {

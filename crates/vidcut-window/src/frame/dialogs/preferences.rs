@@ -3,16 +3,17 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
-use serde_json::Value;
-use vidcut_commands::{ProjectCommand, Request};
+use vidcut_commands::{
+    Answer, CacheCodecInfo, FolderUsageInfo, GpuInfo, PreferencesGetAnswer, ProjectAnswer,
+    ProjectCommand, ProxyCodecInfo, Request,
+};
 use vidcut_project::render_cache::{CacheCodec, ProxyCodec};
 use vidcut_project::speech::SpeechService;
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::preferences::{
     AppearancePatch, AudioPluginPrefsPatch, CacheLimit, CachePatch, CameraRawPrefsPatch,
     ColorPrefsPatch, EditingPatch, GpuPatch, LutPrefsPatch, PlaybackFilesPatch, PlayerPatch,
-    PreferencesPatch, ProxiesPatch, RenderCachePatch, ServicesPatch, SwitchingClips,
-    ThumbnailsPatch,
+    Preferences, PreferencesPatch, ProxiesPatch, RenderCachePatch, ServicesPatch, ThumbnailsPatch,
 };
 use vidcut_settings::shortcuts::{
     Action, Bindings, Combo, Custom, Group, Keys, Panel, SHORTCUTS, Shortcut,
@@ -36,7 +37,7 @@ struct Capture {
 pub(super) struct PreferencesUi {
     pub(super) open: bool,
     ask: Option<Ask>,
-    state: Option<Value>,
+    state: Option<PreferencesGetAnswer>,
     error: Option<String>,
     limit: String,
     larger_w: String,
@@ -98,17 +99,11 @@ enum Folder {
 impl Folder {
     const ALL: [Self; 2] = [Self::Files, Self::RenderCache];
 
-    fn key(self) -> &'static str {
+    fn saved(self, preferences: &Preferences) -> &Path {
         match self {
-            Self::Files => "folder",
-            Self::RenderCache => "render_cache",
+            Self::Files => &preferences.playback_files.folder,
+            Self::RenderCache => &preferences.playback_files.render_cache,
         }
-    }
-
-    fn saved(self, preferences: &Value) -> &str {
-        preferences["playback_files"][self.key()]
-            .as_str()
-            .unwrap_or_default()
     }
 
     fn patch(self, path: &Path) -> PreferencesPatch {
@@ -764,66 +759,71 @@ impl Workspace {
             ui_state.ask = None;
             match answer {
                 Ok(r) => {
-                    let result = r.result.to_public_json(&r.track_names);
-                    let p = &result["preferences"];
-                    let n = |v: &Value| v.as_u64().unwrap_or(0).to_string();
-                    ui_state.limit = match p["cache"]["limit"].as_str() {
-                        Some("gb") => n(&p["cache"]["gb"]),
-                        _ => n(&p["cache"]["percent"]),
+                    let result = match r.result {
+                        Answer::Project(ProjectAnswer::PreferencesGet(a)) => *a,
+                        Answer::Project(ProjectAnswer::PreferencesSet(a)) => PreferencesGetAnswer {
+                            inner: *a,
+                            ignored: Vec::new(),
+                        },
+                        Answer::Project(ProjectAnswer::PreferencesReset(a)) => {
+                            PreferencesGetAnswer {
+                                inner: a.inner,
+                                ignored: Vec::new(),
+                            }
+                        }
+                        _ => {
+                            ui_state.error = Some("unexpected answer for preferences".to_string());
+                            return;
+                        }
                     };
-                    let size = |key: &str, auto: &str| match p["player"][key].as_u64().unwrap_or(0)
-                    {
-                        0 => gb(result[auto].as_u64().unwrap_or(1024)),
+                    let p = &result.inner.preferences;
+                    ui_state.limit = match p.cache.limit {
+                        CacheLimit::Gb => p.cache.gb.unwrap_or(0).to_string(),
+                        CacheLimit::Percent => p.cache.percent.to_string(),
+                    };
+                    let size = |mb: u64, auto: u64| match mb {
+                        0 => gb(auto),
                         mb => gb(mb),
                     };
-                    ui_state.player_memory = size("memory_mb", "player_memory_auto_mb");
-                    ui_state.video_memory = size("video_memory_mb", "player_video_memory_auto_mb");
-                    ui_state.shuttle_step =
-                        format_secs(p["player"]["shuttle_step"].as_f64().unwrap_or(2.0));
-                    if let (Some(tiles), Ok(t)) = (
-                        &mut self.desk.tiles,
-                        serde_json::from_value(p["thumbnails"].clone()),
-                    ) {
-                        tiles.set_prefs(&t);
+                    ui_state.player_memory =
+                        size(p.player.memory_mb, result.inner.player_memory_auto_mb);
+                    ui_state.video_memory = size(
+                        p.player.video_memory_mb,
+                        result.inner.player_video_memory_auto_mb,
+                    );
+                    ui_state.shuttle_step = format_secs(p.player.shuttle_step);
+                    if let Some(tiles) = &mut self.desk.tiles {
+                        tiles.set_prefs(&p.thumbnails);
                     }
                     self.sound.reread_plugins();
-                    ui_state.larger_w = n(&p["proxies"]["larger_than"][0]);
-                    ui_state.larger_h = n(&p["proxies"]["larger_than"][1]);
-                    ui_state.mbps = n(&p["proxies"]["above_mbps"]);
-                    ui_state.size = n(&p["proxies"]["size"]);
-                    ui_state.after_secs = n(&p["render_cache"]["after_secs"]);
-                    ui_state.glide = n(&p["editing"]["automation_glide_ms"]);
-                    ui_state.still = still_number(p).to_string();
-                    ui_state.fast_nudge = n(&p["editing"]["fast_nudge_frames"]);
-                    ui_state.pre_roll =
-                        format_secs(p["editing"]["pre_roll_secs"].as_f64().unwrap_or(2.0));
-                    ui_state.post_roll =
-                        format_secs(p["editing"]["post_roll_secs"].as_f64().unwrap_or(2.0));
-                    ui_state.pre_shadow = n(&p["editing"]["pre_playhead_shadow_frames"]);
-                    ui_state.post_shadow = n(&p["editing"]["post_playhead_shadow_frames"]);
-                    ui_state.folders = Folder::ALL.map(|f| f.saved(p).to_string());
-                    ui_state.braw_sdk = p["camera_raw"]["braw_sdk"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string();
+                    ui_state.larger_w = p.proxies.larger_than[0].to_string();
+                    ui_state.larger_h = p.proxies.larger_than[1].to_string();
+                    ui_state.mbps = p.proxies.above_mbps.to_string();
+                    ui_state.size = p.proxies.size.to_string();
+                    ui_state.after_secs = p.render_cache.after_secs.to_string();
+                    ui_state.glide = p.editing.automation_glide_ms.to_string();
+                    ui_state.still = still_number(p);
+                    ui_state.fast_nudge = p.editing.fast_nudge_frames.to_string();
+                    ui_state.pre_roll = format_secs(p.editing.pre_roll_secs);
+                    ui_state.post_roll = format_secs(p.editing.post_roll_secs);
+                    ui_state.pre_shadow = p.editing.pre_playhead_shadow_frames.to_string();
+                    ui_state.post_shadow = p.editing.post_playhead_shadow_frames.to_string();
+                    ui_state.folders = Folder::ALL.map(|f| f.saved(p).display().to_string());
+                    ui_state.braw_sdk = p.camera_raw.braw_sdk.display().to_string();
                     ui_state.state = Some(result);
                     ui_state.error = None;
                 }
                 Err(e) => {
                     if let Some(state) = &ui_state.state {
-                        let p = &state["preferences"];
-                        let n = |v: &Value| v.as_u64().unwrap_or(0).to_string();
-                        ui_state.folders = Folder::ALL.map(|f| f.saved(p).to_string());
-                        ui_state.still = still_number(p).to_string();
-                        ui_state.fast_nudge = n(&p["editing"]["fast_nudge_frames"]);
-                        ui_state.pre_roll =
-                            format_secs(p["editing"]["pre_roll_secs"].as_f64().unwrap_or(2.0));
-                        ui_state.post_roll =
-                            format_secs(p["editing"]["post_roll_secs"].as_f64().unwrap_or(2.0));
-                        ui_state.pre_shadow = n(&p["editing"]["pre_playhead_shadow_frames"]);
-                        ui_state.post_shadow = n(&p["editing"]["post_playhead_shadow_frames"]);
-                        ui_state.shuttle_step =
-                            format_secs(p["player"]["shuttle_step"].as_f64().unwrap_or(2.0));
+                        let p = &state.inner.preferences;
+                        ui_state.folders = Folder::ALL.map(|f| f.saved(p).display().to_string());
+                        ui_state.still = still_number(p);
+                        ui_state.fast_nudge = p.editing.fast_nudge_frames.to_string();
+                        ui_state.pre_roll = format_secs(p.editing.pre_roll_secs);
+                        ui_state.post_roll = format_secs(p.editing.post_roll_secs);
+                        ui_state.pre_shadow = p.editing.pre_playhead_shadow_frames.to_string();
+                        ui_state.post_shadow = p.editing.post_playhead_shadow_frames.to_string();
+                        ui_state.shuttle_step = format_secs(p.player.shuttle_step);
                     }
                     ui_state.error = Some(e.message);
                 }
@@ -855,7 +855,10 @@ impl Workspace {
         }
         if let Some(picked) = ui_state.adding_lut_folder.as_ref().and_then(Picked::take) {
             ui_state.adding_lut_folder = None;
-            let mut folders = lut_folders(ui_state.state.as_ref().unwrap_or(&Value::Null));
+            let mut folders = ui_state
+                .state
+                .as_ref()
+                .map_or_else(Vec::new, |s| s.inner.preferences.luts.folders.clone());
             if let Some(path) = picked.filter(|p| !folders.contains(p)) {
                 folders.push(path);
                 patch = Some(PreferencesPatch {
@@ -872,7 +875,9 @@ impl Workspace {
             .and_then(Picked::take)
         {
             ui_state.adding_plugin_folder = None;
-            let mut folders = plugin_folders(ui_state.state.as_ref().unwrap_or(&Value::Null));
+            let mut folders = ui_state.state.as_ref().map_or_else(Vec::new, |s| {
+                s.inner.preferences.audio_plugins.folders.clone()
+            });
             if let Some(path) = picked.filter(|p| !folders.contains(p)) {
                 folders.push(path);
                 patch = Some(PreferencesPatch {
@@ -1144,7 +1149,7 @@ impl Workspace {
 
 fn general(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     dialogs: &std::sync::Arc<dyn crate::panels::export::Dialogs>,
@@ -1152,17 +1157,13 @@ fn general(
 ) {
     page(ui, "General", "", |ui| {
         grid(ui, "preferences-general", |ui| {
-            let chosen = state["preferences"]["appearance"]["theme"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
-            let themes = state["themes"].as_array().cloned().unwrap_or_default();
+            let chosen = state.inner.preferences.appearance.theme.clone();
+            let themes = &state.inner.themes;
             let title = |name: &str| {
                 themes
                     .iter()
-                    .find(|t| t["name"] == name)
-                    .and_then(|t| t["title"].as_str())
-                    .unwrap_or(name)
+                    .find(|t| t.name == name)
+                    .map_or(name, |t| t.title.as_str())
                     .to_string()
             };
             let mut pick = chosen.clone();
@@ -1172,14 +1173,14 @@ fn general(
                     egui::ComboBox::from_id_salt("preferences-theme")
                         .selected_text(title(&chosen))
                         .show_ui(ui, |ui| {
-                            for t in &themes {
-                                let name = t["name"].as_str().unwrap_or_default();
-                                let shown = match t["error"].as_str() {
+                            for t in themes {
+                                let name = t.name.as_str();
+                                let shown = match t.error.as_deref() {
                                     Some(e) => format!("{} · {e}", title(name)),
                                     None => title(name),
                                 };
                                 let r = ui.add_enabled(
-                                    t["error"].is_null(),
+                                    t.error.is_none(),
                                     egui::Button::selectable(pick == name, shown),
                                 );
                                 if r.clicked() {
@@ -1213,11 +1214,11 @@ fn general(
             }
             ui.end_row();
             lut_folders_row(ui, state, busy, ui_state, dialogs, patch);
-            let path = state["path"].as_str().unwrap_or_default();
+            let path = &state.inner.path;
             label(ui, "Preferences File");
             ui.horizontal(|ui| {
                 if ui.button("Show in Folder").clicked() {
-                    ui_state.reveal.push(PathBuf::from(path));
+                    ui_state.reveal.push(path.clone());
                 }
             });
             ui.end_row();
@@ -1235,12 +1236,7 @@ fn general(
             }
             ui.end_row();
         });
-        let ignored: Vec<&str> = state["ignored"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
+        let ignored = &state.ignored;
         if !ignored.is_empty() {
             dialog::note(
                 ui,
@@ -1253,19 +1249,15 @@ fn general(
     });
 }
 
-fn lut_folders(state: &Value) -> Vec<PathBuf> {
-    serde_json::from_value(state["preferences"]["luts"]["folders"].clone()).unwrap_or_default()
-}
-
 fn lut_folders_row(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     dialogs: &std::sync::Arc<dyn crate::panels::export::Dialogs>,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let folders = lut_folders(state);
+    let folders = state.inner.preferences.luts.folders.clone();
     dialog::tall_row(ui, "LUT Locations", |ui| {
         for folder in &folders {
             let on = ui_state.lut_folder.as_ref() == Some(folder);
@@ -1309,22 +1301,24 @@ fn lut_folders_row(
     });
 }
 
-fn still_number(preferences: &Value) -> &str {
-    preferences["editing"]["still_duration"]
-        .as_str()
-        .unwrap_or_default()
+fn still_number(preferences: &Preferences) -> String {
+    preferences
+        .editing
+        .still_duration
+        .to_string()
         .trim_end_matches(['s', 'f'])
+        .to_string()
 }
 
 fn editing(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let p = &state["preferences"];
-    let saved = p["editing"]["still_duration"].as_str().unwrap_or_default();
+    let p = &state.inner.preferences;
+    let saved = p.editing.still_duration.to_string();
     let frames = saved.ends_with('f');
     page(ui, "Editing", "", |ui| {
         grid(ui, "preferences-editing", |ui| {
@@ -1355,7 +1349,7 @@ fn editing(
                             });
                         }
                         Err(_) => {
-                            ui_state.still = still_number(p).to_string();
+                            ui_state.still = still_number(p);
                             ui_state.error = Some(
                                 "editing.still_duration: seconds or frames, from a frame to 17 h 40 min"
                                     .into(),
@@ -1392,7 +1386,7 @@ fn editing(
                 let most = u64::from(vidcut_settings::preferences::GLIDE_MOST_MS);
                 let field = NumberField {
                     label: named.id,
-                    saved: p["editing"]["automation_glide_ms"].as_u64().unwrap_or(250),
+                    saved: u64::from(p.editing.automation_glide_ms),
                     range: 0..=most,
                     unit: Unit::Plain,
                     enabled: !busy,
@@ -1414,7 +1408,7 @@ fn editing(
             ui.horizontal(|ui| {
                 let field = SecsField {
                     label: named.id,
-                    saved: p["editing"]["pre_roll_secs"].as_f64().unwrap_or(2.0),
+                    saved: p.editing.pre_roll_secs,
                     range: 0.0..=vidcut_settings::preferences::ROLL_MOST_SECS,
                     enabled: !busy,
                     refusal: "The time is 0 to 60 s",
@@ -1435,7 +1429,7 @@ fn editing(
             ui.horizontal(|ui| {
                 let field = SecsField {
                     label: named.id,
-                    saved: p["editing"]["post_roll_secs"].as_f64().unwrap_or(2.0),
+                    saved: p.editing.post_roll_secs,
                     range: 0.0..=vidcut_settings::preferences::ROLL_MOST_SECS,
                     enabled: !busy,
                     refusal: "The time is 0 to 60 s",
@@ -1457,7 +1451,7 @@ fn editing(
                 let most = u64::from(vidcut_settings::preferences::FAST_NUDGE_MOST);
                 let field = NumberField {
                     label: named.id,
-                    saved: p["editing"]["fast_nudge_frames"].as_u64().unwrap_or(5),
+                    saved: u64::from(p.editing.fast_nudge_frames),
                     range: 1..=most,
                     unit: Unit::Plain,
                     enabled: !busy,
@@ -1475,7 +1469,7 @@ fn editing(
                 ui.label("frames");
             });
             ui.end_row();
-            let mut show_shadow = p["editing"]["show_playhead_shadow"] == true;
+            let mut show_shadow = p.editing.show_playhead_shadow;
             label(ui, "Playhead Shadow");
             if ui
                 .add_enabled(
@@ -1498,9 +1492,7 @@ fn editing(
             ui.horizontal(|ui| {
                 let field = NumberField {
                     label: named.id,
-                    saved: p["editing"]["pre_playhead_shadow_frames"]
-                        .as_u64()
-                        .unwrap_or(5),
+                    saved: u64::from(p.editing.pre_playhead_shadow_frames),
                     range: 0..=shadow_most,
                     unit: Unit::Plain,
                     enabled: !busy && show_shadow,
@@ -1522,9 +1514,7 @@ fn editing(
             ui.horizontal(|ui| {
                 let field = NumberField {
                     label: named.id,
-                    saved: p["editing"]["post_playhead_shadow_frames"]
-                        .as_u64()
-                        .unwrap_or(5),
+                    saved: u64::from(p.editing.post_playhead_shadow_frames),
                     range: 0..=shadow_most,
                     unit: Unit::Plain,
                     enabled: !busy && show_shadow,
@@ -1542,9 +1532,7 @@ fn editing(
                 ui.label("frames");
             });
             ui.end_row();
-            let mut single = p["editing"]["trim_editor_single_viewer"]
-                .as_bool()
-                .unwrap_or(true);
+            let mut single = p.editing.trim_editor_single_viewer;
             label(ui, "Trim Editor");
             if ui
                 .add_enabled(
@@ -1562,7 +1550,7 @@ fn editing(
                 });
             }
             ui.end_row();
-            let mut prioritize = p["editing"]["prioritize_in_out_paste"] == true;
+            let mut prioritize = p.editing.prioritize_in_out_paste;
             label(ui, "In and Out Paste");
             if ui
                 .add_enabled(
@@ -1586,16 +1574,15 @@ fn editing(
 
 fn color(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let p = &state["preferences"]["color"];
+    let p = &state.inner.preferences.color;
     page(ui, "Color", "", |ui| {
         grid(ui, "preferences-color", |ui| {
-            let current: Option<SwitchingClips> =
-                serde_json::from_value(p["switching_clips"].clone()).ok();
+            let current = Some(p.switching_clips);
             let choices = crate::pages::color_page::SWITCHING;
             let shown = choices.iter().find(|(v, _)| Some(*v) == current);
             label(ui, "Switching Clips Selects");
@@ -1617,7 +1604,7 @@ fn color(
                     });
             });
             ui.end_row();
-            let mut legacy = p["use_legacy_auto_color"] == true;
+            let mut legacy = p.use_legacy_auto_color;
             label(ui, "Auto Color");
             if ui
                 .add_enabled(
@@ -1648,16 +1635,13 @@ fn color(
                     ui.label(dim(name));
                 }
                 ui.end_row();
-                for (i, (key, name)) in [
-                    ("printer_density", "Density Increment"),
-                    ("printer_step", "Step Size"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
+                for (i, name) in ["Density Increment", "Step Size"].into_iter().enumerate() {
                     label(ui, name);
-                    let mut values: [f64; 3] =
-                        std::array::from_fn(|i| p[key][i].as_f64().unwrap_or(1.0));
+                    let mut values: [f64; 3] = if i == 0 {
+                        p.printer_density
+                    } else {
+                        p.printer_step
+                    };
                     let mut changed = false;
                     for v in &mut values {
                         let r = ui.add_enabled(
@@ -1700,9 +1684,13 @@ fn color(
                         .hint_text("Automatic")
                         .desired_width(220.0),
                 );
-                let saved = state["preferences"]["camera_raw"]["braw_sdk"]
-                    .as_str()
-                    .unwrap_or_default();
+                let saved = state
+                    .inner
+                    .preferences
+                    .camera_raw
+                    .braw_sdk
+                    .display()
+                    .to_string();
                 let dirty = ui_state.braw_sdk != saved;
                 if ui
                     .add_enabled(!busy && dirty, egui::Button::new("Apply"))
@@ -1735,7 +1723,7 @@ fn color(
 
 fn gpu(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     display: Option<&str>,
     patch: &mut Option<PreferencesPatch>,
@@ -1746,7 +1734,7 @@ fn gpu(
         "Decoding, scaling and encoding on the graphics card",
         |ui| {
             grid(ui, "preferences-gpu", |ui| {
-                let mut on = state["preferences"]["gpu"]["acceleration"] != false;
+                let mut on = state.inner.preferences.gpu.acceleration;
                 label(ui, "Acceleration");
                 if ui
                     .add_enabled(
@@ -1764,7 +1752,7 @@ fn gpu(
                     });
                 }
                 ui.end_row();
-                let mut decoding = state["preferences"]["gpu"]["decoding"] != false;
+                let mut decoding = state.inner.preferences.gpu.decoding;
                 label(ui, "Decoding");
                 if ui
                     .add_enabled(
@@ -1783,14 +1771,13 @@ fn gpu(
                 }
                 ui.end_row();
                 label(ui, "GPU in Use");
-                let gpus = state["gpus"].as_array().cloned().unwrap_or_default();
-                let name = |g: &Value| g["name"].as_str().unwrap_or_default().to_string();
+                let gpus = &state.inner.gpus;
                 if !on {
                     ui.label(dim("None: everything runs on the CPU"));
                 } else if gpus.len() > 1 {
-                    gpu_choice(ui, state, busy, &gpus, patch);
+                    gpu_choice(ui, state, busy, gpus, patch);
                 } else if let Some(g) = gpus.first() {
-                    ui.label(name(g));
+                    ui.label(&g.name);
                 } else {
                     ui.label(display.unwrap_or("This computer's GPU"));
                 }
@@ -1802,28 +1789,24 @@ fn gpu(
 
 fn gpu_choice(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
-    gpus: &[Value],
+    gpus: &[GpuInfo],
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let name = |g: &Value| g["name"].as_str().unwrap_or_default().to_string();
-    let automatic = match state["gpu_automatic"].is_object() {
-        true => format!("Automatic ({})", name(&state["gpu_automatic"])),
-        false => "Automatic".to_string(),
+    let automatic = match &state.inner.gpu_automatic {
+        Some(g) => format!("Automatic ({})", g.name),
+        None => "Automatic".to_string(),
     };
-    let chosen = state["preferences"]["gpu"]["device"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-    let found = state["gpu_chosen"]["id"].as_str().map(String::from);
-    let shown = match &found {
+    let chosen = state.inner.preferences.gpu.device.clone();
+    let found = state.inner.gpu_chosen.as_ref().map(|g| g.id.clone());
+    let shown = match &state.inner.gpu_chosen {
         _ if chosen.is_empty() => automatic.clone(),
-        Some(_) => name(&state["gpu_chosen"]),
-        None if state["gpu_automatic"].is_object() => {
-            format!("{chosen} (not here: {})", name(&state["gpu_automatic"]))
-        }
-        None => format!("{chosen} (not here: automatic)"),
+        Some(g) => g.name.clone(),
+        None => match &state.inner.gpu_automatic {
+            Some(g) => format!("{chosen} (not here: {})", g.name),
+            None => format!("{chosen} (not here: automatic)"),
+        },
     };
     let current = found.unwrap_or_else(|| chosen.clone());
     let mut pick = current.clone();
@@ -1835,8 +1818,7 @@ fn gpu_choice(
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut pick, String::new(), &automatic);
                 for g in gpus {
-                    let id = g["id"].as_str().unwrap_or_default();
-                    ui.selectable_value(&mut pick, id.to_string(), name(g));
+                    ui.selectable_value(&mut pick, g.id.clone(), &g.name);
                 }
             });
     });
@@ -1853,7 +1835,7 @@ fn gpu_choice(
 
 fn memory(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     patch: &mut Option<PreferencesPatch>,
@@ -1864,9 +1846,9 @@ fn memory(
         "Pictures kept around the playhead, so stepping and playback wait less",
         |ui| {
             grid(ui, "preferences-memory", |ui| {
-                let player = &state["preferences"]["player"];
-                let system = state["system_memory_mb"].as_u64();
-                let auto_mb = state["player_memory_auto_mb"].as_u64().unwrap_or(1024);
+                let player = &state.inner.preferences.player;
+                let system = state.inner.system_memory_mb;
+                let auto_mb = state.inner.player_memory_auto_mb;
                 let viewer = match system {
                     Some(m) if auto_mb > 1024 => {
                         format!(
@@ -1877,18 +1859,16 @@ fn memory(
                     }
                     _ => format!("{} GB", about_gb(auto_mb)),
                 };
-                let in_use = if state["gpu_chosen"].is_object() {
-                    &state["gpu_chosen"]
-                } else {
-                    &state["gpu_automatic"]
-                };
-                let video_auto = state["player_video_memory_auto_mb"]
-                    .as_u64()
-                    .unwrap_or(1024);
-                let gpu = &state["preferences"]["gpu"];
-                let gpu_decodes = gpu["acceleration"] != false && gpu["decoding"] != false;
-                let video = match in_use["memory_mb"].as_u64() {
-                    _ if state["player_video_memory_shared"] == true => {
+                let in_use = state
+                    .inner
+                    .gpu_chosen
+                    .as_ref()
+                    .or(state.inner.gpu_automatic.as_ref());
+                let video_auto = state.inner.player_video_memory_auto_mb;
+                let gpu = &state.inner.preferences.gpu;
+                let gpu_decodes = gpu.acceleration && gpu.decoding;
+                let video = match in_use.and_then(|g| g.memory_mb) {
+                    _ if state.inner.player_video_memory_shared => {
                         format!("Shares the {} GB above", about_gb(video_auto))
                     }
                     Some(m) if gpu_decodes && video_auto > 1024 => {
@@ -1900,27 +1880,29 @@ fn memory(
                     }
                     _ => format!("{} GB", about_gb(video_auto)),
                 };
-                let video_set = match player["video_memory_mb"].as_u64() {
-                    Some(0) | None => video_auto,
-                    Some(mb) => mb,
+                let video_set = match player.video_memory_mb {
+                    0 => video_auto,
+                    mb => mb,
                 };
-                let viewer_set = match player["memory_mb"].as_u64() {
-                    Some(0) | None => auto_mb,
-                    Some(mb) => mb,
+                let viewer_set = match player.memory_mb {
+                    0 => auto_mb,
+                    mb => mb,
                 };
-                let viewer_about = state["player_memory_lent_mb"]
-                    .as_u64()
+                let viewer_about = state
+                    .inner
+                    .player_memory_lent_mb
                     .filter(|&mb| mb < viewer_set)
                     .map(|mb| format!("{} GB now, while AI Upscale works", about_gb(mb)));
                 let video_about = if gpu_decodes {
-                    state["player_video_memory_lent_mb"]
-                        .as_u64()
+                    state
+                        .inner
+                        .player_video_memory_lent_mb
                         .filter(|&mb| mb < video_set)
                         .map(|mb| format!("{} GB now, while AI Upscale works", about_gb(mb)))
                 } else {
                     Some("Not used while the CPU decodes".to_string())
                 };
-                for (is_video, key, name, text, auto, about) in [
+                for (is_video, _key, name, text, auto, about) in [
                     (
                         false,
                         "memory_mb",
@@ -1955,7 +1937,11 @@ fn memory(
                             ..Default::default()
                         }
                     };
-                    let saved = player[key].as_u64().unwrap_or(0);
+                    let saved = if is_video {
+                        player.video_memory_mb
+                    } else {
+                        player.memory_mb
+                    };
                     let label = label(ui, name);
                     ui.horizontal(|ui| {
                         let custom = saved != 0;
@@ -2005,49 +1991,22 @@ fn memory(
     );
 }
 
-fn plugin_folders(state: &Value) -> Vec<PathBuf> {
-    state["preferences"]["audio_plugins"]["folders"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(PathBuf::from))
-        .collect()
-}
-
-fn plugin_disabled(state: &Value) -> Vec<String> {
-    state["preferences"]["audio_plugins"]["disabled"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(String::from))
-        .collect()
-}
-
-fn plugin_categories(state: &Value) -> std::collections::BTreeMap<String, String> {
-    state["preferences"]["audio_plugins"]["categories"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-        .collect()
-}
-
 fn audio_plugins(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     (sound, live): (&mut crate::panels::sound::SoundUi, &bridge::Bridge),
     dialogs: &std::sync::Arc<dyn crate::panels::export::Dialogs>,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let ap = &state["preferences"]["audio_plugins"];
-    let vst3 = ap["vst3"].as_bool().unwrap_or(true);
-    let au = ap["au"].as_bool().unwrap_or(true);
-    let clap = ap["clap"].as_bool().unwrap_or(true);
-    let folders = plugin_folders(state);
-    let disabled = plugin_disabled(state);
-    let categories = plugin_categories(state);
+    let ap = &state.inner.preferences.audio_plugins;
+    let vst3 = ap.vst3;
+    let au = ap.au;
+    let clap = ap.clap;
+    let folders = ap.folders.clone();
+    let disabled = ap.disabled.clone();
+    let categories = ap.categories.clone();
 
     page(ui, "Audio Plugins", "VST3, Audio Units and CLAP", |ui| {
         grid(ui, "preferences-audio-plugins", |ui| {
@@ -2293,17 +2252,14 @@ fn audio_plugins(
 
 fn sound(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     patch: &mut Option<PreferencesPatch>,
 ) {
     page(ui, "Sound", "Where the viewer's sound plays", |ui| {
         grid(ui, "preferences-sound", |ui| {
-            let chosen = state["preferences"]["player"]["audio_device"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
+            let chosen = state.inner.preferences.player.audio_device.clone();
             label(ui, "Output");
             match &ui_state.audio_outputs {
                 None => {
@@ -2350,9 +2306,7 @@ fn sound(
                 }
             }
             ui.end_row();
-            let audio_mode: vidcut_settings::preferences::ShuttleAudio =
-                serde_json::from_value(state["preferences"]["player"]["shuttle_audio"].clone())
-                    .unwrap_or_default();
+            let audio_mode = state.inner.preferences.player.shuttle_audio;
             let mut next_mode = audio_mode;
             label(ui, "Audio at Speed");
             ui.add_enabled_ui(!busy, |ui| {
@@ -2374,9 +2328,7 @@ fn sound(
                 });
             }
             ui.end_row();
-            let mut ramp = state["preferences"]["player"]["shuttle_ramp"]
-                .as_bool()
-                .unwrap_or(true);
+            let mut ramp = state.inner.preferences.player.shuttle_ramp;
             label(ui, "Shuttle Hold Ramp");
             if ui
                 .add_enabled(!busy, egui::Checkbox::new(&mut ramp, "Ramp Speed on Hold"))
@@ -2393,9 +2345,7 @@ fn sound(
             ui.end_row();
             let named = label(ui, "Shuttle Step");
             ui.horizontal(|ui| {
-                let saved = state["preferences"]["player"]["shuttle_step"]
-                    .as_f64()
-                    .unwrap_or(2.0);
+                let saved = state.inner.preferences.player.shuttle_step;
                 let field = SecsField {
                     label: named.id,
                     saved,
@@ -2419,15 +2369,18 @@ fn sound(
     });
 }
 
-fn folder_row(ui: &mut egui::Ui, name: &str, held: &Value, what: &str, reveal: &mut Vec<PathBuf>) {
+fn folder_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    held: &FolderUsageInfo,
+    what: &str,
+    reveal: &mut Vec<PathBuf>,
+) {
     label(ui, name);
     ui.horizontal(|ui| {
-        ui.label(dim(format!(
-            "{} MB in {} {what}",
-            held["mb"], held["files"]
-        )));
+        ui.label(dim(format!("{} MB in {} {what}", held.mb, held.files)));
         if ui.button("Show in Folder").clicked() {
-            reveal.push(PathBuf::from(held["path"].as_str().unwrap_or_default()));
+            reveal.push(held.path.clone());
         }
     });
     ui.end_row();
@@ -2435,13 +2388,13 @@ fn folder_row(ui: &mut egui::Ui, name: &str, held: &Value, what: &str, reveal: &
 
 fn cache(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let saved = &state["preferences"]["cache"];
-    let held = &state["cache"];
+    let saved = &state.inner.preferences.cache;
+    let held = &state.inner.cache;
     page(
         ui,
         "Cache",
@@ -2451,19 +2404,24 @@ fn cache(
                 folder_row(
                     ui,
                     "Speech Models",
-                    &held["models"],
+                    &held.models,
                     "files",
                     &mut ui_state.reveal,
                 );
                 folder_row(
                     ui,
                     "Paid Replies",
-                    &held["replies"],
+                    &held.replies,
                     "replies",
                     &mut ui_state.reveal,
                 );
-                folder_row(ui, "Other Files", held, "files", &mut ui_state.reveal);
-                let fixed = saved["limit"] == "gb";
+                let other = FolderUsageInfo {
+                    path: held.path.clone(),
+                    files: held.files,
+                    mb: held.mb,
+                };
+                folder_row(ui, "Other Files", &other, "files", &mut ui_state.reveal);
+                let fixed = saved.limit == CacheLimit::Gb;
                 let named = label(ui, "Size Limit");
                 ui.horizontal(|ui| {
                     dialog::switch(ui, |ui| {
@@ -2485,9 +2443,9 @@ fn cache(
                             .clicked()
                             && !fixed
                         {
-                            let gb = saved["gb"].as_u64().unwrap_or_else(|| {
-                                (held["chosen_mb"].as_u64().unwrap_or(0) / 1024).max(1)
-                            });
+                            let gb = saved
+                                .gb
+                                .unwrap_or_else(|| (held.chosen_mb.unwrap_or(0) / 1024).max(1));
                             *patch = Some(PreferencesPatch {
                                 cache: Some(CachePatch {
                                     limit: Some(CacheLimit::Gb),
@@ -2498,14 +2456,24 @@ fn cache(
                             });
                         }
                     });
-                    let (key, range, unit, refusal) = if fixed {
-                        ("gb", 1..=u64::MAX, "GB", "The size limit is at least 1 GB")
+                    let (saved_val, range, unit, refusal) = if fixed {
+                        (
+                            saved.gb.unwrap_or(1),
+                            1..=u64::MAX,
+                            "GB",
+                            "The size limit is at least 1 GB",
+                        )
                     } else {
-                        ("percent", 1..=100, "%", "The share is 1 to 100%")
+                        (
+                            u64::from(saved.percent),
+                            1..=100,
+                            "%",
+                            "The share is 1 to 100%",
+                        )
                     };
                     let field = NumberField {
                         label: named.id,
-                        saved: saved[key].as_u64().unwrap_or(1),
+                        saved: saved_val,
                         range,
                         unit: Unit::Plain,
                         enabled: !busy,
@@ -2531,13 +2499,13 @@ fn cache(
                     ui.label(unit);
                 });
                 ui.end_row();
-                if let Some(limit) = held["limit_mb"].as_u64() {
+                if let Some(limit) = held.limit_mb {
                     let now = format!("{} GB now", about_gb(limit));
                     ui.label("");
-                    ui.label(dim(match held["chosen_mb"].as_u64() {
+                    ui.label(dim(match held.chosen_mb {
                         Some(chosen) if limit < chosen => format!(
                             "{now}, keeping {}% of the disk free",
-                            held["keep_free_percent"]
+                            held.keep_free_percent
                         ),
                         _ => now,
                     }));
@@ -2547,7 +2515,7 @@ fn cache(
                     ui.label(dim("The disk's size can't be read, so nothing is removed"));
                     ui.end_row();
                 }
-                let mut disk = state["preferences"]["thumbnails"]["disk_cache"] == true;
+                let mut disk = state.inner.preferences.thumbnails.disk_cache;
                 label(ui, "Thumbnails");
                 if ui
                     .add_enabled(!busy, egui::Checkbox::new(&mut disk, "Keep them on disk"))
@@ -2568,12 +2536,12 @@ fn cache(
 
 fn services(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let saved = &state["preferences"]["services"];
+    let saved = &state.inner.preferences.services;
     page(
         ui,
         "Services",
@@ -2588,11 +2556,14 @@ fn services(
             {
                 ui.add_space(4.0);
                 ui.label(RichText::new(name).strong());
-                let info = &state["services"][service];
-                let variable = info["variable"].as_str().unwrap_or_default();
+                let info = match svc {
+                    SpeechService::Xai => &state.inner.services.xai,
+                    SpeechService::Google => &state.inner.services.google,
+                };
+                let variable = info.variable.as_str();
                 grid(ui, &format!("preferences-{service}"), |ui| {
                     label(ui, "Key");
-                    ui.label(match info["key"].as_str() {
+                    ui.label(match info.key.as_deref() {
                         Some("environment") => format!("From {variable}"),
                         Some("keychain") => "In the keychain".into(),
                         _ => "Not set".into(),
@@ -2618,7 +2589,7 @@ fn services(
                                     key: Some(key.trim().to_string()),
                                 }));
                         }
-                        if info["key"] == "keychain"
+                        if info.key.as_deref() == Some("keychain")
                             && ui.add_enabled(!busy, egui::Button::new("Remove")).clicked()
                         {
                             ui_state.keyed =
@@ -2628,8 +2599,10 @@ fn services(
                         }
                     });
                     ui.end_row();
-                    let ask = format!("ask_{service}");
-                    let mut on = saved[&ask] != false;
+                    let mut on = match svc {
+                        SpeechService::Xai => saved.ask_xai,
+                        SpeechService::Google => saved.ask_google,
+                    };
                     label(ui, "Before Sending");
                     if ui
                         .add_enabled(!busy, egui::Checkbox::new(&mut on, "Ask"))
@@ -2653,7 +2626,7 @@ fn services(
                     ui.end_row();
                 });
             }
-            if state["services"]["xai"]["keychain"] == false {
+            if !state.inner.services.xai.keychain {
                 dialog::note(ui, "No keychain answers here: use the variables");
             }
         },
@@ -2662,14 +2635,12 @@ fn services(
 
 fn fillers(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let lists: crate::panels::text::fillers::Lists =
-        serde_json::from_value(state["preferences"]["transcripts"]["fillers"].clone())
-            .unwrap_or_default();
+    let lists = state.inner.preferences.transcripts.fillers.clone();
     page(
         ui,
         "Filler Words",
@@ -2692,13 +2663,13 @@ struct Folders<'a> {
 
 fn proxies(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     folders: &Folders,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let proxies = &state["preferences"]["proxies"];
+    let proxies = &state.inner.preferences.proxies;
     page(
         ui,
         "Proxies and Render Cache",
@@ -2707,7 +2678,7 @@ fn proxies(
             grid(ui, "preferences-proxies", |ui| {
                 let size = label(ui, "Size");
                 ui.horizontal(|ui| {
-                    let saved = proxies["size"].as_u64().unwrap_or(960);
+                    let saved = u64::from(proxies.size);
                     let field = NumberField {
                         label: size.id,
                         saved,
@@ -2735,7 +2706,7 @@ fn proxies(
                 ui.end_row();
                 codec(ui, state, busy, patch);
                 folder(ui, Folder::Files, state, busy, ui_state, folders, patch);
-                let mut auto = proxies["auto"] == true;
+                let mut auto = proxies.auto;
                 label(ui, "Automatic");
                 if ui
                     .add_enabled(
@@ -2754,7 +2725,7 @@ fn proxies(
                 }
                 ui.end_row();
                 let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
-                let mut seq = proxies["image_sequences"] == true;
+                let mut seq = proxies.image_sequences;
                 ui.label("");
                 ui.horizontal(|ui| {
                     ui.add_space(indent);
@@ -2779,7 +2750,7 @@ fn proxies(
                 ui.horizontal(|ui| {
                     ui.add_space(indent);
                     let label = ui.label("Videos larger than");
-                    let saved = |i: usize| proxies["larger_than"][i].as_u64().unwrap_or(1);
+                    let saved = |i: usize| u64::from(proxies.larger_than[i]);
                     let field = |i: usize| NumberField {
                         label: label.id,
                         saved: saved(i),
@@ -2809,7 +2780,7 @@ fn proxies(
                     let label = ui.label("Videos above");
                     let field = NumberField {
                         label: label.id,
-                        saved: proxies["above_mbps"].as_u64().unwrap_or(1),
+                        saved: u64::from(proxies.above_mbps),
                         range: 1..=100_000,
                         unit: Unit::Plain,
                         enabled: !busy && auto,
@@ -2837,17 +2808,17 @@ fn proxies(
 
 fn render_cache(
     ui: &mut egui::Ui,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     folders: &Folders,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let saved = &state["preferences"]["render_cache"];
+    let saved = &state.inner.preferences.render_cache;
     grid(ui, "preferences-render-cache", |ui| {
         let named = label(ui, "Background Render");
         ui.horizontal(|ui| {
-            let mut on = saved["background"] == true;
+            let mut on = saved.background;
             if ui
                 .add_enabled(!busy, egui::Checkbox::new(&mut on, "After"))
                 .changed()
@@ -2862,7 +2833,7 @@ fn render_cache(
             }
             let field = NumberField {
                 label: named.id,
-                saved: saved["after_secs"].as_u64().unwrap_or(5),
+                saved: u64::from(saved.after_secs),
                 range: 1..=30,
                 unit: Unit::Plain,
                 enabled: !busy && on,
@@ -2882,15 +2853,14 @@ fn render_cache(
         ui.end_row();
         label(ui, "User Mode");
         ui.horizontal(|ui| {
-            for (i, (key, text)) in [
-                ("transitions", "Transitions"),
-                ("composites", "Composites"),
-                ("ai", "AI"),
+            for (i, (mut on, text)) in [
+                (saved.transitions, "Transitions"),
+                (saved.composites, "Composites"),
+                (saved.ai, "AI"),
             ]
             .into_iter()
             .enumerate()
             {
-                let mut on = saved[key] == true;
                 if ui
                     .add_enabled(!busy, egui::Checkbox::new(&mut on, text))
                     .changed()
@@ -2918,12 +2888,15 @@ fn render_cache(
         });
         ui.end_row();
     });
-    let current = saved["codec"].as_str().unwrap_or("auto");
-    let own = !Folder::RenderCache.saved(&state["preferences"]).is_empty();
+    let current = saved.codec;
+    let own = !Folder::RenderCache
+        .saved(&state.inner.preferences)
+        .as_os_str()
+        .is_empty();
     dialog::advanced(
         ui,
         "render-cache-advanced",
-        current != "auto" || own,
+        current != CacheCodec::Auto || own,
         |ui| {
             grid(ui, "preferences-render-cache-advanced", |ui| {
                 cache_codec(ui, state, busy, patch);
@@ -2941,30 +2914,28 @@ fn render_cache(
     );
 }
 
-fn cache_codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<PreferencesPatch>) {
-    let current = state["preferences"]["render_cache"]["codec"]
-        .as_str()
-        .unwrap_or("auto");
-    let choices = state["cache_codecs"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let name = |c: &Value| c["name"].as_str().unwrap_or_default().to_string();
-    let selected = choices.iter().find(|c| c["codec"] == current);
+fn cache_codec(
+    ui: &mut egui::Ui,
+    state: &PreferencesGetAnswer,
+    busy: bool,
+    patch: &mut Option<PreferencesPatch>,
+) {
+    let current = state.inner.preferences.render_cache.codec;
+    let choices = &state.inner.cache_codecs;
+    let selected = choices.iter().find(|c| c.codec == current);
     label(ui, "Codec");
     ui.add_enabled_ui(!busy, |ui| {
         egui::ComboBox::from_id_salt("render-cache-codec")
-            .selected_text(selected.map_or(current.to_string(), name))
+            .selected_text(selected.map_or_else(
+                || current.id().to_string(),
+                |c: &CacheCodecInfo| c.name.clone(),
+            ))
             .show_ui(ui, |ui| {
-                for c in &choices {
-                    if ui
-                        .selectable_label(c["codec"] == current, name(c))
-                        .clicked()
-                        && let Ok(codec) = serde_json::from_value::<CacheCodec>(c["codec"].clone())
-                    {
+                for c in choices {
+                    if ui.selectable_label(c.codec == current, &c.name).clicked() {
                         *patch = Some(PreferencesPatch {
                             render_cache: Some(RenderCachePatch {
-                                codec: Some(codec),
+                                codec: Some(c.codec),
                                 ..Default::default()
                             }),
                             ..Default::default()
@@ -2974,8 +2945,8 @@ fn cache_codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<
             });
     });
     ui.end_row();
-    let line = match (current, selected.and_then(|c| c["uses"].as_str())) {
-        ("auto", _) => None,
+    let line = match (current, selected.and_then(|c| c.uses.as_deref())) {
+        (CacheCodec::Auto, _) => None,
         (_, Some(uses)) => Some(dim(format!("Made by {}", by(uses)))),
         (_, None) => Some(
             RichText::new("Nothing here makes it: the cache stays empty")
@@ -2996,14 +2967,18 @@ fn by(uses: &str) -> &str {
 fn folder(
     ui: &mut egui::Ui,
     which: Folder,
-    state: &Value,
+    state: &PreferencesGetAnswer,
     busy: bool,
     ui_state: &mut PreferencesUi,
     folders: &Folders,
     patch: &mut Option<PreferencesPatch>,
 ) {
-    let saved = which.saved(&state["preferences"]);
-    let own = !Folder::RenderCache.saved(&state["preferences"]).is_empty();
+    let saved = which.saved(&state.inner.preferences);
+    let saved_empty = saved.as_os_str().is_empty();
+    let own = !Folder::RenderCache
+        .saved(&state.inner.preferences)
+        .as_os_str()
+        .is_empty();
     let (hint, title, every) = match which {
         Folder::Files if own => (
             "Project Folder",
@@ -3033,7 +3008,7 @@ fn folder(
             )
             .labelled_by(label.id);
         let typed = text.trim();
-        if r.lost_focus() && !busy && typed != saved {
+        if r.lost_focus() && !busy && Path::new(typed) != saved {
             *patch = Some(which.patch(Path::new(typed)));
         }
         let choose = ui.add_enabled(
@@ -3044,7 +3019,7 @@ fn folder(
             let dialogs = folders.dialogs.clone();
             let start = match folders.project {
                 Some(dir) => dir.join(saved),
-                None => PathBuf::from(saved),
+                None => saved.to_path_buf(),
             };
             let start = if start.is_dir() {
                 start
@@ -3054,17 +3029,17 @@ fn folder(
             let picked = Picked::ask(ui.ctx(), dialogs.pick_folder(title, &start));
             ui_state.choosing_folder = Some((which, picked));
         }
-        if !saved.is_empty() && ui.add_enabled(!busy, egui::Button::new("Reset")).clicked() {
+        if !saved_empty && ui.add_enabled(!busy, egui::Button::new("Reset")).clicked() {
             *patch = Some(which.patch(Path::new("")));
         }
     });
     ui.end_row();
-    if which == Folder::RenderCache && saved.is_empty() {
+    if which == Folder::RenderCache && saved_empty {
         return;
     }
     let shown = match folders.project {
-        _ if Path::new(saved).is_absolute() => every.to_string(),
-        Some(dir) if saved.is_empty() => format!("This project's: {}", dir.display()),
+        _ if saved.is_absolute() => every.to_string(),
+        Some(dir) if saved_empty => format!("This project's: {}", dir.display()),
         Some(dir) => format!("This project's: {}", dir.join(saved).display()),
         None => "In each project's folder".to_string(),
     };
@@ -3073,31 +3048,31 @@ fn folder(
     ui.end_row();
 }
 
-fn codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<PreferencesPatch>) {
-    let current = state["preferences"]["proxies"]["codec"]
-        .as_str()
-        .unwrap_or("auto");
-    let choices = state["proxy_codecs"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let made = |c: &Value| {
-        let uses = c["uses"].as_str().unwrap_or_default();
+fn codec(
+    ui: &mut egui::Ui,
+    state: &PreferencesGetAnswer,
+    busy: bool,
+    patch: &mut Option<PreferencesPatch>,
+) {
+    let current = state.inner.preferences.proxies.codec;
+    let choices = &state.inner.proxy_codecs;
+    let made = |c: &ProxyCodecInfo| {
+        let uses = c.uses.as_deref().unwrap_or_default();
         let (codec, by) = uses.split_once(", ").unwrap_or((uses, ""));
         (codec.to_string(), by.to_string())
     };
-    let name = |c: &Value| {
+    let name = |c: &ProxyCodecInfo| {
         let (codec, _) = made(c);
-        match c["codec"].as_str().unwrap_or_default() {
-            "auto" if codec.is_empty() => "Automatic".to_string(),
-            "auto" => format!("Automatic ({codec})"),
-            _ if codec.is_empty() => c["codec"].as_str().unwrap_or_default().to_string(),
+        match c.codec {
+            ProxyCodec::Auto if codec.is_empty() => "Automatic".to_string(),
+            ProxyCodec::Auto => format!("Automatic ({codec})"),
+            other if codec.is_empty() => other.id().to_string(),
             _ => codec,
         }
     };
-    let how = |c: &Value| {
+    let how = |c: &ProxyCodecInfo| {
         let (_, by) = made(c);
-        let plays = match c["plays_on"].as_str() {
+        let plays = match c.plays_on.as_deref() {
             Some(decoder) => format!("played on the GPU ({decoder})"),
             None => "played on the CPU".to_string(),
         };
@@ -3106,21 +3081,17 @@ fn codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<Prefer
             by => format!("Made by {by}, {plays}"),
         }
     };
-    let selected = choices.iter().find(|c| c["codec"] == current);
+    let selected = choices.iter().find(|c| c.codec == current);
     label(ui, "Codec");
     ui.add_enabled_ui(!busy, |ui| {
         egui::ComboBox::from_id_salt("proxy-codec")
-            .selected_text(selected.map_or(current.to_string(), name))
+            .selected_text(selected.map_or_else(|| current.id().to_string(), name))
             .show_ui(ui, |ui| {
-                for c in &choices {
-                    if ui
-                        .selectable_label(c["codec"] == current, name(c))
-                        .clicked()
-                        && let Ok(codec) = serde_json::from_value::<ProxyCodec>(c["codec"].clone())
-                    {
+                for c in choices {
+                    if ui.selectable_label(c.codec == current, name(c)).clicked() {
                         *patch = Some(PreferencesPatch {
                             proxies: Some(ProxiesPatch {
-                                codec: Some(codec),
+                                codec: Some(c.codec),
                                 ..Default::default()
                             }),
                             ..Default::default()
