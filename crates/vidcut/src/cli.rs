@@ -1757,11 +1757,11 @@ pub(crate) fn rpc_command(project: Option<&std::path::Path>, request: &Request) 
         .ok()
         .and_then(|mut v| v.as_object_mut().and_then(|o| o.remove("params")))
         .unwrap_or_else(|| Value::Object(Default::default()));
-    if let Some(obj) = params.as_object_mut() {
-        obj.retain(|_, v| !v.is_null());
-        if method == "export.start" && obj.get("background") == Some(&Value::Bool(false)) {
-            obj.remove("background");
-        }
+    if let Some(obj) = params.as_object_mut()
+        && method == "export.start"
+        && obj.get("background") == Some(&Value::Bool(false))
+    {
+        obj.remove("background");
     }
     let project = (!request.is_projectless()).then_some(project).flatten();
     let params = shell_quote(&params.to_string());
@@ -1927,7 +1927,7 @@ mod tests {
                 Some(project),
                 &Request::Window(vidcut_commands::WindowCommand::PlayerToggle { viewer: None }),
             ),
-            "vidcut -p show.vidcut rpc player.toggle '{}'"
+            r#"vidcut -p show.vidcut rpc player.toggle '{"viewer":null}'"#
         );
         let req: Request = serde_json::from_value(serde_json::json!({
             "method": "proxy.generate",

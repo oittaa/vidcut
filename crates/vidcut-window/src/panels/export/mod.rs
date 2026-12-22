@@ -3314,15 +3314,6 @@ fn job_method(j: &JobInfo) -> Option<&'static str> {
     }
 }
 
-#[cfg(test)]
-fn command_params(params: &Value) -> Value {
-    let mut params = params.clone();
-    if let Some(p) = params.as_object_mut() {
-        p.remove("background");
-    }
-    params
-}
-
 fn details_text(j: &JobInfo, rate: Option<f64>) -> String {
     let state = match j.state {
         JobState::Queued => "queued",
@@ -5257,7 +5248,7 @@ mod tests {
         assert_eq!(super::sweep_span(10.0, 8.0), 10.0);
     }
 
-    use super::{auto_label, command_params, decoded_on, detail_rows, details_text, metadata_line};
+    use super::{auto_label, decoded_on, detail_rows, details_text, metadata_line};
     use crate::bridge::{JobId, JobInfo};
 
     fn job() -> JobInfo {
@@ -5329,14 +5320,6 @@ mod tests {
         assert_eq!(
             details_text(&job(), None).lines().next(),
             Some("out.mp4 (j1, running)")
-        );
-    }
-
-    #[test]
-    fn a_copied_command_waits_for_its_export() {
-        assert_eq!(
-            command_params(&json!({ "output": "a.mp4", "background": true })),
-            json!({ "output": "a.mp4" })
         );
     }
 
