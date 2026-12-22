@@ -5611,7 +5611,6 @@ dependencies = [
 name = "vidcut-json"
 version = "0.1.0"
 dependencies = [
- "rmp-serde",
  "schemars",
  "serde",
  "serde_json",

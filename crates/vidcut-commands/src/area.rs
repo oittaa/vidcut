@@ -325,6 +325,9 @@ impl<'de> serde::de::Visitor<'de> for RequestVisitor {
         while let Some(key) = map.next_key::<Cow<'de, str>>()? {
             match key.as_ref() {
                 "method" => {
+                    if method.is_some() {
+                        return Err(serde::de::Error::duplicate_field("method"));
+                    }
                     let m = map.next_value::<String>()?;
                     if let Some(params) = raw_params.take() {
                         req = Some(
@@ -342,6 +345,9 @@ impl<'de> serde::de::Visitor<'de> for RequestVisitor {
                     method = Some(m);
                 }
                 "params" => {
+                    if req.is_some() || raw_params.is_some() {
+                        return Err(serde::de::Error::duplicate_field("params"));
+                    }
                     if let Some(m) = method.as_deref() {
                         req = Some(map.next_value_seed(ParamsSeed {
                             method: m,

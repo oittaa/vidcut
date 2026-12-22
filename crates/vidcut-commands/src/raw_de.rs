@@ -19,6 +19,20 @@ pub(crate) enum AnyVal {
     Map(Vec<(AnyVal, AnyVal)>),
 }
 
+impl AnyVal {
+    fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Null => "null",
+            Self::Bool(_) => "bool",
+            Self::I64(_) | Self::I128(_) | Self::U64(_) | Self::U128(_) | Self::F64(_) => "number",
+            Self::Str(_) => "string",
+            Self::Bytes(_) => "bytes",
+            Self::Seq(_) => "sequence",
+            Self::Map(_) => "map",
+        }
+    }
+}
+
 struct AnyValVisitor;
 
 impl<'de> Visitor<'de> for AnyValVisitor {
@@ -182,9 +196,13 @@ impl<'de> Deserializer<'de> for AnyValDe {
                     human: self.human,
                 })
             }
+            AnyVal::Map(entries) => Err(de::Error::custom(format!(
+                "expected single-entry map for enum, got map of length {}",
+                entries.len()
+            ))),
             other => Err(de::Error::custom(format!(
-                "expected string or map for enum, got {:?}",
-                other
+                "expected string or map for enum, got {}",
+                other.kind_name()
             ))),
         }
     }

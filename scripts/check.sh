@@ -276,7 +276,7 @@ if [[ -n "$draw_err" ]]; then
 fi
 
 step "each command reaches its area"
-# The function Request::parsed in area.rs picks the area by the first word of
+# The function Request::parse_tagged in area.rs picks the area by the first word of
 # a command name. Each word must lead to the file that has the command.
 lost=$(
   LC_ALL=C awk '
