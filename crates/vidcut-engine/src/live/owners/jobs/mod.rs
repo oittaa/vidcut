@@ -1235,6 +1235,25 @@ impl JobsOwner {
         Ok(crate::live::helpers::job_report(j))
     }
 
+    pub(in crate::live) fn end_job_continuing(&mut self, id: JobId) -> (Option<JobId>, bool) {
+        self.job_controls.remove(&id);
+        self.gates.remove(&id);
+        let next_turn = self.turns.ended(id);
+        let hearing_ended = self.jobs.iter().any(|j| {
+            j.id == id && j.kind.hears() && matches!(j.state, JobState::Queued | JobState::Running)
+        });
+        if hearing_ended {
+            self.hearing = self.hearing.saturating_sub(1);
+        }
+        if let Some(j) = Arc::make_mut(&mut self.jobs)
+            .iter_mut()
+            .find(|j| j.id == id)
+        {
+            let _ = j.ended_continuing();
+        }
+        (next_turn, hearing_ended)
+    }
+
     pub(in crate::live) fn end_job(&mut self, id: JobId, result: &Result<Response>) -> EndedJob {
         self.job_controls.remove(&id);
         self.gates.remove(&id);

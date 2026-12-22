@@ -31,7 +31,7 @@ mod imp {
         }
     }
 
-    pub struct Stream(UnixStream);
+    pub(crate) struct Stream(UnixStream);
 
     impl Stream {
         pub(crate) fn connect(path: &Path) -> io::Result<Self> {
@@ -79,7 +79,7 @@ mod imp {
         }
     }
 
-    pub fn exists(path: &Path) -> bool {
+    pub(crate) fn exists(path: &Path) -> bool {
         path.exists()
     }
 }

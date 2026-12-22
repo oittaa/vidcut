@@ -379,7 +379,87 @@ impl<'de> serde::de::Visitor<'de> for RequestVisitor {
     }
 }
 
+#[derive(Debug)]
+enum ProbeErr {
+    Known,
+    Other,
+}
+
+impl std::fmt::Display for ProbeErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("method probe")
+    }
+}
+
+impl std::error::Error for ProbeErr {}
+
+impl serde::de::Error for ProbeErr {
+    fn custom<T: std::fmt::Display>(_msg: T) -> Self {
+        Self::Other
+    }
+}
+
+struct MethodProbeDe<'a> {
+    method: &'a str,
+}
+
+impl<'de> Deserializer<'de> for MethodProbeDe<'_> {
+    type Error = ProbeErr;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_map(MethodProbeMap {
+            method: self.method,
+            step: 0,
+        })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+struct MethodProbeMap<'a> {
+    method: &'a str,
+    step: u8,
+}
+
+impl<'de> serde::de::MapAccess<'de> for MethodProbeMap<'_> {
+    type Error = ProbeErr;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        if self.step == 0 {
+            self.step = 1;
+            seed.deserialize(serde::de::value::StrDeserializer::new("method"))
+                .map(Some)
+        } else {
+            Err(ProbeErr::Known)
+        }
+    }
+
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        seed.deserialize(serde::de::value::StrDeserializer::new(self.method))
+    }
+}
+
 impl Request {
+    pub fn is_known_method(method: &str) -> bool {
+        matches!(
+            Self::parse_tagged(method, MethodProbeDe { method }),
+            Ok(_) | Err(ProbeErr::Known)
+        )
+    }
+
     pub fn parse_tagged<'de, D: Deserializer<'de>>(method: &str, de: D) -> Result<Self, D::Error> {
         let word = method.split('.').next().unwrap_or_default();
         Ok(match word {

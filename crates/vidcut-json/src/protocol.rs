@@ -119,7 +119,7 @@ fn parse_raw_object(s: &str) -> serde_json::Result<RawObject<'_>> {
 fn otio_object_as_text(map: &BTreeMap<Cow<'_, str>, &RawValue>) -> Option<String> {
     let otio = map.get("otio")?;
     let trimmed = otio.get().trim();
-    if trimmed == "null" || trimmed.starts_with('"') {
+    if !trimmed.starts_with('{') {
         return None;
     }
     let encoded = serde_json::to_string(trimmed).ok()?;
