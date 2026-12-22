@@ -385,7 +385,7 @@ pub(super) fn colored(
     Ok((plan, lanes))
 }
 
-pub fn with_prepared<T>(
+pub(crate) fn with_prepared<T>(
     p: &Project,
     sheet_id: &SheetId,
     f: impl FnOnce(&Project) -> Result<T>,

@@ -586,7 +586,7 @@ pub fn set(
     Ok((after.fps != before.fps).then_some(out))
 }
 
-pub fn project_rate(p: &mut Project, fps: Rational) -> Result<Retimed> {
+pub(crate) fn project_rate(p: &mut Project, fps: Rational) -> Result<Retimed> {
     let out = vidcut_project::conform::project(p, fps);
     kept_open(p)?;
     Ok(out)
@@ -604,7 +604,7 @@ fn kept_open(p: &mut Project) -> Result<()> {
     }
 }
 
-pub fn set_marks(
+pub(crate) fn set_marks(
     p: &mut Project,
     id: TimelineId,
     part: Option<vidcut_project::model::MarkPart>,

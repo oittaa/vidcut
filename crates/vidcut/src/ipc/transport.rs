@@ -1,5 +1,5 @@
 pub(crate) use imp::Listener;
-pub use imp::{Stream, exists};
+pub(crate) use imp::{Stream, exists};
 
 #[cfg(any(windows, test))]
 const PIPE_PREFIX: &str = r"\\.\pipe\";
@@ -31,7 +31,7 @@ mod imp {
         }
     }
 
-    pub struct Stream(UnixStream);
+    pub(crate) struct Stream(UnixStream);
 
     impl Stream {
         pub(crate) fn connect(path: &Path) -> io::Result<Self> {
@@ -79,7 +79,7 @@ mod imp {
         }
     }
 
-    pub fn exists(path: &Path) -> bool {
+    pub(crate) fn exists(path: &Path) -> bool {
         path.exists()
     }
 }
@@ -338,7 +338,7 @@ mod imp {
         timeout_ms: AtomicU64,
     }
 
-    pub struct Stream {
+    pub(crate) struct Stream {
         end: Arc<End>,
         event: Handle,
     }
@@ -527,7 +527,7 @@ mod imp {
         }
     }
 
-    pub fn exists(path: &Path) -> bool {
+    pub(crate) fn exists(path: &Path) -> bool {
         let name = pipe_name(path);
         // SAFETY: `name` is NUL-terminated.
         unsafe { WaitNamedPipeW(name.as_ptr(), 1) != 0 || GetLastError() == ERROR_SEM_TIMEOUT }

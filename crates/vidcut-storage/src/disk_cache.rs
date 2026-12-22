@@ -6,10 +6,10 @@ use vidcut_base::lru::Uncapped;
 
 pub use vidcut_system::disk::Disk;
 
-pub const RENDER_CACHE_FOLDER: &str = "render-cache";
+pub(crate) const RENDER_CACHE_FOLDER: &str = "render-cache";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+pub(crate) enum Kind {
     Thumbs,
     Waveforms,
     Analysis,
@@ -39,11 +39,11 @@ impl Kind {
         }
     }
 
-    pub fn dir(self) -> PathBuf {
+    pub(crate) fn dir(self) -> PathBuf {
         vidcut_system::dirs::cache().join(self.folder())
     }
 
-    pub fn file(self, name: &str, ext: &str) -> PathBuf {
+    pub(crate) fn file(self, name: &str, ext: &str) -> PathBuf {
         self.dir().join(format!("{name}.{ext}"))
     }
 
@@ -332,7 +332,7 @@ pub fn set_policy(policy: Policy) {
     }
 }
 
-pub fn rebuild() {
+pub(crate) fn rebuild() {
     let Some((policy, mark)) = (match &*live() {
         CacheState::Running(l) => Some((l.policy.clone(), l.index.writes)),
         CacheState::Idle | CacheState::Pending(_) => None,
@@ -405,7 +405,7 @@ fn forget(path: &Path) {
     }
 }
 
-pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     match reserve(path, bytes.len() as u64) {
         Reserved::Full => {
             return Err(std::io::Error::new(
@@ -426,7 +426,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-pub fn added(path: &Path) -> bool {
+pub(crate) fn added(path: &Path) -> bool {
     let len = std::fs::metadata(path).map_or(0, |m| m.len());
     match reserve(path, len) {
         Reserved::Full => {
@@ -442,7 +442,7 @@ pub fn added(path: &Path) -> bool {
     }
 }
 
-pub fn room(path: &Path) -> Option<u64> {
+pub(crate) fn room(path: &Path) -> Option<u64> {
     let path = plain(path);
     let free = free_space();
     let g = live();
@@ -485,7 +485,7 @@ fn touch(path: &Path) {
     }
 }
 
-pub fn read(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -501,7 +501,7 @@ pub fn read(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-pub fn used(path: &Path) {
+pub(crate) fn used(path: &Path) {
     let Ok(meta) = std::fs::metadata(path) else {
         forget(path);
         return;

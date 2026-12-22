@@ -691,15 +691,6 @@ impl Need {
         }
     }
 
-    pub fn is_paid(&self) -> bool {
-        match self {
-            Self::Transcribe { asked, .. } | Self::TranscribeFiles { asked, .. } => {
-                asked.model.paid() && asked.model_file.is_none()
-            }
-            _ => false,
-        }
-    }
-
     pub fn conflict_message(&self) -> &'static str {
         match self {
             Self::Transcribe { .. } => {
@@ -889,8 +880,8 @@ type KnownTimelineColors = (
     TimelineSpace,
 );
 
-pub type MaskHasFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
-pub type MaskGetFn = Arc<dyn Fn(&str) -> Option<Arc<[f32]>> + Send + Sync>;
+pub(super) type MaskHasFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub(super) type MaskGetFn = Arc<dyn Fn(&str) -> Option<Arc<[f32]>> + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct MaskLookup {
@@ -1082,20 +1073,7 @@ pub struct EditEffects {
     pub save_voices: Vec<SaveVoiceEffect>,
 }
 
-impl EditEffects {
-    pub fn has_file_effects(&self) -> bool {
-        !self.file_writes.is_empty()
-            || !self.render_stills.is_empty()
-            || !self.import_stills.is_empty()
-            || !self.copy_stills.is_empty()
-            || !self.export_stills.is_empty()
-            || !self.write_sidecars.is_empty()
-            || !self.remove_transcripts.is_empty()
-            || !self.mask_puts.is_empty()
-            || !self.remove_proxies.is_empty()
-            || !self.save_voices.is_empty()
-    }
-}
+impl EditEffects {}
 
 #[derive(Debug)]
 pub struct EditOutput {
@@ -1263,7 +1241,7 @@ impl CalcCtx<'_> {
         Err(Missing::Need(Box::new(Need::Probe { path: key.0, rate })))
     }
 
-    pub fn probe_all(&self, items: &[(PathBuf, Option<Rational>)]) -> Ask<()> {
+    pub(crate) fn probe_all(&self, items: &[(PathBuf, Option<Rational>)]) -> Ask<()> {
         let missing: Vec<(PathBuf, Option<Rational>)> = items
             .iter()
             .filter(|k| !self.known.probes.contains_key(*k))
@@ -1296,7 +1274,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn find_file(&self, dirs: &[PathBuf], name: &OsStr) -> Ask<Vec<PathBuf>> {
+    pub(crate) fn find_file(&self, dirs: &[PathBuf], name: &OsStr) -> Ask<Vec<PathBuf>> {
         let names = HashSet::from([name.to_os_string()]);
         Ok(self
             .find_files(dirs, &names)?
@@ -1355,7 +1333,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn present_all<'a>(&self, media: impl IntoIterator<Item = &'a Media>) -> Ask<()> {
+    pub(crate) fn present_all<'a>(&self, media: impl IntoIterator<Item = &'a Media>) -> Ask<()> {
         let missing: Vec<Media> = media
             .into_iter()
             .filter(|m| !self.known.present.contains_key(&present_key(m)))
@@ -1395,7 +1373,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn parse_otio(
+    pub(crate) fn parse_otio(
         &self,
         text: &str,
         base: Option<&Path>,
@@ -1413,7 +1391,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn parse_otio_holds_project(&self, text: &str) -> Ask<bool> {
+    pub(crate) fn parse_otio_holds_project(&self, text: &str) -> Ask<bool> {
         if let Some(&ok) = self.known.otio_holds_project.get(text) {
             return Ok(ok);
         }
@@ -1422,7 +1400,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn parse_compound_stack(
+    pub(crate) fn parse_compound_stack(
         &self,
         kept: &Kept,
         video: Option<bool>,
@@ -1453,7 +1431,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn parse_editor_title(&self, kept: &Kept, height: u32) -> Ask<Option<Title>> {
+    pub(crate) fn parse_editor_title(&self, kept: &Kept, height: u32) -> Ask<Option<Title>> {
         if let Some((_, _, t)) = self
             .known
             .editor_titles
@@ -1468,7 +1446,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn parse_subtitles(
+    pub(crate) fn parse_subtitles(
         &self,
         bytes: &[u8],
         path: &Path,
@@ -1487,7 +1465,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn format_subtitles(
+    pub(crate) fn format_subtitles(
         &self,
         cues: &[SubtitlesTimed],
         format: SubtitleFormat,
@@ -1580,7 +1558,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn write_interop_file(&mut self, path: PathBuf, bytes: Vec<u8>) {
+    pub(crate) fn write_interop_file(&mut self, path: PathBuf, bytes: Vec<u8>) {
         self.file_writes.push(FileWrite::Interop { path, bytes });
     }
 

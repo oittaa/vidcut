@@ -400,7 +400,11 @@ pub fn dissolve(
     Ok(made)
 }
 
-pub fn cross_fade_joins(p: &mut Project, sheet_id: &SheetId, joins: &[(usize, i64)]) -> Vec<Made> {
+pub(crate) fn cross_fade_joins(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    joins: &[(usize, i64)],
+) -> Vec<Made> {
     let mut made = Vec::new();
     let mut replaced = Replaced::default();
     let kind = AudioTransition::cross_fade(FadeGain::ZeroDb);
@@ -462,7 +466,7 @@ pub(crate) fn batch_cross_fade(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn dissolve_clips(
+pub(crate) fn dissolve_clips(
     p: &mut Project,
     sheet_id: &SheetId,
     clips: &[ClipId],
@@ -689,7 +693,7 @@ pub fn set_audio_transition(
         }))
 }
 
-pub fn to_cut(
+pub(crate) fn to_cut(
     p: &mut Project,
     sheet_id: &SheetId,
     track: TrackId,

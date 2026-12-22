@@ -1933,7 +1933,7 @@ impl Drawer {
         Self::new_with_masks(encoder, vidcut_project::masks::MaskMaps::default())
     }
 
-    pub fn new_with_masks(
+    pub(crate) fn new_with_masks(
         encoder: Option<Handoff>,
         masks: vidcut_project::masks::MaskMaps,
     ) -> Result<Self> {
@@ -1971,15 +1971,15 @@ impl Drawer {
             .collect();
     }
 
-    pub fn has_clean_more(&self) -> bool {
+    pub(crate) fn has_clean_more(&self) -> bool {
         self.more.iter().any(|m| !m.burn_in)
     }
 
-    pub fn more_len(&self) -> usize {
+    pub(crate) fn more_len(&self) -> usize {
         self.more.len()
     }
 
-    pub fn draw_scene(
+    pub(crate) fn draw_scene(
         &mut self,
         picture: &std::sync::Arc<vidcut_draw::screen::Picture>,
         titles: &[vidcut_draw::screen::TitleOver],
@@ -2043,7 +2043,7 @@ impl Drawer {
         to.made(drawing(&self.on), &mut self.screen, pixel, colors)
     }
 
-    pub fn more_frames_matching(
+    pub(crate) fn more_frames_matching(
         &mut self,
         timeline: TimelineSpace,
         burn_in: bool,
@@ -2380,7 +2380,7 @@ impl VideoFrames {
         self
     }
 
-    pub fn grading_phase(mut self, phase: f64) -> Self {
+    pub(crate) fn grading_phase(mut self, phase: f64) -> Self {
         self.graded_phase = phase;
         self
     }
@@ -2492,7 +2492,7 @@ impl VideoFrames {
         self
     }
 
-    pub fn single_frames(mut self) -> Self {
+    pub(crate) fn single_frames(mut self) -> Self {
         self.maker.read_as(Reading::Frames);
         self
     }
@@ -3111,7 +3111,7 @@ impl VideoFrames {
         }
     }
 
-    pub fn keyframe_time(&mut self, piece: &VideoPiece) -> Result<Option<f64>> {
+    pub(crate) fn keyframe_time(&mut self, piece: &VideoPiece) -> Result<Option<f64>> {
         let VideoPiece::Source {
             path,
             image: None,

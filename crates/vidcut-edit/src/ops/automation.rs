@@ -425,7 +425,7 @@ pub fn nudge(
     Ok(moved)
 }
 
-pub fn erase(
+pub(crate) fn erase(
     p: &mut Project,
     sheet_id: &SheetId,
     track: TrackOrVca,

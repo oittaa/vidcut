@@ -727,11 +727,6 @@ impl Subtitles {
         SharedVec::ptr_eq(&self.tracks, &other.tracks)
     }
 
-    pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
-        let cues = |now: &SubtitleTrack, was: &SubtitleTrack| now.cues.bytes_apart(&was.cues);
-        self.tracks.bytes_apart_in(&was.tracks, cues)
-    }
-
     pub(super) fn read(
         named: Vec<NamedSubtitleTrack>,
         mut alloc: impl FnMut() -> SubtitleTrackId,

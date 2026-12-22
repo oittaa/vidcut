@@ -127,7 +127,7 @@ pub(super) fn pattern_of<'a>(c: &'a Clip, tracker: &str, k: u32) -> Result<&'a P
     Ok(&t.patterns[index(t, tracker, k)?])
 }
 
-pub fn pattern_mut<'a>(
+pub(crate) fn pattern_mut<'a>(
     p: &'a mut Project,
     sheet_id: &SheetId,
     id: ClipId,
@@ -470,7 +470,7 @@ fn of_subject(t: &Tracker, subject: Subject) -> Vec<usize> {
     (0..t.patterns.len()).filter(found).collect()
 }
 
-pub fn findable(
+pub(crate) fn findable(
     p: &Project,
     sheet_id: &SheetId,
     id: ClipId,
@@ -496,7 +496,7 @@ pub fn findable(
     Ok(())
 }
 
-pub fn find_values(
+pub(crate) fn find_values(
     p: &Project,
     sheet_id: &SheetId,
     id: ClipId,
@@ -1039,7 +1039,7 @@ pub(crate) fn retarget_split(
     }
 }
 
-pub fn remap_follows(
+pub(crate) fn remap_follows(
     p: &mut Project,
     sheet_id: &SheetId,
     clips: &[ClipId],

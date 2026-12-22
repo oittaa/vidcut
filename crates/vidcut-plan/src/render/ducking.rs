@@ -261,7 +261,7 @@ fn sounding(p: &Project, media: MediaId, stream: u32) -> Option<&Media> {
         .filter(|m| m.info.audio.iter().any(|x| x.index == stream))
 }
 
-pub fn speech_in(
+pub(crate) fn speech_in(
     p: &Project,
     mix: &SoundMix,
     sources: &AudioSources<'_>,
@@ -288,7 +288,7 @@ pub fn measuring<'a>(
     }
 }
 
-pub fn hear_with(
+pub(crate) fn hear_with(
     plan: &mut RenderPlan,
     p: &Project,
     sources: &AudioSources<'_>,

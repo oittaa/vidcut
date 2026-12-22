@@ -934,7 +934,7 @@ fn expand_through_edits(
         .collect()
 }
 
-pub fn target_groups(
+pub(crate) fn target_groups(
     p: &Project,
     sheet_id: &SheetId,
     ids: &[ClipId],
@@ -1045,7 +1045,7 @@ pub fn target_groups(
     Ok(groups.into_iter().map(|(_, g)| g).collect())
 }
 
-pub fn heal_group(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
+pub(crate) fn heal_group(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
     let mut wanted: HashSet<ClipId> = ids.iter().copied().collect();
     for ti in 0..p.tracks(sheet_id).len() {
         let mut ci = 0;

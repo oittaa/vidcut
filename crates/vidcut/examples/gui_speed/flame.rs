@@ -35,7 +35,7 @@ th,td{padding:2px 24px 2px 0;text-align:right;font-weight:400}th{color:var(--fai
 <p><i class="timeline"></i>the timeline of vidcut<i class="window"></i>the rest of vidcut<i class="library"></i>egui, eframe and wgpu</p>
 "#;
 
-pub enum Sum {
+pub(crate) enum Sum {
     EachFrame,
     AllFrames,
 }
@@ -344,7 +344,7 @@ impl View {
     }
 }
 
-pub fn p99(count: usize) -> usize {
+pub(crate) fn p99(count: usize) -> usize {
     (count * 99).div_ceil(100).saturating_sub(1)
 }
 
@@ -385,16 +385,16 @@ impl Subscriber for Recorder {
     }
 }
 
-pub fn start() -> anyhow::Result<()> {
+pub(crate) fn start() -> anyhow::Result<()> {
     FLAME.with_borrow_mut(|f| f.on = true);
     Ok(tracing::subscriber::set_global_default(Recorder)?)
 }
 
-pub fn keep(this_frame: bool) {
+pub(crate) fn keep(this_frame: bool) {
     FLAME.with_borrow_mut(|f| f.keep = this_frame);
 }
 
-pub fn finish(title: &str, sum: Sum) {
+pub(crate) fn finish(title: &str, sum: Sum) {
     FLAME.with_borrow_mut(|f| {
         if !f.frames.is_empty() {
             let views = f.views(sum);
@@ -406,10 +406,10 @@ pub fn finish(title: &str, sum: Sum) {
     });
 }
 
-pub fn save(file: &Path) -> std::io::Result<()> {
+pub(crate) fn save(file: &Path) -> std::io::Result<()> {
     FLAME.with_borrow(|f| std::fs::write(file, format!("{HEAD}{}</html>\n", f.page)))
 }
 
-pub fn list() -> String {
+pub(crate) fn list() -> String {
     FLAME.with_borrow(|f| f.list.clone())
 }

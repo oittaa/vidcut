@@ -425,7 +425,7 @@ pub fn slip(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize, by: i64) 
     store(p, sheet_id, id, takes)
 }
 
-pub fn set_ripple(p: &mut Project, sheet_id: &SheetId, id: ClipId, on: bool) -> Result<()> {
+pub(crate) fn set_ripple(p: &mut Project, sheet_id: &SheetId, id: ClipId, on: bool) -> Result<()> {
     let (ti, ci, takes) = selector(p, sheet_id, id)?;
     let c = p.tracks(sheet_id).at(ti).clips.at(ci).cloned();
     let mut takes = settled(&c, takes);

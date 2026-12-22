@@ -181,7 +181,7 @@ pub(crate) fn read_looks(
 }
 
 impl FakeEnv {
-    pub fn settings(&self) -> vidcut_edit::editor::EditSettings {
+    pub(crate) fn settings(&self) -> vidcut_edit::editor::EditSettings {
         vidcut_edit::editor::EditSettings {
             proxy_rules: self.proxy_rules.clone(),
             subtitle_looks: self
@@ -207,7 +207,10 @@ impl FakeEnv {
         }
     }
 
-    pub fn looks(&self, kind: vidcut_settings::looks::LookKind) -> vidcut_settings::looks::Listing {
+    pub(crate) fn looks(
+        &self,
+        kind: vidcut_settings::looks::LookKind,
+    ) -> vidcut_settings::looks::Listing {
         self.looks
             .as_deref()
             .map(|dir| read_looks(dir, kind))

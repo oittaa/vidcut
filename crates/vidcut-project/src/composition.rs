@@ -2018,7 +2018,7 @@ impl ShadingElement {
         self.enabled.unwrap_or(self.element == 1)
     }
 
-    pub fn usual_name(&self) -> String {
+    pub(crate) fn usual_name(&self) -> String {
         match self.preset().name {
             "" => format!("Element {}", self.element),
             name => name.to_string(),
@@ -3047,7 +3047,7 @@ pub fn cleaned(raw: &str) -> String {
         .to_string()
 }
 
-pub fn named_well(name: &str) -> bool {
+pub(crate) fn named_well(name: &str) -> bool {
     !name.is_empty() && cleaned(name) == name
 }
 

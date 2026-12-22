@@ -175,7 +175,7 @@ pub fn set_keys(
     })
 }
 
-pub fn shift_keys(
+pub(crate) fn shift_keys(
     p: &mut Project,
     sheet_id: &SheetId,
     id: ClipId,
@@ -217,7 +217,12 @@ pub fn shift_keys(
     })
 }
 
-pub fn remove_keys(p: &mut Project, sheet_id: &SheetId, id: ClipId, pick: &Pick) -> Result<()> {
+pub(crate) fn remove_keys(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    pick: &Pick,
+) -> Result<()> {
     edited(p, sheet_id, id, |c, s| {
         let frames = picked(c, s, pick)?;
         s.keys.retain(|k| !frames.contains(&k.frame));

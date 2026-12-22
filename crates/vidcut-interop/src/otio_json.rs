@@ -32,11 +32,11 @@ pub fn schema(v: &Value) -> &str {
     v["OTIO_SCHEMA"].as_str().unwrap_or("")
 }
 
-pub fn stack_id(stack: &Value) -> String {
+pub(crate) fn stack_id(stack: &Value) -> String {
     vidcut_project::fingerprint::uuid_like(stack.to_string().as_bytes())
 }
 
-pub fn is_timeline_stack(v: &Value) -> bool {
+pub(crate) fn is_timeline_stack(v: &Value) -> bool {
     v["metadata"][EDITOR]["Sequence Type"] == TIMELINE_CLIP
 }
 
@@ -54,17 +54,17 @@ pub fn no_media() -> Value {
 
 pub const MULTICAM: &str = "Multicam Clip";
 
-pub fn is_multicam(item: &Value) -> bool {
+pub(crate) fn is_multicam(item: &Value) -> bool {
     schema(item).starts_with("Stack")
         && item["metadata"][EDITOR]["Sequence Type"] == MULTICAM
         && angle_of(item).is_none()
 }
 
-pub fn is_compound_stack(v: &Value) -> bool {
+pub(crate) fn is_compound_stack(v: &Value) -> bool {
     schema(v).starts_with("Stack") && !is_multicam(v)
 }
 
-pub fn clean_stack(item: &Value) -> Value {
+pub(crate) fn clean_stack(item: &Value) -> Value {
     let mut stack = item.clone();
     if let Some(o) = stack.as_object_mut() {
         for key in ["source_range", "effects", "markers"] {
@@ -84,7 +84,7 @@ pub fn clean_stack(item: &Value) -> Value {
     stack
 }
 
-pub fn stack_has_items(v: &Value) -> bool {
+pub(crate) fn stack_has_items(v: &Value) -> bool {
     v["children"]
         .as_array()
         .into_iter()
@@ -100,7 +100,7 @@ fn node_has_items(v: &Value) -> bool {
     stack_has_items(v)
 }
 
-pub fn stack_sequence_ids(v: &Value) -> Vec<String> {
+pub(crate) fn stack_sequence_ids(v: &Value) -> Vec<String> {
     let mut ids = Vec::new();
     collect_sequence_ids(v, &mut ids);
     ids

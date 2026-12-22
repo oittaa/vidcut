@@ -582,7 +582,7 @@ fn sharpen_checked(s: &Sharpen) -> Result<Sharpen> {
     })
 }
 
-pub fn keys_checked<T: Keyed>(
+pub(crate) fn keys_checked<T: Keyed>(
     e: &T,
     label: &str,
     plain_checked: impl Fn(&T) -> Result<T>,

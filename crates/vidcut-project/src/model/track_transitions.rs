@@ -50,14 +50,6 @@ impl Transitions {
         first..self.list.len() - last.take_while(alike).count()
     }
 
-    pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
-        let index = match Shared::ptr_eq(&self.index, &was.index) {
-            true => 0,
-            false => self.index.on.len() * size_of::<(ClipId, Vec<usize>)>(),
-        };
-        self.list.bytes_apart(&was.list) + index
-    }
-
     pub fn reach(&self) -> i64 {
         self.index.reach
     }

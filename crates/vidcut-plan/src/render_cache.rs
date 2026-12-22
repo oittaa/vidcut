@@ -235,7 +235,7 @@ impl Setup<'_> {
         digest(&[self.stem(plan).as_bytes(), &whole])
     }
 
-    pub fn clip_stem(&self, plan: &RenderPlan, (w, h): (u32, u32)) -> String {
+    pub(crate) fn clip_stem(&self, plan: &RenderPlan, (w, h): (u32, u32)) -> String {
         let base = format!(
             "clip|{w}x{h}|{}|{}|{:?}|{:?}|{}|{}",
             plan.fps,

@@ -95,7 +95,7 @@ pub fn enlarged(
     Some((display, made_size(upscaler, display, up)))
 }
 
-pub fn layer_size(
+pub(crate) fn layer_size(
     out: (u32, u32),
     (width, height, sar): (u32, u32, (i32, i32)),
     rotation: u16,

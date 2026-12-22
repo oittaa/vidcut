@@ -86,7 +86,7 @@ pub fn path() -> PathBuf {
     path_in(&vidcut_system::dirs::cache())
 }
 
-pub fn path_in(dir: &Path) -> PathBuf {
+pub(crate) fn path_in(dir: &Path) -> PathBuf {
     dir.join(FILE_NAME)
 }
 
@@ -266,7 +266,7 @@ impl CacheDb {
         Self::open_in(&vidcut_system::dirs::cache())
     }
 
-    pub fn open_in(dir: &Path) -> Result<Self> {
+    pub(crate) fn open_in(dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(dir).map_err(|e| db_err(dir, e))?;
         let path = path_in(dir);
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -356,7 +356,7 @@ impl CacheDb {
         }
     }
 
-    pub fn encoder_tests(&self) -> Result<Option<(String, Availability)>> {
+    pub(crate) fn encoder_tests(&self) -> Result<Option<(String, Availability)>> {
         let mut stmt = self
             .conn
             .prepare_cached("SELECT key, body FROM encoder_tests WHERE id = 1")
@@ -378,7 +378,11 @@ impl CacheDb {
         }
     }
 
-    pub fn save_encoder_tests(&mut self, key: &str, availability: &Availability) -> Result<()> {
+    pub(crate) fn save_encoder_tests(
+        &mut self,
+        key: &str,
+        availability: &Availability,
+    ) -> Result<()> {
         let body = mp_enc(availability)?;
         let tx = self
             .conn
@@ -394,7 +398,7 @@ impl CacheDb {
         tx.commit().map_err(|e| db_err(&self.path, e))
     }
 
-    pub fn encoder_probing(&self) -> Result<Option<u32>> {
+    pub(crate) fn encoder_probing(&self) -> Result<Option<u32>> {
         let mut stmt = self
             .conn
             .prepare_cached("SELECT pid FROM encoder_probing WHERE id = 1")
@@ -411,7 +415,7 @@ impl CacheDb {
         }
     }
 
-    pub fn set_encoder_probing(&mut self, pid: Option<u32>) -> Result<()> {
+    pub(crate) fn set_encoder_probing(&mut self, pid: Option<u32>) -> Result<()> {
         let _ = self.conn.execute_batch("PRAGMA synchronous = FULL;");
         let tx = self
             .conn
@@ -479,7 +483,7 @@ impl CacheDb {
         Self::open()?.save_encoder_tests(key, availability)
     }
 
-    pub fn decoder_test(&self, key: &str) -> Result<Option<DecoderEntry>> {
+    pub(crate) fn decoder_test(&self, key: &str) -> Result<Option<DecoderEntry>> {
         let mut stmt = self
             .conn
             .prepare_cached("SELECT body FROM decoder_tests WHERE key = ?1")
@@ -496,7 +500,7 @@ impl CacheDb {
         }
     }
 
-    pub fn save_decoder_test(
+    pub(crate) fn save_decoder_test(
         &mut self,
         tested_prefix: &str,
         key: &str,
@@ -650,7 +654,7 @@ impl CacheDb {
         Ok(cat)
     }
 
-    pub fn save_plugins(&mut self, cat: &PluginCatalog) -> Result<()> {
+    pub(crate) fn save_plugins(&mut self, cat: &PluginCatalog) -> Result<()> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -733,7 +737,7 @@ impl CacheDb {
         Self::open()?.save_plugins(cat)
     }
 
-    pub fn speech_reply(&self, key: &str) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn speech_reply(&self, key: &str) -> Result<Option<Vec<u8>>> {
         let mut stmt = self
             .conn
             .prepare_cached("SELECT bytes FROM speech_replies WHERE key = ?1")
@@ -747,7 +751,7 @@ impl CacheDb {
         }
     }
 
-    pub fn save_speech_reply(&mut self, key: &str, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn save_speech_reply(&mut self, key: &str, bytes: &[u8]) -> Result<()> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -809,7 +813,7 @@ impl CacheDb {
         p.starts_with(cache_dir) && !keep_dirs.iter().any(|k| p.starts_with(k))
     }
 
-    pub fn has_kept_rows(dir: &Path, keep_downloads: bool, keep_dirs: &[PathBuf]) -> bool {
+    pub(crate) fn has_kept_rows(dir: &Path, keep_downloads: bool, keep_dirs: &[PathBuf]) -> bool {
         if keep_downloads {
             return true;
         }
@@ -841,7 +845,7 @@ impl CacheDb {
             .any(|d| !Self::is_drop_resettable(&d, cache_path, keep_dirs))
     }
 
-    pub fn reset_report(
+    pub(crate) fn reset_report(
         dir: &Path,
         keep_downloads: bool,
         keep_dirs: &[PathBuf],
@@ -1043,7 +1047,11 @@ impl CacheDb {
         Ok((videos, drops))
     }
 
-    pub fn render_cache_put_video(name: &str, keys: &[[u8; 16]], made: &MadeRecord) -> Result<()> {
+    pub(crate) fn render_cache_put_video(
+        name: &str,
+        keys: &[[u8; 16]],
+        made: &MadeRecord,
+    ) -> Result<()> {
         let mut db = Self::open()?;
         let raw_keys: Vec<u8> = keys.iter().flatten().copied().collect();
         let made_blob = mp_enc(made)?;

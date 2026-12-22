@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_project::dynamics::{PRESETS, checked, patched_with_user, preset, preset_name};
+use vidcut_project::dynamics::{PRESETS, patched_with_user, preset_name};
 use vidcut_project::model::{
     BusOrTrack, Compressor, DynamicsPreset, Expander, Limiter, Sidechain, TrackDynamics,
 };
@@ -73,32 +73,7 @@ pub fn format_toml(preset: &DynamicsUserPreset) -> Result<String> {
     toml::to_string(preset).map_err(|e| Error::internal(e.to_string()))
 }
 
-pub fn all_presets(users: &[DynamicsUserPreset]) -> Vec<DynamicsPresetInfo> {
-    let mut out: Vec<DynamicsPresetInfo> = PRESETS
-        .into_iter()
-        .map(|p| {
-            let name = preset_name(p).to_string();
-            let d = preset::<BusOrTrack>(p, Sidechain::default());
-            DynamicsPresetInfo {
-                name: name.clone(),
-                built_in: true,
-                preset: Some(p),
-                settings: preset_to_user(name, &d),
-            }
-        })
-        .collect();
-    for u in users {
-        out.push(DynamicsPresetInfo {
-            name: u.name.clone(),
-            built_in: false,
-            preset: None,
-            settings: u.clone(),
-        });
-    }
-    out
-}
-
-pub fn find_user_preset<'a>(
+pub(crate) fn find_user_preset<'a>(
     users: &'a [DynamicsUserPreset],
     name: &str,
 ) -> Result<&'a DynamicsUserPreset> {
@@ -122,28 +97,6 @@ pub fn user_preset_of<'a, S: Clone + PartialEq>(
         .iter()
         .find(|u| user_to_dynamics(u, d.sidechain.clone(), bus) == *d)
         .map(|u| u.name.as_str())
-}
-
-pub fn check_save<S>(
-    users: &[DynamicsUserPreset],
-    name: &str,
-    d: &TrackDynamics<S>,
-    overwrite: bool,
-) -> Result<DynamicsUserPreset> {
-    let clean = crate::looks::checked_name("preset", name)?;
-    if is_builtin_name(&clean) {
-        return Err(Error::invalid(format!(
-            "preset {clean:?} is built in and can't be replaced"
-        )));
-    }
-    checked(d)?;
-    let want = clean.to_lowercase();
-    if users.iter().any(|p| p.name.to_lowercase() == want) && !overwrite {
-        return Err(Error::invalid(format!(
-            "preset {clean:?} exists; pass overwrite to replace it"
-        )));
-    }
-    Ok(preset_to_user(clean, d))
 }
 
 fn named_source(set: &TrackDynamicsSet) -> Option<Option<vidcut_project::model::TrackOrBusRef>> {

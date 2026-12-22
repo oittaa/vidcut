@@ -765,10 +765,6 @@ fn lookup_track_name(p: &Project, track: AnyTrackId) -> Option<String> {
         .find_map(|s| find_in(&s))
 }
 
-pub fn span_track_name(p: &Project, track: AnyTrackId) -> String {
-    lookup_track_name(p, track).unwrap_or_else(|| track.to_string())
-}
-
 pub fn note_span_tracks(p: &Project, names: &mut crate::TrackNames, spans: &[Span]) {
     for s in spans {
         match s.track {

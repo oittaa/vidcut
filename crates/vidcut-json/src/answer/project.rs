@@ -183,7 +183,7 @@ fn decode_apply_ipc(value: Value) -> Result<ApplyAnswer> {
     Ok(ApplyAnswer { results })
 }
 
-pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &ProjectAnswer) -> Value {
     match a {
         ProjectAnswer::Get(p) => serde_json::to_value(&**p).unwrap_or_default(),
         ProjectAnswer::Summary(a) => serde_json::to_value(a).unwrap_or_default(),
@@ -258,7 +258,7 @@ pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
     }
 }
 
-pub fn to_public_json(a: &ProjectAnswer, names: &TrackNames) -> Value {
+pub(super) fn to_public_json(a: &ProjectAnswer, names: &TrackNames) -> Value {
     match a {
         ProjectAnswer::Get(p) => {
             let mut v = serde_json::to_value(p.named()).unwrap_or_default();
@@ -321,7 +321,7 @@ pub fn to_public_json(a: &ProjectAnswer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn from_ipc_json(method: &str, value: Value) -> Result<ProjectAnswer> {
+pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<ProjectAnswer> {
     Ok(match method {
         "project.get" => {
             ProjectAnswer::Get(Box::new(serde_json::from_value(value).map_err(json_err)?))

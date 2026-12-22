@@ -92,10 +92,6 @@ impl Editor {
         &self.project
     }
 
-    pub fn db_generation(&self) -> u64 {
-        self.db_generation
-    }
-
     pub fn moved(&self) -> &[Moved] {
         &self.moved
     }
@@ -236,7 +232,12 @@ impl Editor {
         self.project_between(self.project.clone(), u, step)
     }
 
-    pub fn project_between(&self, start: Project, from: usize, to: usize) -> Result<Project> {
+    pub(crate) fn project_between(
+        &self,
+        start: Project,
+        from: usize,
+        to: usize,
+    ) -> Result<Project> {
         let (u, r) = self.history_counts();
         if from.max(to) > u + r {
             return Err(Error::invalid(format!(
@@ -728,80 +729,6 @@ impl Editor {
         });
         self.record_write(output.diff, true, from_moved);
         Ok(output.response)
-    }
-
-    pub fn prepare_step(
-        &self,
-        envelope: &Envelope,
-        settings: &EditSettings,
-        known: &KnownValues,
-        playhead: Option<i64>,
-        now_ms: u64,
-    ) -> Result<std::result::Result<(), Need>> {
-        let mut envelope = envelope.clone();
-        envelope.request.check_and_normalize()?;
-        envelope.check_rev(self.project.rev)?;
-        let Envelope {
-            request, dry_run, ..
-        } = envelope;
-        let mut used = Vec::new();
-        let mut file_writes = Vec::new();
-        let mut render_stills = Vec::new();
-        let mut import_stills = Vec::new();
-        let mut copy_stills = Vec::new();
-        let mut export_stills = Vec::new();
-        let mut write_sidecars = Vec::new();
-        let mut remove_transcripts = Vec::new();
-        let mut mask_puts = Vec::new();
-        let mut remove_proxies = Vec::new();
-        let mut save_voices = Vec::new();
-        let mut calc = CalcCtx {
-            settings,
-            known,
-            used: &mut used,
-            file_writes: &mut file_writes,
-            render_stills: &mut render_stills,
-            import_stills: &mut import_stills,
-            copy_stills: &mut copy_stills,
-            export_stills: &mut export_stills,
-            write_sidecars: &mut write_sidecars,
-            remove_transcripts: &mut remove_transcripts,
-            mask_puts: &mut mask_puts,
-            remove_proxies: &mut remove_proxies,
-            save_voices: &mut save_voices,
-            now_ms,
-            step: 0,
-        };
-        if !request.is_mutation() {
-            let labels = Labels::default();
-            return match query(&self.project, &labels, &request, &mut calc, playhead, true) {
-                Ok(_) => Ok(Ok(())),
-                Err(Missing::Need(need)) => Ok(Err(*need)),
-                Err(Missing::Err(e)) => Err(e),
-            };
-        }
-        let pass = match dry_run {
-            true => Pass::DryRun,
-            false => Pass::Prepare,
-        };
-        let mut pg = if uses_powergrades(&request) {
-            match calc.powergrades() {
-                Ok(Ok(pg)) => pg,
-                Ok(Err(e)) => return Err(e),
-                Err(Missing::Need(need)) => return Ok(Err(*need)),
-                Err(Missing::Err(e)) => return Err(e),
-            }
-        } else {
-            vidcut_project::model::PowerGrades::default()
-        };
-        let mut copy = self.project.clone();
-        match run(
-            &mut copy, &mut pg, &request, &mut calc, playhead, pass, None,
-        ) {
-            Ok(_) => Ok(Ok(())),
-            Err(Missing::Need(need)) => Ok(Err(*need)),
-            Err(Missing::Err(e)) => Err(e),
-        }
     }
 
     fn step_id(steps: &Steps, at: usize) -> Result<u64> {

@@ -119,7 +119,7 @@ pub fn path() -> PathBuf {
     path_in(&vidcut_system::dirs::config())
 }
 
-pub fn path_in(dir: &Path) -> PathBuf {
+pub(crate) fn path_in(dir: &Path) -> PathBuf {
     dir.join(FILE_NAME)
 }
 
@@ -127,7 +127,7 @@ pub fn powergrades_dir() -> PathBuf {
     vidcut_system::dirs::config().join("powergrades")
 }
 
-pub fn is_sidecar_of(path: &Path, db_path: &Path) -> bool {
+pub(crate) fn is_sidecar_of(path: &Path, db_path: &Path) -> bool {
     let Some(name) = db_path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
@@ -218,7 +218,7 @@ impl AppDb {
         Self::open_in(&vidcut_system::dirs::config())
     }
 
-    pub fn open_in(dir: &Path) -> Result<Self> {
+    pub(crate) fn open_in(dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(dir).map_err(|e| db_err(dir, e))?;
         let path = path_in(dir);
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -399,7 +399,7 @@ impl AppDb {
         Ok(lib)
     }
 
-    pub fn voices_change<T>(
+    pub(crate) fn voices_change<T>(
         &mut self,
         dry_run: bool,
         edit: impl FnOnce(&mut VoiceLibrary) -> Result<T>,
@@ -567,7 +567,7 @@ impl AppDb {
         Ok(())
     }
 
-    pub fn powergrades_with_rev(&self) -> Result<(PowerGrades, u64)> {
+    pub(crate) fn powergrades_with_rev(&self) -> Result<(PowerGrades, u64)> {
         let tx = self
             .conn
             .unchecked_transaction()
@@ -590,7 +590,7 @@ impl AppDb {
         tx.commit().map_err(|e| db_err(&self.path, e))
     }
 
-    pub fn apply_powergrades_deltas_in(
+    pub(crate) fn apply_powergrades_deltas_in(
         dir: &Path,
         deltas: &[(PowerGradesDelta, bool)],
     ) -> Result<()> {
@@ -614,7 +614,7 @@ impl AppDb {
         Self::apply_powergrades_deltas_in(&vidcut_system::dirs::config(), deltas)
     }
 
-    pub fn apply_powergrades_if_matches_in(
+    pub(crate) fn apply_powergrades_if_matches_in(
         dir: &Path,
         delta: &PowerGradesDelta,
         expected: Option<&PowerGrades>,
@@ -658,11 +658,11 @@ impl AppDb {
         )
     }
 
-    pub fn load_powergrades_in(dir: &Path) -> Result<PowerGrades> {
+    pub(crate) fn load_powergrades_in(dir: &Path) -> Result<PowerGrades> {
         Ok(Self::load_powergrades_with_rev_in(dir)?.0)
     }
 
-    pub fn load_powergrades_with_rev_in(dir: &Path) -> Result<(PowerGrades, u64)> {
+    pub(crate) fn load_powergrades_with_rev_in(dir: &Path) -> Result<(PowerGrades, u64)> {
         match Self::open_readonly(dir)? {
             Some(db) => db.powergrades_with_rev(),
             None => Ok((PowerGrades::default(), 0)),
@@ -677,7 +677,7 @@ impl AppDb {
         Self::load_powergrades_with_rev_in(&vidcut_system::dirs::config())
     }
 
-    pub fn powergrades_rev_in(dir: &Path) -> Result<u64> {
+    pub(crate) fn powergrades_rev_in(dir: &Path) -> Result<u64> {
         let Some(db) = Self::open_readonly(dir)? else {
             return Ok(0);
         };
@@ -717,7 +717,7 @@ impl AppDb {
         Ok(out)
     }
 
-    pub fn add_recent_project(&mut self, project: &Path) -> Result<()> {
+    pub(crate) fn add_recent_project(&mut self, project: &Path) -> Result<()> {
         let text = project.to_string_lossy().into_owned();
         let tx = self
             .conn
@@ -742,7 +742,7 @@ impl AppDb {
         tx.commit().map_err(|e| db_err(&self.path, e))
     }
 
-    pub fn load_recent_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
+    pub(crate) fn load_recent_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
         match Self::open_readonly(dir)? {
             Some(db) => db.recent_projects(),
             None => Ok(Vec::new()),
@@ -757,7 +757,7 @@ impl AppDb {
         Self::remember_recent_project_in(&vidcut_system::dirs::config(), project)
     }
 
-    pub fn remember_recent_project_in(dir: &Path, project: &Path) -> Result<()> {
+    pub(crate) fn remember_recent_project_in(dir: &Path, project: &Path) -> Result<()> {
         Self::open_in(dir)?.add_recent_project(project)
     }
 
@@ -771,7 +771,7 @@ impl AppDb {
         Ok(out)
     }
 
-    pub fn add_known_project(&mut self, project: &Path) -> Result<()> {
+    pub(crate) fn add_known_project(&mut self, project: &Path) -> Result<()> {
         let text = project.to_string_lossy().into_owned();
         let tx = self
             .conn
@@ -785,7 +785,7 @@ impl AppDb {
         tx.commit().map_err(|e| db_err(&self.path, e))
     }
 
-    pub fn load_known_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
+    pub(crate) fn load_known_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
         match Self::open_readonly(dir)? {
             Some(db) => db.known_projects(),
             None => Ok(Vec::new()),
@@ -800,11 +800,11 @@ impl AppDb {
         Self::remember_known_project_in(&vidcut_system::dirs::config(), project)
     }
 
-    pub fn remember_known_project_in(dir: &Path, project: &Path) -> Result<()> {
+    pub(crate) fn remember_known_project_in(dir: &Path, project: &Path) -> Result<()> {
         Self::open_in(dir)?.add_known_project(project)
     }
 
-    pub fn reset_report(dir: &Path) -> Result<Vec<String>> {
+    pub(crate) fn reset_report(dir: &Path) -> Result<Vec<String>> {
         let Some(db) = Self::open_readonly(dir)? else {
             return Ok(Vec::new());
         };
@@ -866,7 +866,7 @@ impl AppDb {
         Ok(removed)
     }
 
-    pub fn reset_keep_user_data(dir: &Path) -> Result<()> {
+    pub(crate) fn reset_keep_user_data(dir: &Path) -> Result<()> {
         let Some(mut db) = Self::open_existing(dir)? else {
             return Ok(());
         };
@@ -1198,7 +1198,7 @@ impl AppDb {
         self.write_blob_row("viewer_background", &background)
     }
 
-    pub fn timeline_options(&self) -> Result<TimelineOptions> {
+    pub(crate) fn timeline_options(&self) -> Result<TimelineOptions> {
         self.read_blob_row("timeline_options")
     }
 

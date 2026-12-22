@@ -14,7 +14,7 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::color_groups::{of_clip, proposed_name};
 use vidcut_project::lookup::grade::GradeOf;
 
-pub fn grade_of(
+pub(crate) fn grade_of(
     p: &Project,
     sheet_id: &SheetId,
     clip: ClipId,
@@ -24,7 +24,7 @@ pub fn grade_of(
     Ok(GradeOf::Group(clip, side))
 }
 
-pub fn grades_of(
+pub(crate) fn grades_of(
     p: &Project,
     sheet_id: &SheetId,
     clips: &[ClipId],

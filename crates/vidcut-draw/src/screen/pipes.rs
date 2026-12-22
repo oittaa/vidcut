@@ -71,7 +71,7 @@ pub(super) fn layout(
     })
 }
 
-pub fn drawing(
+pub(super) fn drawing(
     device: &wgpu::Device,
     label: &str,
     layout: Option<&wgpu::PipelineLayout>,

@@ -217,7 +217,7 @@ fn edited_stale(before: &Project, p: &Project) -> bool {
         || !p.media.same(&before.media) && p.media.iter().any(versions)
 }
 
-pub fn each_node(
+pub(crate) fn each_node(
     p: &mut Project,
     pick: impl Fn(&GradeNode, Rational) -> bool,
     mut fix: impl FnMut(&mut GradeNode, Rational),
@@ -248,7 +248,7 @@ fn fix_picked(
     });
 }
 
-pub fn each_node_off_clips(
+pub(crate) fn each_node_off_clips(
     p: &mut Project,
     pick: impl Fn(&GradeNode, Rational) -> bool,
     mut fix: impl FnMut(&mut GradeNode, Rational),

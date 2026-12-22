@@ -325,6 +325,7 @@ transcribe-cpp-sys = { path = "crates/transcribe-cpp-sys" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "warn"
 # The macOS linker warns about the size of the test program on every build.
 linker_messages = "allow"
 

@@ -62,7 +62,7 @@ impl Relink {
     }
 }
 
-pub fn link_blocks(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId]) {
+pub(crate) fn link_blocks(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId]) {
     let loose = |p: &Project, picture: bool| -> Vec<(usize, usize)> {
         ids.iter()
             .filter_map(|&id| p.find_clip(sheet_id, id))
@@ -486,7 +486,7 @@ fn place_sounds(
     Ok(out)
 }
 
-pub fn end_lone(p: &mut Project, sheet_id: &SheetId) {
+pub(crate) fn end_lone(p: &mut Project, sheet_id: &SheetId) {
     for at in p.tracks(sheet_id).lone() {
         let mut c = p.tracks_mut(sheet_id).edit(at);
         (c.link, c.linked_at) = (None, None);

@@ -15,7 +15,7 @@ pub fn id_of(p: &Project, query: &TimelineRef) -> Result<TimelineId> {
     lookup::timelines::find(p, query)
 }
 
-pub fn ends_kept(p: &mut Project, was: &HashMap<TimelineId, (i64, Rational)>) {
+pub(crate) fn ends_kept(p: &mut Project, was: &HashMap<TimelineId, (i64, Rational)>) {
     let referenced: HashSet<TimelineId> = p
         .sets()
         .flat_map(|(tracks, _)| tracks.compounds_held())

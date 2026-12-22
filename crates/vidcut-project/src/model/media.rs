@@ -288,7 +288,7 @@ pub struct FontFile {
 }
 
 impl FontFile {
-    pub fn matches_family(&self, name: &str) -> bool {
+    pub(crate) fn matches_family(&self, name: &str) -> bool {
         let needle = name.trim().to_lowercase();
         !needle.is_empty()
             && (self.family.trim().to_lowercase() == needle

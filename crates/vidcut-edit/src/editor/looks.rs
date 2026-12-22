@@ -11,8 +11,7 @@ use vidcut_project::time::TimeSpec;
 
 use super::edit::{Pass, run};
 use super::resolve::{
-    comp_frame, grade_of, need, resolve, resolve_clip, resolve_clips, speed_at, target_of,
-    time_or_playhead,
+    comp_frame, grade_of, need, resolve, resolve_clip, resolve_clips, speed_at, time_or_playhead,
 };
 use super::*;
 use vidcut_project::lookup;
@@ -248,51 +247,6 @@ pub(super) fn still_plan(_p: &Project, sheet_id: &SheetId, t: i64) -> Result<Pla
     })
 }
 
-pub fn auto_color_looks(
-    p: &Project,
-    sheet_id: &SheetId,
-    request: &Request,
-    playhead: Option<i64>,
-    use_legacy: bool,
-) -> Vec<(PlanSpec, bool)> {
-    let Request::Color(ColorCommand::GradeAutoColor {
-        target,
-        node,
-        at,
-        tool,
-    }) = request
-    else {
-        return Vec::new();
-    };
-    let of = target_of(p, sheet_id, target, playhead);
-    let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead);
-    let legacy = !*tool && use_legacy;
-    let plan =
-        of.and_then(|of| auto_color_plan(p, sheet_id, &of, (node.unwrap_or(1), legacy), at?));
-    plan.into_iter().map(|p| (p, legacy)).collect()
-}
-
-pub fn qualifier_pick_looks(
-    p: &Project,
-    sheet_id: &SheetId,
-    request: &Request,
-    playhead: Option<i64>,
-) -> Vec<PlanSpec> {
-    let Request::Color(ColorCommand::GradeQualifierPick(vidcut_commands::GradeQualifierPick {
-        target,
-        node,
-        at,
-        ..
-    })) = request
-    else {
-        return Vec::new();
-    };
-    let of = target_of(p, sheet_id, target, playhead);
-    let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead);
-    let plan = of.and_then(|of| pick_plan(p, sheet_id, &of, node.unwrap_or(1), at?));
-    plan.into_iter().collect()
-}
-
 pub(super) fn pick_plan(
     p: &Project,
     sheet_id: &SheetId,
@@ -519,36 +473,6 @@ pub(super) fn find_plan(
     })
 }
 
-pub fn subject_looks(
-    p: &Project,
-    sheet_id: &SheetId,
-    request: &Request,
-    playhead: Option<i64>,
-) -> Vec<SubjectLook> {
-    let Request::Picture(PictureCommand::MotionFind(vidcut_commands::MotionFind {
-        download, ..
-    })) = request
-    else {
-        return Vec::new();
-    };
-    let plan = find_plan(p, sheet_id, request, playhead).ok();
-    plan.map(|f| (f.media, f.subject, f.look, *download))
-        .into_iter()
-        .collect()
-}
-
-pub fn smart_switch_looks(
-    p: &Project,
-    sheet_id: &SheetId,
-    request: &Request,
-    playhead: Option<i64>,
-) -> ops::smart_switch::SmartSwitchLooks {
-    match smart_switch_asked(p, sheet_id, request, playhead) {
-        Some(Ok((ids, at, settings))) => ops::smart_switch::looks(p, sheet_id, &ids, at, &settings),
-        _ => Default::default(),
-    }
-}
-
 type SmartSwitchAsked = (
     Vec<ClipId>,
     Option<i64>,
@@ -686,8 +610,6 @@ pub(super) fn stabilize_plan(
         shot,
     })
 }
-
-pub(crate) type StabilizeLook = (Vec<Media>, PlanSpec, vidcut_project::analysis::Shaky);
 
 pub(super) struct LensPlan {
     pub(super) id: ClipId,
@@ -860,18 +782,6 @@ pub(super) fn window_run(
     })
 }
 
-pub(crate) type WindowTrackLook = (Vec<Media>, PlanSpec, vidcut_project::analysis::WindowLook);
-
-pub fn window_track_looks(
-    p: &Project,
-    sheet_id: &SheetId,
-    request: &Request,
-    playhead: Option<i64>,
-) -> Vec<WindowTrackLook> {
-    let run = window_run(p, sheet_id, request, playhead).ok();
-    run.map(|r| (r.media, r.plan, r.look)).into_iter().collect()
-}
-
 pub(super) fn window_tracked(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -910,18 +820,6 @@ pub(super) fn window_tracked(
         last: hi,
         whole: flow.whole,
     })
-}
-
-pub fn stabilize_looks(
-    p: &Project,
-    sheet_id: &SheetId,
-    request: &Request,
-    playhead: Option<i64>,
-) -> Vec<StabilizeLook> {
-    let plan = stabilize_plan(p, sheet_id, request, playhead).ok();
-    plan.map(|s| (s.media, s.plan, s.look))
-        .into_iter()
-        .collect()
 }
 
 pub(super) enum Follows {
@@ -1263,31 +1161,4 @@ pub enum ReframeLook {
     Subject(SubjectLook),
     Salient(SalientLook),
     Track(Box<TrackLook>),
-}
-
-pub fn reframe_looks(
-    p: &Project,
-    sheet_id: &SheetId,
-    request: &Request,
-    playhead: Option<i64>,
-) -> Vec<ReframeLook> {
-    let plans = reframe_plans(p, sheet_id, request, playhead).unwrap_or_default();
-    plans
-        .into_iter()
-        .map(|r| match r.follows {
-            Follows::Subject {
-                subject: Some(subject),
-                look,
-                ..
-            } => ReframeLook::Subject((r.media, subject, look, r.download)),
-            Follows::Subject {
-                subject: None,
-                look,
-                ..
-            } => ReframeLook::Salient((r.media, look, r.download)),
-            Follows::Reference { plan, follow, .. } => {
-                ReframeLook::Track(Box::new((r.media, *plan, follow, r.download)))
-            }
-        })
-        .collect()
 }

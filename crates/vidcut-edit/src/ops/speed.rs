@@ -685,7 +685,7 @@ fn moved(p: &Project, c: Timed<&Clip>, grip: Grip, d: i64, slide: bool) -> Resul
     Ok(n)
 }
 
-pub fn move_keyframe(
+pub(crate) fn move_keyframe(
     p: &mut Project,
     sheet_id: &SheetId,
     ids: &[ClipId],

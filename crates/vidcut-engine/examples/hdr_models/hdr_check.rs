@@ -18,14 +18,14 @@ const SMALL: (u32, u32) = (480, 270);
 const CUT: f64 = 50.0;
 const BLOCK: usize = 40;
 
-pub struct Clip {
+pub(crate) struct Clip {
     pub name: String,
     pub path: PathBuf,
     pub start: f64,
 }
 
 #[derive(Clone, Copy)]
-pub struct Score {
+pub(crate) struct Score {
     pub de: f64,
     pub low: f64,
     pub mean: f64,
@@ -33,7 +33,7 @@ pub struct Score {
     pub psnr: f64,
 }
 
-pub struct Row {
+pub(crate) struct Row {
     pub clip: String,
     pub test: &'static str,
     pub coding: &'static str,
@@ -44,7 +44,7 @@ pub struct Row {
     pub frames: usize,
 }
 
-pub fn coding_name(coding: Option<Hdr>) -> &'static str {
+pub(crate) fn coding_name(coding: Option<Hdr>) -> &'static str {
     match coding {
         Some(Hdr::Pq) => "PQ",
         Some(Hdr::Hlg) => "HLG",
@@ -61,7 +61,7 @@ fn upscale_depth(u: Upscaler) -> vidcut_media::card::held::Depth {
     }
 }
 
-pub fn run(
+pub(crate) fn run(
     clip: &Clip,
     count: usize,
     (upscalers, retimes): (&[Upscaler], &[Retime]),
@@ -161,7 +161,7 @@ pub fn run(
     Ok(rows)
 }
 
-pub fn pictures(
+pub(crate) fn pictures(
     clip: &Clip,
     count: usize,
     k: usize,
@@ -372,12 +372,12 @@ fn between(r: Retime, clip: &Clip, refs: &[frame::Video], i: usize) -> Result<Pi
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Model {
+pub(crate) enum Model {
     Upscaler(Upscaler),
     Retime(Retime),
 }
 
-pub struct Speed {
+pub(crate) struct Speed {
     pub per_frame: Duration,
     pub flow: Duration,
     pub frames: usize,
@@ -405,7 +405,7 @@ fn idle() -> Result<()> {
         .map_err(|e| Error::Invalid(format!("the GPU did not finish: {e}")))
 }
 
-pub fn speed(
+pub(crate) fn speed(
     clip: &Clip,
     count: usize,
     (model, coding): (Model, Option<Hdr>),
@@ -786,7 +786,7 @@ fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1e3
 }
 
-pub fn check_sharing(report: &mut dyn Write) -> Result<()> {
+pub(crate) fn check_sharing(report: &mut dyn Write) -> Result<()> {
     use vidcut_media::card::held::{self, Depth, Held, RGBAF32};
     use wgpu::util::DeviceExt;
     const SIZE: (u32, u32) = (3840, 2160);
@@ -936,7 +936,7 @@ pub fn check_sharing(report: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
-pub fn check_macos(report: &mut dyn Write, dir: &Path, clip: &Clip) -> Result<()> {
+pub(crate) fn check_macos(report: &mut dyn Write, dir: &Path, clip: &Clip) -> Result<()> {
     use vidcut_media::card::held::Depth;
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     const SIDES: (f32, f32) = (0.2, 0.8);
@@ -1262,7 +1262,7 @@ fn check_macos_retime(
     Ok(())
 }
 
-pub fn check_float(report: &mut dyn Write, dir: &Path) -> Result<()> {
+pub(crate) fn check_float(report: &mut dyn Write, dir: &Path) -> Result<()> {
     use vidcut_media::card::held::{Depth, is_float, picture};
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     let size = (256_u32, 256_u32);

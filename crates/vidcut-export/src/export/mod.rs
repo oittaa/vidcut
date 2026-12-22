@@ -146,7 +146,7 @@ fn writes_light(v: &VideoSettings) -> bool {
         && v.image_bits().is_none()
 }
 
-pub fn needs_output_light(plan: &RenderPlan, v: &VideoSettings) -> bool {
+pub(crate) fn needs_output_light(plan: &RenderPlan, v: &VideoSettings) -> bool {
     plan.changes_light()
         && writes_light(v)
         && v.max_cll.as_deref().is_none_or(|s| s == metadata::MEASURE)
@@ -168,7 +168,7 @@ fn needs_light(v: &VideoSettings, m: &PieceMeta) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn measured_light(
+pub(crate) fn measured_light(
     lights: &vidcut_render::light::Lights,
     piece: &VideoPiece,
     fps: Rational,
@@ -196,11 +196,11 @@ pub fn measured_light(
     }
 }
 
-pub fn makes_hdr10plus(v: &VideoSettings, m: &PieceMeta) -> bool {
+pub(crate) fn makes_hdr10plus(v: &VideoSettings, m: &PieceMeta) -> bool {
     v.hdr.transfer() == Some(Hdr::Pq) && v.hdr_metadata.hdr10plus() && !m.hdr10plus
 }
 
-pub fn probed_files(
+pub(crate) fn probed_files(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> impl FnMut(&VideoPiece) -> PieceMeta + '_ {
     let mut known: std::collections::HashMap<MediaFile, PieceMeta> = Default::default();
@@ -228,7 +228,7 @@ pub fn probed_files(
     }
 }
 
-pub fn choose_metadata(
+pub(crate) fn choose_metadata(
     plan: &RenderPlan,
     settings: &ExportSettings,
     mut meta: impl FnMut(&VideoPiece) -> PieceMeta,
@@ -282,7 +282,7 @@ fn shot_t35(shots: &[ShotHdr10Plus], j: i64) -> Option<Vec<u8>> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn output_hdr10plus_shots(
+pub(crate) fn output_hdr10plus_shots(
     plan: &RenderPlan,
     settings: &ExportSettings,
     shots: &[(i64, i64)],
@@ -363,7 +363,7 @@ pub fn output_hdr10plus_shots(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn output_light(
+pub(crate) fn output_light(
     plan: &RenderPlan,
     settings: &ExportSettings,
     available: &Availability,
@@ -463,7 +463,7 @@ fn burned(subs: &Subtitles) -> (Vec<subtitles::Cue>, SubtitleStyle) {
         .unwrap_or_default()
 }
 
-pub fn probed_kinds(
+pub(crate) fn probed_kinds(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> impl FnMut(&VideoPiece) -> PictureKind + '_ {
     let mut known: std::collections::HashMap<MediaFile, PictureKind> = Default::default();
@@ -487,7 +487,7 @@ pub fn probed_kinds(
     }
 }
 
-pub fn choose_color(
+pub(crate) fn choose_color(
     plan: &RenderPlan,
     settings: &ExportSettings,
     available: &Availability,

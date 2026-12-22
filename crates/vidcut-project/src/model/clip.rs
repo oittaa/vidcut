@@ -690,10 +690,6 @@ pub struct PathSample {
 pub struct Kept(Arc<str>);
 
 impl Kept {
-    pub fn from_text(text: impl Into<Arc<str>>) -> Self {
-        Self(text.into())
-    }
-
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -1407,10 +1403,6 @@ impl Clip {
         (self.source_in, self.phase) = crate::pace::split_source_pos(exact);
     }
 
-    pub fn source_pos_at(&self, k: f64) -> f64 {
-        self.play().exact_pos(k)
-    }
-
     pub fn play(&self) -> crate::pace::ClipPlay {
         crate::pace::ClipPlay::new(
             self.source_in,
@@ -1424,7 +1416,7 @@ impl Clip {
         self.play().raw_media_frame(k)
     }
 
-    pub fn runs_from(&self, a: i64, b: i64) -> Vec<(i64, i64)> {
+    pub(crate) fn runs_from(&self, a: i64, b: i64) -> Vec<(i64, i64)> {
         let pace = self.pace();
         let mut out = Vec::new();
         let mut x = a;
@@ -1436,7 +1428,7 @@ impl Clip {
         out
     }
 
-    pub fn sound_from(&self, k: f64) -> f64 {
+    pub(crate) fn sound_from(&self, k: f64) -> f64 {
         self.play().exact_pos(k)
     }
 
@@ -1475,7 +1467,7 @@ impl Clip {
         std::borrow::Cow::Owned(n)
     }
 
-    pub fn content_from(&self, k: i64) -> i64 {
+    pub(crate) fn content_from(&self, k: i64) -> i64 {
         match &self.speed {
             None => self.source_in + k,
             Some(s) => s.skip + k,
@@ -1506,7 +1498,7 @@ impl Clip {
         }
     }
 
-    pub fn speed_from(&self, k: i64) -> f64 {
+    pub(crate) fn speed_from(&self, k: i64) -> f64 {
         match &self.speed {
             None => 1.0,
             Some(s) => match s.scalar() {

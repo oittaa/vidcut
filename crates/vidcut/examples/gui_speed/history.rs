@@ -42,7 +42,7 @@ fn grow(open: &Open, edits: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn time(project: &Path) -> Result<()> {
+pub(crate) fn time(project: &Path) -> Result<()> {
     println!(
         "The edits that fill the history switch one clip on or off. The timed edit zooms one clip."
     );

@@ -181,7 +181,7 @@ fn checked_bin(p: &Project, bin: &str) -> Result<()> {
     Err(Error::not_found(format!("no bin {bin}")))
 }
 
-pub fn pool_range(
+pub(crate) fn pool_range(
     p: &mut Project,
     sheet_id: &SheetId,
     span: (i64, i64),
@@ -200,7 +200,7 @@ pub fn pool_range(
     Ok((id, nested.warnings))
 }
 
-pub fn remove_pooled(p: &mut Project, id: TimelineId) -> Result<()> {
+pub(crate) fn remove_pooled(p: &mut Project, id: TimelineId) -> Result<()> {
     if p.pooled_compound(id).is_none() {
         return Err(Error::not_found(format!("no compound clip {id}")));
     }
@@ -288,7 +288,7 @@ pub fn pooled_id(p: &Project, query: &TimelineRef) -> Result<TimelineId> {
         .ok_or_else(|| Error::not_found(format!("no compound clip {:?}", query.to_string())))
 }
 
-pub fn set_marks(
+pub(crate) fn set_marks(
     p: &mut Project,
     sheet_id: &SheetId,
     id: TimelineId,
@@ -345,7 +345,7 @@ fn cut_every_track(p: &mut Project, sheet_id: &SheetId, points: [i64; 2]) {
     }
 }
 
-pub fn nest_range(
+pub(crate) fn nest_range(
     p: &mut Project,
     sheet_id: &SheetId,
     (a, b): (i64, i64),
@@ -661,7 +661,7 @@ fn put_back(
     }
 }
 
-pub fn unnest(
+pub(crate) fn unnest(
     p: &mut Project,
     sheet_id: &SheetId,
     id: ClipId,
@@ -1026,7 +1026,11 @@ pub(crate) fn check_no_cycle(
     Ok(())
 }
 
-pub fn check_clips_no_cycle(p: &Project, sheet_id: &SheetId, clip_ids: &[ClipId]) -> Result<()> {
+pub(crate) fn check_clips_no_cycle(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip_ids: &[ClipId],
+) -> Result<()> {
     let open_ids = open_ids(p);
     let open_seq = open_sequence_ids(p);
     if open_ids.is_empty() && open_seq.is_empty() {
@@ -1064,7 +1068,7 @@ fn check_cycle_from(
     Ok(())
 }
 
-pub fn restore_copied(
+pub(crate) fn restore_copied(
     p: &mut Project,
     clips: &mut [TrackClip],
     compounds: &[NamedCompound],
@@ -1146,7 +1150,7 @@ pub fn restore_copied(
     Ok(())
 }
 
-pub fn breadcrumbs(p: &Project) -> Vec<BreadcrumbAnswer> {
+pub(crate) fn breadcrumbs(p: &Project) -> Vec<BreadcrumbAnswer> {
     let mut out = Vec::new();
     if let Some(t) = p.timeline() {
         out.push(BreadcrumbAnswer::Timeline {
@@ -1321,7 +1325,7 @@ pub fn open_clip(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<Comp
     push_open(p, held, CompoundTarget::Clip { clip: lead_id }, lead_id)
 }
 
-pub fn open_alone(p: &mut Project, id: TimelineId) -> Result<CompoundPathAnswer> {
+pub(crate) fn open_alone(p: &mut Project, id: TimelineId) -> Result<CompoundPathAnswer> {
     if !p.compound_path.is_empty() {
         close_all(p)?;
     }
@@ -1329,7 +1333,7 @@ pub fn open_alone(p: &mut Project, id: TimelineId) -> Result<CompoundPathAnswer>
     push_open(p, id, target, id)
 }
 
-pub fn open_pooled(p: &mut Project, query: &TimelineRef) -> Result<CompoundPathAnswer> {
+pub(crate) fn open_pooled(p: &mut Project, query: &TimelineRef) -> Result<CompoundPathAnswer> {
     let id = pooled_id(p, query)?;
     open_pooled_id(p, id)
 }
@@ -1370,7 +1374,7 @@ pub fn close(p: &mut Project, to: Option<usize>) -> Result<CompoundCloseAnswer> 
     })
 }
 
-pub fn close_all(p: &mut Project) -> Result<()> {
+pub(crate) fn close_all(p: &mut Project) -> Result<()> {
     while !p.compound_path.is_empty() {
         close_one(p)?;
     }

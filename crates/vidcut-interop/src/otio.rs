@@ -641,7 +641,7 @@ pub fn export_drawn_text(
         .map_err(|e| Error::internal(e.to_string()))
 }
 
-pub fn export_drawn(
+pub(crate) fn export_drawn(
     p: &Project,
     sheet_id: &SheetId,
     name: &str,

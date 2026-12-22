@@ -257,7 +257,7 @@ impl Bus {
 }
 
 impl<S> Bus<S> {
-    pub fn with_dynamics<T>(self, dynamics: Option<TrackDynamics<T>>) -> Bus<T> {
+    pub(crate) fn with_dynamics<T>(self, dynamics: Option<TrackDynamics<T>>) -> Bus<T> {
         Bus {
             id: self.id,
             name: self.name,
@@ -894,7 +894,7 @@ impl<R> Default for Duck<R> {
 }
 
 impl<R> Duck<R> {
-    pub fn with_sources<T>(self, sources: Vec<T>) -> Duck<T> {
+    pub(crate) fn with_sources<T>(self, sources: Vec<T>) -> Duck<T> {
         Duck {
             on: self.on,
             sources,
@@ -1229,7 +1229,7 @@ impl<S> Sidechain<S> {
         self.source.as_ref().filter(|_| self.on)
     }
 
-    pub fn with_source<T>(self, source: Option<T>) -> Sidechain<T> {
+    pub(crate) fn with_source<T>(self, source: Option<T>) -> Sidechain<T> {
         Sidechain {
             on: self.on,
             source,
@@ -1238,7 +1238,7 @@ impl<S> Sidechain<S> {
 }
 
 impl<S> TrackDynamics<S> {
-    pub fn with_source<T>(self, source: Option<T>) -> TrackDynamics<T> {
+    pub(crate) fn with_source<T>(self, source: Option<T>) -> TrackDynamics<T> {
         TrackDynamics {
             on: self.on,
             expander: self.expander,

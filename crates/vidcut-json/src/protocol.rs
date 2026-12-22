@@ -6,10 +6,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
-use vidcut_commands::steps::Call;
-use vidcut_commands::{
-    Changes, Client, Envelope, ProgressReport, ProjectCommand, Request, Response, TrackNames,
-};
+use vidcut_commands::{Changes, Client, Envelope, ProjectCommand, Request, Response, TrackNames};
 
 use crate::answer::{answer_from_ipc_json, answer_to_ipc_json, answer_to_public_json};
 use crate::schema::method_params;
@@ -272,7 +269,7 @@ fn request_parsed(method: &str, params: &str) -> serde_json::Result<Request> {
     Request::parse_tagged(method, TaggedDeserializer { method, params })
 }
 
-pub fn request_params_json(request: &Request) -> Value {
+pub(crate) fn request_params_json(request: &Request) -> Value {
     let mut params = serde_json::to_value(request)
         .ok()
         .and_then(|mut v| v.get_mut("params").map(Value::take))
@@ -292,7 +289,7 @@ pub fn request_from_parts(method: &str, params: Option<Value>) -> Result<Request
     }
 }
 
-pub fn request_from_str_parts(method: &str, params: Option<&str>) -> Result<Request> {
+pub(crate) fn request_from_str_parts(method: &str, params: Option<&str>) -> Result<Request> {
     let params = params.filter(|s| s.trim() != "null").unwrap_or("{}");
     match parse_raw_object(params).map_err(|e| unreadable(method, &e))? {
         RawObject::NotObject => request_from_parsed_params(method, None, params),
@@ -393,7 +390,7 @@ pub fn envelope_from_ipc_line(line: &str) -> (&str, Option<PathBuf>, Result<Enve
     (id, project, envelope)
 }
 
-pub fn envelope_from_str(s: &str) -> Result<Envelope> {
+pub(crate) fn envelope_from_str(s: &str) -> Result<Envelope> {
     let fields = match parse_raw_object(s) {
         Ok(RawObject::Object(fields, _)) => fields,
         Ok(RawObject::NotObject) => {
@@ -480,7 +477,7 @@ pub fn response_result_public_json(response: &Response) -> Value {
     answer_to_public_json(&response.result, &response.track_names)
 }
 
-pub fn response_to_public_json(response: &Response) -> Value {
+pub(crate) fn response_to_public_json(response: &Response) -> Value {
     let mut result = response_result_public_json(response);
     if response.saved == Some(false) {
         if result.is_null() {
@@ -492,7 +489,7 @@ pub fn response_to_public_json(response: &Response) -> Value {
     response_to_json_with(response, result, false)
 }
 
-pub fn response_to_ipc_json(response: &Response) -> Value {
+pub(crate) fn response_to_ipc_json(response: &Response) -> Value {
     response_to_json_with(response, answer_to_ipc_json(&response.result), true)
 }
 
@@ -530,7 +527,7 @@ fn response_to_json_with(response: &Response, result: Value, with_track_names: b
     Value::Object(out)
 }
 
-pub fn response_from_ipc_json(method: &str, value: Value) -> Result<Response> {
+pub(crate) fn response_from_ipc_json(method: &str, value: Value) -> Result<Response> {
     let mut map = match value {
         Value::Object(m) => m,
         other => {
@@ -581,36 +578,11 @@ pub fn response_from_ipc_json(method: &str, value: Value) -> Result<Response> {
     })
 }
 
-pub fn call_to_json_parts(call: &Call) -> (String, Value) {
-    let Ok(Value::Object(mut m)) = serde_json::to_value(&call.0) else {
-        return (call.0.method(), Value::Null);
-    };
-    let method = m
-        .remove("method")
-        .and_then(|v| match v {
-            Value::String(s) => Some(s),
-            _ => None,
-        })
-        .unwrap_or_else(|| call.0.method());
-    let mut params = m.remove("params").unwrap_or(Value::Null);
-    crate::export_override::format_request_set(&call.0, &mut params);
-    (method, params)
-}
-
-pub fn progress_json(r: &ProgressReport) -> Value {
-    json!({
-        "output": r.output, "outputs": r.outputs, "path": r.path,
-        "frames": r.frames, "total": r.total,
-        "pass": r.pass, "passes": r.passes, "measuring": r.measuring,
-        "stage": r.stage, "elapsed": r.elapsed,
-    })
-}
-
 pub fn error_json(e: &Error) -> Value {
     json!({ "error": e })
 }
 
-pub fn error_from_json(v: &Value) -> Error {
+pub(crate) fn error_from_json(v: &Value) -> Error {
     let code = v
         .get("data")
         .and_then(|d| d.get("code"))
@@ -624,7 +596,11 @@ pub fn error_from_json(v: &Value) -> Error {
     Error::new(code, message)
 }
 
-pub fn request_ipc_json(id: u64, envelope: &Envelope, project: Option<&Path>) -> Result<Value> {
+pub(crate) fn request_ipc_json(
+    id: u64,
+    envelope: &Envelope,
+    project: Option<&Path>,
+) -> Result<Value> {
     let Value::Object(mut m) =
         serde_json::to_value(&envelope.request).map_err(|e| Error::internal(e.to_string()))?
     else {

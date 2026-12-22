@@ -48,7 +48,7 @@ pub fn add(
     Ok((id, track))
 }
 
-pub fn add_adjustment(
+pub(crate) fn add_adjustment(
     p: &mut Project,
     sheet_id: &SheetId,
     track: Option<TrackSlot>,

@@ -4,7 +4,7 @@ use crate::model::{Clip, ClipAudio, Compound, Cue, Generator, Timed, TrackView};
 use crate::shared::Shared;
 use crate::time::near;
 
-pub fn sound_problems(c: &Clip, a: &ClipAudio) -> Vec<String> {
+pub(crate) fn sound_problems(c: &Clip, a: &ClipAudio) -> Vec<String> {
     let mut v = Vec::new();
     if !GAIN.contains(&a.gain_db) {
         v.push(format!(

@@ -342,7 +342,11 @@ pub fn swapped(p: &Project, sheet_id: &SheetId, request: &Request) -> Result<Opt
     Ok(swap_in(&mut q, sheet_id, request)?.map(|_| q))
 }
 
-pub fn swap_in(p: &mut Project, sheet_id: &SheetId, request: &Request) -> Result<Option<Swapped>> {
+pub(crate) fn swap_in(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    request: &Request,
+) -> Result<Option<Swapped>> {
     if p.tracks(sheet_id).iter().all(|t| t.layers.is_empty())
         || matches!(
             request,
@@ -395,7 +399,7 @@ pub fn swap_in(p: &mut Project, sheet_id: &SheetId, request: &Request) -> Result
     }))
 }
 
-pub fn swap_out(p: &mut Project, sheet_id: &SheetId, s: Swapped) {
+pub(crate) fn swap_out(p: &mut Project, sheet_id: &SheetId, s: Swapped) {
     let Some(ti) = (p.tracks(sheet_id).iter()).position(|t| t.head.clips.row() == s.edited) else {
         return;
     };
