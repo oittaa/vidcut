@@ -271,7 +271,7 @@ impl crate::panels::timeline::TimelineView {
                         sheet_id,
                         viewer: env.snap.viewer,
                         source_media: None,
-                        selected_clips: &env.snap.selection.clips,
+                        selected_clips: env.snap.selection.clips(),
                     };
                     let (resp, send) = tl.flag_tool(&fenv, &env.snap.bindings, ui);
                     if let Some(req) = send {
@@ -972,11 +972,11 @@ impl crate::panels::timeline::TimelineView {
         speech: bool,
     ) -> HeadersOut {
         let mut out = HeadersOut::default();
-        let selected = env.snap.selection.clips.clone();
+        let selected = env.snap.selection.clips();
         let with = |want: fn(&vidcut_project::model::Clip) -> bool| {
             selected
                 .iter()
-                .any(|&id| p.clip(sheet_id, id).is_some_and(|c| want(&c)))
+                .any(|id| p.clip(sheet_id, id).is_some_and(|c| want(&c)))
         };
         if speech && Self::speech_item(ui) {
             out.open_speech = true;
@@ -988,7 +988,7 @@ impl crate::panels::timeline::TimelineView {
         {
             out.send_one(Request::Edit(EditCommand::EditDetectSceneCuts(
                 EditDetectSceneCuts::new(OneOrMany::Many(
-                    selected.iter().copied().map(ClipRef::Id).collect(),
+                    selected.iter().map(ClipRef::Id).collect(),
                 )),
             )));
             ui.close();
@@ -1028,14 +1028,7 @@ impl crate::panels::timeline::TimelineView {
         if ui.button("Join Match Edit Clips").clicked() {
             out.send_one(Request::Edit(EditCommand::EditJoin {
                 at: Some(TimeSpec::Frames(at)),
-                clips: env
-                    .snap
-                    .selection
-                    .clips
-                    .iter()
-                    .copied()
-                    .map(ClipRef::Id)
-                    .collect(),
+                clips: env.snap.selection.clips().iter().map(ClipRef::Id).collect(),
             }));
             ui.close();
         }
@@ -1091,7 +1084,7 @@ impl crate::panels::timeline::TimelineView {
         if shown.is_none() {
             crate::controls::dialog::why(ui, "the shown subtitle track has no subtitles");
         }
-        let sound = lookup::linked::sounds(p, sheet_id, &selected)
+        let sound = lookup::linked::sounds(p, sheet_id, selected.iter())
             .into_iter()
             .any(|id| p.clip(sheet_id, id).is_some_and(|c| c.audio.is_some()));
         if ui
@@ -1129,9 +1122,8 @@ impl crate::panels::timeline::TimelineView {
                                 clips: env
                                     .snap
                                     .selection
-                                    .clips
+                                    .clips()
                                     .iter()
-                                    .copied()
                                     .map(vidcut_commands::ClipRef::Id)
                                     .collect(),
                                 ..vidcut_commands::EditTrimToPlayhead::new(
@@ -1146,7 +1138,7 @@ impl crate::panels::timeline::TimelineView {
             }
         }
         let target = (env.project).and_then(|p| {
-            bridge::ask().timecode_target(p, sheet_id, &env.snap.selection.clips, at)
+            bridge::ask().timecode_target(p, sheet_id, &env.snap.selection.clips().to_vec(), at)
         });
         if ui
             .add_enabled(target.is_some(), egui::Button::new("Resync Clip"))
@@ -1166,7 +1158,7 @@ impl crate::panels::timeline::TimelineView {
         }
         if ui
             .add_enabled(
-                !env.snap.selection.clips.is_empty(),
+                !env.snap.selection.clips().is_empty(),
                 egui::Button::new(
                     env.snap
                         .bindings
@@ -1180,7 +1172,7 @@ impl crate::panels::timeline::TimelineView {
         }
         if ui
             .add_enabled(
-                !env.snap.selection.clips.is_empty(),
+                !env.snap.selection.clips().is_empty(),
                 egui::Button::new(
                     env.snap
                         .bindings
@@ -1192,7 +1184,7 @@ impl crate::panels::timeline::TimelineView {
             out.open_speed_dialog = true;
             ui.close();
         }
-        if env.snap.selection.clips.is_empty() {
+        if env.snap.selection.clips().is_empty() {
             crate::controls::dialog::why(ui, "select clips first");
         }
     }

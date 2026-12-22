@@ -826,7 +826,7 @@ impl Workspace {
             let env = effect_overlay::EffectInteract {
                 project: self.snap.project(),
                 sheet_id,
-                selected: &self.snap.selection.clips,
+                selected: self.snap.selection.clips(),
                 at,
                 position: self.snap.timeline.position,
                 shown: &shown_fn,

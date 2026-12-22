@@ -464,11 +464,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 None => match live
                     .workspace
                     .selection()
-                    .clips
+                    .clips()
                     .iter()
-                    .find(|&&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
-                    .or(live.workspace.selection().clips.first())
-                    .copied()
+                    .find(|&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
+                    .or(live.workspace.selection().clips().first())
                 {
                     Some(id) => id,
                     None => {

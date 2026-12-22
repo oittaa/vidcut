@@ -1,5 +1,6 @@
 use crate::model::SheetId;
 use crate::model::{Project, Track, TrackKind, TrackView};
+use std::borrow::Borrow;
 
 pub fn last_of_kind(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> bool {
     p.tracks_of(sheet_id, t.kind).len() < 2
@@ -96,12 +97,12 @@ pub fn holes(p: &Project, sheet_id: &SheetId) -> Vec<(i64, i64)> {
 pub fn unlocked_clips(
     p: &Project,
     sheet_id: &SheetId,
-    clips: &[crate::model::ClipId],
+    clips: impl IntoIterator<Item: Borrow<crate::model::ClipId>>,
     at: Option<i64>,
 ) -> Vec<crate::model::ClipId> {
     clips
-        .iter()
-        .copied()
+        .into_iter()
+        .map(|id| *id.borrow())
         .filter(|&id| {
             p.find_clip(sheet_id, id).is_some_and(|(t, c)| {
                 let clip = p.tracks(sheet_id).at(t).clips.at(c);
@@ -158,11 +159,11 @@ pub fn heard_files(
 pub fn pictured_selection(
     p: &Project,
     sheet_id: &SheetId,
-    selection: &[crate::model::ClipId],
+    selection: impl IntoIterator<Item: Borrow<crate::model::ClipId>>,
 ) -> Vec<crate::model::ClipId> {
     selection
-        .iter()
-        .copied()
+        .into_iter()
+        .map(|id| *id.borrow())
         .filter(|&id| {
             p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
                 crate::lookup::picture::takes_effects(&p.tracks(sheet_id).at(ti).clips.at(ci))
@@ -174,11 +175,11 @@ pub fn pictured_selection(
 pub fn audio_selection(
     p: &Project,
     sheet_id: &SheetId,
-    selection: &[crate::model::ClipId],
+    selection: impl IntoIterator<Item: Borrow<crate::model::ClipId>>,
 ) -> Vec<crate::model::ClipId> {
     selection
-        .iter()
-        .copied()
+        .into_iter()
+        .map(|id| *id.borrow())
         .filter(|&id| {
             p.find_clip(sheet_id, id)
                 .is_some_and(|(ti, ci)| p.tracks(sheet_id).at(ti).clips[ci].audio.is_some())

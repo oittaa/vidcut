@@ -439,7 +439,7 @@ impl Driven {
             }
             Stage::Selecting { pressed, .. } => {
                 let_go(raw);
-                let shown = self.live.snapshot().selection.clips.len() >= self.clips;
+                let shown = self.live.snapshot().selection.clips().len() >= self.clips;
                 self.patient(ctx, pressed, Stage::Selecting { pressed, shown })
             }
             Stage::Setting(_) if STEPS[self.at].act.drags() => {

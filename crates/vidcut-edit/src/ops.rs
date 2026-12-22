@@ -2368,7 +2368,7 @@ pub fn trim(
     delta: i64,
     ripple: Option<bool>,
 ) -> Result<()> {
-    let lead = lookup::linked::leads(p, sheet_id, &[id]).remove(0);
+    let lead = lookup::linked::leads(p, sheet_id, [id]).remove(0);
     trim_group_from(p, sheet_id, lead, (edge, delta), ripple, Vec::new(), None)
 }
 
@@ -2551,7 +2551,7 @@ fn ripple_across(
         if !seen.insert(id) {
             continue;
         }
-        let parts = lookup::linked::parts(p, sheet_id, &[id]);
+        let parts = lookup::linked::parts(p, sheet_id, [id]);
         let lead = parts.leads.first().copied().unwrap_or(id);
         let (ti, ci) = locate(p, sheet_id, lead)?;
         let c = p.tracks_mut(sheet_id).clips_mut(ti).remove(ci);
@@ -2753,7 +2753,7 @@ fn roll_with(
 }
 
 pub fn slip(p: &mut Project, sheet_id: &SheetId, id: ClipId, delta: i64) -> Result<()> {
-    for id in lookup::linked::with_ties(p, sheet_id, &[id]) {
+    for id in lookup::linked::with_ties(p, sheet_id, [id]) {
         let (ti, ci) = locate(p, sheet_id, id)?;
         let mut c = p.tracks(sheet_id).at(ti).clips.at(ci).cloned();
         let was = c.clone();

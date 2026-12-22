@@ -162,10 +162,7 @@ pub(crate) struct TimelineView {
     edit: Option<EditSel>,
     edits: Vec<EditSel>,
     gap: Option<(TrackId, i64, i64)>,
-    chosen: (
-        crate::bridge::Picked<ClipId>,
-        crate::bridge::Picked<vidcut_project::model::CueId>,
-    ),
+    chosen: crate::bridge::Picks,
     trim_open: bool,
     transition: Option<(TrackId, i64)>,
     transition_menu: Option<bool>,

@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use eframe::egui;
 
 use vidcut_commands::{
@@ -54,7 +55,7 @@ pub(crate) fn quick_digit(ctx: &egui::Context) -> Option<u8> {
 pub(crate) struct RegistersEnv<'a> {
     pub(crate) slots: &'a [vidcut_commands::RegisterSummary],
     pub(crate) source_clip: Option<vidcut_project::model::ClipId>,
-    pub(crate) targets: &'a [vidcut_project::model::ClipId],
+    pub(crate) targets: Picked<'a, vidcut_project::model::ClipId>,
     pub(crate) project_open: bool,
     pub(crate) can_apply: bool,
 }
@@ -248,7 +249,7 @@ impl RegistersDialog {
             done = true;
         }
         if let Some(slot) = paste_slot {
-            let clips = OneOrMany::Many(targets.iter().copied().map(ClipRef::Id).collect());
+            let clips = OneOrMany::Many(targets.iter().map(ClipRef::Id).collect());
             let mut cmd = RegistersPaste::new(slot, clips);
             cmd.scope = self.scope;
             cmd.keyframes = self.paste_keyframes;

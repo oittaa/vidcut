@@ -251,13 +251,13 @@ pub(super) fn selection_answer(
         .collect();
     (
         vidcut_commands::SelectionAnswer {
-            clips: selection.clips.iter().copied().collect(),
-            cues: selection.cues.iter().copied().collect(),
+            clips: selection.clips().to_vec(),
+            cues: selection.cues().to_vec(),
             media: selection.media.clone(),
             thumbnails: selection.thumbnails.clone(),
             stills: selection.stills.clone(),
             ranges: selection.ranges.clone(),
-            first: selection.first,
+            first: selection.items.first(),
             edit,
             edits,
         },

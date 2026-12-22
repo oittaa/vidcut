@@ -1,3 +1,4 @@
+use crate::bridge::Picked;
 use eframe::egui::{self, Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, TRASH, X};
 use vidcut_commands::{ClipRef, EditCommand, Page, Request};
@@ -89,14 +90,14 @@ impl crate::panels::timeline::TimelineView {
         &mut self,
         page: Page,
         project: Option<&Project>,
-        selected_clips: &[ClipId],
+        selected_clips: Picked<'_, ClipId>,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
     ) -> Option<Request> {
         let edit = page == Page::Edit;
-        let one = match selected_clips {
-            &[id] => project.and_then(|p| p.clip(sheet_id, id).map(|c| c.clip)),
-            _ => None,
+        let one = match selected_clips.only() {
+            Some(id) => project.and_then(|p| p.clip(sheet_id, id).map(|c| c.clip)),
+            None => None,
         };
         let one = one.filter(|_| edit);
         let able = one

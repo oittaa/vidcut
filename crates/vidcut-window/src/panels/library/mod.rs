@@ -5,6 +5,7 @@ pub(crate) mod luts;
 pub(crate) mod title_browser;
 pub(crate) mod transition_browser;
 
+use crate::bridge::Picked;
 use std::hash::Hash;
 use vidcut_project::model::SheetId;
 
@@ -205,7 +206,7 @@ pub(crate) struct LibraryEnv<'a> {
     pub(crate) sheet_id: &'a SheetId,
     pub(crate) page: Page,
     pub(crate) position: i64,
-    pub(crate) selection: &'a [ClipId],
+    pub(crate) selection: Picked<'a, ClipId>,
     pub(crate) favorites: &'a [String],
     pub(crate) audio_plugins: &'a [(String, Vec<PluginInfo>)],
     pub(crate) scanning_plugins: bool,
@@ -225,14 +226,14 @@ impl LibraryEnv<'_> {
         let Some(p) = self.project else {
             return Vec::new();
         };
-        pictured_selection(p, self.sheet_id, self.selection)
+        pictured_selection(p, self.sheet_id, self.selection.iter())
     }
 
     pub(super) fn audio_selection(&self) -> Vec<ClipId> {
         let Some(p) = self.project else {
             return Vec::new();
         };
-        audio_selection(p, self.sheet_id, self.selection)
+        audio_selection(p, self.sheet_id, self.selection.iter())
     }
 }
 

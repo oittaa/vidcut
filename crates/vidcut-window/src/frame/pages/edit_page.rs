@@ -6,7 +6,7 @@ use eframe::egui::{self, Rect, Sense, pos2, vec2};
 use vidcut_commands::{
     ClipRef, OneOrMany, Page, Request, SelectionSet, TimelineCommand, ViewerFrame,
 };
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{ClipId, SheetId};
 
 use crate::pages::edit_page::*;
 
@@ -24,14 +24,16 @@ impl Workspace {
             };
         }
         if let Some(slot) = kept.slot(from) {
-            slot.clone_from(&self.snap.selection.clips);
+            slot.clone_from(&self.snap.selection.items);
         }
         let Some(slot) = kept.slot(to) else {
             return;
         };
-        let mut clips = std::mem::take(slot);
-        clips.retain(|&id| p.clip(&p.open_sheet(), id).is_some());
-        if clips != self.snap.selection.clips {
+        let kept = std::mem::take(slot);
+        let clips: Vec<ClipId> = (kept.clips().iter())
+            .filter(|&id| p.clip(&p.open_sheet(), id).is_some())
+            .collect();
+        if !self.snap.selection.clips().iter().eq(clips.iter().copied()) {
             self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
                 SelectionSet {
                     clips: Some(OneOrMany::Many(

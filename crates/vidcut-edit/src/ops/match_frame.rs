@@ -62,12 +62,15 @@ fn pick<'a>(
     under(p, ranked(tracks), at, |_| true)
 }
 
-pub fn target(p: &Project, sheet_id: &SheetId, selected: &[ClipId], at: i64) -> Option<ClipId> {
-    under(p, ordered(p.tracks(sheet_id)), at, |c| {
-        selected.contains(&c.id)
-    })
-    .or_else(|| pick(p, p.tracks(sheet_id), at))
-    .map(|c| c.id)
+pub fn target(
+    p: &Project,
+    sheet_id: &SheetId,
+    selected: impl Fn(ClipId) -> bool,
+    at: i64,
+) -> Option<ClipId> {
+    under(p, ordered(p.tracks(sheet_id)), at, |c| selected(c.id))
+        .or_else(|| pick(p, p.tracks(sheet_id), at))
+        .map(|c| c.id)
 }
 
 fn file_source(p: &Project, c: Timed<&Clip>, m: &Media, fps: Rational, at: i64) -> Source {

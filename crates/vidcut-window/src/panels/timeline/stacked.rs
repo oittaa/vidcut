@@ -26,7 +26,7 @@ use super::gesture::HELD_FRAME;
 use super::paint::{self, Assets, Look};
 use super::{HEADER, LEAST_ROW, LOWER_RULER, ZOOM, cues, repaint_in};
 use crate::bridge;
-use crate::bridge::{Picked, StackedPaneState, StackedTimelinesChange, StackedTimelinesState};
+use crate::bridge::{Picks, StackedPaneState, StackedTimelinesChange, StackedTimelinesState};
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use vidcut_project::lookup;
@@ -123,7 +123,7 @@ pub(crate) struct StackedTimelines {
     pub(super) source_scroll: f64,
     pub(super) source_ppf: f64,
     pub(super) source_rows_lift: f32,
-    pub(super) source_selection: Picked<ClipId>,
+    pub(super) source_selection: Picks,
     pub(super) source_focused: bool,
     pub(super) tab_drag: Option<(usize, usize)>,
     pub(super) cross_drag: Option<CrossDrag>,
@@ -904,8 +904,8 @@ impl crate::panels::timeline::TimelineView {
             return None;
         }
         let tl_id = tl_id?;
-        let clips = self.stacked.source_selection.clone();
-        let copy_clips = clips.iter().copied().map(ClipRef::Id).collect();
+        let clips = self.stacked.source_selection.clips();
+        let copy_clips = clips.iter().map(ClipRef::Id).collect();
         if let Some(p) = project
             && project_for_timeline(p, tl_id).is_some()
         {
@@ -1764,14 +1764,14 @@ impl crate::panels::timeline::TimelineView {
             self.stacked.source_focused = true;
             let held = match add {
                 true => self.stacked.source_selection.clone(),
-                false => Picked::default(),
+                false => Picks::default(),
             };
             let group = if env.linked_selection {
-                lookup::linked::with_ties(&view, &view.open_sheet(), &[clip])
+                lookup::linked::with_ties(&view, &view.open_sheet(), [clip])
             } else {
                 vec![clip]
             };
-            self.stacked.source_selection = held.iter().copied().chain(group).collect();
+            self.stacked.source_selection = Picks::of_clips(held.clips().iter().chain(group));
         } else if out.clicked_empty {
             self.stacked.source_focused = true;
             self.stacked.source_selection.clear();
@@ -1797,7 +1797,7 @@ impl crate::panels::timeline::TimelineView {
         let view = project_for_timeline(p, id)?;
         let playhead = (env.playheads.get(&SheetKey::from(id)).copied()).unwrap_or(0);
         let pane = self.stacked.panes.get(pi)?.clone();
-        let empty = Picked::default();
+        let empty = Picks::default();
         let (geo, out) = self.draw_secondary_pane(
             ui,
             &view,
@@ -1853,7 +1853,7 @@ impl crate::panels::timeline::TimelineView {
         (mut scroll, mut ppf, mut lift): (f64, f64, f32),
         playhead: i64,
         playhead_color: Color32,
-        selected_ids: &Picked<ClipId>,
+        selected_ids: &Picks,
         salt: impl std::hash::Hash + std::fmt::Debug,
         read_only: bool,
         pane_idx: Option<usize>,
@@ -1953,7 +1953,6 @@ impl crate::panels::timeline::TimelineView {
             false,
             stage.as_mut(),
         );
-        let empty_cues = Picked::default();
         for row in &rows.rows {
             let Some(stage) = &mut stage else {
                 continue;
@@ -1966,7 +1965,7 @@ impl crate::panels::timeline::TimelineView {
                         &scale,
                         s,
                         &view.speakers,
-                        &empty_cues,
+                        selected_ids,
                         false,
                         &[],
                         stage,
@@ -2074,10 +2073,10 @@ impl crate::panels::timeline::TimelineView {
                         .map(TrackSlot::of)
                     && let Some(c) = view.clip(sheet_id, cid)
                 {
-                    let mut clips = if read_only && selected_ids.contains(&cid) {
-                        self.stacked.source_selection.to_vec()
+                    let mut clips = if read_only && selected_ids.clips().contains(cid) {
+                        self.stacked.source_selection.clips().to_vec()
                     } else if env.linked_selection {
-                        lookup::linked::with_ties(view, sheet_id, &[cid])
+                        lookup::linked::with_ties(view, sheet_id, [cid])
                     } else {
                         vec![cid]
                     };

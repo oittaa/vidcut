@@ -54,15 +54,15 @@ impl Workspace {
         }
         if matches!(action, Action::SaveToRegister) {
             return self.desk.page != Page::Export
-                && (!self.snap.selection.clips.is_empty()
+                && (!self.snap.selection.clips().is_empty()
                     || self.valid_pinned_clip(sheet_id).is_some());
         }
         if matches!(action, Action::PasteFromRegister) {
-            return self.desk.page != Page::Export && !self.snap.selection.clips.is_empty();
+            return self.desk.page != Page::Export && !self.snap.selection.clips().is_empty();
         }
         if matches!(action, Action::PinInspector) {
             return self.valid_pinned_clip(sheet_id).is_some()
-                || !self.snap.selection.clips.is_empty();
+                || !self.snap.selection.clips().is_empty();
         }
         match action.panel() {
             Panel::Color => self.desk.page == Page::Color,
@@ -145,7 +145,7 @@ impl Workspace {
                     clip: None,
                     pinned: Some(!pinned),
                 }),
-                self.project().is_some() && (pinned || !self.snap.selection.clips.is_empty()),
+                self.project().is_some() && (pinned || !self.snap.selection.clips().is_empty()),
             ),
             (
                 "set:snap",
