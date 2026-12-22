@@ -103,7 +103,10 @@ impl Workspace {
         *self.color.ripple_base_mut() = base;
     }
 
-    pub(super) fn ripple_request(&self, sheet_id: &SheetId) -> Option<GradeRipple> {
+    fn ripple_base(
+        &self,
+        sheet_id: &SheetId,
+    ) -> Option<(vidcut_project::model::ClipId, GradeRipple)> {
         let (of, _, g) = self.grade_shown(sheet_id)?;
         let GradeOf::Clip(clip, layer) = &of else {
             return None;
@@ -113,35 +116,29 @@ impl Workspace {
         if *at != of || *node != n {
             return None;
         }
+        let mut cmd = GradeRipple::new(ClipRef::Id(*clip), n, before.raw().clone());
+        cmd.layer = Some(*layer);
+        cmd.fps = Some(before.fps());
+        Some((*clip, cmd))
+    }
+
+    pub(super) fn ripple_request(&self, sheet_id: &SheetId) -> Option<GradeRipple> {
+        let (clip, mut cmd) = self.ripple_base(sheet_id)?;
         let clips: Vec<ClipRef> = (self.snap.selection.thumbnails.iter().copied())
-            .filter(|c| c != clip)
+            .filter(|c| *c != clip)
             .map(ClipRef::Id)
             .collect();
         (!clips.is_empty()).then(|| {
-            let mut cmd = GradeRipple::new(ClipRef::Id(*clip), n, before.raw().clone());
-            cmd.layer = Some(*layer);
-            cmd.fps = Some(before.fps());
             cmd.clips = Some(OneOrMany::Many(clips));
             cmd
         })
     }
 
     pub(super) fn ripple_group_request(&self, sheet_id: &SheetId) -> Option<GradeRipple> {
-        let (of, _, g) = self.grade_shown(sheet_id)?;
-        let GradeOf::Clip(clip, layer) = &of else {
-            return None;
-        };
-        let n = self.color.current_grade_node(&g)?;
-        let ((at, node), before) = self.color.ripple_base().as_ref()?;
-        if *at != of || *node != n {
-            return None;
-        }
+        let (clip, mut cmd) = self.ripple_base(sheet_id)?;
         let p = self.project()?;
-        let peers = lookup::color_groups::peers(p, sheet_id, *clip).ok()?;
+        let peers = lookup::color_groups::peers(p, sheet_id, clip).ok()?;
         (!peers.is_empty()).then(|| {
-            let mut cmd = GradeRipple::new(ClipRef::Id(*clip), n, before.raw().clone());
-            cmd.layer = Some(*layer);
-            cmd.fps = Some(before.fps());
             cmd.group = true;
             cmd
         })
