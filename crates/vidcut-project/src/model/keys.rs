@@ -238,6 +238,57 @@ impl KeyParam {
         matches!(self, Self::Speed | Self::RetimeFrame)
     }
 
+    pub fn id(self) -> String {
+        match self {
+            Self::Volume => "volume".into(),
+            Self::Pan => "pan".into(),
+            Self::Position => "position".into(),
+            Self::Zoom => "zoom".into(),
+            Self::PositionX => "position_x".into(),
+            Self::PositionY => "position_y".into(),
+            Self::ZoomX => "zoom_x".into(),
+            Self::ZoomY => "zoom_y".into(),
+            Self::Rotation => "rotation".into(),
+            Self::Anchor => "anchor".into(),
+            Self::Pitch => "pitch".into(),
+            Self::Yaw => "yaw".into(),
+            Self::CropLeft => "crop_left".into(),
+            Self::CropRight => "crop_right".into(),
+            Self::CropTop => "crop_top".into(),
+            Self::CropBottom => "crop_bottom".into(),
+            Self::CropSoftness => "crop_softness".into(),
+            Self::Distortion => "distortion".into(),
+            Self::Opacity => "opacity".into(),
+            Self::Speed => "speed".into(),
+            Self::RetimeFrame => "retime_frame".into(),
+            Self::TextPosition => "text_position".into(),
+            Self::TextZoom => "text_zoom".into(),
+            Self::TextRotation => "text_rotation".into(),
+            Self::UpperPosition => "upper_position".into(),
+            Self::UpperZoom => "upper_zoom".into(),
+            Self::UpperRotation => "upper_rotation".into(),
+            Self::LowerPosition => "lower_position".into(),
+            Self::LowerZoom => "lower_zoom".into(),
+            Self::LowerRotation => "lower_rotation".into(),
+            Self::CenterX => "center_x".into(),
+            Self::CenterY => "center_y".into(),
+            Self::ShadowOffset => "shadow_offset".into(),
+            Self::ShadowBlur => "shadow_blur".into(),
+            Self::ShadowOpacity => "shadow_opacity".into(),
+            Self::BackgroundOutlineWidth => "background_outline_width".into(),
+            Self::BackgroundWidth => "background_width".into(),
+            Self::BackgroundHeight => "background_height".into(),
+            Self::BackgroundCornerRadius => "background_corner_radius".into(),
+            Self::BackgroundCenter => "background_center".into(),
+            Self::BackgroundOpacity => "background_opacity".into(),
+            Self::TextSize => "text_size".into(),
+            Self::TextTracking => "text_tracking".into(),
+            Self::TextLineSpacing => "text_line_spacing".into(),
+            Self::TextOutlineSize => "text_outline_size".into(),
+            Self::Effect(e) => e.value.name(),
+        }
+    }
+
     pub fn of_style(v: EffectValue) -> Option<KeyParam> {
         Self::STYLED
             .into_iter()

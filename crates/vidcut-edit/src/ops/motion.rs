@@ -349,7 +349,7 @@ fn outputs_of(
         ][..],
     };
     for o in points {
-        v[json!(o).as_str().unwrap_or_default()] = json!(point(*o));
+        v[o.id()] = json!(point(*o));
     }
     if pattern.is_some() {
         return;
@@ -361,8 +361,7 @@ fn outputs_of(
         NumberOutput::UnsteadySize,
     ];
     for o in numbers {
-        v[json!(o).as_str().unwrap_or_default()] =
-            json!(vidcut_project::tracker::number_output(t, o, size, at));
+        v[o.id()] = json!(vidcut_project::tracker::number_output(t, o, size, at));
     }
 }
 

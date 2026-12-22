@@ -921,6 +921,15 @@ pub enum DuckDetect {
     Level,
 }
 
+impl DuckDetect {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Speech => "speech",
+            Self::Level => "level",
+        }
+    }
+}
+
 /// The audio part of a clip.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ClipAudio {
@@ -1258,6 +1267,19 @@ pub enum EffectsOrder {
     EqDyFx,
     /// Equalizer, FX, Dynamics.
     EqFxDy,
+}
+
+impl EffectsOrder {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::FxDyEq => "fx_dy_eq",
+            Self::FxEqDy => "fx_eq_dy",
+            Self::DyEqFx => "dy_eq_fx",
+            Self::DyFxEq => "dy_fx_eq",
+            Self::EqDyFx => "eq_dy_fx",
+            Self::EqFxDy => "eq_fx_dy",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

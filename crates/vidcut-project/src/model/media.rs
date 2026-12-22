@@ -545,6 +545,16 @@ pub enum MediaUpscaler {
 }
 
 impl MediaUpscaler {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Macos => "macos",
+            Self::AiSlow => "ai_slow",
+            Self::AiFast => "ai_fast",
+            Self::Classic => "classic",
+        }
+    }
+
     pub fn upscaler(self) -> Option<Upscaler> {
         match self {
             Self::Project => None,
@@ -675,6 +685,16 @@ pub enum ProjectUpscaler {
 }
 
 impl ProjectUpscaler {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Macos => "macos",
+            Self::AiSlow => "ai_slow",
+            Self::AiFast => "ai_fast",
+            Self::Classic => "classic",
+        }
+    }
+
     pub(crate) fn is_auto(&self) -> bool {
         *self == Self::Auto
     }
@@ -698,6 +718,16 @@ pub enum Sharpness {
     #[default]
     Medium,
     High,
+}
+
+impl Sharpness {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
 }
 
 /// How the angles of a multicam clip line up: by their start timecodes, so
@@ -916,6 +946,17 @@ pub enum AlphaMode {
     Straight,
     /// Below + (color - below) x (1 - alpha).
     Invert,
+}
+
+impl AlphaMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Premultiplied => "premultiplied",
+            Self::Straight => "straight",
+            Self::Invert => "invert",
+        }
+    }
 }
 
 impl AlphaMode {

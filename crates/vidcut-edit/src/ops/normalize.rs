@@ -4,11 +4,8 @@ use vidcut_project::fader::GAIN;
 use vidcut_project::lookup::normalize::{PEAKS, rule, targets, unit};
 use vidcut_project::model::{ClipId, NormalizeMode};
 
-fn name(mode: NormalizeMode) -> String {
-    serde_json::to_value(mode)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_default()
+fn name(mode: NormalizeMode) -> &'static str {
+    mode.id()
 }
 
 pub fn checked(

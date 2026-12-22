@@ -150,6 +150,16 @@ pub enum SpeechModel {
 }
 
 impl SpeechModel {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::ParakeetUltra => "parakeet-ultra",
+            Self::Qwen3Asr => "qwen3-asr",
+            Self::WhisperLargeV3 => "whisper-large-v3",
+            Self::Xai => "xai",
+            Self::Google => "google",
+        }
+    }
+
     pub fn times_words(self) -> bool {
         crate::catalog::speech(self).times == Some(crate::transcript::Timing::Words)
     }
@@ -232,6 +242,15 @@ impl SpeakerModel {
 pub enum SpeechService {
     Xai,
     Google,
+}
+
+impl SpeechService {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Xai => "xai",
+            Self::Google => "google",
+        }
+    }
 }
 
 crate::patch_struct! {

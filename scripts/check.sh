@@ -947,6 +947,96 @@ if [[ -n "$storage_serde_json" ]]; then
   exit 1
 fi
 
+step "no serde_json in step 27 cleaned files"
+step27_json_err=$(
+  py=$(command -v python3 || command -v python); "$py" - <<'PY'
+import re
+from pathlib import Path
+
+files = [
+    "crates/vidcut-edit/src/ops/ripple.rs",
+    "crates/vidcut-edit/src/ops/normalize.rs",
+    "crates/vidcut-edit/src/editor/speech.rs",
+    "crates/vidcut-edit/src/describe.rs",
+    "crates/vidcut-edit/src/describe/set.rs",
+]
+
+def strip_cfg_test(s: str) -> str:
+    out = []
+    i, n = 0, len(s)
+    pat = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+    while i < n:
+        m = pat.search(s, i)
+        if not m:
+            out.append(s[i:])
+            break
+        out.append(s[i:m.start()])
+        j = m.end()
+        while j < n:
+            while j < n and s[j].isspace():
+                j += 1
+            if j < n and s[j] == "#":
+                j += 1
+                while j < n and s[j].isspace():
+                    j += 1
+                if j < n and s[j] == "[":
+                    b = 1
+                    j += 1
+                    while j < n and b > 0:
+                        if s[j] == "[":
+                            b += 1
+                        elif s[j] == "]":
+                            b -= 1
+                        j += 1
+                    continue
+            break
+        depth = 0
+        opened = False
+        while j < n:
+            c = s[j]
+            if c == '"':
+                j += 1
+                while j < n and s[j] != '"':
+                    if s[j] == "\\":
+                        j += 1
+                    j += 1
+                j += 1
+                continue
+            if c == "{":
+                depth += 1
+                opened = True
+            elif c == "}":
+                if opened:
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                else:
+                    break
+            elif not opened and c in ";,":
+                j += 1
+                break
+            j += 1
+        i = j
+    return "".join(out)
+
+for rel in files:
+    p = Path(rel)
+    if not p.exists():
+        print(f"{rel}: missing file")
+        continue
+    text = strip_cfg_test(p.read_text(encoding="utf-8"))
+    for mm in re.finditer(r"\bserde_json\b|\bjson!", text):
+        ln = text.count("\n", 0, mm.start()) + 1
+        print(f"{rel}:{ln}: {mm.group(0)}")
+PY
+)
+if [[ -n "$step27_json_err" ]]; then
+  echo "step 27 cleaned files must not use serde_json or json! outside #[cfg(test)]:" >&2
+  printf '%s\n' "$step27_json_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "no data TEXT columns in storage tables"
 storage_data_text=$(
   grep -E '^crates/vidcut-storage/src/.*\.rs$' "$tmp_check/rs_files" \

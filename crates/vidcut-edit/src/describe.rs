@@ -1,8 +1,5 @@
 use std::path::Path;
 
-use serde::Serialize;
-use serde_json::Value;
-
 use vidcut_commands::{
     AnyTrackRef, ClipRef, CueRef, HolderRef, Request, StripRef, SubtitleTrackRef, TimelineRef,
     TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide,
@@ -43,37 +40,7 @@ pub(crate) fn describe_at(
 }
 
 pub(crate) fn fallback(request: &Request) -> String {
-    let method = request.method();
-    let p = compact_request(request);
-    if p.is_empty() {
-        method
-    } else {
-        format!("{method} {p}")
-    }
-}
-
-pub(crate) fn compact_request(request: &Request) -> String {
-    let Ok(Value::Object(mut m)) = serde_json::to_value(request) else {
-        return String::new();
-    };
-    let Some(params) = m.remove("params") else {
-        return String::new();
-    };
-    compact(&params)
-}
-
-fn compact(params: &Value) -> String {
-    let Some(o) = params.as_object() else {
-        return String::new();
-    };
-    o.iter()
-        .filter(|(_, v)| !v.is_null())
-        .map(|(k, v)| match v {
-            Value::String(s) => format!("{k} {s}"),
-            other => format!("{k} {other}"),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    request.method()
 }
 
 pub(crate) fn edit_side(side: Option<&TrimSide>) -> &'static str {
@@ -95,9 +62,14 @@ pub(crate) fn ease_name(ease: vidcut_project::model::Ease) -> &'static str {
 }
 
 pub(crate) fn key_param(param: KeyParam) -> String {
-    match param {
-        KeyParam::Effect(e) => serde_str(&e.value).replace('_', " "),
-        other => serde_str(&other).replace('_', " "),
+    param.id().replace('_', " ")
+}
+
+fn float_text(n: f64) -> String {
+    if n.is_finite() {
+        format!("{n:?}")
+    } else {
+        "null".into()
     }
 }
 
@@ -108,9 +80,9 @@ pub(crate) fn key_value(param: KeyParam, v: &KeyValue) -> String {
         return db(*n);
     }
     match v {
-        KeyValue::Scalar(n) => serde_json::json!(n).to_string(),
+        KeyValue::Scalar(n) => float_text(*n),
         KeyValue::Pair([x, y]) => {
-            format!("[{},{}]", serde_json::json!(x), serde_json::json!(y))
+            format!("[{},{}]", float_text(*x), float_text(*y))
         }
     }
 }
@@ -136,14 +108,6 @@ pub(crate) fn key_change(
         parts.push("the curve".into());
     }
     parts.join(", ")
-}
-
-pub(crate) fn serde_str<T: Serialize>(v: &T) -> String {
-    match serde_json::to_value(v) {
-        Ok(Value::String(s)) => s,
-        Ok(other) => other.to_string(),
-        Err(_) => String::new(),
-    }
 }
 
 pub(crate) fn file_name(p: &Path) -> String {

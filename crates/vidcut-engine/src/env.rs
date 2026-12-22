@@ -3580,8 +3580,7 @@ pub(crate) fn mask_size(size: vidcut_project::masks::Size) -> vidcut_analysis::m
 }
 
 fn proxy_codec(codec: &str) -> Option<vidcut_settings::preferences::ProxyCodec> {
-    serde_json::from_value(serde_json::Value::String(codec.into()))
-        .ok()
+    vidcut_settings::preferences::ProxyCodec::from_id(codec)
         .filter(|c| *c != vidcut_settings::preferences::ProxyCodec::Auto)
 }
 

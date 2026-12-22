@@ -91,6 +91,16 @@ pub enum SpeakerPaint {
     None,
 }
 
+impl SpeakerPaint {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Spoken => "spoken",
+            Self::None => "none",
+        }
+    }
+}
+
 /// How the lines of a subtitle sit in their block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -98,6 +108,16 @@ pub enum SubtitleAlign {
     Left,
     Center,
     Right,
+}
+
+impl SubtitleAlign {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Right => "right",
+        }
+    }
 }
 
 fn one_upper(c: char) -> char {
@@ -131,7 +151,7 @@ pub enum TitleCase {
 impl TitleCase {
     pub(crate) const SMALL_CAPS: f64 = 0.7;
 
-    pub(crate) fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Self::Mixed => "mixed",
             Self::Upper => "upper",
@@ -196,6 +216,15 @@ pub enum LetterCase {
     Lower,
 }
 
+impl LetterCase {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Upper => "upper",
+            Self::Lower => "lower",
+        }
+    }
+}
+
 /// How a cue's words show as they are spoken. A word is spoken from its
 /// start until the next word starts, the last one until the cue ends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
@@ -226,6 +255,16 @@ pub enum WordsShow {
     Reveal,
     /// Only the spoken word.
     Word,
+}
+
+impl WordsShow {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Highlight => "highlight",
+            Self::Reveal => "reveal",
+            Self::Word => "word",
+        }
+    }
 }
 
 /// An outline around a subtitle track's or a title's text.

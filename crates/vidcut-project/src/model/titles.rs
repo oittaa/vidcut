@@ -391,6 +391,14 @@ pub enum TitleKind {
 }
 
 impl TitleKind {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::LowerThird => "lower_third",
+            Self::Scroll => "scroll",
+        }
+    }
+
     pub fn is_text(&self) -> bool {
         *self == Self::Text
     }
@@ -408,6 +416,14 @@ pub enum TitleAlign {
 }
 
 impl TitleAlign {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Middle => "middle",
+            Self::Right => "right",
+        }
+    }
+
     pub fn fraction(self) -> f64 {
         match self {
             Self::Left => 0.0,
@@ -434,6 +450,20 @@ pub enum TitleAnchor {
 }
 
 impl TitleAnchor {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::TopLeft => "top_left",
+            Self::Top => "top",
+            Self::TopRight => "top_right",
+            Self::Left => "left",
+            Self::Middle => "middle",
+            Self::Right => "right",
+            Self::BottomLeft => "bottom_left",
+            Self::Bottom => "bottom",
+            Self::BottomRight => "bottom_right",
+        }
+    }
+
     pub fn fractions(self) -> [f64; 2] {
         let across = match self {
             Self::TopLeft | Self::Left | Self::BottomLeft => 0.0,
