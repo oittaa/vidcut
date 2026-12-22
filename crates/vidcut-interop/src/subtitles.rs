@@ -13,8 +13,10 @@ use vidcut_project::model::{
 use vidcut_project::speech::SubtitleFormat;
 use vidcut_project::subtitles::{Read, Timed};
 
+#[cfg(test)]
+pub use vidcut_project::subtitles::format_of;
 use vidcut_project::subtitles::read_format;
-pub use vidcut_project::subtitles::{collect, format_of, is_file};
+pub use vidcut_project::subtitles::{collect, is_file};
 
 fn extension(format: SubtitleFormat) -> &'static str {
     read_extension(match format {

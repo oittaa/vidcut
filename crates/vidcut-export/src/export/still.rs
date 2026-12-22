@@ -898,6 +898,7 @@ pub fn export_still_image(
     }
 }
 
+#[cfg(test)]
 pub fn import_still_image(
     src_image: Option<&Path>,
     output_lut: Option<&vidcut_project::cube::Cube>,

@@ -37,15 +37,19 @@ pub use share::{picture_share, shown_metas};
 pub use shown::Shown;
 pub use sounds::MixParts;
 pub use stretch::{block_of, stretch};
-pub use vidcut_project::duck::{Dip, DipGrid};
+pub use vidcut_project::duck::Dip;
+#[cfg(test)]
+pub use vidcut_project::duck::DipGrid;
 pub use vidcut_project::fades::Curve;
 pub use vidcut_project::nesting::Run;
-pub use vidcut_project::pace::{
-    ClipPlay, FileClock, Pace, TIME_EPS, at_rate, per_frame, retime_at,
-};
+#[cfg(test)]
+pub use vidcut_project::pace::retime_at;
+pub use vidcut_project::pace::{ClipPlay, FileClock, Pace, TIME_EPS, at_rate, per_frame};
 pub use vidcut_project::tape::{TapeEntry, crossing_span};
+#[cfg(test)]
+pub use video::Ramp;
 pub use video::{
-    BLACK, Generated, Image, Moving, Over, Placed, Ramp, Shape, Shift, ShownTitle, Smooth,
-    VideoPiece, WHOLE, mattes_of,
+    BLACK, Generated, Image, Moving, Over, Placed, Shape, Shift, ShownTitle, Smooth, VideoPiece,
+    WHOLE, mattes_of,
 };
 pub(crate) use video::{CacheFrames, MatteFile};

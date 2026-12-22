@@ -101,15 +101,6 @@ fn find_user_file(dir: &Path, name: &str) -> Option<(PathBuf, DynamicsUserPreset
     None
 }
 
-#[cfg(test)]
-pub(crate) fn user_preset_exists(dir: &Path, name: &str) -> bool {
-    let Ok(clean) = vidcut_settings::looks::checked_name("preset", name) else {
-        return false;
-    };
-    !is_builtin_name(&clean)
-        && (find_user_file(dir, &clean).is_some() || preset_file(dir, &clean).exists())
-}
-
 pub fn save_user_preset<S>(
     dir: &Path,
     name: &str,
@@ -217,14 +208,5 @@ mod tests {
         let d = first::<String>();
         assert!(save_user_preset(dir.path(), "Dialog - Basic", &d, true, false).is_err());
         assert!(delete_user_preset(dir.path(), "Dialog - Basic", false).is_err());
-    }
-
-    #[test]
-    fn user_preset_exists_matches_saved_case_insensitively_and_excludes_builtins() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!user_preset_exists(dir.path(), "Voice Punch"));
-        save_user_preset(dir.path(), "Voice Punch", &first::<String>(), false, false).unwrap();
-        assert!(user_preset_exists(dir.path(), "voice punch"));
-        assert!(!user_preset_exists(dir.path(), "Dialog - Basic"));
     }
 }

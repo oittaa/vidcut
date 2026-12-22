@@ -62,7 +62,9 @@ use vidcut_project::model::{PoolItemId, SheetId, Timed, TimelineId};
 pub use close_up::close_up;
 pub use source_overwrite::{Placed, SourceLining, source_overwrite};
 pub(crate) use source_overwrite::{file_start_at, synced_at};
-pub use tracks::{TrackProps, add_track, insert_at as insert_track_at, remove_track, set_track};
+pub use tracks::{TrackProps, add_track, remove_track};
+#[cfg(test)]
+pub use tracks::{insert_at as insert_track_at, set_track};
 pub(crate) use tracks::{move_track, retain_tracks, set_track_with};
 pub use transition::{
     Made, dissolve, planned as dissolve_sides, room_at as dissolve_room, set_audio_transition,
