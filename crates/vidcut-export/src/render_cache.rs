@@ -167,10 +167,6 @@ const LONG_GOP: [&str; 8] = [
     "jpeg2000",
 ];
 
-pub fn slow(gpu: Option<&vidcut_media::hw::GpuDecoder>, path: &Path, codec: &str) -> bool {
-    slow_cached(gpu, path, codec, &vidcut_render::Caches::default())
-}
-
 pub fn slow_cached(
     gpu: Option<&vidcut_media::hw::GpuDecoder>,
     path: &Path,

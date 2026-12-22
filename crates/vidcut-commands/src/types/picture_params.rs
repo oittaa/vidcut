@@ -617,20 +617,6 @@ pub struct MotionTrack {
     pub download: bool,
 }
 
-impl MotionTrack {
-    pub fn new(clip: ClipRef, node: impl Into<String>) -> Self {
-        Self {
-            clip,
-            node: node.into(),
-            pattern: None,
-            frame: None,
-            way: TrackWay::default(),
-            length: None,
-            download: false,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub struct PluginsAdd {

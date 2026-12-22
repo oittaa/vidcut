@@ -233,25 +233,6 @@ fn drop_all(victims: Vec<PathBuf>) {
     }
 }
 
-pub fn start(policy: Policy, disk: fn(&Path) -> Option<Disk>) {
-    let _ = DISK.set(disk);
-    let (found, left) = found(&policy);
-    let index = Index::of(found);
-    let free = free_space();
-    let mut victims = Vec::new();
-    {
-        let mut g = live();
-        *g = CacheState::Running(Live { index, policy });
-        if let CacheState::Running(live) = &mut *g
-            && let Some(limit) = live.limit(free)
-        {
-            live.index.fit(limit, &mut victims);
-        }
-    }
-    drop_all(victims);
-    drop_all(left);
-}
-
 pub fn start_background(disk: fn(&Path) -> Option<Disk>) {
     if DISK.set(disk).is_err() {
         return;

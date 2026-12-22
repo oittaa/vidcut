@@ -249,10 +249,6 @@ impl AppDb {
         Ok(Some(Self { conn, path }))
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     fn read_registers_tx(tx: &Transaction<'_>, path: &Path) -> Result<Slots> {
         let mut slots = empty_slots();
         let mut stmt = tx
@@ -565,19 +561,6 @@ impl AppDb {
         let res = Self::read_powergrades_tx(&tx, &self.path)?;
         tx.commit().map_err(|e| db_err(&self.path, e))?;
         Ok(res)
-    }
-
-    pub fn powergrades(&self) -> Result<PowerGrades> {
-        Ok(self.powergrades_with_rev()?.0)
-    }
-
-    pub fn save_powergrades(&mut self, pg: &PowerGrades) -> Result<()> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|e| db_err(&self.path, e))?;
-        Self::write_powergrades_tx(&tx, &self.path, pg)?;
-        tx.commit().map_err(|e| db_err(&self.path, e))
     }
 
     pub(crate) fn apply_powergrades_deltas_in(

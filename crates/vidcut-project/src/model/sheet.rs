@@ -171,13 +171,6 @@ impl<'a> Played<'a> {
         }
     }
 
-    pub fn timeline(self) -> Option<&'a Timeline> {
-        match self {
-            Self::Compound(_) => None,
-            Self::Timeline(t) => Some(t),
-        }
-    }
-
     pub fn multicam(self) -> bool {
         self.compound().is_some_and(|k| k.multicam)
     }

@@ -90,13 +90,6 @@ impl MaskMaps {
         self.hold(name, map.clone());
         Some(map)
     }
-
-    pub fn has(&self, name: &str) -> bool {
-        self.maps
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(name)
-    }
 }
 
 pub fn to_bytes(map: &[f32]) -> Option<Vec<u8>> {

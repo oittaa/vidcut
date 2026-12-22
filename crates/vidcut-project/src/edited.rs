@@ -27,12 +27,6 @@ pub enum Of {
 }
 
 impl Of {
-    pub fn id(self) -> TimelineId {
-        match self {
-            Self::Timeline(id) | Self::Compound(id) => id,
-        }
-    }
-
     pub fn sheet_id(self) -> SheetId {
         match self {
             Self::Timeline(id) => SheetId::Timeline(id),

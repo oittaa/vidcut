@@ -647,23 +647,6 @@ pub struct PoolViewAnswer {
 }
 
 impl MediaAnswer {
-    pub fn is_null(&self) -> bool {
-        matches!(
-            self,
-            Self::MediaRemove
-                | Self::MediaRename
-                | Self::MediaSubclipSet
-                | Self::MediaSet
-                | Self::MediaMarksClear
-                | Self::MediaMove
-                | Self::BinsAdd
-                | Self::BinsRemove
-                | Self::BinsRename
-                | Self::RawSet
-                | Self::RawReset
-        )
-    }
-
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::MediaTranscribe(a) => &a.warnings,

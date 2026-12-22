@@ -23,14 +23,14 @@ pub(crate) mod window;
 #[doc(hidden)]
 pub use calc::{Ask, CalcCtx, Missing};
 pub use calc::{
-    CopyStill, EditEffects, EditOutcome, EditOutput, EditSettings, ExportStillImage, FileWrite,
+    EditEffects, EditOutcome, EditOutput, EditSettings, ExportStillImage, FileWrite,
     GeneratedProxy, ImportStillEffect, KnownFileTranscripts, KnownHeardSpeech, KnownTranscript,
     KnownValues, KnownVoiceSignatures, MaskLookup, Need, NeedKey, PresentKey, ProbedMedia,
-    RemoveTranscript, RenderStillEffect, UsedTranscript, WriteStillSidecar, present_key,
+    RenderStillEffect, UsedTranscript, WriteStillSidecar, present_key,
 };
 
 pub use diff::moved_to;
-pub use edit::{outcome, outcome_step, preview, preview_step};
+pub use edit::{outcome_step, preview_step};
 #[doc(hidden)]
 pub use import::open_otio_calc;
 pub use import::project_from_otio_step;
@@ -44,7 +44,7 @@ pub use masks::{
 #[doc(hidden)]
 pub use query::query;
 pub use resolve::{
-    compound_context, mark_duration, media_context, rate, resolve_any_clip, resolve_bus_or_track,
+    compound_context, mark_duration, media_context, resolve_any_clip, resolve_bus_or_track,
     resolve_clip, resolve_cue, resolve_subtitle_index, resolve_subtitle_track, resolve_track,
     resolve_track_or_vca, resolve_track_there, source_context, timeline_context,
 };
@@ -56,8 +56,8 @@ pub use state::Editor;
 #[doc(hidden)]
 pub use vidcut_commands::history::Labels;
 pub use vidcut_commands::history::{
-    Added, Chain, Entries, Entry, EntryCache, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History,
-    HistoryMeta, HistoryStore, Moved, ProjectChange,
+    Added, Chain, Entries, Entry, EntryCache, HISTORY_ENTRIES_BYTES, History, HistoryMeta,
+    HistoryStore, Moved, ProjectChange,
 };
 pub(crate) use vidcut_commands::history::{climb, climb_with_pg, over, same_content, shift};
 

@@ -403,18 +403,6 @@ pub struct StoryboardRender {
     pub range: Option<RangeSpec>,
 }
 
-impl StoryboardRender {
-    pub fn new(out: PathBuf) -> Self {
-        Self {
-            out,
-            columns: storyboard_columns(),
-            width: storyboard_width(),
-            every: None,
-            range: None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub struct PoolSet {

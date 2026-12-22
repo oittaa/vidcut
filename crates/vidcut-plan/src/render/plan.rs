@@ -7,10 +7,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_project::model::MediaId;
 use vidcut_project::model::{
-    ClipId, Grade, Hdr, MediaFile, Project, ProjectFont, ResizeFilter, TimelineColors,
-    TimelineSpace,
+    ClipId, Grade, Hdr, Project, ProjectFont, ResizeFilter, TimelineColors, TimelineSpace,
 };
 use vidcut_project::time::Rational;
 
@@ -21,7 +19,7 @@ use super::audio::{
 use super::expand::{Within, expanded, grouped, offline};
 use super::follow::resolve_grade_follows;
 use super::sounds::MixParts;
-use super::video::{VideoPiece, file, origin_of};
+use super::video::VideoPiece;
 use super::video_plan::planned_video;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -536,8 +534,4 @@ pub fn flatten_sound(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Result<
             lanes,
         })
     })
-}
-
-pub fn media_origin(p: &Project, media: MediaId) -> Result<(MediaFile, f64)> {
-    Ok(origin_of(file(p, media)?))
 }

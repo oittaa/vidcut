@@ -811,10 +811,6 @@ pub struct ResetAnswer {
 }
 
 impl ProjectAnswer {
-    pub fn is_null(&self) -> bool {
-        matches!(self, Self::Set(None))
-    }
-
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::Create(a) => &a.warnings,

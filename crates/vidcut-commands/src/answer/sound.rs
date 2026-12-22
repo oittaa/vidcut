@@ -239,24 +239,3 @@ pub struct LoudnessAnswer {
     pub target: f64,
     pub scale: LoudnessScale,
 }
-
-impl SoundAnswer {
-    pub fn is_null(&self) -> bool {
-        matches!(
-            self,
-            Self::BusSet
-                | Self::BusRemove
-                | Self::SendAdd
-                | Self::SendSet
-                | Self::SendRemove
-                | Self::AutomationButton
-                | Self::AutomationSet
-                | Self::AutomationRemove
-                | Self::AutomationTrim
-                | Self::AutomationDraw
-                | Self::AutomationClear
-                | Self::VcaAssign
-                | Self::VcaSet
-        )
-    }
-}

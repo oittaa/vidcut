@@ -60,12 +60,6 @@ struct AngleFaces {
     pub(crate) has_face: Vec<bool>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct SmartSwitchLooks {
-    pub envelopes: Vec<(Media, u32, bool)>,
-    pub faces: Vec<(Media, Look, bool)>,
-}
-
 #[derive(Clone, Copy)]
 enum FrameState {
     Silent,
@@ -1118,124 +1112,6 @@ fn set_piece_angles(
             *a = Some(seg.angle);
         }
     }
-}
-
-pub fn looks(
-    p: &Project,
-    sheet_id: &SheetId,
-    ids: &[ClipId],
-    at: Option<i64>,
-    settings: &SmartSwitchSettings,
-) -> SmartSwitchLooks {
-    let mut out = SmartSwitchLooks::default();
-    if settings.checked().is_err() {
-        return out;
-    }
-    let Ok(groups) = target_groups(p, sheet_id, ids, at, settings.switch) else {
-        return out;
-    };
-    let better = settings.better_audio();
-    let every = face_step(settings);
-    let host_fps = p.fps();
-    let mut seen_env: HashSet<(MediaId, u32)> = HashSet::new();
-    let mut seen_face: HashSet<(MediaId, u64, u64)> = HashSet::new();
-    for g in groups {
-        let Some(k) = p.played(g.compound_id).filter(|k| k.multicam()) else {
-            continue;
-        };
-        let piece_clips: Vec<Timed> = g
-            .clips
-            .iter()
-            .filter_map(|&id| p.clip(sheet_id, id).map(Timed::cloned))
-            .collect();
-        let Some(lead) = piece_clips.first() else {
-            continue;
-        };
-        let count = angle_count(p, lead).unwrap_or(0) as usize;
-        if count < 2 {
-            continue;
-        }
-        let tracks = k.contents().tracks;
-        let any_solo = tracks.iter().any(|t| t.kind == TrackKind::Audio && t.solo);
-        for idx in 0..count {
-            let Some(track) = angle_audio_track(tracks, idx + 1) else {
-                continue;
-            };
-            if !track.in_mix(track.muted, Default::default(), any_solo) {
-                continue;
-            }
-            for ac in track.every_clip() {
-                if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
-                    continue;
-                }
-                let Some(media) = p.clip_media(&ac) else {
-                    continue;
-                };
-                if media.info.audio.is_empty() {
-                    continue;
-                }
-                let stream = ac.audio.as_ref().map_or(0, |a| a.stream);
-                if seen_env.insert((media.id, stream)) {
-                    out.envelopes.push((media.clone(), stream, better));
-                }
-            }
-        }
-        if settings.audio_only {
-            continue;
-        }
-        let span_start = piece_clips
-            .iter()
-            .map(|c| c.start)
-            .min()
-            .unwrap_or(lead.start);
-        let span_end = piece_clips
-            .iter()
-            .map(|c| c.end())
-            .max()
-            .unwrap_or_else(|| lead.end());
-        let span_frames = (span_end - span_start).max(0) as usize;
-        let k_frames = k.frames(p).max(1);
-        let (mut inner_lo, mut inner_hi) = (i64::MAX, i64::MIN);
-        for f in 0..span_frames {
-            let t = span_start + f as i64;
-            if let Some(outer) = covering_clip(&piece_clips, t) {
-                let inner = p
-                    .clip_play_at(outer, host_fps)
-                    .media_frame(t - outer.start, k_frames);
-                inner_lo = inner_lo.min(inner);
-                inner_hi = inner_hi.max(inner + 1);
-            }
-        }
-        if inner_lo >= inner_hi {
-            continue;
-        }
-        for idx in 0..count {
-            let Some(track) = angle_video_track(tracks, idx + 1) else {
-                continue;
-            };
-            if !track.video_enabled {
-                continue;
-            }
-            for vc in &track.clips {
-                if !vc.enabled {
-                    continue;
-                }
-                let Some(media) = p.clip_media(&vc) else {
-                    continue;
-                };
-                let Some(look) =
-                    face_look_for(p, media, vc, inner_lo, inner_hi, k.sheet().fps, every)
-                else {
-                    continue;
-                };
-                let key = (media.id, look.from.to_bits(), look.to.to_bits());
-                if seen_face.insert(key) {
-                    out.faces.push((media.clone(), look, settings.download));
-                }
-            }
-        }
-    }
-    out
 }
 
 pub fn apply<E: From<Error>>(

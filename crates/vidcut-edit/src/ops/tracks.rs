@@ -58,6 +58,7 @@ pub(crate) fn insert_index(
     at
 }
 
+#[cfg(test)]
 pub fn insert_at(p: &mut Project, sheet_id: &SheetId, kind: TrackKind, at: usize) -> String {
     let at = insert_index(p, sheet_id, kind, at);
     p.tracks(sheet_id).at(at).place()
@@ -175,6 +176,7 @@ pub struct TrackProps {
     pub adc: Option<bool>,
 }
 
+#[cfg(test)]
 pub fn set_track(
     p: &mut Project,
     sheet_id: &SheetId,

@@ -767,25 +767,6 @@ fn is_zero_f64(v: &f64) -> bool {
 }
 
 impl TimelineAnswer {
-    pub fn is_null(&self) -> bool {
-        matches!(
-            self,
-            Self::MulticamRemove
-                | Self::MulticamRename
-                | Self::MulticamMove
-                | Self::TapeMarksClear
-                | Self::Rename
-                | Self::Set(None)
-                | Self::TrackRemove
-                | Self::TrackMove
-                | Self::TrackSet
-                | Self::MarksClear
-                | Self::MarkersMove
-                | Self::MarkersSet
-                | Self::MarkersRemove
-        )
-    }
-
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::Import(a) => &a.warnings,

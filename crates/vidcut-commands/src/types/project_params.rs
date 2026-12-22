@@ -44,21 +44,6 @@ pub struct ProjectCreate {
     pub drop_frame: Option<bool>,
 }
 
-impl ProjectCreate {
-    pub fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            from: None,
-            fps: None,
-            width: None,
-            height: None,
-            sample_rate: None,
-            channels: None,
-            drop_frame: None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub struct RegistersSave {

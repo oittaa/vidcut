@@ -11,9 +11,9 @@ pub use answer::answer_to_public_json;
 pub use cli::{CliKind, CliMethod, CliParam, cli_methods};
 pub use export_override::{format_export_override, parse_export_override};
 pub use mcp::{
-    McpMessage, McpTools, UseProjectArgs, build_mcp_tools, envelope_from_mcp_call,
-    mcp_call_failure, mcp_call_success, mcp_error_line, mcp_initialize_result, mcp_progress_line,
-    mcp_result_line, mcp_use_project_success, parse_mcp_line, parse_use_project_args,
+    McpMessage, build_mcp_tools, envelope_from_mcp_call, mcp_call_failure, mcp_call_success,
+    mcp_error_line, mcp_initialize_result, mcp_progress_line, mcp_result_line,
+    mcp_use_project_success, parse_mcp_line, parse_use_project_args,
 };
 pub use preferences::preferences_patch_from_pairs;
 pub use protocol::{

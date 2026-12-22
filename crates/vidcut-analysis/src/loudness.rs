@@ -8,10 +8,6 @@ use vidcut_media::sound::{DECLICK_MS, loudness_weights};
 use vidcut_render::ScanConfig;
 use vidcut_render::audio::AudioMix;
 
-pub fn loudness(plan: &RenderPlan, plugins: &ScanConfig) -> Result<Loudness> {
-    loudness_cached(plan, plugins, &vidcut_render::Caches::default())
-}
-
 pub fn loudness_cached(
     plan: &RenderPlan,
     plugins: &ScanConfig,

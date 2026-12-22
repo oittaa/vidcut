@@ -372,19 +372,6 @@ pub struct GradeWindowSet {
     pub change: Box<GradeWindowChange>,
 }
 
-impl GradeWindowSet {
-    pub fn new(node: u32, window: usize) -> Self {
-        Self {
-            target: GradeTarget::default(),
-            node,
-            window,
-            at: None,
-            frame_mode: false,
-            change: Box::default(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub struct GradeWindowPaste {

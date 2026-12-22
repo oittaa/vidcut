@@ -16,9 +16,8 @@ use vidcut_project::export::notes::{Note, Progress, SpeechNote, Stage};
 
 use vidcut_project::catalog::{self, Measure};
 pub use vidcut_project::catalog::{
-    MOSS_GGUF as MOSS, NEMOTRON_GGUF as NEMOTRON, PARAKEET_ULTRA_GGUF as PARAKEET_ULTRA,
-    QWEN3_ASR_GGUF as QWEN3_ASR, RUNTIME, Runtime, SILERO_VAD_GGUF as SILERO_VAD,
-    WHISPER_LARGE_V3_GGUF as WHISPER_LARGE_V3, file_of, speaker_file, speakers_by,
+    MOSS_GGUF as MOSS, NEMOTRON_GGUF as NEMOTRON, RUNTIME, Runtime, SILERO_VAD_GGUF as SILERO_VAD,
+    file_of, speaker_file, speakers_by,
 };
 
 fn speaker_name(f: &File) -> &'static str {

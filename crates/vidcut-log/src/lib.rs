@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod commands;
 
-pub use commands::{Command, Kept, Piece, commands_after, format_pieces, keep};
+pub use commands::{Command, Piece, commands_after, format_pieces, keep};
 pub use tracing::{Level, debug, enabled, error, info, trace, warn};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{FilterExt, Targets, filter_fn};

@@ -4,7 +4,7 @@ mod spoken;
 use crate::model::{Place, SubtitleStyle};
 
 use crate::cue_text as text;
-pub use crate::cue_text::{Encoding, Tag, Token, color, plain, rgb, tokens};
+pub use crate::cue_text::{Tag, Token, color, plain, rgb, tokens};
 pub use languages::three_letter;
 pub use spoken::{Piece, Shown, cased, cased_markup, marked, parts, pieces, shown};
 pub use vtt::settings as vtt_settings;

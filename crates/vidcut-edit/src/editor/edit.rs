@@ -192,19 +192,6 @@ fn batch_run(
     Ok(ApplyAnswer { results })
 }
 
-pub fn preview(p: &mut Project, requests: &[Request], settings: &EditSettings) -> Result<()> {
-    let known = KnownValues::default();
-    match preview_step(p, requests, settings, &known, 0)? {
-        Ok(()) => Ok(()),
-        Err(need) => Err(Error::usage(match need {
-            Need::Transcribe { .. } | Need::TranscribeFiles { .. } => {
-                "speech is transcribed by the vidcut program"
-            }
-            _ => "files are read by the vidcut program",
-        })),
-    }
-}
-
 pub fn preview_step(
     p: &mut Project,
     requests: &[Request],
@@ -267,19 +254,6 @@ pub fn preview_step(
         crate::values::reached(p, &p.open_sheet())?;
     }
     Ok(Ok(()))
-}
-
-pub fn outcome(p: &Project, request: &Request, settings: &EditSettings) -> Result<Project> {
-    let known = KnownValues::default();
-    match outcome_step(p, request, settings, &known, 0)? {
-        Ok(q) => Ok(q),
-        Err(need) => Err(Error::usage(match need {
-            Need::Transcribe { .. } | Need::TranscribeFiles { .. } => {
-                "speech is transcribed by the vidcut program"
-            }
-            _ => "files are read by the vidcut program",
-        })),
-    }
 }
 
 pub fn outcome_step(

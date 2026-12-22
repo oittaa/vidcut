@@ -16,7 +16,7 @@ pub use framing::{detail, whole_frame};
 pub use mix::{Mix, MixPart, Mixes};
 pub use nodes::{
     Escaping, Fold, FoldStep, GeneratorPost, Inking, Lookup, MAX_FOLDS, Making, Merging, Noising,
-    Op, Painting, Program, Ring, Rippling, Skying, Stage,
+    Op, Painting, Program, Rippling, Skying, Stage,
 };
 pub use transform::Placing;
 
