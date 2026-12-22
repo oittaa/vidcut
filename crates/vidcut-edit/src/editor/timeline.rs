@@ -1,11 +1,11 @@
 use crate::ops;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    AddedTracksAnswer, AnyTrackRef, BoringClip, BreadcrumbAnswer, ClipRef, ClipSpeed, ClipsAnswer,
-    FrameTc, GapKind, ListedAvTrack, ListedClipMarker, ListedMarker, ListedSubtitleTrack,
-    ListedTrack, MarkerIdAnswer, MarkersAdd, MarkersExport, MarkersExportAnswer, MarkersListAnswer,
-    MarkersSet, MarksAnswer, MarksGetAnswer, MarksPairAnswer, MarksTcAnswer, MarksTcPairAnswer,
-    MulticamClip, MulticamClipAnswer, MulticamCreate, MulticamLayoutAnswer, NewTrack, PlacedClip,
+    AddedTracksAnswer, AnyTrackRef, BoringClip, ClipRef, ClipSpeed, ClipsAnswer, FrameTc, GapKind,
+    ListedAvTrack, ListedClipMarker, ListedMarker, ListedSubtitleTrack, ListedTrack,
+    MarkerIdAnswer, MarkersAdd, MarkersExport, MarkersExportAnswer, MarkersListAnswer, MarkersSet,
+    MarksAnswer, MarksGetAnswer, MarksPairAnswer, MarksTcAnswer, MarksTcPairAnswer, MulticamClip,
+    MulticamClipAnswer, MulticamCreate, MulticamLayoutAnswer, NewTrack, PlacedClip,
     PlacedClipAudio, PlacedClipKind, PreviewMarkAnswer, PreviewMarkKind, RateChangeAnswer, Request,
     SelectionSet, ShownDuckAnswer, SmartSwitchAnswer, SmartSwitchSegmentAnswer, SoundPairAnswer,
     SubtitleKind, SyncGroupAnswer, TapeMarksAnswer, TapePieceAnswer, TimelineAnswer,
@@ -19,9 +19,9 @@ use vidcut_project::analysis;
 use vidcut_project::conform::Retimed;
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    AngleChoice, AngleStep, AngleTracks, AnyTrackId, BusOrTrack, Clip, ClipId, CompoundTarget,
-    MarkerId, Marks, Media, MediaId, Project, RenderRange, SheetId, SubtitleTrack, SubtitleTrackId,
-    SyncGroup, SyncGroupId, Timed, TrackId, TrackKind, TrackSlot,
+    AngleChoice, AngleStep, AngleTracks, AnyTrackId, BusOrTrack, Clip, ClipId, MarkerId, Marks,
+    Media, MediaId, Project, RenderRange, SheetId, SubtitleTrack, SubtitleTrackId, SyncGroup,
+    SyncGroupId, Timed, TrackId, TrackKind, TrackSlot,
 };
 use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec};
 
@@ -289,30 +289,6 @@ fn rate_change_answer(
         dropped_transitions: out.transitions,
         playhead,
     })
-}
-
-fn breadcrumbs(p: &Project) -> Vec<BreadcrumbAnswer> {
-    let mut out = Vec::new();
-    if let Some(t) = p.timeline() {
-        out.push(BreadcrumbAnswer::Timeline {
-            id: t.id,
-            name: t.name.clone(),
-        });
-    }
-    for (i, oc) in p.compound_path.iter().enumerate() {
-        let name = p.played(oc.compound).map_or("", |k| k.name()).to_string();
-        let (clip, compound) = match &oc.target {
-            CompoundTarget::Clip { clip } => (Some(*clip), None),
-            CompoundTarget::Pooled { compound } => (None, Some(*compound)),
-        };
-        out.push(BreadcrumbAnswer::Compound {
-            depth: i,
-            name,
-            clip,
-            compound,
-        });
-    }
-    out
 }
 
 fn sync_group_answer(p: &Project, g: &SyncGroup, unmatched: Vec<MediaId>) -> SyncGroupAnswer {
@@ -1468,7 +1444,7 @@ fn timeline_get(
     let compound_path = if p.compound_path.is_empty() {
         Vec::new()
     } else {
-        breadcrumbs(p)
+        crate::ops::compound::breadcrumbs(p)
     };
     Ok((
         TimelineAnswer::Get(Box::new(TimelineGetAnswer {
@@ -1609,7 +1585,7 @@ fn timeline_list(p: &Project) -> (TimelineAnswer, TrackNames) {
     let compound_path = if p.compound_path.is_empty() {
         Vec::new()
     } else {
-        breadcrumbs(p)
+        crate::ops::compound::breadcrumbs(p)
     };
     (
         TimelineAnswer::List(Box::new(TimelineListAnswer {
