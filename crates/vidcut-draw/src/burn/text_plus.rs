@@ -1262,6 +1262,29 @@ fn alphas(path: &[zeno::Command], [x0, y0, x1, y1]: [u32; 4], s: Option<zeno::St
         .0
 }
 
+fn for_each_alpha(
+    path: &[zeno::Command],
+    e: [u32; 4],
+    stroke: Option<zeno::Stroke>,
+    outside: bool,
+    mut f: impl FnMut(u32, u32, f32),
+) {
+    let line = alphas(path, e, stroke);
+    let fill = outside.then(|| alphas(path, e, None));
+    let mw = e[2] - e[0];
+    for (k, l) in line.iter().enumerate() {
+        let (i, j) = (k as u32 % mw, k as u32 / mw);
+        let mut a = f32::from(*l) / 255.0;
+        if let Some(fill) = &fill {
+            let fv = f32::from(fill[k]) / 255.0;
+            a = a.max(fv) - fv;
+        }
+        if a > 0.0 {
+            f(i, j, a);
+        }
+    }
+}
+
 fn tinted(
     shapes: &[Shape],
     (all, pad, size): ([u32; 4], f64, (f64, f64)),
@@ -1274,26 +1297,14 @@ fn tinted(
         let (Some(seen), Some(e)) = (seen, edged(path, pad, size)) else {
             continue;
         };
-        let line = alphas(path, e, stroke);
-        let fill = outside.then(|| alphas(path, e, None));
-        let mw = e[2] - e[0];
-        for (k, l) in line.iter().enumerate() {
-            let (i, j) = (k as u32 % mw, k as u32 / mw);
-            let mut a = f32::from(*l) / 255.0;
-            if let Some(f) = &fill {
-                let f = f32::from(f[k]) / 255.0;
-                a = a.max(f) - f;
-            }
-            if a <= 0.0 {
-                continue;
-            }
+        for_each_alpha(path, e, stroke, outside, |i, j, a| {
             let spot = [f64::from(e[0] + i) + 0.5, f64::from(e[1] + j) + 0.5];
             let [r, g, b, o] = color(seen, spot).map(|v| v as f32);
             let cover = o * a;
             let src = [r * cover, g * cover, b * cover, cover];
             let d = &mut out[((e[1] - all[1] + j) * width + e[0] - all[0] + i) as usize];
             *d = std::array::from_fn(|n| src[n] + d[n] * (1.0 - cover));
-        }
+        });
     }
     out
 }
@@ -1509,25 +1520,13 @@ fn unmasked_image(
                 out[(row + x - all[0]) as usize] = [s, t, o, 0.0];
             }
         }
-        let line = alphas(path, e, stroke);
-        let fill = outside.then(|| alphas(path, e, None));
-        let mw = e[2] - e[0];
-        for (k, l) in line.iter().enumerate() {
-            let (i, j) = (k as u32 % mw, k as u32 / mw);
-            let mut a = f32::from(*l) / 255.0;
-            if let Some(f) = &fill {
-                let f = f32::from(f[k]) / 255.0;
-                a = a.max(f) - f;
-            }
-            if a <= 0.0 {
-                continue;
-            }
+        for_each_alpha(path, e, stroke, outside, |i, j, a| {
             let d = &mut out[((e[1] - all[1] + j) * width + e[0] - all[0] + i) as usize];
             if d[2] > 0.5 {
                 let cover = a * alpha;
                 d[3] = cover + d[3] * (1.0 - cover);
             }
-        }
+        });
     }
     out
 }
@@ -1544,25 +1543,13 @@ fn local_tinted(
         let (Some(seen), Some(e)) = (seen, edged(path, pad, size)) else {
             continue;
         };
-        let line = alphas(path, e, stroke);
-        let fill = outside.then(|| alphas(path, e, None));
-        let mw = e[2] - e[0];
-        for (k, l) in line.iter().enumerate() {
-            let (i, j) = (k as u32 % mw, k as u32 / mw);
-            let mut a = f32::from(*l) / 255.0;
-            if let Some(f) = &fill {
-                let f = f32::from(f[k]) / 255.0;
-                a = a.max(f) - f;
-            }
-            if a <= 0.0 {
-                continue;
-            }
+        for_each_alpha(path, e, stroke, outside, |i, j, a| {
             let spot = [f64::from(e[0] + i) + 0.5, f64::from(e[1] + j) + 0.5];
             let c = sampled_local(pic, imaged, seen, spot);
             let src = c.map(|v| v * a);
             let d = &mut out[((e[1] - all[1] + j) * width + e[0] - all[0] + i) as usize];
             *d = std::array::from_fn(|n| src[n] + d[n] * (1.0 - a));
-        }
+        });
     }
     out
 }
@@ -1597,24 +1584,12 @@ fn unmasked_local_image(
                 valid[idx] = true;
             }
         }
-        let line = alphas(path, e, stroke);
-        let fill = outside.then(|| alphas(path, e, None));
-        let mw = e[2] - e[0];
-        for (k, l) in line.iter().enumerate() {
-            let (i, j) = (k as u32 % mw, k as u32 / mw);
-            let mut a = f32::from(*l) / 255.0;
-            if let Some(f) = &fill {
-                let f = f32::from(f[k]) / 255.0;
-                a = a.max(f) - f;
-            }
-            if a <= 0.0 {
-                continue;
-            }
+        for_each_alpha(path, e, stroke, outside, |i, j, a| {
             let idx = ((e[1] - all[1] + j) * width + e[0] - all[0] + i) as usize;
             if valid[idx] {
                 sharp_alpha[idx] = a + sharp_alpha[idx] * (1.0 - a);
             }
-        }
+        });
     }
     let blurred = blur_alpha(&sharp_alpha, (width, height), [soft[0], soft[1]], sigmas);
     let gain = soft[2] as f32;
