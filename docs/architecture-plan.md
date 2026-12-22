@@ -295,7 +295,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 25 | Player, export and analysis are different parts | no | done |
 | | **The window and the edges** | | |
 | 26 | No panel uses a different panel | no | done |
-| 27 | The removal of the last JSON in the app | no | open |
+| 27 | The removal of the last JSON in the app | no | done |
 | 28 | One JSON edge, and checks that keep the architecture | no | open |
 | 29 | Cleanup | no | open |
 
@@ -827,18 +827,18 @@ Checks:
 
 ## Step 27: The removal of the last JSON in the app
 
-- [ ] The ripple of a grade to other clips compares the node settings directly.
-- [ ] vidcut reads the name of a normalize mode directly.
-- [ ] The preferences dialog does not change the preferences to JSON.
-- [ ] A copy of clips or subtitles puts a short text on the system clipboard, not JSON. Scripts get the copied clips from `edit.copy`.
-- [ ] vidcut identifies the pictures of titles and looks in the library without JSON.
-- [ ] Thumbnails of graded clips and the mask cache identify clips without the JSON of the clip.
-- [ ] The render cache and the decoder make their keys without JSON.
-- [ ] vidcut and its audio plugin process communicate in binary.
-- [ ] Cached transcripts and voice data are binary, and vidcut makes the keys for loudness, speech and voices without JSON.
-- [ ] The editor and the data model build typed answers directly instead of building JSON and reading it back.
-- [ ] The editor makes undo labels and other texts from typed values, not from JSON.
-- [ ] The window uses no JSON for comparing settings, copying commands or checking clips.
+- [x] The ripple of a grade to other clips compares the node settings directly.
+- [x] vidcut reads the name of a normalize mode directly.
+- [x] The preferences dialog does not change the preferences to JSON.
+- [x] A copy of clips or subtitles puts a short text on the system clipboard, not JSON. Scripts get the copied clips from `edit.copy`.
+- [x] vidcut identifies the pictures of titles and looks in the library without JSON.
+- [x] Thumbnails of graded clips and the mask cache identify clips without the JSON of the clip.
+- [x] The render cache and the decoder make their keys without JSON.
+- [x] vidcut and its audio plugin process communicate in binary.
+- [x] Cached transcripts and voice data are binary, and vidcut makes the keys for loudness, speech and voices without JSON.
+- [x] The editor and the data model build typed answers directly instead of building JSON and reading it back.
+- [x] The editor makes undo labels and other texts from typed values, not from JSON.
+- [x] The window uses no JSON for comparing settings, copying commands or checking clips.
 
 Checks:
 
