@@ -194,17 +194,7 @@ fn decode_apply_ipc(value: Value) -> Result<ApplyAnswer> {
 
 pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
     match a {
-        ProjectAnswer::Get(p) => {
-            let mut v = serde_json::to_value(p.named()).unwrap_or_default();
-            if let Some(queue) = v.get_mut("queue").and_then(Value::as_array_mut) {
-                for (jv, job) in queue.iter_mut().zip(p.queue.iter()) {
-                    if let Some(ev) = jv.get_mut("export") {
-                        crate::export_override::format_export_params_set(ev, &job.export);
-                    }
-                }
-            }
-            v
-        }
+        ProjectAnswer::Get(p) => serde_json::to_value(&**p).unwrap_or_default(),
         ProjectAnswer::Summary(a) => serde_json::to_value(a).unwrap_or_default(),
         ProjectAnswer::Set(None) => Value::Null,
         ProjectAnswer::Set(Some(a)) => serde_json::to_value(a).unwrap_or_default(),
@@ -271,9 +261,7 @@ pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
         }
         ProjectAnswer::Apply(a) => encode_apply_ipc(a),
         ProjectAnswer::ProjectOpen(a) => serde_json::to_value(a).unwrap_or_default(),
-        ProjectAnswer::Schema(method) => {
-            crate::schema::schema_for_method(method.as_deref()).unwrap_or_default()
-        }
+        ProjectAnswer::Schema(method) => serde_json::to_value(method).unwrap_or_default(),
         ProjectAnswer::Doctor(a) => serde_json::to_value(a).unwrap_or_default(),
         ProjectAnswer::Reset(a) => serde_json::to_value(a).unwrap_or_default(),
     }
@@ -281,6 +269,20 @@ pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
 
 pub fn to_public_json(a: &ProjectAnswer, names: &TrackNames) -> Value {
     match a {
+        ProjectAnswer::Get(p) => {
+            let mut v = serde_json::to_value(p.named()).unwrap_or_default();
+            if let Some(queue) = v.get_mut("queue").and_then(Value::as_array_mut) {
+                for (jv, job) in queue.iter_mut().zip(p.queue.iter()) {
+                    if let Some(ev) = jv.get_mut("export") {
+                        crate::export_override::format_export_params_set(ev, &job.export);
+                    }
+                }
+            }
+            v
+        }
+        ProjectAnswer::Schema(method) => {
+            crate::schema::schema_for_method(method.as_deref()).unwrap_or_default()
+        }
         ProjectAnswer::Summary(a) => {
             let mut v = serde_json::to_value(a).unwrap_or_default();
             v["tracks"] = json!(
@@ -331,14 +333,6 @@ pub fn to_public_json(a: &ProjectAnswer, names: &TrackNames) -> Value {
 pub fn from_ipc_json(method: &str, value: Value) -> Result<ProjectAnswer> {
     Ok(match method {
         "project.get" => {
-            let mut value = value;
-            if let Some(queue) = value.get_mut("queue").and_then(Value::as_array_mut) {
-                for jv in queue {
-                    if let Some(ev) = jv.get_mut("export") {
-                        crate::export_override::parse_set_in_value(ev)?;
-                    }
-                }
-            }
             ProjectAnswer::Get(Box::new(serde_json::from_value(value).map_err(json_err)?))
         }
         "project.summary" => {
