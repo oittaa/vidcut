@@ -883,12 +883,6 @@ fn threads() -> usize {
     std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4))
 }
 
-pub fn made_level(
-    feed: impl FnOnce(&mut dyn FnMut(frame::Video) -> bool) -> Result<bool>,
-) -> Result<Option<LightLevel>> {
-    made_level_with(&RanksCache::default(), feed)
-}
-
 pub fn made_level_with(
     ranks: &RanksCache,
     feed: impl FnOnce(&mut dyn FnMut(frame::Video) -> bool) -> Result<bool>,

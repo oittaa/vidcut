@@ -139,15 +139,14 @@ impl Caches {
 
 pub mod thumbs {
     pub use vidcut_draw::thumbs::{
-        filmstrip, filmstrip_cached, filmstrip_pictures, filmstrip_pictures_cached, from_bytes,
-        to_bytes,
+        filmstrip, filmstrip_cached, filmstrip_pictures_cached, from_bytes, to_bytes,
     };
 }
 
 pub mod light {
     pub use vidcut_draw::light::{
-        LightCache, Lights, Meter, RanksCache, Span, made_level, made_level_with, made_shots,
-        made_shots_with, set_cache,
+        LightCache, Lights, Meter, RanksCache, Span, made_level_with, made_shots, made_shots_with,
+        set_cache,
     };
 }
 

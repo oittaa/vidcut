@@ -34,12 +34,9 @@ pub use edit::{outcome, outcome_step, preview, preview_step};
 #[doc(hidden)]
 pub use import::open_otio_calc;
 pub use import::project_from_otio_step;
-#[doc(hidden)]
-pub use looks::TrackLook;
-pub use looks::{
-    Models, ReframeLook, close_up_looks, find_subject, lens_looks, models_after, models_used,
-    still_looks,
-};
+#[cfg(test)]
+pub use looks::lens_looks;
+pub use looks::{Models, close_up_looks, find_subject, models_after, models_used, still_looks};
 pub use masks::{
     MaskNeed, TrackNeed, mask_looks, mask_remakes, mask_retrack_looks, mask_track_looks, masked,
     masks_made_only, masks_refreshed, prepared_for_plan,

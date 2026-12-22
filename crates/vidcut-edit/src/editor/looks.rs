@@ -218,8 +218,6 @@ pub(super) fn track_start(
     Ok((media, start, plan, follow))
 }
 
-pub type TrackLook = (Media, PlanSpec, vidcut_project::analysis::Follow, bool);
-
 pub fn still_looks(
     p: &Project,
     sheet_id: &SheetId,
@@ -658,8 +656,10 @@ pub(super) fn lens_plans(
     Ok(out)
 }
 
+#[cfg(test)]
 pub(crate) type LensLook = (Vec<Media>, PlanSpec, i64);
 
+#[cfg(test)]
 pub fn lens_looks(
     p: &Project,
     sheet_id: &SheetId,
@@ -1153,12 +1153,4 @@ pub(super) fn reframe_move(
         f.seen = s;
     }
     Ok(vidcut_project::reframe::moved(&frames, &r.shape, &r.rules))
-}
-
-pub(crate) type SalientLook = (Media, Look, bool);
-
-pub enum ReframeLook {
-    Subject(SubjectLook),
-    Salient(SalientLook),
-    Track(Box<TrackLook>),
 }

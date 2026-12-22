@@ -5416,7 +5416,6 @@ dependencies = [
  "rustfft",
  "serde_json",
  "sha2",
- "tempfile",
  "tract-onnx",
  "transcribe-cpp",
  "transcribe-cpp-sys",
@@ -5435,7 +5434,6 @@ name = "vidcut-analysis"
 version = "0.1.0"
 dependencies = [
  "rustfft",
- "tempfile",
  "vidcut-ai",
  "vidcut-log",
  "vidcut-media",
@@ -5684,7 +5682,6 @@ name = "vidcut-play"
 version = "0.1.0"
 dependencies = [
  "cpal",
- "tempfile",
  "vidcut-base",
  "vidcut-log",
  "vidcut-media",
@@ -5719,7 +5716,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tempfile",
  "thiserror 2.0.21",
  "toml",
  "unicode-general-category",
@@ -5752,7 +5748,6 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "tempfile",
  "toml",
  "vidcut-base",
  "vidcut-project",
@@ -5774,7 +5769,6 @@ dependencies = [
  "vidcut-edit",
  "vidcut-interop",
  "vidcut-log",
- "vidcut-plan",
  "vidcut-project",
  "vidcut-settings",
  "vidcut-system",
@@ -5811,7 +5805,6 @@ dependencies = [
  "shadcn-egui-font-geist-mono",
  "shadcn-egui-font-space-grotesk",
  "skrifa 0.50.0",
- "tempfile",
  "vidcut-base",
  "vidcut-bridge",
  "vidcut-commands",
