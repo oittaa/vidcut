@@ -19,14 +19,19 @@ pub enum OneOrMany<T> {
 
 impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for OneOrMany<T> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        use serde::de::Error;
-        match serde_json::Value::deserialize(d)? {
-            serde_json::Value::Array(items) => items
+        use serde::de::{DeserializeSeed, Error};
+        let human = d.is_human_readable();
+        match crate::raw_de::AnyValSeed.deserialize(d)? {
+            crate::raw_de::AnyVal::Seq(items) => items
                 .into_iter()
-                .map(|v| T::deserialize(v).map_err(D::Error::custom))
+                .map(|v| {
+                    T::deserialize(crate::raw_de::AnyValDe::new(v, human)).map_err(D::Error::custom)
+                })
                 .collect::<Result<_, _>>()
                 .map(Self::Many),
-            v => T::deserialize(v).map(Self::One).map_err(D::Error::custom),
+            v => T::deserialize(crate::raw_de::AnyValDe::new(v, human))
+                .map(Self::One)
+                .map_err(D::Error::custom),
         }
     }
 }

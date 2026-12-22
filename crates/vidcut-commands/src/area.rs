@@ -284,10 +284,168 @@ pub enum Request {
     Export(ExportCommand),
 }
 
+struct DirectTaggedDe<'a, D> {
+    method: &'a str,
+    params: D,
+    human: bool,
+}
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for DirectTaggedDe<'_, D> {
+    type Error = D::Error;
+
+    fn is_human_readable(&self) -> bool {
+        self.human
+    }
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_map(DirectTaggedMap {
+            method: self.method,
+            params: Some(self.params),
+            step: 0,
+        })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+struct DirectTaggedMap<'a, D> {
+    method: &'a str,
+    params: Option<D>,
+    step: u8,
+}
+
+impl<'de, D: Deserializer<'de>> serde::de::MapAccess<'de> for DirectTaggedMap<'_, D> {
+    type Error = D::Error;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        let key = match self.step {
+            0 => "method",
+            1 => "params",
+            _ => return Ok(None),
+        };
+        self.step += 1;
+        seed.deserialize(serde::de::value::StrDeserializer::new(key))
+            .map(Some)
+    }
+
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self.step {
+            1 => seed.deserialize(serde::de::value::StrDeserializer::new(self.method)),
+            2 => {
+                let params = self
+                    .params
+                    .take()
+                    .ok_or_else(|| serde::de::Error::custom("missing params"))?;
+                seed.deserialize(params)
+            }
+            _ => Err(serde::de::Error::custom("unexpected map value")),
+        }
+    }
+}
+
+struct ParamsSeed<'a> {
+    method: &'a str,
+    human: bool,
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for ParamsSeed<'_> {
+    type Value = Request;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        let de = DirectTaggedDe {
+            method: self.method,
+            params: d,
+            human: self.human,
+        };
+        Request::parse_tagged(self.method, de)
+    }
+}
+
+struct RequestVisitor {
+    human: bool,
+}
+
+impl<'de> serde::de::Visitor<'de> for RequestVisitor {
+    type Value = Request;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("request object")
+    }
+
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut method: Option<String> = None;
+        let mut req: Option<Request> = None;
+        let mut raw_params: Option<crate::raw_de::AnyVal> = None;
+        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+            match key.as_ref() {
+                "method" => {
+                    let m = map.next_value::<String>()?;
+                    if let Some(params) = raw_params.take() {
+                        req = Some(
+                            Request::parse_tagged(
+                                &m,
+                                DirectTaggedDe {
+                                    method: &m,
+                                    params: crate::raw_de::AnyValDe::new(params, self.human),
+                                    human: self.human,
+                                },
+                            )
+                            .map_err(serde::de::Error::custom)?,
+                        );
+                    }
+                    method = Some(m);
+                }
+                "params" => {
+                    if let Some(m) = method.as_deref() {
+                        req = Some(map.next_value_seed(ParamsSeed {
+                            method: m,
+                            human: self.human,
+                        })?);
+                    } else {
+                        raw_params = Some(map.next_value_seed(crate::raw_de::AnyValSeed)?);
+                    }
+                }
+                _ => {
+                    let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                }
+            }
+        }
+        if let Some(r) = req {
+            return Ok(r);
+        }
+        let m = method.unwrap_or_default();
+        let params = raw_params.unwrap_or(crate::raw_de::AnyVal::Null);
+        Request::parse_tagged(
+            &m,
+            DirectTaggedDe {
+                method: &m,
+                params: crate::raw_de::AnyValDe::new(params, self.human),
+                human: self.human,
+            },
+        )
+        .map_err(serde::de::Error::custom)
+    }
+}
+
 impl Request {
-    pub fn parsed(method: &str, params: &str) -> serde_json::Result<Self> {
+    pub(crate) fn parse_tagged<'de, D: Deserializer<'de>>(
+        method: &str,
+        de: D,
+    ) -> Result<Self, D::Error> {
         let word = method.split('.').next().unwrap_or_default();
-        let de = TaggedDeserializer { method, params };
         Ok(match word {
             "media" | "bins" | "proxy" | "pool" | "storyboard" | "analyze" | "raw" | "voices" => {
                 Self::Media(MediaCommand::deserialize(de)?)
@@ -307,6 +465,11 @@ impl Request {
             "render" | "export" | "jobs" => Self::Export(ExportCommand::deserialize(de)?),
             _ => Self::Project(ProjectCommand::deserialize(de)?),
         })
+    }
+
+    pub fn parsed(method: &str, params: &str) -> serde_json::Result<Self> {
+        let de = TaggedDeserializer { method, params };
+        Self::parse_tagged(method, de)
     }
 
     pub(crate) fn area(&self) -> &dyn Area {
@@ -359,18 +522,8 @@ impl Serialize for Request {
 
 impl<'de> Deserialize<'de> for Request {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let mut value = Value::deserialize(d)?;
-        let Some(obj) = value.as_object_mut() else {
-            return Err(serde::de::Error::custom("expected request object"));
-        };
-        let method = obj
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let params = obj.remove("params").unwrap_or(Value::Null);
-        let params = serde_json::to_string(&params).map_err(serde::de::Error::custom)?;
-        Self::parsed(&method, &params).map_err(serde::de::Error::custom)
+        let human = d.is_human_readable();
+        d.deserialize_map(RequestVisitor { human })
     }
 }
 

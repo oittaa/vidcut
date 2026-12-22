@@ -4,6 +4,7 @@ mod defaults;
 pub mod history;
 pub mod project_diff;
 mod protocol;
+mod raw_de;
 pub mod registers;
 pub mod steps;
 mod types;
