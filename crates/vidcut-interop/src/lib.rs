@@ -4,7 +4,7 @@ pub mod otio_json;
 pub mod still;
 pub mod subtitles;
 
-pub use bundle::read_timeline_file;
+pub use bundle::{TimelineFile, Unpacked, read_timeline_file};
 
 pub fn write_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
