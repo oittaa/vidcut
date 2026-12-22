@@ -269,7 +269,11 @@ fn print_notes(notes: &[ExportNote]) {
         let hint = if n.set.is_empty() {
             String::new()
         } else {
-            let set: Vec<String> = n.set.iter().map(|s| format!("--set {s}")).collect();
+            let set: Vec<String> = n
+                .set
+                .iter()
+                .map(|s| format!("--set {}", vidcut_json::format_export_override(s)))
+                .collect();
             format!("; to keep it HDR: {}", set.join(" "))
         };
         println!("note: {}{hint}", n.message);

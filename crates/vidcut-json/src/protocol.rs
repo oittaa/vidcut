@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
@@ -202,11 +202,83 @@ fn batched(command: &str) -> Result<Request> {
     Ok(envelope.request)
 }
 
+struct TaggedDeserializer<'de> {
+    method: &'de str,
+    params: &'de str,
+}
+
+impl<'de> Deserializer<'de> for TaggedDeserializer<'de> {
+    type Error = serde_json::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> std::result::Result<V::Value, Self::Error> {
+        visitor.visit_map(TaggedMap {
+            method: self.method,
+            params: self.params,
+            step: 0,
+        })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+struct TaggedMap<'de> {
+    method: &'de str,
+    params: &'de str,
+    step: u8,
+}
+
+impl<'de> serde::de::MapAccess<'de> for TaggedMap<'de> {
+    type Error = serde_json::Error;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> std::result::Result<Option<K::Value>, Self::Error> {
+        let key = match self.step {
+            0 => "method",
+            1 => "params",
+            _ => return Ok(None),
+        };
+        self.step += 1;
+        seed.deserialize(serde::de::value::StrDeserializer::new(key))
+            .map(Some)
+    }
+
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> std::result::Result<V::Value, Self::Error> {
+        match self.step {
+            1 => seed.deserialize(serde::de::value::StrDeserializer::new(self.method)),
+            2 => {
+                let mut de = serde_json::Deserializer::from_str(self.params);
+                let value = seed.deserialize(&mut de)?;
+                de.end()?;
+                Ok(value)
+            }
+            _ => Err(serde::de::Error::custom("unexpected map value")),
+        }
+    }
+}
+
+fn request_parsed(method: &str, params: &str) -> serde_json::Result<Request> {
+    Request::parse_tagged(method, TaggedDeserializer { method, params })
+}
+
 pub fn request_params_json(request: &Request) -> Value {
-    serde_json::to_value(request)
+    let mut params = serde_json::to_value(request)
         .ok()
         .and_then(|mut v| v.get_mut("params").map(Value::take))
-        .unwrap_or(Value::Null)
+        .unwrap_or(Value::Null);
+    crate::export_override::format_request_set(request, &mut params);
+    params
 }
 
 pub fn request_from_parts(method: &str, params: Option<Value>) -> Result<Request> {
@@ -261,11 +333,21 @@ fn request_from_parsed_params(
     if method == "apply" {
         return batch(params);
     }
-    let normalized = (method == "timeline.import")
-        .then(|| map.and_then(|m| otio_object_as_text(m)))
-        .flatten();
+    let normalized = if method == "timeline.import" {
+        map.and_then(otio_object_as_text)
+    } else if matches!(
+        method,
+        "export.plan" | "export.start" | "render.add" | "render.update" | "presets.save"
+    ) {
+        match map {
+            Some(m) => crate::export_override::rewrite_set_in_map(m)?,
+            None => None,
+        }
+    } else {
+        None
+    };
     let params = normalized.as_deref().unwrap_or(params);
-    let request = Request::parsed(method, params).map_err(|e| unreadable(method, &e))?;
+    let request = request_parsed(method, params).map_err(|e| unreadable(method, &e))?;
     request.check()?;
     Ok(request)
 }
@@ -510,7 +592,8 @@ pub fn call_to_json_parts(call: &Call) -> (String, Value) {
             _ => None,
         })
         .unwrap_or_else(|| call.0.method());
-    let params = m.remove("params").unwrap_or(Value::Null);
+    let mut params = m.remove("params").unwrap_or(Value::Null);
+    crate::export_override::format_request_set(&call.0, &mut params);
     (method, params)
 }
 
@@ -549,6 +632,7 @@ pub fn request_ipc_json(id: u64, envelope: &Envelope, project: Option<&Path>) ->
     };
     let method = m.remove("method").unwrap_or(Value::Null);
     let mut params = m.remove("params").unwrap_or_else(|| json!({}));
+    crate::export_override::format_request_set(&envelope.request, &mut params);
     if let Some(p) = params.as_object_mut() {
         if let Some(rev) = envelope.if_rev {
             p.insert("if_rev".into(), json!(rev));

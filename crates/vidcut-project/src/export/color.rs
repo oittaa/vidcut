@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{HdrMode, VideoCodec, VideoSettings};
+use super::{ExportOverride, HdrMode, VideoCodec, VideoSettings};
 use crate::model::{Hdr, TimelineSpace};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -250,31 +250,31 @@ impl ColorChoice {
     }
 }
 
-pub fn keep_hdr_settings(v: &VideoSettings, transfer: Hdr) -> (Vec<String>, VideoSettings) {
+pub fn keep_hdr_settings(v: &VideoSettings, transfer: Hdr) -> (Vec<ExportOverride>, VideoSettings) {
     let mut set = Vec::new();
     let mut out = v.clone();
     if !carries_hdr(v.codec) {
-        set.push("video.codec=hevc".to_string());
+        set.push(ExportOverride::VideoCodec(VideoCodec::Hevc));
         out.codec = VideoCodec::Hevc;
         if v.profile.is_some() {
-            set.push("video.profile=null".into());
+            set.push(ExportOverride::VideoProfile(None));
             out.profile = None;
         }
     } else if (v.codec == VideoCodec::Hevc && v.profile.as_deref() == Some("main"))
         || v.image_bits() == Some(8)
     {
-        set.push("video.profile=null".into());
+        set.push(ExportOverride::VideoProfile(None));
         out.profile = None;
     }
     if v.bit_depth == Some(8) {
-        set.push("video.bit_depth=null".into());
+        set.push(ExportOverride::VideoBitDepth(None));
         out.bit_depth = None;
     }
-    let (t, mode) = match transfer {
-        Hdr::Pq => ("pq", HdrMode::Pq),
-        Hdr::Hlg => ("hlg", HdrMode::Hlg),
+    let mode = match transfer {
+        Hdr::Pq => HdrMode::Pq,
+        Hdr::Hlg => HdrMode::Hlg,
     };
-    set.push(format!("video.hdr={t}"));
+    set.push(ExportOverride::VideoHdr(mode));
     out.hdr = mode;
     (set, out)
 }

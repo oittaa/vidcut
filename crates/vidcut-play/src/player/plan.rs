@@ -477,8 +477,8 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
         } => {
             let raw = camera_raw
                 .as_ref()
-                .and_then(|r| serde_json::to_string(r).ok())
-                .map_or(String::new(), |s| format!("|raw:{s}"));
+                .map(|r| format!("|raw:{r:?}"))
+                .unwrap_or_default();
             let lut = input_lut.as_deref().map_or(String::new(), |lut| {
                 format!("|{}", vidcut_media::files::lut_stamp(lut))
             });

@@ -1655,7 +1655,7 @@ impl Cli {
                     .flatten()
                     .cloned()
                     .collect();
-                let patch = vidcut_settings::preferences::PreferencesPatch::from_pairs(&values)?;
+                let patch = vidcut_json::preferences_patch_from_pairs(&values)?;
                 vidcut_json::request_from_parts("preferences.set", Some(json!(patch)))?
             }
             _ => {

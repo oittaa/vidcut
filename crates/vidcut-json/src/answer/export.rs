@@ -120,6 +120,7 @@ fn named_plan_json(plan: &RenderPlan, names: &TrackNames) -> Value {
 
 fn plan_to_public_json(a: &ExportPlanAnswer, names: &TrackNames) -> Value {
     let mut v = serde_json::to_value(a).unwrap_or_default();
+    crate::export_override::format_plan_notes(&mut v, a);
     if let ExportPlanAnswer::Media(media) = a
         && let Some(outputs) = v.get_mut("outputs").and_then(Value::as_array_mut)
     {
@@ -131,16 +132,21 @@ fn plan_to_public_json(a: &ExportPlanAnswer, names: &TrackNames) -> Value {
 }
 
 fn job_report_to_json(j: &JobReport, public: bool) -> Value {
+    let params = if public {
+        request_params_json(&j.params)
+    } else {
+        let mut p = serde_json::to_value(&*j.params).unwrap_or_default();
+        if let Some(pv) = p.get_mut("params") {
+            crate::export_override::format_request_set(&j.params, pv);
+        }
+        p
+    };
     let mut v = json!({
         "id": j.id,
         "kind": j.kind,
         "title": j.title,
         "origin": j.origin,
-        "params": if public {
-            request_params_json(&j.params)
-        } else {
-            serde_json::to_value(&*j.params).unwrap_or_default()
-        },
+        "params": params,
         "state": j.state,
         "outputs": j.outputs,
         "output": j.output,
@@ -178,7 +184,7 @@ fn job_report_to_json(j: &JobReport, public: bool) -> Value {
         v["range"] = json!(range);
     }
     if !j.notes.is_empty() {
-        v["notes"] = json!(j.notes);
+        v["notes"] = crate::export_override::notes_to_json(&j.notes);
     }
     v
 }
@@ -192,7 +198,10 @@ fn job_report_from_json(value: Value) -> Result<JobReport> {
             )));
         }
     };
-    let raw_params = map.remove("params").unwrap_or(Value::Null);
+    let mut raw_params = map.remove("params").unwrap_or(Value::Null);
+    if let Some(p) = raw_params.get_mut("params") {
+        crate::export_override::parse_set_in_value(p)?;
+    }
     let params: Request = serde_json::from_value(raw_params).map_err(json_err)?;
     let method = params.method();
     let result = match map.remove("result") {
@@ -245,27 +254,46 @@ fn job_report_from_json(value: Value) -> Result<JobReport> {
         },
         notes: match map.remove("notes") {
             None | Some(Value::Null) => Vec::new(),
-            Some(v) => serde_json::from_value(v).map_err(json_err)?,
+            Some(v) => {
+                let mut wrapper = json!({ "notes": v });
+                crate::export_override::parse_notes_in_value(&mut wrapper)?;
+                serde_json::from_value(
+                    wrapper
+                        .get_mut("notes")
+                        .map(Value::take)
+                        .unwrap_or(Value::Null),
+                )
+                .map_err(json_err)?
+            }
         },
     })
 }
 
 fn export_start_to_json(a: &ExportStartAnswer, public: bool) -> Value {
     match a {
-        ExportStartAnswer::Media(m) => serde_json::to_value(m).unwrap_or_default(),
-        ExportStartAnswer::Timeline(t) => serde_json::to_value(t).unwrap_or_default(),
+        ExportStartAnswer::Media(m) => {
+            let mut v = serde_json::to_value(m).unwrap_or_default();
+            crate::export_override::format_start_notes(&mut v, a);
+            v
+        }
+        ExportStartAnswer::Timeline(t) => {
+            let mut v = serde_json::to_value(t).unwrap_or_default();
+            crate::export_override::format_start_notes(&mut v, a);
+            v
+        }
         ExportStartAnswer::Job(j) => job_report_to_json(j, public),
         ExportStartAnswer::Queued { job, notes } => {
             let mut v = json!({ "job": job });
             if !notes.is_empty() {
-                v["notes"] = json!(notes);
+                v["notes"] = crate::export_override::notes_to_json(notes);
             }
             v
         }
     }
 }
 
-fn export_start_from_json(value: Value) -> Result<ExportStartAnswer> {
+fn export_start_from_json(mut value: Value) -> Result<ExportStartAnswer> {
+    crate::export_override::parse_notes_in_value(&mut value)?;
     if value.get("job").is_some() {
         #[derive(Deserialize)]
         struct Queued {
@@ -292,15 +320,33 @@ fn export_start_from_json(value: Value) -> Result<ExportStartAnswer> {
 
 pub fn to_ipc_json(a: &ExportAnswer) -> Value {
     match a {
-        ExportAnswer::Plan(a) => serde_json::to_value(a).unwrap_or_default(),
+        ExportAnswer::Plan(a) => {
+            let mut v = serde_json::to_value(a).unwrap_or_default();
+            crate::export_override::format_plan_notes(&mut v, a);
+            v
+        }
         ExportAnswer::Start(a) => export_start_to_json(a, false),
         ExportAnswer::RenderAdd(a) => serde_json::to_value(a).unwrap_or_default(),
         ExportAnswer::RenderUpdate(RenderUpdateAnswer::Updated) => Value::Null,
         ExportAnswer::RenderUpdate(RenderUpdateAnswer::Existing { existing }) => {
             json!({ "existing": existing })
         }
-        ExportAnswer::RenderList(a) => serde_json::to_value(a).unwrap_or_default(),
-        ExportAnswer::RenderStart(a) => serde_json::to_value(a).unwrap_or_default(),
+        ExportAnswer::RenderList(a) => {
+            let mut v = serde_json::to_value(a).unwrap_or_default();
+            if let Some(jobs) = v.get_mut("jobs").and_then(Value::as_array_mut) {
+                for (jv, job) in jobs.iter_mut().zip(a.jobs.iter()) {
+                    if let Some(ev) = jv.get_mut("export") {
+                        crate::export_override::format_export_params_set(ev, &job.export);
+                    }
+                }
+            }
+            v
+        }
+        ExportAnswer::RenderStart(a) => {
+            let mut v = serde_json::to_value(a).unwrap_or_default();
+            crate::export_override::format_render_start_notes(&mut v, a);
+            v
+        }
         ExportAnswer::RenderRemove(a) | ExportAnswer::RenderClear(a) => {
             serde_json::to_value(a).unwrap_or_default()
         }
@@ -340,6 +386,8 @@ pub fn to_public_json(a: &ExportAnswer, names: &TrackNames) -> Value {
 pub fn from_ipc_json(method: &str, value: Value) -> Result<ExportAnswer> {
     Ok(match method {
         "export.plan" => {
+            let mut value = value;
+            crate::export_override::parse_notes_in_value(&mut value)?;
             ExportAnswer::Plan(Box::new(serde_json::from_value(value).map_err(json_err)?))
         }
         "export.start" => ExportAnswer::Start(Box::new(export_start_from_json(value)?)),
@@ -358,8 +406,20 @@ pub fn from_ipc_json(method: &str, value: Value) -> Result<ExportAnswer> {
                 })
             }
         }
-        "render.list" => ExportAnswer::RenderList(serde_json::from_value(value).map_err(json_err)?),
+        "render.list" => {
+            let mut value = value;
+            if let Some(jobs) = value.get_mut("jobs").and_then(Value::as_array_mut) {
+                for jv in jobs {
+                    if let Some(ev) = jv.get_mut("export") {
+                        crate::export_override::parse_set_in_value(ev)?;
+                    }
+                }
+            }
+            ExportAnswer::RenderList(serde_json::from_value(value).map_err(json_err)?)
+        }
         "render.start" => {
+            let mut value = value;
+            crate::export_override::parse_notes_in_value(&mut value)?;
             ExportAnswer::RenderStart(serde_json::from_value(value).map_err(json_err)?)
         }
         "render.remove" => {

@@ -14,7 +14,6 @@ vidcut-project.workspace = true
 vidcut-plan.workspace = true
 vidcut-media.workspace = true
 vidcut-render.workspace = true
-serde_json.workspace = true
 cpal.workspace = true
 
 [dev-dependencies]

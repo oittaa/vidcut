@@ -139,25 +139,6 @@ pub struct Look {
     pub styled: Styled,
 }
 
-impl Look {
-    pub fn json(&self) -> serde_json::Value {
-        let mut v = serde_json::json!({
-            "name": self.name,
-            "kind": self.styled.kind(),
-            "built_in": self.built_in,
-        });
-        if !self.description.is_empty() {
-            v["description"] = self.description.into();
-        }
-        let (key, look) = match &self.styled {
-            Styled::Subtitles(l) => ("subtitles", serde_json::to_value(l)),
-            Styled::Titles(l) => ("titles", serde_json::to_value(l)),
-        };
-        v[key] = look.unwrap_or_default();
-        v
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refused {
     pub path: PathBuf,

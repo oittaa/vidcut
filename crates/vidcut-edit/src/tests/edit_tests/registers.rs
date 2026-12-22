@@ -41,24 +41,6 @@ fn capture_bakes_media_color_and_flags_and_roundtrips_global() {
     assert!(reg.clips[0].clip.media().is_none());
     assert_eq!(reg.flags, vec!["blue"]);
     assert_eq!(reg.keyframes, PasteKeyTiming::None);
-
-    let raw = [
-        serde_json::Value::Null,
-        serde_json::to_value(&reg).unwrap(),
-        serde_json::Value::Null,
-        serde_json::Value::Null,
-        serde_json::Value::Null,
-    ];
-    let text = String::from_utf8(encode_raw(&raw).unwrap()).unwrap();
-    let reloaded = slots_from_raw(parse_raw(&text).unwrap());
-    assert_eq!(reloaded[1].register(), Some(&reg));
-    let mut cleared = raw;
-    cleared[1] = serde_json::Value::Null;
-    let cleared_text = String::from_utf8(encode_raw(&cleared).unwrap()).unwrap();
-    assert_eq!(
-        slots_from_raw(parse_raw(&cleared_text).unwrap())[1],
-        Slot::Empty
-    );
 }
 
 #[test]
