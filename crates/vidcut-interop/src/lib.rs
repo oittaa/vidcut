@@ -4,7 +4,7 @@ pub mod otio_json;
 pub mod still;
 pub mod subtitles;
 
-pub use bundle::{TimelineFile, Unpacked, read_timeline_file};
+pub use bundle::read_timeline_file;
 pub use vidcut_system::temp::write_file;
 
 #[cfg(test)]

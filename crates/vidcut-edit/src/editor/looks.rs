@@ -17,7 +17,7 @@ use super::*;
 use vidcut_project::lookup;
 use vidcut_project::lookup::grade::GradeOf;
 
-pub type Models = (
+pub(crate) type Models = (
     Vec<vidcut_project::model::Retime>,
     Vec<vidcut_project::model::Upscaler>,
 );
