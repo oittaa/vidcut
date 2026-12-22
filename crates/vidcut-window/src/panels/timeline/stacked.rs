@@ -918,6 +918,17 @@ impl crate::panels::timeline::TimelineView {
         })))
     }
 
+    fn checked_pane_tab(&self, pane: usize, tab: Option<usize>) -> Result<usize, String> {
+        if pane >= self.stacked.panes.len() {
+            return Err(format!("No timeline pane {pane}"));
+        }
+        let tab = tab.unwrap_or(self.stacked.panes[pane].active_tab);
+        if tab >= self.stacked.panes[pane].tabs.len() {
+            return Err(format!("No tab {tab} in pane {pane}"));
+        }
+        Ok(tab)
+    }
+
     pub(crate) fn apply_stacked_action(
         &mut self,
         change: StackedTimelinesChange,
@@ -970,35 +981,17 @@ impl crate::panels::timeline::TimelineView {
                 self.activate_stacked_pane(pane, change.tab, Some(p), &mut out);
             }
             StackedTimelineAction::CloseTab => {
-                if pane >= self.stacked.panes.len() {
-                    return Err(format!("No timeline pane {pane}"));
-                }
-                let tab = change.tab.unwrap_or(self.stacked.panes[pane].active_tab);
-                if tab >= self.stacked.panes[pane].tabs.len() {
-                    return Err(format!("No tab {tab} in pane {pane}"));
-                }
+                let tab = self.checked_pane_tab(pane, change.tab)?;
                 let want = self.stacked.close_tab(pane, tab);
                 self.sync_open_timeline(want, Some(p), &mut out);
             }
             StackedTimelineAction::CloseOthers => {
-                if pane >= self.stacked.panes.len() {
-                    return Err(format!("No timeline pane {pane}"));
-                }
-                let tab = change.tab.unwrap_or(self.stacked.panes[pane].active_tab);
-                if tab >= self.stacked.panes[pane].tabs.len() {
-                    return Err(format!("No tab {tab} in pane {pane}"));
-                }
+                let tab = self.checked_pane_tab(pane, change.tab)?;
                 let want = self.stacked.close_other_tabs(pane, tab);
                 self.sync_open_timeline(want, Some(p), &mut out);
             }
             StackedTimelineAction::MoveTab => {
-                if pane >= self.stacked.panes.len() {
-                    return Err(format!("No timeline pane {pane}"));
-                }
-                let tab = change.tab.unwrap_or(self.stacked.panes[pane].active_tab);
-                if tab >= self.stacked.panes[pane].tabs.len() {
-                    return Err(format!("No tab {tab} in pane {pane}"));
-                }
+                let tab = self.checked_pane_tab(pane, change.tab)?;
                 let to_pane = change.to_pane.unwrap_or(pane);
                 if to_pane >= self.stacked.panes.len() {
                     return Err(format!("No timeline pane {to_pane}"));

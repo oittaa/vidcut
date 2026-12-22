@@ -1,5 +1,5 @@
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, Painter, Pos2, Rangef, Rect, RichText, Stroke, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Painter, Pos2, Rangef, Rect, RichText, pos2, vec2,
 };
 use vidcut_commands::{
     AnyTrackRef, ClipRef, CueRef, EditCommand, NewTrack, OneOrMany, Request, SelectionSet,
@@ -175,17 +175,6 @@ pub(super) fn one_line(text: &str) -> String {
         .join(" / ")
 }
 
-fn hatch(painter: &Painter, rect: Rect) {
-    let mut x = rect.left() - rect.height();
-    while x < rect.right() {
-        painter.line_segment(
-            [pos2(x, rect.bottom()), pos2(x + rect.height(), rect.top())],
-            Stroke::new(1.0, Color32::from_black_alpha(90)),
-        );
-        x += 8.0;
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_track(
     painter: &Painter,
@@ -267,7 +256,7 @@ pub(super) fn paint_track(
         }
     });
     if t.locked {
-        hatch(&painter, rect);
+        paint::hatch(&painter, rect);
     }
 }
 
@@ -433,21 +422,8 @@ impl crate::panels::timeline::TimelineView {
             Edge::Head => (scale.xf(c.start), 1.0, paint::TrimPointer::Start),
             Edge::Tail => (scale.xf(c.end()), -1.0, paint::TrimPointer::End),
         };
-        let green = Color32::from_rgb(90, 220, 120);
-        let ys = row.rect.rect.y_range();
-        let span = |w: f32| {
-            let far = x + side * w;
-            Rect::from_x_y_ranges(x.min(far)..=x.max(far), ys)
-        };
-        ui.painter()
-            .rect_filled(span(18.0), 0.0, green.gamma_multiply(0.25));
-        ui.painter().rect_filled(span(4.0), 0.0, green);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-        let painter = ui.ctx().layer_painter(egui::LayerId::new(
-            egui::Order::Tooltip,
-            egui::Id::unique("timeline-pointer"),
-        ));
-        paint::trim_pointer(&painter, pos, kind);
+        paint::trim_highlight(ui.painter(), row.rect.rect.y_range(), x, side);
+        paint::show_trim_pointer(ui, pos, kind);
     }
 
     #[allow(clippy::too_many_arguments)]
