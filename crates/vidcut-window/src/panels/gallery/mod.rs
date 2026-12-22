@@ -1897,14 +1897,7 @@ impl Gallery {
         }
     }
 
-    pub(crate) fn split_screen_menu(&mut self, ui: &mut egui::Ui, key: &str) {
-        if ui
-            .add(egui::Button::selectable(self.split_screen_on, "Split Screen").shortcut_text(key))
-            .clicked()
-        {
-            self.toggle_split_screen();
-            ui.close();
-        }
+    fn split_screen_options(&mut self, ui: &mut egui::Ui) {
         let mut out = self.split_screen_outline;
         if ui.checkbox(&mut out, "Show Outline").clicked() {
             self.set_split_screen(None, None, Some(out));
@@ -1917,6 +1910,17 @@ impl Gallery {
                 ui.close();
             }
         }
+    }
+
+    pub(crate) fn split_screen_menu(&mut self, ui: &mut egui::Ui, key: &str) {
+        if ui
+            .add(egui::Button::selectable(self.split_screen_on, "Split Screen").shortcut_text(key))
+            .clicked()
+        {
+            self.toggle_split_screen();
+            ui.close();
+        }
+        self.split_screen_options(ui);
     }
 
     pub(crate) fn wipe_header_menu(&mut self, ui: &mut egui::Ui, snap: &GallerySnap<'_>) {
@@ -2036,18 +2040,7 @@ impl Gallery {
             self.set_split_screen(Some(on), None, None);
             ui.close();
         }
-        let mut out = self.split_screen_outline;
-        if ui.checkbox(&mut out, "Show Outline").clicked() {
-            self.set_split_screen(None, None, Some(out));
-            ui.close();
-        }
-        ui.separator();
-        for m in SplitScreenMode::ALL {
-            if ui.radio(self.split_screen_mode == m, m.label()).clicked() {
-                self.set_split_screen(Some(true), Some(m), None);
-                ui.close();
-            }
-        }
+        self.split_screen_options(ui);
     }
 }
 

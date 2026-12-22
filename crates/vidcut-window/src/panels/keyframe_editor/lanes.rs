@@ -366,25 +366,7 @@ pub(super) fn param_menu<C: Borrow<Holder>>(
 }
 
 pub(super) fn lane_from(picture: &Picture, v: PictureValue) -> Lane {
-    let param = match v {
-        PictureValue::Position => KeyParam::Position,
-        PictureValue::Zoom => KeyParam::Zoom,
-        PictureValue::Rotation => KeyParam::Rotation,
-        PictureValue::Anchor => KeyParam::Anchor,
-        PictureValue::Pitch => KeyParam::Pitch,
-        PictureValue::Yaw => KeyParam::Yaw,
-        PictureValue::CropLeft => KeyParam::CropLeft,
-        PictureValue::CropRight => KeyParam::CropRight,
-        PictureValue::CropTop => KeyParam::CropTop,
-        PictureValue::CropBottom => KeyParam::CropBottom,
-        PictureValue::CropSoftness => KeyParam::CropSoftness,
-        PictureValue::Distortion => KeyParam::Distortion,
-        PictureValue::Opacity => KeyParam::Opacity,
-        PictureValue::PositionX => KeyParam::PositionX,
-        PictureValue::PositionY => KeyParam::PositionY,
-        PictureValue::ZoomX => KeyParam::ZoomX,
-        PictureValue::ZoomY => KeyParam::ZoomY,
-    };
+    let param = crate::controls::keyframe::picture_key(v);
     let (keys, extra) = match v.pair() {
         true => picture.paired(v),
         false => (picture.keys_of(v).into_owned(), Vec::new()),

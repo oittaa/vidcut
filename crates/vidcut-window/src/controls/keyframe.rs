@@ -1,9 +1,32 @@
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke, pos2};
 use egui_phosphor::regular::DIAMOND;
-use vidcut_project::model::{Clip, ClipScaling, Keyframe, Media, Project, Speed, Timed};
+use vidcut_project::keyframes::PictureValue;
+use vidcut_project::model::{Clip, ClipScaling, KeyParam, Keyframe, Media, Project, Speed, Timed};
 use vidcut_project::place::{crop_unit, mapped};
 
 use crate::controls::theme;
+
+pub(crate) fn picture_key(v: PictureValue) -> KeyParam {
+    match v {
+        PictureValue::Position => KeyParam::Position,
+        PictureValue::Zoom => KeyParam::Zoom,
+        PictureValue::Rotation => KeyParam::Rotation,
+        PictureValue::Anchor => KeyParam::Anchor,
+        PictureValue::Pitch => KeyParam::Pitch,
+        PictureValue::Yaw => KeyParam::Yaw,
+        PictureValue::CropLeft => KeyParam::CropLeft,
+        PictureValue::CropRight => KeyParam::CropRight,
+        PictureValue::CropTop => KeyParam::CropTop,
+        PictureValue::CropBottom => KeyParam::CropBottom,
+        PictureValue::CropSoftness => KeyParam::CropSoftness,
+        PictureValue::Distortion => KeyParam::Distortion,
+        PictureValue::Opacity => KeyParam::Opacity,
+        PictureValue::PositionX => KeyParam::PositionX,
+        PictureValue::PositionY => KeyParam::PositionY,
+        PictureValue::ZoomX => KeyParam::ZoomX,
+        PictureValue::ZoomY => KeyParam::ZoomY,
+    }
+}
 
 pub(crate) fn key_diamond(on: bool) -> egui::Button<'static> {
     tinted_diamond(on, theme::KEY_ON)
