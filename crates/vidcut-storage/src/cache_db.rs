@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior, params};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use vidcut_base::error::{Error, Result};
@@ -90,17 +89,7 @@ pub(crate) fn path_in(dir: &Path) -> PathBuf {
     dir.join(FILE_NAME)
 }
 
-fn db_err(path: &Path, e: impl std::fmt::Display) -> Error {
-    Error::internal(format!("{}: {e}", path.display()))
-}
-
-fn mp_enc<T: Serialize>(v: &T) -> Result<Vec<u8>> {
-    rmp_serde::to_vec_named(v).map_err(|e| Error::internal(e.to_string()))
-}
-
-fn mp_dec<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<T> {
-    rmp_serde::from_slice(bytes).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))
-}
+use crate::app_db::{configure_conn, db_err, mp_dec, mp_enc};
 
 fn format_code(format: PluginFormat) -> i64 {
     match format {
@@ -137,23 +126,6 @@ fn remove_db_files(path: &Path) {
         };
         let _ = std::fs::remove_file(target);
     }
-}
-
-fn configure_conn(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
-    conn.busy_timeout(crate::store::BUSY_TIMEOUT)?;
-    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-    let remote = vidcut_system::dirs::on_network(path);
-    let want = if remote { "delete" } else { "wal" };
-    let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
-    if !mode.eq_ignore_ascii_case(want) {
-        let pragma = if remote {
-            "PRAGMA journal_mode = DELETE;"
-        } else {
-            "PRAGMA journal_mode = WAL;"
-        };
-        conn.execute_batch(pragma)?;
-    }
-    conn.execute_batch("PRAGMA synchronous = NORMAL;")
 }
 
 enum Header {
