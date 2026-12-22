@@ -1,3 +1,5 @@
+const NO_PROJECT: &str = "no project: pass -p FILE or set VIDCUT_PROJECT";
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -183,7 +185,7 @@ impl ProjectOwner {
 
     pub(in crate::live) fn no_project_error(&self) -> vidcut_base::Error {
         if self.headless.is_some() {
-            vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
+            vidcut_base::Error::usage(NO_PROJECT)
         } else {
             vidcut_base::Error::usage(
                 "no project is open in this vidcut GUI (project.open opens one)",
@@ -198,9 +200,10 @@ impl ProjectOwner {
         if let Some((_, editor)) = &h.loaded {
             return Ok(editor.project().rev);
         }
-        let path = h.path.as_deref().ok_or_else(|| {
-            vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
-        })?;
+        let path = h
+            .path
+            .as_deref()
+            .ok_or_else(|| vidcut_base::Error::usage(NO_PROJECT))?;
         let store = Store::open(path)?;
         let editor = crate::project_file::load_project_editor(&store)?;
         let rev = editor.project().rev;
@@ -217,9 +220,10 @@ impl ProjectOwner {
         let Some(h) = self.headless.as_mut() else {
             return Ok(());
         };
-        let path = h.path.as_deref().ok_or_else(|| {
-            vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
-        })?;
+        let path = h
+            .path
+            .as_deref()
+            .ok_or_else(|| vidcut_base::Error::usage(NO_PROJECT))?;
         h.loaded = None;
         let store = Store::open(path)?;
         let editor = crate::project_file::load_project_editor(&store)?;
@@ -329,12 +333,7 @@ impl ProjectOwner {
     ) -> (Result<Response>, Option<Box<ProjectDiff>>) {
         if let Some(h) = &mut self.headless {
             let Some(path) = h.path.as_deref() else {
-                return (
-                    Err(vidcut_base::Error::usage(
-                        "no project: pass -p FILE or set VIDCUT_PROJECT",
-                    )),
-                    None,
-                );
+                return (Err(vidcut_base::Error::usage(NO_PROJECT)), None);
             };
             let result = (|| {
                 let store = Store::open(path)?;
@@ -369,9 +368,7 @@ impl ProjectOwner {
     ) -> Result<vidcut_edit::editor::EditOutcome> {
         if let Some(h) = &mut self.headless {
             let Some((_, editor)) = h.loaded.as_mut() else {
-                return Err(vidcut_base::Error::usage(
-                    "no project: pass -p FILE or set VIDCUT_PROJECT",
-                ));
+                return Err(vidcut_base::Error::usage(NO_PROJECT));
             };
             return editor.calculate(envelope, now_ms, settings, known, playhead);
         }
@@ -402,9 +399,7 @@ impl ProjectOwner {
             return Err(vidcut_base::Error::internal("not in headless mode"));
         };
         let Some((canonical, editor)) = h.loaded.as_ref() else {
-            return Err(vidcut_base::Error::usage(
-                "no project: pass -p FILE or set VIDCUT_PROJECT",
-            ));
+            return Err(vidcut_base::Error::usage(NO_PROJECT));
         };
         let canonical = canonical.clone();
         let base_rev = editor.project().rev;
@@ -436,22 +431,7 @@ impl ProjectOwner {
                     }
                     vidcut_edit::editor::EditOutcome::Done(mut again) => {
                         crate::env::verify_transcripts(&again.effects.used_transcripts)?;
-                        let effects = std::mem::take(&mut again.effects);
-                        again.effects.pg = effects.pg;
-                        let again_effects = vidcut_edit::editor::EditEffects {
-                            used_transcripts: Vec::new(),
-                            pg: None,
-                            file_writes: effects.file_writes,
-                            render_stills: effects.render_stills,
-                            import_stills: effects.import_stills,
-                            copy_stills: effects.copy_stills,
-                            export_stills: effects.export_stills,
-                            write_sidecars: effects.write_sidecars,
-                            remove_transcripts: effects.remove_transcripts,
-                            mask_puts: effects.mask_puts,
-                            remove_proxies: effects.remove_proxies,
-                            save_voices: effects.save_voices,
-                        };
+                        let again_effects = crate::env::take_file_effects(&mut again.effects);
                         if !again.commits() {
                             if !dry_run {
                                 crate::env::apply_file_effects(env, &again_effects)?;
@@ -734,9 +714,10 @@ impl ProjectOwner {
             let store = match scope {
                 Some(RegisterScope::Global) => None,
                 Some(RegisterScope::Project) => {
-                    let path = h.path.as_deref().ok_or_else(|| {
-                        vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
-                    })?;
+                    let path = h
+                        .path
+                        .as_deref()
+                        .ok_or_else(|| vidcut_base::Error::usage(NO_PROJECT))?;
                     let store = Store::open(path)?;
                     let rev = store.rev()?;
                     h.last_rev = Some(rev);
@@ -769,9 +750,10 @@ impl ProjectOwner {
         if let Some(h) = &mut self.headless {
             let store = match scope {
                 RegisterScope::Project => {
-                    let path = h.path.as_deref().ok_or_else(|| {
-                        vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
-                    })?;
+                    let path = h
+                        .path
+                        .as_deref()
+                        .ok_or_else(|| vidcut_base::Error::usage(NO_PROJECT))?;
                     let store = Store::open(path)?;
                     let rev = store.rev()?;
                     h.last_rev = Some(rev);
@@ -811,9 +793,7 @@ impl ProjectOwner {
     ) -> Result<(vidcut_commands::RegistersSaveAnswer, bool)> {
         if let Some(h) = &self.headless {
             let Some((canonical, editor)) = &h.loaded else {
-                return Err(vidcut_base::Error::usage(
-                    "no project: pass -p FILE or set VIDCUT_PROJECT",
-                ));
+                return Err(vidcut_base::Error::usage(NO_PROJECT));
             };
             let store = Store::open(canonical)?;
             let (reply, _) = crate::registers::save(
@@ -868,9 +848,10 @@ impl ProjectOwner {
         envelope: &Envelope,
     ) -> Result<(Envelope, vidcut_commands::RegistersPasteAnswer)> {
         if let Some(h) = &mut self.headless {
-            let path = h.path.as_deref().ok_or_else(|| {
-                vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
-            })?;
+            let path = h
+                .path
+                .as_deref()
+                .ok_or_else(|| vidcut_base::Error::usage(NO_PROJECT))?;
             let store = Store::open(path)?;
             let rev = store.rev()?;
             h.last_rev = Some(rev);

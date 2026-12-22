@@ -3367,6 +3367,27 @@ pub(crate) fn commit_effects(
     Ok(())
 }
 
+pub(crate) fn take_file_effects(
+    target: &mut vidcut_edit::editor::EditEffects,
+) -> vidcut_edit::editor::EditEffects {
+    let effects = std::mem::take(target);
+    target.pg = effects.pg;
+    vidcut_edit::editor::EditEffects {
+        used_transcripts: Vec::new(),
+        pg: None,
+        file_writes: effects.file_writes,
+        render_stills: effects.render_stills,
+        import_stills: effects.import_stills,
+        copy_stills: effects.copy_stills,
+        export_stills: effects.export_stills,
+        write_sidecars: effects.write_sidecars,
+        remove_transcripts: effects.remove_transcripts,
+        mask_puts: effects.mask_puts,
+        remove_proxies: effects.remove_proxies,
+        save_voices: effects.save_voices,
+    }
+}
+
 pub(crate) fn apply_file_effects(
     env: &AvEnv,
     effects: &vidcut_edit::editor::EditEffects,
@@ -3463,22 +3484,7 @@ pub(crate) fn apply_sync(
                 return Err(Error::usage(need.conflict_message()));
             }
             vidcut_edit::editor::EditOutcome::Done(mut out) => {
-                let effects = std::mem::take(&mut out.effects);
-                out.effects.pg = effects.pg;
-                let file_effects = vidcut_edit::editor::EditEffects {
-                    used_transcripts: Vec::new(),
-                    pg: None,
-                    file_writes: effects.file_writes,
-                    render_stills: effects.render_stills,
-                    import_stills: effects.import_stills,
-                    copy_stills: effects.copy_stills,
-                    export_stills: effects.export_stills,
-                    write_sidecars: effects.write_sidecars,
-                    remove_transcripts: effects.remove_transcripts,
-                    mask_puts: effects.mask_puts,
-                    remove_proxies: effects.remove_proxies,
-                    save_voices: effects.save_voices,
-                };
+                let file_effects = take_file_effects(&mut out.effects);
                 if !out.commits() {
                     if !dry_run {
                         apply_file_effects(env, &file_effects)?;
