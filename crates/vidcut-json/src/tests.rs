@@ -238,7 +238,6 @@ fn viewer_frame_sets_the_enhanced_viewer() {
 }
 
 #[test]
-
 fn viewer_guides_is_a_projectless_preference() {
     let request = request_from_parts("viewer.guides", Some(serde_json::json!({}))).unwrap();
     assert!(request.is_projectless());

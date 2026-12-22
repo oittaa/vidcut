@@ -1341,11 +1341,12 @@ impl ExportUi {
             self.encodable_ask = None;
             match r {
                 Ok(r) => {
-                    if let vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Plan(p)) =
-                        r.result
-                    {
-                        self.encodable = serde_json::to_value(p).unwrap_or_default();
-                    }
+                    self.encodable = match r.result {
+                        vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::EncodersList(a),
+                        ) => serde_json::to_value(a).unwrap_or_default(),
+                        _ => Value::Null,
+                    };
                 }
                 Err(e) => out.say = Some(format!("encoders: {}", e.message)),
             }
