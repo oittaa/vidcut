@@ -1,6 +1,6 @@
 use eframe::egui::{
-    self, Align, Layout, Mesh, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind,
-    TextStyle, pos2, vec2,
+    self, Align, Layout, Mesh, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, TextStyle,
+    pos2, vec2,
 };
 use vidcut_commands::{EditCommand, EditDissolve, Request, TrackRef};
 use vidcut_project::model::TrackSlot;
@@ -232,14 +232,7 @@ impl LibraryUi {
                                 Sense::click_and_drag(),
                             );
                             paint(ui.painter(), rect, kind);
-                            if resp.hovered() {
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    2.0,
-                                    Stroke::new(1.5, theme::colors().accent),
-                                    StrokeKind::Inside,
-                                );
-                            }
+                            super::hover_card_stroke(ui, rect, resp.hovered());
                             if favorite_star(ui, rect, resp.hovered(), is_fav, key) {
                                 toggle_fav = Some(key.to_string());
                             } else {
@@ -334,14 +327,7 @@ impl LibraryUi {
                                 Sense::click_and_drag(),
                             );
                             paint_audio(ui.painter(), rect, kind.curve());
-                            if resp.hovered() {
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    2.0,
-                                    Stroke::new(1.5, theme::colors().accent),
-                                    StrokeKind::Inside,
-                                );
-                            }
+                            super::hover_card_stroke(ui, rect, resp.hovered());
                             if favorite_star(ui, rect, resp.hovered(), is_fav, key) {
                                 toggle_fav = Some(key.to_string());
                             } else {

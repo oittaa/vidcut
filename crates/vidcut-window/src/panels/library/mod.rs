@@ -126,6 +126,17 @@ pub(crate) fn favorite_star(
     resp.on_hover_text(tip).clicked()
 }
 
+fn hover_card_stroke(ui: &egui::Ui, rect: Rect, hovered: bool) {
+    if hovered {
+        ui.painter().rect_stroke(
+            rect,
+            2.0,
+            egui::Stroke::new(1.5, theme::colors().accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bin {
     Toolbox,
