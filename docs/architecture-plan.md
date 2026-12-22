@@ -26,7 +26,7 @@ A part can use only the parts in its last column. "Data" is the data model, and 
 | System | `vidcut-system` (new) | Threads. It also writes files safely | only the helpers and the log |
 | Data model | `vidcut-project` | Timelines, clips, grades, ids and times, and calculations on them | only the helpers and the log |
 | Settings | `vidcut-settings` (new) | The contents of preferences, shortcuts, presets, themes and layouts, and their text formats | data |
-| Commands | `vidcut-commands` | Each command and its answer, undo steps and registers | data, settings |
+| Commands | `vidcut-commands` | Each command and its answer, undo steps and registers | data, settings, plan |
 | Drawing plan | `vidcut-plan` | The items that the user sees and hears at each moment | data |
 | Editor | `vidcut-edit` | How a command changes a project, and undo | data, settings, commands |
 | Interop edge | `vidcut-interop` (new) | OTIO files, subtitle files, still side files and lists that vidcut makes for the user | system, data |
@@ -152,6 +152,7 @@ flowchart TD
   G3 --> DA
   G4 --> DA
   CO --> SE
+  CO --> PN
   CO --> DA
   SE --> DA
   PN --> DA
@@ -296,7 +297,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | | **The window and the edges** | | |
 | 26 | No panel uses a different panel | no | done |
 | 27 | The removal of the last JSON in the app | no | done |
-| 28 | One JSON edge, and checks that keep the architecture | no | open |
+| 28 | One JSON edge, and checks that keep the architecture | yes | open |
 | 29 | Cleanup | no | open |
 
 Merge steps 16 and 17 one immediately after the other, because the two steps set how the project file stores its values.
@@ -848,9 +849,15 @@ Checks:
 ## Step 28: One JSON edge, and checks that keep the architecture
 
 - [ ] The JSON edge is a dedicated crate. It reads commands, reads and writes answers, and gives the schema.
+- [ ] vidcut reads a command from every format directly, without building a JSON tree first.
 - [ ] The JSON edge reads the text of `--set`.
+- [ ] An export override is typed data in commands and in saved render jobs.
 - [ ] No answer contains JSON. Before this step, these contain JSON: the render plan of `export.plan`, the command and reply of a job, generator settings and effect values. The project and schema documents also contain JSON.
+- [ ] An imported timeline document in a command stays text instead of a JSON value.
+- [ ] The window uses no JSON.
 - [ ] The link to a vidcut process is in the app and uses the JSON edge. The engine knows no JSON.
+- [ ] The small file of each running vidcut process is binary.
+- [ ] The app does not use the media part.
 - [ ] The code that reads and writes Blackmagic RAW side files moves from the data model to the media crate, adjacent to the BRAW decoder.
 - [ ] This step makes private the code that a part shows but no other part uses.
 - [ ] The sections from "Goal" to "Rules of the architecture" become `docs/architecture.md`, and `AGENTS.md` points to it.
