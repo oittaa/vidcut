@@ -2314,12 +2314,7 @@ pub(crate) fn plan_track_names(p: &Project, sheet_id: &SheetId) -> vidcut_comman
     names
 }
 
-pub(crate) fn describe(
-    prepared: &Prepared,
-    _project: &Project,
-    _sheet_id: &SheetId,
-    available: &Availability,
-) -> ExportMediaPlan {
+pub(crate) fn describe(prepared: &Prepared, available: &Availability) -> ExportMediaPlan {
     let video = prepared
         .outputs
         .first()
@@ -3742,7 +3737,7 @@ mod tests {
         }))
         .unwrap();
         let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
-        let plan = describe(&prepared, &p, &p.open_sheet(), &Availability::default());
+        let plan = describe(&prepared, &Availability::default());
         let main = &plan.outputs[0];
         let clean = &main.more[0];
         let burned = &main.more[1];

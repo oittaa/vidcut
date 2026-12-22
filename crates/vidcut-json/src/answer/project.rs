@@ -142,7 +142,7 @@ fn decode_apply_ipc(value: Value) -> Result<ApplyAnswer> {
 
 pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
     match a {
-        ProjectAnswer::Get(p) => serde_json::to_value(p.named()).unwrap_or_default(),
+        ProjectAnswer::Get(p) => serde_json::to_value(&**p).unwrap_or_default(),
         ProjectAnswer::Summary(a) => serde_json::to_value(a).unwrap_or_default(),
         ProjectAnswer::Set(None) => Value::Null,
         ProjectAnswer::Set(Some(a)) => serde_json::to_value(a).unwrap_or_default(),
@@ -194,9 +194,7 @@ pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
         ProjectAnswer::HistoryGet(a) => serde_json::to_value(a).unwrap_or_default(),
         ProjectAnswer::Apply(a) => encode_apply_ipc(a),
         ProjectAnswer::ProjectOpen(a) => serde_json::to_value(a).unwrap_or_default(),
-        ProjectAnswer::Schema(method) => {
-            crate::schema::schema_for_method(method.as_deref()).unwrap_or_default()
-        }
+        ProjectAnswer::Schema(method) => serde_json::to_value(method).unwrap_or_default(),
         ProjectAnswer::Doctor(a) => serde_json::to_value(a).unwrap_or_default(),
         ProjectAnswer::Reset(a) => serde_json::to_value(a).unwrap_or_default(),
     }
@@ -204,6 +202,10 @@ pub fn to_ipc_json(a: &ProjectAnswer) -> Value {
 
 pub fn to_public_json(a: &ProjectAnswer, names: &TrackNames) -> Value {
     match a {
+        ProjectAnswer::Get(p) => serde_json::to_value(p.named()).unwrap_or_default(),
+        ProjectAnswer::Schema(method) => {
+            crate::schema::schema_for_method(method.as_deref()).unwrap_or_default()
+        }
         ProjectAnswer::Summary(a) => {
             let mut v = serde_json::to_value(a).unwrap_or_default();
             v["tracks"] = json!(
