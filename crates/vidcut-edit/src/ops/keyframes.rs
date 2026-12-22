@@ -906,26 +906,7 @@ pub fn list(
 type Named = (KeyParam, bool);
 
 fn clip_names(v: PictureValue) -> Option<Named> {
-    let param = match v {
-        PictureValue::Position => KeyParam::Position,
-        PictureValue::Zoom => KeyParam::Zoom,
-        PictureValue::PositionX => KeyParam::PositionX,
-        PictureValue::PositionY => KeyParam::PositionY,
-        PictureValue::ZoomX => KeyParam::ZoomX,
-        PictureValue::ZoomY => KeyParam::ZoomY,
-        PictureValue::Rotation => KeyParam::Rotation,
-        PictureValue::Anchor => KeyParam::Anchor,
-        PictureValue::Pitch => KeyParam::Pitch,
-        PictureValue::Yaw => KeyParam::Yaw,
-        PictureValue::CropLeft => KeyParam::CropLeft,
-        PictureValue::CropRight => KeyParam::CropRight,
-        PictureValue::CropTop => KeyParam::CropTop,
-        PictureValue::CropBottom => KeyParam::CropBottom,
-        PictureValue::CropSoftness => KeyParam::CropSoftness,
-        PictureValue::Distortion => KeyParam::Distortion,
-        PictureValue::Opacity => KeyParam::Opacity,
-    };
-    Some((param, false))
+    Some((v.key_param(), false))
 }
 
 fn text_names(line: Option<LowerThirdLine>) -> impl Fn(PictureValue) -> Option<Named> {

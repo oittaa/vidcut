@@ -244,14 +244,7 @@ fn card_frame(
         let (rect, resp) =
             ui.allocate_exact_size(vec2(CARD_WIDTH, CARD_HEIGHT), Sense::click_and_drag());
         draw(ui.painter(), rect);
-        if resp.hovered() {
-            ui.painter().rect_stroke(
-                rect,
-                2.0,
-                Stroke::new(1.5, theme::colors().accent),
-                StrokeKind::Inside,
-            );
-        }
+        super::hover_card_stroke(ui, rect, resp.hovered());
         let toggled = favorite_star(ui, rect, resp.hovered(), fav.0, fav.1);
         ui.label(label);
         (resp, toggled)
