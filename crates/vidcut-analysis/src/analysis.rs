@@ -82,18 +82,8 @@ where
     F: FnMut(usize, u32, f32) -> f32,
 {
     vidcut_media::cancel::stop()?;
-    vidcut_media::init();
-    let mut input = vidcut_media::decode::open_file(path)?;
-    let stream = input
-        .streams()
-        .filter(|s| s.parameters().medium() == media::Type::Audio)
-        .nth(ordinal as usize)
-        .ok_or_else(|| Error::Invalid(format!("{}: no audio stream {ordinal}", path.display())))?;
-    let (index, tb, start_pts) = (stream.index(), stream.time_base(), stream.start_time());
-    let params = stream.parameters();
-    let tick = f64::from(tb);
-    discard_others(&input, index);
-    let file_end = vidcut_media::decode::container_end(&input, start_pts, tick);
+    let (mut input, index, tb, tick, params, file_end) =
+        crate::waveform::open_audio_stream(path, ordinal)?;
     let id = params.id();
     let mut decoder = vidcut_media::parts::decoder_opened(
         codec::context::Context::from_parameters(params).and_then(|mut c| {
