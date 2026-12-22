@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use vidcut_base::Result;
 use vidcut_project::model::{
     AnyTrackId, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, CopiedKey, Ease, EffectMask,
@@ -303,7 +303,148 @@ pub struct EffectShown {
     pub render_cache: bool,
     pub mask: Option<EffectMask>,
     #[serde(flatten)]
-    pub values: Map<String, Value>,
+    pub values: EffectShownValues,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EffectShownValues {
+    GaussianBlur(GaussianBlurShown),
+    MosaicBlur(MosaicBlurShown),
+    Glow(Box<GlowShown>),
+    FilmGrain(Box<FilmGrainShown>),
+    Vignette(VignetteShown),
+    Sharpen(SharpenShown),
+    ColorSpaceTransform(Box<ColorSpaceTransformShown>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GaussianBlurShown {
+    pub strength: f64,
+    pub split: bool,
+    pub vertical_strength: f64,
+    pub horizontal_channels: [f64; 4],
+    pub vertical_channels: [f64; 4],
+    pub border: vidcut_project::model::Border,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MosaicBlurShown {
+    pub pixel_frequency: f64,
+    pub smooth_strength: f64,
+    pub cell_shape: vidcut_project::model::CellShape,
+    pub aliasing: f64,
+    pub x_offset: f64,
+    pub y_offset: f64,
+    pub aspect: f64,
+    pub position: [f64; 2],
+    pub border: vidcut_project::model::Border,
+    pub antialias: bool,
+    pub blur_alpha: bool,
+    pub whole_cells: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GlowShown {
+    pub output: vidcut_project::model::GlowOutput,
+    pub input_alpha: vidcut_project::model::GlowAlpha,
+    pub threshold: f64,
+    pub alpha_threshold: f64,
+    pub spread: f64,
+    pub hv_ratio: f64,
+    pub relative_spread: [f64; 3],
+    pub gain: f64,
+    pub gamma: f64,
+    pub saturation: f64,
+    pub color_filter: [f64; 3],
+    pub secondary: bool,
+    pub secondary_gain: f64,
+    pub secondary_spread: f64,
+    pub secondary_color: [f64; 3],
+    pub atmosphere: bool,
+    pub atmosphere_strength: f64,
+    pub atmosphere_detail: f64,
+    pub atmosphere_scale: f64,
+    pub atmosphere_ratio: f64,
+    pub atmosphere_evolution: f64,
+    pub atmosphere_seethe: f64,
+    pub atmosphere_tracked: bool,
+    pub framing: vidcut_project::model::GlowFraming,
+    pub composite_type: vidcut_project::model::BlendMode,
+    pub opacity: f64,
+    pub invert: bool,
+    pub recovery: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FilmGrainShown {
+    pub preset: vidcut_project::model::GrainPreset,
+    pub grain_composite: vidcut_project::model::GrainComposite,
+    pub opacity: f64,
+    pub grain_only: bool,
+    pub freeze: bool,
+    pub texture: f64,
+    pub grain_size: f64,
+    pub grain_aspect: f64,
+    pub grain_strength: f64,
+    pub offset: f64,
+    pub symmetry: f64,
+    pub softness: f64,
+    pub saturation: f64,
+    pub detail_loss: f64,
+    pub channel_gains: [f64; 3],
+    pub shadows: f64,
+    pub midtones: f64,
+    pub highlights: f64,
+    pub animate: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct VignetteShown {
+    pub operating_mode: vidcut_project::model::VignetteMode,
+    pub border_shape: vidcut_project::model::VignetteShape,
+    pub size: f64,
+    pub rotation: f64,
+    pub anamorphism: f64,
+    pub center: [f64; 2],
+    pub softness: f64,
+    pub transparency: f64,
+    pub color: [f64; 3],
+    pub composite_type: vidcut_project::model::BlendMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SharpenShown {
+    pub sharpen_amount: f64,
+    pub fine_detail_size: f64,
+    pub fine_details: f64,
+    pub medium_details: f64,
+    pub large_details: f64,
+    pub sharpen_chroma: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ColorSpaceTransformShown {
+    pub input_color_space: vidcut_project::model::TransformSpace,
+    pub input_gamma: vidcut_project::model::TransformGamma,
+    pub output_color_space: vidcut_project::model::TransformSpace,
+    pub output_gamma: vidcut_project::model::TransformGamma,
+    pub tone_mapping: vidcut_project::model::TransformToneMapping,
+    pub custom_max_input: bool,
+    pub max_input: f64,
+    pub custom_max_output: bool,
+    pub max_output: f64,
+    pub adaptation: f64,
+    pub sat_rolloff_start: f64,
+    pub sat_rolloff_limit: f64,
+    pub gamut_mapping: vidcut_project::model::TransformGamutMapping,
+    pub saturation_knee: f64,
+    pub saturation_max: f64,
+    pub forward_ootf: bool,
+    pub inverse_ootf: bool,
+    pub white_point_adaptation: bool,
+    pub diffuse_white_203: bool,
+    pub hdr_standard_conversion: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

@@ -58,12 +58,12 @@ fn add_clip_plugin_resolves_name_and_id_into_sequential_slots() {
     let eq = resolve(&cat, "org.example.eq", None, None).unwrap();
     let p_sheet = &p.open_sheet();
     assert_eq!(
-        add(&mut p, p_sheet, &[cid], &lim, None).unwrap(),
+        serde_json::to_value(add(&mut p, p_sheet, &[cid], &lim, None).unwrap()).unwrap(),
         json!([{"clip": cid, "plugin": 0}])
     );
     let p_sheet = &p.open_sheet();
     assert_eq!(
-        add(&mut p, p_sheet, &[cid], &eq, None).unwrap(),
+        serde_json::to_value(add(&mut p, p_sheet, &[cid], &eq, None).unwrap()).unwrap(),
         json!([{"clip": cid, "plugin": 1}])
     );
     let list = &p

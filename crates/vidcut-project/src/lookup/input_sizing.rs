@@ -1,5 +1,3 @@
-use serde_json::{Value, json};
-
 use crate::grade_keys::LAST_PROFILE;
 use crate::model::{InputSizing, Picture, Sizing};
 use vidcut_base::error::{Error, Result};
@@ -55,23 +53,4 @@ pub fn checked(s: &InputSizing) -> Result<Option<InputSizing>> {
         }
     }
     Ok((!s.is_usual()).then(|| s.clone()))
-}
-
-pub fn shown(s: Option<&InputSizing>) -> Value {
-    let usual = InputSizing::default();
-    let s = s.unwrap_or(&usual);
-    let v = &s.values;
-    json!({
-        "pan": v.pan,
-        "tilt": v.tilt,
-        "zoom": v.zoom,
-        "rotate": v.rotate,
-        "width": v.width,
-        "height": v.height,
-        "pitch": v.pitch,
-        "yaw": v.yaw,
-        "flip_horizontal": v.flip_horizontal,
-        "flip_vertical": v.flip_vertical,
-        "keys": s.keys,
-    })
 }

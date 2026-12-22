@@ -1,47 +1,8 @@
-use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_project::fader::FADER;
 use vidcut_project::model::{Bus, Project, Strip, TrackKind, VCAS_MOST, Vca, VcaId, VcaLevel};
-
-pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
-    let rows: Vec<Value> = (p.vcas().iter())
-        .map(|v| {
-            let mut row = json!({
-                "id": v.id, "name": v.name(), "volume_db": v.volume_db,
-                "muted": v.muted, "solo": v.solo, "vca": v.vca,
-                "members": members(p, sheet_id, v.id),
-            });
-            if v.automation_armed {
-                row["automation_armed"] = json!(true);
-            }
-            row
-        })
-        .collect();
-    json!(rows)
-}
-
-pub(crate) fn members(p: &Project, sheet_id: &SheetId, id: VcaId) -> Vec<String> {
-    let on = |vca: Option<VcaId>| vca == Some(id);
-    let mut out: Vec<String> = (p.tracks(sheet_id).iter())
-        .filter(|t| on(t.vca))
-        .map(|t| t.place())
-        .collect();
-    out.extend(
-        p.buses()
-            .iter()
-            .filter(|b| on(b.vca))
-            .map(|b| b.id.to_string()),
-    );
-    out.extend(
-        p.vcas()
-            .iter()
-            .filter(|v| on(v.vca))
-            .map(|v| v.id.to_string()),
-    );
-    out
-}
 
 enum Member {
     Track(usize),

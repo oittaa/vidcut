@@ -959,6 +959,23 @@ files = [
     "crates/vidcut-edit/src/editor/speech.rs",
     "crates/vidcut-edit/src/describe.rs",
     "crates/vidcut-edit/src/describe/set.rs",
+    "crates/vidcut-project/src/catalog.rs",
+    "crates/vidcut-project/src/duck.rs",
+    "crates/vidcut-project/src/effect_keys.rs",
+    "crates/vidcut-project/src/lookup/buses.rs",
+    "crates/vidcut-project/src/lookup/grade.rs",
+    "crates/vidcut-project/src/lookup/input_sizing.rs",
+    "crates/vidcut-project/src/lookup/picture.rs",
+    "crates/vidcut-project/src/model/copied.rs",
+    "crates/vidcut-project/src/nesting.rs",
+    "crates/vidcut-project/src/shared.rs",
+    "crates/vidcut-edit/src/ops/automation.rs",
+    "crates/vidcut-edit/src/ops/effect.rs",
+    "crates/vidcut-edit/src/ops/picture.rs",
+    "crates/vidcut-edit/src/ops/plugins.rs",
+    "crates/vidcut-edit/src/ops/render.rs",
+    "crates/vidcut-edit/src/ops/transition.rs",
+    "crates/vidcut-edit/src/ops/vcas.rs",
 ]
 
 def strip_cfg_test(s: str) -> str:

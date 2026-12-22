@@ -82,20 +82,6 @@ impl Duck {
             ..self
         }
     }
-
-    pub fn shown(&self, tracks: &Tracks) -> serde_json::Value {
-        serde_json::json!({
-            "on": self.on,
-            "sources": tracks.write_duck(self).sources,
-            "amount_db": self.amount(),
-            "lookahead_ms": self.lookahead(),
-            "rise_ms": self.rise(),
-            "hold_ms": self.hold(),
-            "recovery_ms": self.recovery(),
-            "detect": self.detect(),
-            "threshold_db": self.threshold(),
-        })
-    }
 }
 
 pub fn other_tracks(p: &Project, sheet_id: &SheetId, target: TrackId) -> Vec<TrackId> {

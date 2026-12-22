@@ -2,9 +2,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use schemars::JsonSchema;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::automation::CopiedLine;
 use crate::conform::{self, Rates};
@@ -53,20 +51,6 @@ impl<T> Copied<T> {
 impl<T: Clone> Copied<T> {
     pub fn parts(&self) -> (Option<T>, Option<Rational>) {
         (Some(self.of.clone()), Some(self.fps))
-    }
-}
-
-impl<T: Serialize> Copied<T> {
-    pub fn reply(&self, name: &str) -> Value {
-        json!({ name: self.of, "fps": self.fps })
-    }
-}
-
-impl<T: DeserializeOwned> Copied<T> {
-    pub fn read(reply: &Value, name: &str) -> Option<Self> {
-        let of = T::deserialize(reply.get(name)?).ok()?;
-        let fps = Rational::deserialize(reply.get("fps")?).ok()?;
-        Some(Self::new(of, fps))
     }
 }
 

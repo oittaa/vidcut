@@ -24,18 +24,69 @@ use vidcut_bridge::{JobDetails, JobOutput, JobPlan};
 use crate::export;
 
 pub(crate) fn models_list() -> vidcut_commands::ModelsListAnswer {
+    use vidcut_commands::{
+        ModelFileInfo, ModelInfo, ModelLimitInfo, ModelLimitSource, ModelPriceInfo,
+        ModelServiceInfo, RuntimeInfo,
+    };
     use vidcut_project::catalog;
     let dir = vidcut_storage::models::dir();
     let models = catalog::ALL
         .iter()
-        .filter_map(|m| {
-            serde_json::from_value(m.json(|f| vidcut_storage::models::has_catalog_file(&dir, f)))
-                .ok()
+        .map(|m| ModelInfo {
+            id: m.id.to_string(),
+            title: m.title.to_string(),
+            times: m.times,
+            files: m
+                .files
+                .iter()
+                .map(|f| ModelFileInfo {
+                    name: f.name.to_string(),
+                    title: f.title.to_string(),
+                    url: f.url.to_string(),
+                    bytes: f.bytes,
+                    sha256: f.sha256.to_string(),
+                    present: vidcut_storage::models::has_catalog_file(&dir, f),
+                })
+                .collect(),
+            service: m.service.map(|s| ModelServiceInfo {
+                url: s.url.to_string(),
+                model: s.model.to_string(),
+            }),
+            languages: m.languages.iter().map(|s| (*s).to_string()).collect(),
+            limits: m
+                .limits
+                .iter()
+                .map(|l| ModelLimitInfo {
+                    measure: l.measure.key().to_string(),
+                    value: l.value,
+                    kind: l.kind.key().to_string(),
+                    source: match l.source {
+                        catalog::Source::Doc(url) => ModelLimitSource::Doc {
+                            doc: url.to_string(),
+                        },
+                        catalog::Source::ModelFile => ModelLimitSource::Text("model file".into()),
+                        catalog::Source::Vidcut => ModelLimitSource::Text("vidcut".into()),
+                        catalog::Source::Unrecorded => {
+                            ModelLimitSource::Text("not recorded".into())
+                        }
+                    },
+                    checked: l.checked.map(str::to_string),
+                })
+                .collect(),
+            price: m.price.map(|p| ModelPriceInfo {
+                dollars_per_hour: p.dollars_per_hour,
+                checked: p.checked.to_string(),
+            }),
         })
         .collect();
-    let runtime_present =
-        catalog::RUNTIME.is_some_and(|r| vidcut_storage::models::has_current_runtime(&dir, &r));
-    let runtime = serde_json::from_value(catalog::runtime_json(runtime_present)).ok();
+    let runtime = catalog::RUNTIME.map(|r| RuntimeInfo {
+        title: "transcribe.cpp's library".to_string(),
+        version: catalog::TRANSCRIBE_CPP.to_string(),
+        url: r.url(),
+        bytes: r.bytes,
+        sha256: r.sha256.to_string(),
+        present: vidcut_storage::models::has_current_runtime(&dir, &r),
+    });
     vidcut_commands::ModelsListAnswer {
         folder: dir,
         models,

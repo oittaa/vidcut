@@ -614,7 +614,6 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{BusProps, add, remove, set};
-    use vidcut_project::lookup;
     use vidcut_project::model::{BusOrTrack, FIRST_BUS, Project, Settings};
     use vidcut_project::sound_sets::{ExpanderSet, SidechainSet, TrackDynamicsSet};
 
@@ -717,9 +716,8 @@ mod tests {
     fn bus_color_sets_clears_and_refuses_unknown_color() {
         let mut p = project();
         let b2 = add(&mut p, None, Some("Music"), Some("teal")).unwrap();
-        let rows = lookup::buses::list(&p, &p.open_sheet());
-        assert!(rows[0].get("color").is_none());
-        assert_eq!(rows[1]["color"], "teal");
+        assert_eq!(p.buses()[0].color, None);
+        assert_eq!(p.buses()[1].color.as_deref(), Some("teal"));
         let p_sheet = &p.open_sheet();
         set(
             &mut p,
@@ -746,11 +744,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.bus(b2).unwrap().color, None);
-        assert!(
-            lookup::buses::list(&p, &p.open_sheet())[1]
-                .get("color")
-                .is_none()
-        );
+        assert_eq!(p.buses()[1].color, None);
         let p_sheet = &p.open_sheet();
         let err = set(
             &mut p,

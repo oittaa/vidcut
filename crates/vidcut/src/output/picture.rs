@@ -1,7 +1,7 @@
-use serde_json::{Map, Value};
+use serde_json::Value;
 use vidcut_commands::{
-    ClipOnTrackAnswer, MotionAddAnswer, MotionFindAnswer, MotionTrackAnswer, PictureAnswer,
-    PictureGetAnswer, PluginsListAnswer, PluginsParamsAnswer, Response,
+    ClipOnTrackAnswer, EffectShownValues, MotionAddAnswer, MotionFindAnswer, MotionTrackAnswer,
+    PictureAnswer, PictureGetAnswer, PluginsListAnswer, PluginsParamsAnswer, Response,
 };
 use vidcut_project::model::{CompositeMode, Ease, EffectType, PluginFormat};
 use vidcut_project::plugins::PluginStatus;
@@ -256,13 +256,16 @@ fn picture_get(a: &PictureGetAnswer) {
         );
     }
     for (i, e) in a.effects.iter().enumerate() {
-        let values = match e.kind {
-            EffectType::MosaicBlur => mosaic_values(&e.values),
-            EffectType::Glow => glow_values(&e.values),
-            EffectType::FilmGrain => grain_values(&e.values),
-            EffectType::Vignette => vignette_values(&e.values),
-            EffectType::Sharpen => sharpen_values(&e.values),
-            _ => gaussian_values(&e.values),
+        let values = match &e.values {
+            EffectShownValues::GaussianBlur(b) => gaussian_values(b),
+            EffectShownValues::MosaicBlur(m) => mosaic_values(m),
+            EffectShownValues::Glow(g) => glow_values(g),
+            EffectShownValues::FilmGrain(g) => grain_values(g),
+            EffectShownValues::Vignette(v) => vignette_values(v),
+            EffectShownValues::Sharpen(s) => sharpen_values(s),
+            EffectShownValues::ColorSpaceTransform(_) => {
+                "strength 0  channels across   down   border ".to_string()
+            }
         };
         println!(
             "  effect {i} {}{}  {values}  blend {}{}{}",
@@ -275,159 +278,121 @@ fn picture_get(a: &PictureGetAnswer) {
     }
 }
 
-fn effect_number(e: &Map<String, Value>, key: &str) -> f64 {
-    e.get(key).and_then(Value::as_f64).unwrap_or_default()
+macro_rules! enum_str {
+    ($v:expr) => {
+        value_name(serde_json::to_value($v).unwrap_or_default())
+    };
 }
 
-fn effect_str(e: &Map<String, Value>, key: &str) -> String {
-    e.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
+fn f64_list(a: &[f64]) -> String {
+    a.iter().map(f64::to_string).collect::<Vec<_>>().join(", ")
 }
 
-fn effect_bool(e: &Map<String, Value>, key: &str) -> bool {
-    e.get(key).and_then(Value::as_bool) == Some(true)
-}
-
-fn number_list(e: &Map<String, Value>, key: &str) -> String {
-    let all: Vec<String> = e
-        .get(key)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|x| x.as_f64().unwrap_or_default().to_string())
-        .collect();
-    all.join(", ")
-}
-
-fn gaussian_values(e: &Map<String, Value>) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let list = |k: &str| number_list(e, k);
-    let strength = match effect_bool(e, "split") {
+fn gaussian_values(b: &vidcut_commands::GaussianBlurShown) -> String {
+    let strength = match b.split {
         true => format!(
             "strength {} across, {} down",
-            n("strength"),
-            n("vertical_strength")
+            b.strength, b.vertical_strength
         ),
-        false => format!("strength {}", n("strength")),
+        false => format!("strength {}", b.strength),
     };
     format!(
         "{strength}  channels across {}  down {}  border {}",
-        list("horizontal_channels"),
-        list("vertical_channels"),
-        effect_str(e, "border"),
+        f64_list(&b.horizontal_channels),
+        f64_list(&b.vertical_channels),
+        enum_str!(b.border),
     )
 }
 
-fn glow_values(e: &Map<String, Value>) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let s = |k: &str| effect_str(e, k);
-    let second = match effect_bool(e, "secondary") {
+fn glow_values(g: &vidcut_commands::GlowShown) -> String {
+    let second = match g.secondary {
         true => format!(
             "  secondary gain {} spread {} color {}",
-            n("secondary_gain"),
-            n("secondary_spread"),
-            number_list(e, "secondary_color"),
+            g.secondary_gain,
+            g.secondary_spread,
+            f64_list(&g.secondary_color),
         ),
         false => String::new(),
     };
-    let atmosphere = match effect_bool(e, "atmosphere") {
+    let atmosphere = match g.atmosphere {
         true => format!(
             "  atmosphere strength {} detail {} scale {} ratio {} evolution {} seethe {}",
-            n("atmosphere_strength"),
-            n("atmosphere_detail"),
-            n("atmosphere_scale"),
-            n("atmosphere_ratio"),
-            n("atmosphere_evolution"),
-            n("atmosphere_seethe"),
+            g.atmosphere_strength,
+            g.atmosphere_detail,
+            g.atmosphere_scale,
+            g.atmosphere_ratio,
+            g.atmosphere_evolution,
+            g.atmosphere_seethe,
         ),
         false => String::new(),
     };
     format!(
         "{}  alpha {}  threshold {} alpha threshold {}  spread {} ratio {} relative {}  gain {} gamma {} saturation {} filter {}{second}{atmosphere}  {} {} opacity {} recovery {}{}",
-        s("output"),
-        s("input_alpha"),
-        n("threshold"),
-        n("alpha_threshold"),
-        n("spread"),
-        n("hv_ratio"),
-        number_list(e, "relative_spread"),
-        n("gain"),
-        n("gamma"),
-        n("saturation"),
-        number_list(e, "color_filter"),
-        s("framing"),
-        s("composite_type"),
-        n("opacity"),
-        n("recovery"),
-        if effect_bool(e, "invert") {
-            "  inverted"
-        } else {
-            ""
-        },
+        enum_str!(g.output),
+        enum_str!(g.input_alpha),
+        g.threshold,
+        g.alpha_threshold,
+        g.spread,
+        g.hv_ratio,
+        f64_list(&g.relative_spread),
+        g.gain,
+        g.gamma,
+        g.saturation,
+        f64_list(&g.color_filter),
+        enum_str!(g.framing),
+        enum_str!(g.composite_type),
+        g.opacity,
+        g.recovery,
+        if g.invert { "  inverted" } else { "" },
     )
 }
 
-fn grain_values(e: &Map<String, Value>) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let s = |k: &str| effect_str(e, k);
-    let on = |k: &str, text: &'static str| if effect_bool(e, k) { text } else { "" };
+fn grain_values(g: &vidcut_commands::FilmGrainShown) -> String {
+    let on = |b: bool, text: &'static str| if b { text } else { "" };
     format!(
         "{}  {} opacity {}  texture {} size {} aspect {} strength {} offset {} symmetry {} softness {} saturation {} detail loss {}  gains {}  tones {}, {}, {}{}{}{}",
-        s("preset"),
-        s("grain_composite"),
-        n("opacity"),
-        n("texture"),
-        n("grain_size"),
-        n("grain_aspect"),
-        n("grain_strength"),
-        n("offset"),
-        n("symmetry"),
-        n("softness"),
-        n("saturation"),
-        n("detail_loss"),
-        number_list(e, "channel_gains"),
-        n("shadows"),
-        n("midtones"),
-        n("highlights"),
-        on("grain_only", "  grain only"),
-        on("freeze", "  frozen"),
-        on("animate", "  animate"),
+        enum_str!(g.preset),
+        enum_str!(g.grain_composite),
+        g.opacity,
+        g.texture,
+        g.grain_size,
+        g.grain_aspect,
+        g.grain_strength,
+        g.offset,
+        g.symmetry,
+        g.softness,
+        g.saturation,
+        g.detail_loss,
+        f64_list(&g.channel_gains),
+        g.shadows,
+        g.midtones,
+        g.highlights,
+        on(g.grain_only, "  grain only"),
+        on(g.freeze, "  frozen"),
+        on(g.animate, "  animate"),
     )
 }
 
-fn mosaic_values(e: &Map<String, Value>) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let at = |i: usize| {
-        e.get("position")
-            .and_then(|v| v.get(i))
-            .and_then(Value::as_f64)
-            .unwrap_or_default()
-    };
+fn mosaic_values(m: &vidcut_commands::MosaicBlurShown) -> String {
     format!(
         "pixel frequency {}  smooth strength {}  {} cells  aliasing {}  offset {}, {}  aspect {}  position {}, {}  border {}{}{}{}",
-        n("pixel_frequency"),
-        n("smooth_strength"),
-        effect_str(e, "cell_shape"),
-        n("aliasing"),
-        n("x_offset"),
-        n("y_offset"),
-        n("aspect"),
-        at(0),
-        at(1),
-        effect_str(e, "border"),
-        if effect_bool(e, "antialias") {
-            "  antialias"
-        } else {
-            ""
-        },
-        if effect_bool(e, "blur_alpha") {
+        m.pixel_frequency,
+        m.smooth_strength,
+        enum_str!(m.cell_shape),
+        m.aliasing,
+        m.x_offset,
+        m.y_offset,
+        m.aspect,
+        m.position[0],
+        m.position[1],
+        enum_str!(m.border),
+        if m.antialias { "  antialias" } else { "" },
+        if m.blur_alpha {
             ""
         } else {
             "  alpha not blurred"
         },
-        if effect_bool(e, "whole_cells") {
+        if m.whole_cells {
             "  whole cells only"
         } else {
             ""
@@ -435,41 +400,33 @@ fn mosaic_values(e: &Map<String, Value>) -> String {
     )
 }
 
-fn vignette_values(e: &Map<String, Value>) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let at = |k: &str, i: usize| {
-        e.get(k)
-            .and_then(|v| v.get(i))
-            .and_then(Value::as_f64)
-            .unwrap_or_default()
-    };
+fn vignette_values(v: &vidcut_commands::VignetteShown) -> String {
     format!(
         "{}  {}  size {}  rotation {}  anamorphism {}  center {}, {}  softness {}  transparency {}  color {}, {}, {}  {}",
-        effect_str(e, "operating_mode"),
-        effect_str(e, "border_shape"),
-        n("size"),
-        n("rotation"),
-        n("anamorphism"),
-        at("center", 0),
-        at("center", 1),
-        n("softness"),
-        n("transparency"),
-        at("color", 0),
-        at("color", 1),
-        at("color", 2),
-        effect_str(e, "composite_type"),
+        enum_str!(v.operating_mode),
+        enum_str!(v.border_shape),
+        v.size,
+        v.rotation,
+        v.anamorphism,
+        v.center[0],
+        v.center[1],
+        v.softness,
+        v.transparency,
+        v.color[0],
+        v.color[1],
+        v.color[2],
+        enum_str!(v.composite_type),
     )
 }
 
-fn sharpen_values(e: &Map<String, Value>) -> String {
-    let n = |k: &str| effect_number(e, k);
+fn sharpen_values(s: &vidcut_commands::SharpenShown) -> String {
     format!(
         "amount {}  fine detail size {}  details {}, {}, {}  chroma {}",
-        n("sharpen_amount"),
-        n("fine_detail_size"),
-        n("fine_details"),
-        n("medium_details"),
-        n("large_details"),
-        n("sharpen_chroma"),
+        s.sharpen_amount,
+        s.fine_detail_size,
+        s.fine_details,
+        s.medium_details,
+        s.large_details,
+        s.sharpen_chroma,
     )
 }

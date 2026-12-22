@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use crate::conform;
 use crate::model::{
@@ -72,12 +71,34 @@ pub fn lowered(p: &Project, sheet_id: &SheetId) -> Option<Project> {
     Some(out)
 }
 
+fn json_escape(s: &str, out: &mut String) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 pub fn sequence_id(t: &Timeline) -> String {
-    crate::fingerprint::uuid_like(
-        json!({ "timeline": t.id, "name": t.name })
-            .to_string()
-            .as_bytes(),
-    )
+    let mut text = String::from("{\"name\":");
+    json_escape(&t.name, &mut text);
+    text.push_str(",\"timeline\":");
+    json_escape(&t.id.to_string(), &mut text);
+    text.push('}');
+    crate::fingerprint::uuid_like(text.as_bytes())
 }
 
 pub fn as_compound(p: &Project, t: &Timeline) -> Compound {

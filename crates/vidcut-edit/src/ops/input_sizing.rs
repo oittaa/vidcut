@@ -228,7 +228,6 @@ pub fn remove_keys(p: &mut Project, sheet_id: &SheetId, id: ClipId, pick: &Pick)
 #[cfg(test)]
 mod tests {
     use super::{SizingChange, checked};
-    use vidcut_project::lookup::input_sizing::shown;
     use vidcut_project::model::{GradeKeyKind, InputSizing, Sizing, SizingKey};
 
     #[test]
@@ -268,8 +267,8 @@ mod tests {
         let valid = checked(&s).unwrap().unwrap();
         let mid = valid.at(5.0);
         assert_eq!((mid.pitch, mid.yaw), (0.0, 0.0));
-        assert_eq!(shown(Some(&valid))["pitch"], 0.5);
-        assert_eq!(shown(Some(&valid))["yaw"], -1.0);
+        assert_eq!(valid.values.pitch, 0.5);
+        assert_eq!(valid.values.yaw, -1.0);
         s.values.pitch = 1.6;
         assert!(checked(&s).is_err());
         s.values.pitch = 0.0;
