@@ -1589,12 +1589,22 @@ pub(crate) fn command_line(project: &std::path::Path, request: &Request) -> Opti
         let values: Vec<String> = match (&p.kind, v) {
             (Kind::Flag, CliParamValue::Bool(true)) => vec![],
             (Kind::Flag, _) => continue,
-            (Kind::List(_), CliParamValue::List(a)) => a.clone(),
-            (Kind::Json, CliParamValue::Json(s) | CliParamValue::Text(s)) => vec![s.clone()],
-            (Kind::NameOrJson, CliParamValue::Text(s) | CliParamValue::Json(s)) => vec![s.clone()],
+            (Kind::List(_), CliParamValue::List { items, .. }) => items.clone(),
+            (
+                Kind::Json,
+                CliParamValue::Json(s)
+                | CliParamValue::Text(s)
+                | CliParamValue::List { json: s, .. },
+            ) => vec![s.clone()],
+            (
+                Kind::NameOrJson,
+                CliParamValue::Text(s)
+                | CliParamValue::Json(s)
+                | CliParamValue::List { json: s, .. },
+            ) => vec![s.clone()],
             (_, CliParamValue::Bool(b)) => vec![b.to_string()],
             (_, CliParamValue::Text(s) | CliParamValue::Json(s)) => vec![s.clone()],
-            (_, CliParamValue::List(a)) => a.clone(),
+            (_, CliParamValue::List { items, .. }) => items.clone(),
             (_, CliParamValue::Null) => continue,
         };
         match p.position {

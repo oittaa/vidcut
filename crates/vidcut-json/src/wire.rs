@@ -111,26 +111,6 @@ pub enum CliField {
     Json(String),
 }
 
-pub fn request_from_cli_fields(method: &str, fields: Vec<(String, CliField)>) -> Result<Request> {
-    let mut map = Map::new();
-    for (k, v) in fields {
-        let val = match v {
-            CliField::Bool(b) => json!(b),
-            CliField::Int(n) => json!(n),
-            CliField::Float(n) => json!(n),
-            CliField::Text(s) => json!(s),
-            CliField::Ints(xs) => json!(xs),
-            CliField::Floats(xs) => json!(xs),
-            CliField::Texts(xs) => json!(xs),
-            CliField::Json(raw) => {
-                serde_json::from_str(&raw).map_err(|e| Error::usage(format!("not JSON: {e}")))?
-            }
-        };
-        map.insert(k, val);
-    }
-    request_from_parts(method, Some(Value::Object(map)))
-}
-
 pub fn request_from_cli_scalar_or_list(
     method: &str,
     fields: Vec<(String, CliField, bool)>,
@@ -185,7 +165,7 @@ pub fn request_params_for_rpc(request: &Request) -> String {
 pub enum CliParamValue {
     Bool(bool),
     Text(String),
-    List(Vec<String>),
+    List { items: Vec<String>, json: String },
     Json(String),
     Null,
 }
@@ -201,14 +181,16 @@ pub fn request_params_for_cli(request: &Request) -> BTreeMap<String, CliParamVal
             Value::Null => CliParamValue::Null,
             Value::Bool(b) => CliParamValue::Bool(*b),
             Value::String(s) => CliParamValue::Text(s.clone()),
-            Value::Array(a) => CliParamValue::List(
-                a.iter()
+            Value::Array(a) => CliParamValue::List {
+                items: a
+                    .iter()
                     .map(|x| match x {
                         Value::String(s) => s.clone(),
                         other => other.to_string(),
                     })
                     .collect(),
-            ),
+                json: v.to_string(),
+            },
             other => CliParamValue::Json(other.to_string()),
         };
         out.insert(k.clone(), cv);

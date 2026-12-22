@@ -47,17 +47,8 @@ fn format_branch_ipc(v: &mut Value, b: &HistoryBranchInfo) {
 }
 
 fn parse_step_request_set(v: &mut Value) -> Result<()> {
-    let Some(req) = v.get_mut("request") else {
-        return Ok(());
-    };
-    let is_set_method = req.get("method").and_then(Value::as_str).is_some_and(|m| {
-        matches!(
-            m,
-            "export.plan" | "export.start" | "render.add" | "render.update" | "presets.save"
-        )
-    });
-    if is_set_method && let Some(params) = req.get_mut("params") {
-        crate::export_override::parse_set_in_value(params)?;
+    if let Some(req) = v.get_mut("request") {
+        crate::export_override::parse_request_set_in_value(req)?;
     }
     Ok(())
 }
