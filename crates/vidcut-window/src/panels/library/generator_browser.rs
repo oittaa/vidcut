@@ -1,13 +1,12 @@
 use eframe::egui::{
-    self, Align, Color32, ColorImage, Context, Id, Layout, Rect, RichText, Sense, Stroke,
-    StrokeKind, TextStyle, TextureHandle, TextureOptions, pos2, vec2,
+    self, Align, Color32, ColorImage, Context, Id, Layout, Rect, RichText, Sense, TextStyle,
+    TextureHandle, TextureOptions, pos2, vec2,
 };
 use vidcut_commands::{GeneratorSettings, Request, ViewerLoad, WindowCommand};
 use vidcut_project::generators::{Pattern, RGBA_F32, draw};
 use vidcut_project::model::{Generator, GeneratorKind};
 
 use crate::bridge;
-use crate::controls::theme;
 use crate::panels::library::{
     LibraryAction, LibraryDrag, LibraryEnv, LibraryUi, cards_area, favorite_star, generator_key,
 };
@@ -144,14 +143,7 @@ impl LibraryUi {
                             Sense::click_and_drag(),
                         );
                         paint(ui, rect, kind);
-                        if resp.hovered() {
-                            ui.painter().rect_stroke(
-                                rect,
-                                2.0,
-                                Stroke::new(1.5, theme::colors().accent),
-                                StrokeKind::Inside,
-                            );
-                        }
+                        super::hover_card_stroke(ui, rect, resp.hovered());
                         if favorite_star(ui, rect, resp.hovered(), is_fav, key) {
                             toggle_fav = Some(key.to_string());
                         } else {
