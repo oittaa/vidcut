@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use vidcut_project::model::SheetId;
 
-use serde_json::Value;
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
     Answer, ColorAnswer, Envelope, ExportAnswer, ExportMediaResult, ExportNote, ExportStartAnswer,
@@ -188,15 +187,15 @@ pub(crate) struct Hooks<'a> {
     pub progress: &'a mut dyn FnMut(usize, usize, &Path, Progress),
 }
 
-fn owner_of(path: &Path) -> Option<crate::ipc::Instance> {
+fn owner_of(path: &Path) -> Option<crate::link::Instance> {
     let want = vidcut_system::dirs::canonical(path).ok()?;
-    crate::ipc::registry::list()
+    crate::link::list()
         .into_iter()
         .find(|i| i.project.as_deref() == Some(want.as_path()))
 }
 
-fn send_render_ended(inst: &crate::ipc::Instance, path: &Path, ended: &Envelope) -> Result<u64> {
-    crate::ipc::client::call(&inst.socket, ended, Some(path), &mut |_| {}, None).map(|r| r.rev)
+fn send_render_ended(inst: &crate::link::Instance, path: &Path, ended: &Envelope) -> Result<u64> {
+    crate::link::call(&inst.socket, ended, Some(path), None).map(|r| r.rev)
 }
 
 pub(crate) fn save_render_ended(path: &Path, ended: Envelope, env: &AvEnv) -> Result<u64> {
@@ -713,10 +712,6 @@ pub(crate) fn describe_plugins(
             .map(|c| (*c).to_string())
             .collect(),
     }
-}
-
-pub fn schema(method: Option<&str>) -> Result<Value> {
-    vidcut_json::schema_for_method(method)
 }
 
 fn display_gpus() -> Vec<String> {

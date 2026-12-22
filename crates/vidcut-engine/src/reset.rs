@@ -7,7 +7,7 @@ pub(crate) fn run(
     dry_run: bool,
     playback_files: Option<&vidcut_settings::preferences::PlaybackFiles>,
 ) -> Result<ResetAnswer> {
-    let running = crate::ipc::registry::list();
+    let running = crate::link::list();
     if let Some(other) = running.iter().find(|i| i.pid != std::process::id()) {
         return Err(Error::conflict(format!(
             "a vidcut GUI is running (pid {}), and it would write its settings back: close it \

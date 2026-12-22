@@ -62,11 +62,9 @@ pub(super) fn print(method: &str, r: &Response, answer: &EditAnswer) {
         | EditAnswer::InsertSet
         | EditAnswer::InsertRemove
         | EditAnswer::InsertMove => {
-            let value =
-                vidcut_json::answer_to_public_json(&Answer::Edit(answer.clone()), &r.track_names);
             println!(
                 "{}",
-                serde_json::to_string_pretty(&value).unwrap_or_default()
+                vidcut_json::pretty_answer_json(&Answer::Edit(answer.clone()), &r.track_names)
             );
         }
         _ => print_mutation(method, r, answer),

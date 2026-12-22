@@ -205,18 +205,14 @@ fn candidate_projects(current: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn query_gui_queue(inst: &crate::ipc::Instance, path: &Path, key: PathBuf) -> Option<ProjectQueue> {
+fn query_gui_queue(
+    inst: &crate::link::Instance,
+    path: &Path,
+    key: PathBuf,
+) -> Option<ProjectQueue> {
     let timeout = Some(Duration::from_secs(2));
     let list_req = Envelope::new(crate::live::areas::export::render_list_request(false));
-    let list = crate::ipc::client::call_with_timeout(
-        &inst.socket,
-        &list_req,
-        Some(&key),
-        &mut |_| {},
-        None,
-        timeout,
-    )
-    .ok()?;
+    let list = crate::link::call(&inst.socket, &list_req, Some(&key), timeout).ok()?;
     let Answer::Export(ExportAnswer::RenderList(answer)) = list.result else {
         return None;
     };
@@ -224,25 +220,18 @@ fn query_gui_queue(inst: &crate::ipc::Instance, path: &Path, key: PathBuf) -> Op
         return None;
     }
     let tl_req = Envelope::new(crate::live::areas::timeline::list_request());
-    let timelines = crate::ipc::client::call_with_timeout(
-        &inst.socket,
-        &tl_req,
-        Some(&key),
-        &mut |_| {},
-        None,
-        timeout,
-    )
-    .ok()
-    .and_then(|resp| match resp.result {
-        Answer::Timeline(TimelineAnswer::List(list)) => Some(
-            list.timelines
-                .into_iter()
-                .map(|t| (t.id, t.name))
-                .collect::<HashMap<TimelineId, String>>(),
-        ),
-        _ => None,
-    })
-    .unwrap_or_default();
+    let timelines = crate::link::call(&inst.socket, &tl_req, Some(&key), timeout)
+        .ok()
+        .and_then(|resp| match resp.result {
+            Answer::Timeline(TimelineAnswer::List(list)) => Some(
+                list.timelines
+                    .into_iter()
+                    .map(|t| (t.id, t.name))
+                    .collect::<HashMap<TimelineId, String>>(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default();
     Some(ProjectQueue {
         project: key,
         name: project_label(path),
@@ -264,7 +253,7 @@ fn all_project_queues(
         timelines: timeline_names(current),
         jobs: current.queue.clone(),
     }];
-    let instances = crate::ipc::registry::list();
+    let instances = crate::link::list();
     let mut extra = Vec::new();
     for path in others {
         if !path.is_file() {

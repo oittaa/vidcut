@@ -3,8 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde::Serialize;
-use vidcut_base::{Error, ErrorCode, Result};
+use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, ProgressReport, Response};
 
 use super::transport::{Listener, Stream};
@@ -90,25 +89,6 @@ impl Drop for Slot {
     }
 }
 
-#[derive(Serialize)]
-struct ErrorData {
-    code: ErrorCode,
-}
-
-#[derive(Serialize)]
-struct RpcError<'a> {
-    code: i32,
-    data: ErrorData,
-    message: &'a str,
-}
-
-#[derive(Serialize)]
-struct ProgressMessage<'a> {
-    jsonrpc: &'static str,
-    method: &'static str,
-    params: &'a ProgressReport,
-}
-
 fn write_line(writer: &mut Stream, mut line: Vec<u8>) -> std::io::Result<()> {
     line.push(b'\n');
     writer.write_all(&line)?;
@@ -116,39 +96,15 @@ fn write_line(writer: &mut Stream, mut line: Vec<u8>) -> std::io::Result<()> {
 }
 
 fn write_failure(writer: &mut Stream, id: &str, e: &Error) -> std::io::Result<()> {
-    let mut line = Vec::new();
-    line.extend_from_slice(br#"{"error":"#);
-    let err = RpcError {
-        code: e.code.exit_code(),
-        data: ErrorData { code: e.code },
-        message: &e.message,
-    };
-    serde_json::to_writer(&mut line, &err).map_err(std::io::Error::other)?;
-    line.extend_from_slice(br#","id":"#);
-    line.extend_from_slice(id.as_bytes());
-    line.extend_from_slice(br#","jsonrpc":"2.0"}"#);
-    write_line(writer, line)
+    write_line(writer, vidcut_json::ipc_error_line(id, e)?)
 }
 
 fn write_result(writer: &mut Stream, id: &str, response: &Response) -> std::io::Result<()> {
-    let mut line = Vec::new();
-    line.extend_from_slice(br#"{"id":"#);
-    line.extend_from_slice(id.as_bytes());
-    line.extend_from_slice(br#","jsonrpc":"2.0","result":"#);
-    serde_json::to_writer(&mut line, &vidcut_json::response_to_ipc_json(response))
-        .map_err(std::io::Error::other)?;
-    line.push(b'}');
-    write_line(writer, line)
+    write_line(writer, vidcut_json::ipc_result_line(id, response)?)
 }
 
 fn write_progress(writer: &mut Stream, params: &ProgressReport) -> std::io::Result<()> {
-    let msg = ProgressMessage {
-        jsonrpc: "2.0",
-        method: "progress",
-        params,
-    };
-    let line = serde_json::to_vec(&msg).map_err(std::io::Error::other)?;
-    write_line(writer, line)
+    write_line(writer, vidcut_json::ipc_progress_line(params)?)
 }
 
 fn serve(stream: Stream, handler: &Handler, max_line: u64) {

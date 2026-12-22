@@ -6,11 +6,24 @@ pub(crate) mod transport;
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
 use vidcut_base::{Error, Result};
-use vidcut_commands::{Envelope, RegisterScope, Request};
+use vidcut_commands::{Envelope, ProgressReport, RegisterScope, Request};
 
-pub use registry::Instance;
+pub use vidcut_engine::link::Instance;
+
+pub fn link() -> vidcut_engine::link::Link {
+    vidcut_engine::link::Link {
+        list: registry::list,
+        alive: registry::alive,
+        socket_path: registry::socket_path,
+        register: registry::register,
+        unregister: registry::unregister,
+        call: |socket, envelope, project, timeout| {
+            client::call_with_timeout(socket, envelope, project, &mut |_| {}, None, timeout)
+        },
+        serve: server::start,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
@@ -29,7 +42,7 @@ pub fn run(
     options: &RouteOptions,
     envelope: Envelope,
     cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
-    progress: &mut dyn FnMut(&Value),
+    progress: &mut dyn FnMut(&ProgressReport),
 ) -> Result<vidcut_commands::Response> {
     match route(project, options, &envelope.request)? {
         Route::Headless => {
@@ -43,9 +56,7 @@ pub fn run(
                     path.display()
                 )));
             }
-            crate::live::run_headless(project, envelope, cancel, &mut |r| {
-                progress(&vidcut_json::progress_json(r))
-            })
+            vidcut_engine::live::run_headless(project, envelope, cancel, progress)
         }
         Route::Instance(instance) => {
             let project = project.and_then(|p| vidcut_system::dirs::canonical(p).ok());
@@ -163,8 +174,8 @@ fn clear_route(projects: &[PathBuf], options: &RouteOptions) -> Result<Route> {
     if let Some(which) = &options.instance {
         return find_explicit(which).map(Route::Instance);
     }
-    let files = crate::live::playback_files_from_disk()?;
-    let shares = crate::render_caches::sharing(projects, &files);
+    let files = vidcut_engine::live::playback_files_from_disk()?;
+    let shares = vidcut_engine::render_caches::sharing(projects, &files);
     let users: Vec<Instance> = registry::list()
         .into_iter()
         .filter(|i| i.project.as_deref().is_some_and(&shares))
@@ -198,14 +209,6 @@ fn find_explicit(which: &str) -> Result<Instance> {
             socket,
             ..Instance::default()
         }))
-}
-
-pub(crate) fn request_json(id: u64, envelope: &Envelope, project: Option<&Path>) -> Result<Value> {
-    vidcut_json::request_ipc_json(id, envelope, project)
-}
-
-pub(crate) fn error_from_json(v: &Value) -> Error {
-    vidcut_json::error_from_json(v)
 }
 
 pub(crate) fn runtime_dir() -> PathBuf {

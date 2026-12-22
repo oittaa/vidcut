@@ -191,6 +191,19 @@ impl VideoCodec {
         Self::Exr,
     ];
 
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::Hevc => "hevc",
+            Self::Av1 => "av1",
+            Self::Vp9 => "vp9",
+            Self::Prores => "prores",
+            Self::Dnxhr => "dnxhr",
+            Self::Tiff => "tiff",
+            Self::Exr => "exr",
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             VideoCodec::H264 => "H.264",
@@ -644,6 +657,19 @@ impl EncoderChoice {
         Self::Qsv,
         Self::VideoToolbox,
     ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Cpu => "cpu",
+            Self::Nvenc => "nvenc",
+            Self::Vaapi => "vaapi",
+            Self::Amf => "amf",
+            Self::Qsv => "qsv",
+            Self::VideoToolbox => "videotoolbox",
+            Self::Vulkan => "vulkan",
+        }
+    }
 
     pub fn title(self) -> &'static str {
         match self {

@@ -6,7 +6,6 @@ use vidcut_project::export::names::{
 };
 use vidcut_project::model::{MediaId, SheetId, TimelineId};
 
-use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
     AutoPicks, BurnedSubtitleInfo, BypassRefused, BypassReport, ExportMediaPlan, ExportNote,
@@ -484,9 +483,7 @@ pub(crate) fn timeline(
         family: family.clone(),
         backing: vidcut_render::burn::backing_box(&fonts, t, p.width(), p.height()),
     };
-    let doc = otio::export_drawn(p, sheet_id, name, span, locations, &drawn)?;
-    let text =
-        serde_json::to_string_pretty(&doc).map_err(|e| Error::internal(e.to_string()))? + "\n";
+    let text = otio::export_drawn_text(p, sheet_id, name, span, locations, &drawn)?;
     match format {
         TimelineFormat::Otio => {
             vidcut_interop::write_file(&params.output, text.as_bytes())
@@ -2224,10 +2221,7 @@ fn video_encoder(v: &VideoSettings, available: &Availability) -> PlannedEncoder 
     match vidcut_export::export::encode::resolve_video(v, available) {
         Ok(e) => PlannedEncoder::Ready {
             name: e.name,
-            kind: serde_json::to_value(e.kind)
-                .ok()
-                .and_then(|v| v.as_str().map(String::from))
-                .unwrap_or_default(),
+            kind: e.kind.name().to_string(),
             pixel: vidcut_export::export::encode::pixel_name(e.pixel).to_string(),
             device: e.device,
             options: e.options,
@@ -2413,10 +2407,10 @@ pub(crate) fn availability(refresh: bool) -> Availability {
 
 fn tested_with() -> String {
     format!(
-        "{:?}|{}|{}",
+        "{:?}|{}|{:?}",
         vidcut_media::library_versions(),
         crate::system::version(),
-        serde_json::to_value(crate::system::gpus()).unwrap_or_default(),
+        crate::system::gpus(),
     )
 }
 
@@ -2430,7 +2424,7 @@ pub(crate) fn detected(refresh: bool) -> Availability {
         return a;
     }
     let crashed = vidcut_storage::cache_db::CacheDb::load_encoder_probing()
-        .is_some_and(|pid| !crate::ipc::registry::alive(pid));
+        .is_some_and(|pid| !crate::link::alive(pid));
     if let Err(e) =
         vidcut_storage::cache_db::CacheDb::write_encoder_probing(Some(std::process::id()))
     {
@@ -2513,7 +2507,6 @@ pub(crate) fn encoders_list_answer(
 ) -> vidcut_commands::EncodersListAnswer {
     use std::collections::BTreeMap;
     use vidcut_project::export::{AudioCodec, AudioSettings, VideoCodec, VideoSettings};
-    let key = |v: Value| v.as_str().unwrap_or_default().to_string();
     let video: BTreeMap<String, BTreeMap<String, Option<String>>> = VideoCodec::ALL
         .iter()
         .map(|&codec| {
@@ -2524,10 +2517,13 @@ pub(crate) fn encoders_list_answer(
                     if vidcut_project::export::bitrate_only(codec, encoder) {
                         v.bitrate = Some(20_000_000);
                     }
-                    (key(json!(encoder)), video_unavailable(&v, available, gpu))
+                    (
+                        encoder.name().to_string(),
+                        video_unavailable(&v, available, gpu),
+                    )
                 })
                 .collect();
-            (key(json!(codec)), by_encoder)
+            (codec.name().to_string(), by_encoder)
         })
         .collect();
     let audio: BTreeMap<String, Option<String>> = AudioCodec::ALL
@@ -2543,7 +2539,7 @@ pub(crate) fn encoders_list_answer(
             let why = vidcut_export::export::encode::resolve_audio(&a, 48_000, 2)
                 .err()
                 .map(|e| e.to_string());
-            (key(json!(codec)), why)
+            (codec.name().to_string(), why)
         })
         .collect();
     let encoders = detected
@@ -2882,6 +2878,7 @@ pub(crate) fn still(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vidcut_media::gpus::EncoderStatus;
     use vidcut_project::model::{Clip, Media, Settings};
 

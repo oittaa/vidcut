@@ -5,9 +5,8 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 use vidcut_system::threads::Work;
 
-use serde_json::Value;
 use vidcut_base::{Error, ErrorCode, Result};
-use vidcut_commands::{Envelope, Response};
+use vidcut_commands::{Envelope, ProgressReport, Response};
 
 use super::transport::Stream;
 
@@ -15,7 +14,7 @@ pub(crate) fn call(
     socket: &Path,
     envelope: &Envelope,
     project: Option<&Path>,
-    progress: &mut dyn FnMut(&Value),
+    progress: &mut dyn FnMut(&ProgressReport),
     cancel: Option<&AtomicBool>,
 ) -> Result<Response> {
     call_with_timeout(socket, envelope, project, progress, cancel, None)
@@ -25,7 +24,7 @@ pub(crate) fn call_with_timeout(
     socket: &Path,
     envelope: &Envelope,
     project: Option<&Path>,
-    progress: &mut dyn FnMut(&Value),
+    progress: &mut dyn FnMut(&ProgressReport),
     cancel: Option<&AtomicBool>,
     read_timeout: Option<Duration>,
 ) -> Result<Response> {
@@ -38,8 +37,7 @@ pub(crate) fn call_with_timeout(
             socket.display()
         ))
     })?;
-    let mut line = super::request_json(1, envelope, project)?.to_string();
-    line.push('\n');
+    let line = vidcut_json::ipc_request_line(1, envelope, project)?;
     let lost = |e: std::io::Error| Error::no_instance(format!("lost the vidcut GUI: {e}"));
     let watched = match cancel {
         Some(c) => Some((c, stream.try_clone().map_err(lost)?)),
@@ -90,7 +88,7 @@ pub(crate) fn call_with_timeout(
 fn read_answer(
     mut reader: BufReader<Stream>,
     method: &str,
-    progress: &mut dyn FnMut(&Value),
+    progress: &mut dyn FnMut(&ProgressReport),
 ) -> Result<Response> {
     let lost = |e: std::io::Error| Error::no_instance(format!("lost the vidcut GUI: {e}"));
     let max = super::server::Limits::default().line;
@@ -109,18 +107,11 @@ fn read_answer(
             }
             Err(e) => return Err(lost(e)),
         };
-        let v: Value = serde_json::from_str(&buf)
-            .map_err(|e| Error::internal(format!("bad reply from the vidcut GUI: {e}")))?;
-        if let Some(e) = v.get("error") {
-            return Err(super::error_from_json(e));
+        match vidcut_json::parse_ipc_reply(&buf, method)? {
+            vidcut_json::IpcReply::Error(e) => return Err(e),
+            vidcut_json::IpcReply::Progress(report) => progress(&report),
+            vidcut_json::IpcReply::Ignored => {}
+            vidcut_json::IpcReply::Response(resp) => return Ok(*resp),
         }
-        if v.get("id").is_none() || v["id"].is_null() {
-            if v["method"] == "progress" {
-                progress(&v["params"]);
-            }
-            continue;
-        }
-        return vidcut_json::response_from_ipc_json(method, v["result"].clone())
-            .map_err(|e| Error::internal(format!("bad reply from the vidcut GUI: {e}")));
     }
 }

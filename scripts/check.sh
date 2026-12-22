@@ -220,7 +220,7 @@ dep_err=$(
       may["vidcut-export"] = "base|log|system|project|plan|media|render"
       may["vidcut-analysis"] = "base|log|system|project|plan|media|ai|render"
       may["vidcut-window"] = "base|log|project|settings|commands|bridge"
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|json|edit|bridge|storage|interop|media|plugins|ai|render|play|export|analysis" # json: step 28
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play|export|analysis"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-export"] = no["vidcut-analysis"] = "eframe|egui|clap|toml|cpal"
       no["vidcut-plugins"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
@@ -867,11 +867,11 @@ ipc_value=$(
       printf "%s:%d:%s\n", FILENAME, FNR, $0
     }
     END {
-      if (!seen_answer) printf "crates/vidcut-engine/src/ipc/server.rs: missing fn answer\n"
+      if (!seen_answer) printf "crates/vidcut/src/ipc/server.rs: missing fn answer\n"
       if (!seen_ipc) printf "crates/vidcut-json/src/protocol.rs: missing envelope_from_ipc_line\n"
       if (!seen_rpc) printf "crates/vidcut-json/src/protocol.rs: missing envelope_from_rpc\n"
     }
-  ' crates/vidcut-engine/src/ipc/server.rs crates/vidcut-json/src/protocol.rs
+  ' crates/vidcut/src/ipc/server.rs crates/vidcut-json/src/protocol.rs
 )
 if [[ -n "$ipc_value" ]]; then
   echo "IPC server must not read commands into serde_json::Value:" >&2
@@ -1588,7 +1588,7 @@ file_writes=$(
   grep -E '^crates/.*\.rs$' "$tmp_check/rs_files" \
     | grep -v -E '/(examples|tests|benches)/|/(build|tests|[a-z0-9_]+_tests)\.rs$' \
     | grep -v -E '^crates/(vidcut-storage|vidcut-interop|vidcut-export|vidcut-log|vidcut-system)/' \
-    | grep -v -E '^crates/vidcut-engine/src/ipc/' \
+    | grep -v -E '^crates/vidcut/src/ipc/' \
     | grep -v -E '^crates/vidcut-media/src/decode/braw\.rs$' \
     | grep -v -E '^crates/vidcut-media/src/npy\.rs$' \
     | LC_ALL=C xargs awk '

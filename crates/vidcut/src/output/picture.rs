@@ -1,7 +1,6 @@
-use serde_json::Value;
 use vidcut_commands::{
-    ClipOnTrackAnswer, EffectShownValues, MotionAddAnswer, MotionFindAnswer, MotionTrackAnswer,
-    PictureAnswer, PictureGetAnswer, PluginsListAnswer, PluginsParamsAnswer, Response,
+    EffectShownValues, MotionAddAnswer, MotionFindAnswer, MotionTrackAnswer, PictureAnswer,
+    PictureGetAnswer, PluginsListAnswer, PluginsParamsAnswer, Response,
 };
 use vidcut_project::model::{CompositeMode, Ease, EffectType, PluginFormat};
 use vidcut_project::plugins::PluginStatus;
@@ -49,25 +48,21 @@ pub(super) fn print(method: &str, r: &Response, answer: &PictureAnswer) {
             mutation_header(method, r);
             motion_track(a);
         }
-        PictureAnswer::TitlesAdd(a) => print_json(&titles_add_json(a, r)),
-        other => {
-            print_json(&vidcut_json::answer_to_public_json(
+        PictureAnswer::TitlesAdd(a) => println!(
+            "{}",
+            vidcut_json::pretty_answer_json(
+                &vidcut_commands::Answer::Picture(PictureAnswer::TitlesAdd(*a)),
+                &r.track_names,
+            )
+        ),
+        other => println!(
+            "{}",
+            vidcut_json::pretty_answer_json(
                 &vidcut_commands::Answer::Picture(other.clone()),
                 &r.track_names,
-            ));
-        }
+            )
+        ),
     }
-}
-
-fn titles_add_json(a: &ClipOnTrackAnswer, r: &Response) -> Value {
-    vidcut_json::answer_to_public_json(
-        &vidcut_commands::Answer::Picture(PictureAnswer::TitlesAdd(*a)),
-        &r.track_names,
-    )
-}
-
-fn print_json(v: &Value) {
-    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }
 
 fn mutation_header(method: &str, r: &Response) {
@@ -198,20 +193,16 @@ fn plugins_params(a: &PluginsParamsAnswer) {
     }
 }
 
-fn value_name(v: Value) -> String {
-    v.as_str().unwrap_or_default().to_string()
-}
-
 fn composite_name(m: CompositeMode) -> String {
-    value_name(serde_json::to_value(m).unwrap_or_default())
+    super::value_name(&m)
 }
 
 fn ease_name(e: Ease) -> String {
-    value_name(serde_json::to_value(e).unwrap_or_default())
+    super::value_name(&e)
 }
 
 fn effect_kind_name(k: EffectType) -> String {
-    value_name(serde_json::to_value(k).unwrap_or_default())
+    super::value_name(&k)
 }
 
 fn picture_get(a: &PictureGetAnswer) {
@@ -284,7 +275,7 @@ fn picture_get(a: &PictureGetAnswer) {
 
 macro_rules! enum_str {
     ($v:expr) => {
-        value_name(serde_json::to_value($v).unwrap_or_default())
+        super::value_name(&$v)
     };
 }
 

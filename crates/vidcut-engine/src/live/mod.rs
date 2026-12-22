@@ -32,8 +32,7 @@ use vidcut_commands::{Client, ClientKind, Envelope, Response};
 use vidcut_project::model::{MediaId, SheetId, TimelineId};
 pub use window::for_window;
 
-use crate::ipc;
-use crate::ipc::Instance;
+use crate::link::{self, Instance};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -75,11 +74,11 @@ impl Renderer for HeadlessRenderer {
     fn quit(&self) {}
 }
 
-pub(crate) fn playback_files_from_disk() -> Result<vidcut_settings::preferences::PlaybackFiles> {
+pub fn playback_files_from_disk() -> Result<vidcut_settings::preferences::PlaybackFiles> {
     owners::settings::SettingsOwner::playback_files_from_disk()
 }
 
-pub(crate) fn run_headless(
+pub fn run_headless(
     project: Option<&std::path::Path>,
     envelope: Envelope,
     cancel: &Arc<AtomicBool>,
@@ -353,7 +352,7 @@ impl Live {
             reply(Some(a.reply), a.result);
         }
         if let Some(i) = &self.instance {
-            ipc::registry::unregister(i);
+            link::unregister(i);
         }
     }
 
@@ -862,7 +861,7 @@ impl Live {
         if let Some(i) = &self.instance {
             let mut i = i.clone();
             i.project = self.open_path();
-            if let Err(e) = ipc::registry::register(&i) {
+            if let Err(e) = link::register(&i) {
                 vidcut_log::warn!("can't register this instance: {e}");
             }
         }

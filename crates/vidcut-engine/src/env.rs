@@ -3157,21 +3157,16 @@ pub(crate) fn fetch_sync_need(
             base,
             as_compound_name,
         } => {
-            let res = serde_json::from_str::<serde_json::Value>(&text)
-                .map_err(|e| Error::usage(format!("not an OTIO (JSON) file: {e}")))
-                .and_then(|doc| {
-                    let doc = match &as_compound_name {
-                        Some(name) => vidcut_interop::otio::as_compound(&doc, name)?,
-                        None => doc,
-                    };
-                    vidcut_interop::otio::import(&doc, base.as_deref())
-                });
+            let res = match &as_compound_name {
+                Some(name) => {
+                    vidcut_interop::otio::import_as_compound_text(&text, name, base.as_deref())
+                }
+                None => vidcut_interop::otio::import_text(&text, base.as_deref()),
+            };
             known.parsed_otio.push((text, base, as_compound_name, res));
         }
         Need::ParseOtioHoldsProject { text } => {
-            let ok = serde_json::from_str::<serde_json::Value>(&text)
-                .ok()
-                .is_some_and(|doc| vidcut_interop::otio::holds_project(&doc));
+            let ok = vidcut_interop::otio::holds_project_text(&text);
             known.otio_holds_project.insert(text, ok);
         }
         Need::ParseCompoundStack {
@@ -3185,7 +3180,7 @@ pub(crate) fn fetch_sync_need(
         }
         Need::CompoundKind { kept } => {
             let k = vidcut_project::model::Compound {
-                id: serde_json::from_value(serde_json::json!("t1")).unwrap(),
+                id: vidcut_project::model::NextIds::first().alloc_timeline(),
                 name: String::new(),
                 bin: String::new(),
                 removed: false,
@@ -3207,9 +3202,7 @@ pub(crate) fn fetch_sync_need(
             known.compound_kinds.insert(kept, s);
         }
         Need::ParseEditorTitle { kept, height } => {
-            let t = serde_json::from_str::<serde_json::Value>(kept.as_str())
-                .ok()
-                .and_then(|v| vidcut_interop::otio::titles::from_editor(&v, height));
+            let t = vidcut_interop::otio::titles::from_editor_text(kept.as_str(), height);
             known.editor_titles.push((kept, height, t));
         }
         Need::ParseSubtitles { bytes, path } => {

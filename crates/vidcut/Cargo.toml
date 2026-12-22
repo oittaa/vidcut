@@ -21,8 +21,8 @@ vidcut-bridge.workspace = true
 vidcut-engine.workspace = true
 vidcut-window.workspace = true
 vidcut-storage.workspace = true
-vidcut-media.workspace = true
-serde_json.workspace = true
+rmp-serde.workspace = true
+serde.workspace = true
 ctrlc.workspace = true
 clap.workspace = true
 eframe.workspace = true
@@ -33,11 +33,16 @@ shlex.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 vidcut-plan.workspace = true
 vidcut-edit.workspace = true
 vidcut-render.workspace = true
 vidcut-play.workspace = true
+vidcut-media.workspace = true
+serde_json.workspace = true
 anyhow.workspace = true
 egui.workspace = true
 tracing.workspace = true

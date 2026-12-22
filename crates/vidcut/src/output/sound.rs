@@ -17,11 +17,10 @@ pub(super) fn print(r: &Response, answer: &SoundAnswer) {
         }
         other => println!(
             "{}",
-            serde_json::to_string_pretty(&vidcut_json::answer_to_public_json(
+            vidcut_json::pretty_answer_json(
                 &vidcut_commands::Answer::Sound(other.clone()),
                 &r.track_names
-            ))
-            .unwrap_or_default()
+            )
         ),
     }
 }

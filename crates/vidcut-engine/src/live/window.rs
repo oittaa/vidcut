@@ -5,7 +5,7 @@ use vidcut_bridge::{Engine, Start, Started};
 
 use super::draw::Viewer;
 use super::{Config, Origin, start};
-use crate::ipc;
+use crate::link;
 
 pub fn for_window(project: Option<PathBuf>) -> Start {
     let bridge_prefs = crate::system::SharedPrefs::default();
@@ -14,7 +14,7 @@ pub fn for_window(project: Option<PathBuf>) -> Start {
     crate::answers::ready_with(bridge_prefs.clone(), caches.clone(), live_plugins.clone());
     Box::new(move |card, wake, renderer| {
         let viewer = Viewer::start(card, wake.clone(), caches.render.clone());
-        let socket = ipc::registry::socket_path(std::process::id());
+        let socket = link::socket_path(std::process::id());
         let create = project.as_ref().is_some_and(|p| !p.exists());
         let (engine, session) = start(Config {
             project,
@@ -30,7 +30,7 @@ pub fn for_window(project: Option<PathBuf>) -> Start {
             live_plugins: Some(live_plugins),
         });
         let asked = engine.clone();
-        let served = ipc::server::start(
+        let served = link::serve(
             &socket,
             Arc::new(move |envelope, project, progress| {
                 asked.call(envelope, Origin::Ipc, project, progress)

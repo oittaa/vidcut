@@ -62,11 +62,10 @@ pub(super) fn print(method: &str, r: &Response, answer: &ExportAnswer) {
         }
         ExportAnswer::RenderList(_) | ExportAnswer::RenderStart(_) => println!(
             "{}",
-            serde_json::to_string_pretty(&vidcut_json::answer_to_public_json(
+            vidcut_json::pretty_answer_json(
                 &vidcut_commands::Answer::Export(answer.clone()),
                 &r.track_names
-            ))
-            .unwrap_or_default()
+            )
         ),
         ExportAnswer::JobsList(jobs) => {
             if jobs.is_empty() {
@@ -176,10 +175,7 @@ fn encoder_summary(enc: Option<&PlannedEncoder>) -> String {
 
 fn audio_codec(settings: &vidcut_project::export::ExportSettings) -> String {
     match settings.audio.as_ref() {
-        Some(a) => serde_json::to_value(a.codec)
-            .ok()
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_else(|| "none".into()),
+        Some(a) => a.codec.name().to_string(),
         None => "none".into(),
     }
 }

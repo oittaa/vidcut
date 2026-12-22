@@ -1,14 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Instance {
-    pub pid: u32,
-    pub socket: PathBuf,
-    pub project: Option<PathBuf>,
-    pub version: String,
-}
+pub use vidcut_engine::link::Instance;
 
 pub(crate) fn dir() -> PathBuf {
     super::runtime_dir().join("instances")
@@ -28,15 +20,15 @@ pub(crate) fn socket_path(pid: u32) -> PathBuf {
 }
 
 fn entry_path(pid: u32) -> PathBuf {
-    dir().join(format!("{pid}.json"))
+    dir().join(format!("{pid}.msgpack"))
 }
 
 pub(crate) fn register(instance: &Instance) -> std::io::Result<()> {
     let dir = dir();
     super::private_dir(&dir)?;
     let path = entry_path(instance.pid);
-    let json = serde_json::to_string_pretty(instance).map_err(std::io::Error::other)?;
-    vidcut_system::temp::write(&path, json.as_bytes())
+    let bytes = rmp_serde::to_vec_named(instance).map_err(std::io::Error::other)?;
+    vidcut_system::temp::write(&path, &bytes)
 }
 
 pub(crate) fn unregister(instance: &Instance) {
@@ -82,7 +74,7 @@ pub(crate) fn alive(pid: u32) -> bool {
 }
 
 fn read(path: &Path) -> Option<Instance> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    rmp_serde::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 pub fn list() -> Vec<Instance> {
@@ -92,7 +84,7 @@ pub fn list() -> Vec<Instance> {
     let mut out = Vec::new();
     for e in entries.flatten() {
         let path = e.path();
-        if path.extension().is_none_or(|x| x != "json") {
+        if path.extension().is_none_or(|x| x != "msgpack") {
             continue;
         }
         match read(&path) {

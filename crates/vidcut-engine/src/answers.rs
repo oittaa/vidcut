@@ -11,8 +11,6 @@ use std::path::Path;
 use vidcut_project::folder::Folder;
 use vidcut_project::generators::Pattern;
 
-use serde_json::Value;
-
 use vidcut_base::{Error, Result};
 use vidcut_commands::{GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request};
 use vidcut_edit::editor;
@@ -159,13 +157,9 @@ impl Edits for Answers {
     fn otio_file(&self, path: &Path) -> Result<OtioFile> {
         let file = AvEnv::with_prefs(self.prefs.current(), self.caches.clone())
             .open_timeline(path, None, false)?;
-        let name = path.file_name().unwrap_or_default().display();
-        let doc: Value = serde_json::from_str(&file.text)
-            .map_err(|e| Error::invalid(format!("{name} isn't an OTIO file: {e}")))?;
-        Ok(OtioFile {
-            fps: vidcut_interop::otio::import(&doc, None)?.fps,
-            ours: vidcut_interop::otio::holds_project(&doc),
-        })
+        let name = path.file_name().unwrap_or_default().display().to_string();
+        let (fps, ours) = vidcut_interop::otio::import_file_text(&name, &file.text)?;
+        Ok(OtioFile { fps, ours })
     }
 
     fn subtitle_file(&self, path: &Path) -> Result<vidcut_project::subtitles::Read> {

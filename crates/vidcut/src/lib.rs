@@ -1,6 +1,7 @@
 #![recursion_limit = "256"]
 
 pub mod cli;
+pub mod ipc;
 pub mod mcp;
 pub mod output;
 
@@ -14,6 +15,7 @@ static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub fn ready() {
     vidcut_engine::ready();
+    vidcut_engine::link::install(ipc::link());
     system::run_by(Program {
         build: env!("VIDCUT_BUILD"),
         command_line: cli::command_line,

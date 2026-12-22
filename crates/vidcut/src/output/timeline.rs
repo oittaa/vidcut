@@ -95,11 +95,10 @@ pub(super) fn print(method: &str, r: &Response, answer: &TimelineAnswer) {
         | TimelineAnswer::TapeMarksClear
         | TimelineAnswer::Index(_) => println!(
             "{}",
-            serde_json::to_string_pretty(&vidcut_json::answer_to_public_json(
+            vidcut_json::pretty_answer_json(
                 &vidcut_commands::Answer::Timeline(answer.clone()),
                 &r.track_names
-            ))
-            .unwrap_or_default()
+            )
         ),
     }
 }
@@ -203,10 +202,7 @@ fn track_list(tracks: &[ListedTrack], names: &TrackNames) {
 }
 
 fn format_name(f: TrackFormat) -> String {
-    serde_json::to_value(f)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_default()
+    super::value_name(&f)
 }
 
 fn markers_list(a: &MarkersListAnswer, names: &TrackNames) {
@@ -368,7 +364,7 @@ fn timeline_get(a: &TimelineGetAnswer, names: &TrackNames) {
         "duration {} ({} frames at {} fps)",
         a.duration_tc,
         a.duration,
-        rate(&serde_json::Value::String(a.fps.clone()))
+        rate(&a.fps)
     );
     for track in &a.tracks {
         println!("{}", names.track_name(track.id));
@@ -476,10 +472,7 @@ fn edit_point(e: Option<SelectedEdit>, names: &TrackNames) -> String {
             "{} {} {}",
             e.at,
             names.track_name(e.track),
-            serde_json::to_value(e.side)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))
-                .unwrap_or_default()
+            super::value_name(&e.side)
         ),
     }
 }
