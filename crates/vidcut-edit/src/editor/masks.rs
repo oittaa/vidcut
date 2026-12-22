@@ -331,6 +331,9 @@ pub fn masked(p: &Project, sheet_id: &SheetId) -> bool {
 }
 
 pub fn finished(mut p: Arc<Project>) -> Arc<Project> {
+    if !masked(&p, &p.open_sheet()) {
+        return p;
+    }
     for _ in 0..=p.compounds.len() {
         let inside = played_compounds(&p, &p.open_sheet());
         let compounds = inside

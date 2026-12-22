@@ -127,7 +127,8 @@ impl<T> Index<usize> for Pages<T> {
 
 impl<T: PartialEq> PartialEq for Pages<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.same(other) || self.len() == other.len() && self.iter().eq(other.iter())
+        let mut places = 0..self.len().max(other.len());
+        self.same(other) || places.all(|at| self.get(at) == other.get(at))
     }
 }
 
