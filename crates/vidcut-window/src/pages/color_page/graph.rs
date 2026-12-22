@@ -370,6 +370,18 @@ pub(crate) fn node_menu(
         add_menu(ui, (d, shared, keys), &mut pick);
     }
     let delete = || egui::Button::new("Delete Node").shortcut_text(key(Action::DeleteNode));
+    let lock = || egui::Button::selectable(d.locked, "Lock Node");
+    let disable = || egui::Button::selectable(!d.on, "Disable Node");
+    let label = || egui::Button::new("Node Label");
+    let extract = |ui: &mut Ui, pick: &mut dyn FnMut(&mut Ui, bool, egui::Button, NodeAct)| {
+        let free = d.inputs.iter().all(Option::is_none);
+        pick(
+            ui,
+            !free,
+            egui::Button::new("Extract Node"),
+            NodeAct::Extract,
+        );
+    };
     let (morph, to) = match &d.tool {
         GradeTool::Corrector(_) => {
             pick(
@@ -386,22 +398,14 @@ pub(crate) fn node_menu(
                     NodeAct::RemoveEffect,
                 );
             }
-            pick(ui, true, egui::Button::new("Node Label"), NodeAct::Label);
-            let lock = egui::Button::selectable(d.locked, "Lock Node");
-            pick(ui, true, lock, NodeAct::Lock);
+            pick(ui, true, label(), NodeAct::Label);
+            pick(ui, true, lock(), NodeAct::Lock);
             add_menu(ui, (d, shared, keys), &mut pick);
             if let Some(list) = shared {
                 shared_menu(ui, (d, list, group), &mut pick);
             }
-            let off = egui::Button::selectable(!d.on, "Disable Node");
-            pick(ui, true, off, NodeAct::Toggle);
-            let free = d.inputs.iter().all(Option::is_none);
-            pick(
-                ui,
-                !free,
-                egui::Button::new("Extract Node"),
-                NodeAct::Extract,
-            );
+            pick(ui, true, disable(), NodeAct::Toggle);
+            extract(ui, &mut pick);
             pick(ui, true, delete(), NodeAct::Delete);
             if let Some(list) = mattes {
                 matte_menu(ui, ("Add Matte", None), list, &mut pick, NodeAct::AddMatte);
@@ -409,9 +413,8 @@ pub(crate) fn node_menu(
             return;
         }
         GradeTool::Matte(m) => {
-            pick(ui, true, egui::Button::new("Node Label"), NodeAct::Label);
-            let lock = egui::Button::selectable(d.locked, "Lock Node");
-            pick(ui, true, lock, NodeAct::Lock);
+            pick(ui, true, label(), NodeAct::Label);
+            pick(ui, true, lock(), NodeAct::Lock);
             add_menu(ui, (d, shared, keys), &mut pick);
             pick(ui, true, delete(), NodeAct::Delete);
             let lum = egui::Button::selectable(m.lum, "Use Lum for Alpha Output");
@@ -429,8 +432,7 @@ pub(crate) fn node_menu(
             return;
         }
         GradeTool::KeyMixer { .. } => {
-            let lock = egui::Button::selectable(d.locked, "Lock Node");
-            pick(ui, true, lock, NodeAct::Lock);
+            pick(ui, true, lock(), NodeAct::Lock);
             pick(ui, true, delete(), NodeAct::Delete);
             let more = egui::Button::new("Add One Input");
             pick(ui, true, more, NodeAct::AddInput);
@@ -439,33 +441,23 @@ pub(crate) fn node_menu(
             return;
         }
         GradeTool::Splitter | GradeTool::Combiner => {
-            let lock = egui::Button::selectable(d.locked, "Lock Node");
-            pick(ui, true, lock, NodeAct::Lock);
+            pick(ui, true, lock(), NodeAct::Lock);
             pick(ui, true, delete(), NodeAct::Delete);
             return;
         }
         GradeTool::Compound { .. } => {
-            pick(ui, true, egui::Button::new("Node Label"), NodeAct::Label);
-            let lock = egui::Button::selectable(d.locked, "Lock Node");
-            pick(ui, true, lock, NodeAct::Lock);
+            pick(ui, true, label(), NodeAct::Label);
+            pick(ui, true, lock(), NodeAct::Lock);
             add_menu(ui, (d, shared, keys), &mut pick);
-            let off = egui::Button::selectable(!d.on, "Disable Node");
-            pick(ui, true, off, NodeAct::Toggle);
-            let free = d.inputs.iter().all(Option::is_none);
-            pick(
-                ui,
-                !free,
-                egui::Button::new("Extract Node"),
-                NodeAct::Extract,
-            );
+            pick(ui, true, disable(), NodeAct::Toggle);
+            extract(ui, &mut pick);
             pick(ui, true, delete(), NodeAct::Delete);
             return;
         }
         GradeTool::ParallelMixer => ("Morph Into Layer Mixer Node", GradeMixer::LayerMixer),
         GradeTool::LayerMixer { .. } => ("Morph Into Parallel Node", GradeMixer::ParallelMixer),
     };
-    let lock = egui::Button::selectable(d.locked, "Lock Node");
-    pick(ui, true, lock, NodeAct::Lock);
+    pick(ui, true, lock(), NodeAct::Lock);
     pick(ui, true, delete(), NodeAct::Delete);
     pick(
         ui,
