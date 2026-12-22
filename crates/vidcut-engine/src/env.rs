@@ -669,38 +669,67 @@ impl AvEnv {
 }
 
 fn loud_key(plan: &RenderPlan) -> String {
-    let bytes = serde_json::to_vec(&serde_json::json!({
-        "audio": plan.audio,
-        "ducking": plan.ducking,
-        "strips": plan.strips,
-        "buses": plan.buses,
-        "bus": plan.bus,
-        "frames": plan.frames,
-        "fps": plan.fps,
-        "sample_rate": plan.sample_rate,
-        "channels": plan.channels,
-    }))
+    #[derive(serde::Serialize)]
+    struct Key<'a> {
+        audio: &'a [Vec<vidcut_plan::render::AudioPiece>],
+        ducking: &'a [vidcut_plan::render::Ducking],
+        strips: &'a [vidcut_plan::render::Strip],
+        buses: &'a [vidcut_plan::render::BusMix],
+        bus: usize,
+        frames: i64,
+        fps: Rational,
+        sample_rate: u32,
+        channels: u16,
+    }
+    let bytes = rmp_serde::to_vec_named(&Key {
+        audio: &plan.audio,
+        ducking: &plan.ducking,
+        strips: &plan.strips,
+        buses: &plan.buses,
+        bus: plan.bus,
+        frames: plan.frames,
+        fps: plan.fps,
+        sample_rate: plan.sample_rate,
+        channels: plan.channels,
+    })
     .unwrap_or_default();
     vidcut_project::fingerprint::digest(&bytes)
 }
 
 fn heard_key(plan: &RenderPlan, asked: &Asked) -> String {
-    let bytes = serde_json::to_vec(&serde_json::json!({
-        "audio": plan.audio,
-        "strips": plan.strips,
-        "frames": plan.frames,
-        "fps": plan.fps,
-        "model": asked.model,
-        "model_file": asked.model_file,
-        "vad_file": asked.vad_file,
-        "language": asked.language,
-        "find": asked.find.unwrap_or_default(),
-        "sound_db": asked.level(),
-        "speakers": asked.speakers,
-        "speaker_model": asked.speaker_model,
-        "xai": asked.xai,
-        "google": asked.google,
-    }))
+    #[derive(serde::Serialize)]
+    struct Key<'a> {
+        audio: &'a [Vec<vidcut_plan::render::AudioPiece>],
+        strips: &'a [vidcut_plan::render::Strip],
+        frames: i64,
+        fps: Rational,
+        model: &'a vidcut_project::speech::SpeechModel,
+        model_file: &'a Option<std::path::PathBuf>,
+        vad_file: &'a Option<std::path::PathBuf>,
+        language: &'a Option<String>,
+        find: vidcut_project::speech::FindSpeech,
+        sound_db: Option<f64>,
+        speakers: bool,
+        speaker_model: &'a vidcut_project::speech::SpeakerModel,
+        xai: &'a Option<vidcut_project::speech::XaiOptions>,
+        google: &'a Option<vidcut_project::speech::GoogleOptions>,
+    }
+    let bytes = rmp_serde::to_vec_named(&Key {
+        audio: &plan.audio,
+        strips: &plan.strips,
+        frames: plan.frames,
+        fps: plan.fps,
+        model: &asked.model,
+        model_file: &asked.model_file,
+        vad_file: &asked.vad_file,
+        language: &asked.language,
+        find: asked.find.unwrap_or_default(),
+        sound_db: asked.level(),
+        speakers: asked.speakers,
+        speaker_model: &asked.speaker_model,
+        xai: &asked.xai,
+        google: &asked.google,
+    })
     .unwrap_or_default();
     vidcut_project::fingerprint::digest(&bytes)
 }
@@ -812,7 +841,7 @@ fn kept_transcripts(origin: &Origin, stream: u32) -> Vec<Kept> {
             let key = e.name.strip_prefix(&prefix)?.to_string();
             let modified = e.modified?;
             let bytes = cache::analysis::read_named(&e.name)?;
-            let speech = serde_json::from_slice::<Speech>(origin.check(&bytes)?).ok()?;
+            let speech = rmp_serde::from_slice::<Speech>(origin.check(&bytes)?).ok()?;
             let made = modified.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
             let speech = Arc::new(speech);
             Some((modified, Kept { key, made, speech }))
@@ -1629,8 +1658,9 @@ impl AvEnv {
             return Ok(Default::default());
         }
         let sha = &vidcut_project::catalog::WESPEAKER_ONNX.sha256[..8];
-        let digest =
-            vidcut_project::fingerprint::digest(&serde_json::to_vec(&spans).unwrap_or_default());
+        let digest = vidcut_project::fingerprint::digest(
+            &rmp_serde::to_vec_named(&spans).unwrap_or_default(),
+        );
         let tag = format!("voices-{stream}-{sha}-{}", &digest[..16]);
         let key = analysis_file(media, &tag);
         let mem_key = format!("{}-{tag}", key.1.name);
@@ -1645,7 +1675,7 @@ impl AvEnv {
             return Ok(cached);
         }
         if let Some(cached) = on_disk(&key, |raw| {
-            serde_json::from_slice::<crate::caches::VoiceSigs>(raw).ok()
+            rmp_serde::from_slice::<crate::caches::VoiceSigs>(raw).ok()
         }) {
             self.caches
                 .voice_sigs
@@ -1676,7 +1706,7 @@ impl AvEnv {
             download,
         )
         .map_err(av_error)?;
-        if let Ok(raw) = serde_json::to_vec(&extracted) {
+        if let Ok(raw) = rmp_serde::to_vec_named(&extracted) {
             let _ = cache::analysis::write(&key.1, &key.0, &key.1.stamp(&raw));
         }
         self.caches
@@ -3821,7 +3851,7 @@ fn keep_transcript(
     vidcut_project::transcript::spoken(&speech).map_err(Error::invalid)?;
     let origin = fingerprint::media_origin(media);
     let ext = transcript_ext(stream, &vidcut_edit::transcripts::key(&speech));
-    let bytes = serde_json::to_vec(&*speech).map_err(|e| Error::internal(e.to_string()))?;
+    let bytes = rmp_serde::to_vec_named(&*speech).map_err(|e| Error::internal(e.to_string()))?;
     cache::analysis::write(&origin, &ext, &origin.stamp(&bytes))
         .map_err(|e| Error::media(format!("{}.{ext}: {e}", origin.name)))?;
     memos

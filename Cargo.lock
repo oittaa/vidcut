@@ -5512,6 +5512,7 @@ name = "vidcut-edit"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "rmp-serde",
  "schemars",
  "serde",
  "serde_json",
@@ -5535,6 +5536,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "pollster",
  "profiling",
+ "rmp-serde",
  "serde",
  "serde_json",
  "tempfile",
@@ -5626,6 +5628,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "objc2-video-toolbox",
  "pollster",
+ "rmp-serde",
  "serde",
  "serde_json",
  "sha2",
@@ -5644,6 +5647,7 @@ dependencies = [
 name = "vidcut-plan"
 version = "0.1.0"
 dependencies = [
+ "rmp-serde",
  "schemars",
  "serde",
  "serde_json",
@@ -5783,6 +5787,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "profiling",
  "rfd",
+ "rmp-serde",
  "serde",
  "serde_json",
  "shadcn-egui-core",

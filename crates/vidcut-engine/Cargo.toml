@@ -39,6 +39,7 @@ vidcut-export.workspace = true
 vidcut-analysis.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+rmp-serde.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 profiling.workspace = true

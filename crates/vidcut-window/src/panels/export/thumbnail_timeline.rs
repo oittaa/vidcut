@@ -149,7 +149,7 @@ fn draw_clip_number(ui: &mut egui::Ui, number: usize, outline: NumberOutline) {
 fn look(p: &Project, settings: &[u8], c: Timed<&Clip>, m: Option<&Media>) -> String {
     let mut bytes = settings.to_vec();
     let group = c.color_group.and_then(|g| p.color_group(g));
-    bytes.extend(serde_json::to_vec(&(c, m, group)).unwrap_or_default());
+    bytes.extend(rmp_serde::to_vec_named(&(c, m, group)).unwrap_or_default());
     if let Some(m) = m {
         let lut = m
             .input_lut_in(&p.settings)
@@ -173,7 +173,7 @@ fn thumbs(
     let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| filtered && !f.is_all());
     let clips = clip_filter::strip_at(p, sheet_id, filter, now);
     let expires = filter.and_then(|f| clip_filter::next_expiry(p, sheet_id, f, now));
-    let settings = serde_json::to_vec(&p.settings).unwrap_or_default();
+    let settings = rmp_serde::to_vec_named(&p.settings).unwrap_or_default();
     let list = (clips.into_iter().enumerate())
         .map(|(i, (t, c))| {
             let media = p.clip_media(&c);

@@ -461,7 +461,7 @@ fn plained(
         comp_names: Vec::new(),
     };
     plain(&mut piece, &mut how, one);
-    serde_json::to_vec(&(piece, how.file_names, how.comp_names)).unwrap_or_default()
+    rmp_serde::to_vec_named(&(piece, how.file_names, how.comp_names)).unwrap_or_default()
 }
 
 struct Plain<'a> {

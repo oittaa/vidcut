@@ -986,6 +986,13 @@ files = [
     "crates/vidcut-edit/src/editor/edit_cmd.rs",
     "crates/vidcut-edit/src/editor/picture.rs",
     "crates/vidcut-edit/src/editor/resolve.rs",
+    "crates/vidcut-edit/src/editor/masks.rs",
+    "crates/vidcut-window/src/panels/library/title_browser.rs",
+    "crates/vidcut-window/src/controls/look_tiles.rs",
+    "crates/vidcut-window/src/panels/export/thumbnail_timeline.rs",
+    "crates/vidcut-plan/src/render/plan.rs",
+    "crates/vidcut-plan/src/render_cache.rs",
+    "crates/vidcut-media/src/decode.rs",
 ]
 
 def strip_cfg_test(s: str) -> str:

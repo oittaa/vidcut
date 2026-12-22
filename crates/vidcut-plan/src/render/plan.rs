@@ -228,7 +228,7 @@ impl RenderPlan {
     /// The name of what the plan makes, for a cache. It changes with each
     /// setting and with each file that was saved again.
     pub fn digest(&self, lut_stamps: &BTreeMap<PathBuf, String>) -> Result<String> {
-        let bytes = serde_json::to_vec(&(self, lut_stamps))
+        let bytes = rmp_serde::to_vec_named(&(self, lut_stamps))
             .map_err(|e| Error::internal(format!("the render plan: {e}")))?;
         Ok(vidcut_project::fingerprint::digest(&bytes))
     }
