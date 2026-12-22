@@ -104,24 +104,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &TimelineAnswer) {
 }
 
 fn mutation_ok(method: &str, r: &Response) {
-    if r.dry_run {
-        println!(
-            "dry run: {method} would make these changes (project stays at rev {})",
-            r.rev
-        );
-    } else {
-        println!("ok {method} (rev {})", r.rev);
-    }
-    for (label, ids) in [
-        ("created", &r.changes.created),
-        ("modified", &r.changes.modified),
-        ("deleted", &r.changes.deleted),
-    ] {
-        if !ids.is_empty() {
-            let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
-            println!("  {label:<9}{}", ids.join(" "));
-        }
-    }
+    super::print_mutation_header(method, r);
 }
 
 fn multicam_clip(method: &str, r: &Response, a: &MulticamClipAnswer) {

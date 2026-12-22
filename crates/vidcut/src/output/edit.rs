@@ -80,24 +80,7 @@ fn breadcrumb_name(b: &BreadcrumbAnswer) -> &str {
 }
 
 fn print_mutation(method: &str, r: &Response, answer: &EditAnswer) {
-    if r.dry_run {
-        println!(
-            "dry run: {method} would make these changes (project stays at rev {})",
-            r.rev
-        );
-    } else {
-        println!("ok {method} (rev {})", r.rev);
-    }
-    for (label, ids) in [
-        ("created", &r.changes.created),
-        ("modified", &r.changes.modified),
-        ("deleted", &r.changes.deleted),
-    ] {
-        if !ids.is_empty() {
-            let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
-            println!("  {label:<9}{}", ids.join(" "));
-        }
-    }
+    super::print_mutation_header(method, r);
     match answer {
         EditAnswer::EditFlattenLayers(a) => {
             let names: Vec<String> = a
