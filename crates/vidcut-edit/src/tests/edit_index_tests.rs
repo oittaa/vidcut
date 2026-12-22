@@ -821,7 +821,7 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     let mut ed = vidcut_edit::Editor::new(p, Default::default());
     let run = |ed: &mut vidcut_edit::Editor, r: Value| {
         ed.apply(
-            vidcut_commands::Envelope::from_json(r).unwrap(),
+            vidcut_json::envelope_from_json(r).unwrap(),
             &f.env.settings(),
             None,
             0,
@@ -829,19 +829,21 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
         )
         .unwrap()
     };
-    let id = run(
+    let add_resp = run(
         &mut ed,
         req(
             "markers.add",
             json!({ "clip": layered_id, "at": "15f", "name": "LayerMark" }),
         ),
-    )
-    .result_public_json()["marker"]
+    );
+    let id = vidcut_json::response_result_public_json(&add_resp)["marker"]
         .as_str()
         .unwrap()
         .to_string();
-    let listed =
-        run(&mut ed, req("markers.list", json!({ "clip": layered_id }))).result_public_json();
+    let listed = vidcut_json::response_result_public_json(&run(
+        &mut ed,
+        req("markers.list", json!({ "clip": layered_id })),
+    ));
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["name"], "LayerMark");
     assert!(vidcut_edit::validate::violations(ed.project(), &ed.project().open_sheet()).is_empty());

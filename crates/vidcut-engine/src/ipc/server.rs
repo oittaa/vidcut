@@ -135,7 +135,8 @@ fn write_result(writer: &mut Stream, id: &str, response: &Response) -> std::io::
     line.extend_from_slice(br#"{"id":"#);
     line.extend_from_slice(id.as_bytes());
     line.extend_from_slice(br#","jsonrpc":"2.0","result":"#);
-    serde_json::to_writer(&mut line, &response.to_ipc_json()).map_err(std::io::Error::other)?;
+    serde_json::to_writer(&mut line, &vidcut_json::response_to_ipc_json(&response))
+        .map_err(std::io::Error::other)?;
     line.push(b'}');
     write_line(writer, line)
 }
@@ -195,7 +196,7 @@ fn answer<'a>(
     handler: &Handler,
     writer: &mut Stream,
 ) -> (&'a str, Result<Response>) {
-    let (id, project, envelope) = Envelope::from_ipc_line(line);
+    let (id, project, envelope) = vidcut_json::envelope_from_ipc_line(line);
     let envelope = match envelope {
         Ok(e) => e,
         Err(e) => return (id, Err(e)),

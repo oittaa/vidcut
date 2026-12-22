@@ -1161,7 +1161,7 @@ impl JobsOwner {
         }
         exp.render.pause();
         j.pause();
-        Ok(j.report())
+        Ok(crate::live::helpers::job_report(j))
     }
 
     pub(in crate::live) fn resume(&mut self, id: JobId) -> Result<JobReport> {
@@ -1182,7 +1182,7 @@ impl JobsOwner {
         }
         exp.render.resume();
         j.resume();
-        Ok(j.report())
+        Ok(crate::live::helpers::job_report(j))
     }
 
     pub(in crate::live) fn rewind_target(&self, id: JobId) -> Result<RewindTarget> {
@@ -1232,7 +1232,7 @@ impl JobsOwner {
         let _ = exp.rewind_tx.send(snapshot);
         exp.render.request_rewind(target_j);
         j.resume();
-        Ok(j.report())
+        Ok(crate::live::helpers::job_report(j))
     }
 
     pub(in crate::live) fn end_job(&mut self, id: JobId, result: &Result<Response>) -> EndedJob {
@@ -1267,14 +1267,17 @@ impl JobsOwner {
     }
 
     pub(in crate::live) fn reports(&self) -> Vec<JobReport> {
-        self.jobs.iter().map(JobInfo::report).collect()
+        self.jobs
+            .iter()
+            .map(crate::live::helpers::job_report)
+            .collect()
     }
 
     pub(in crate::live) fn report(&self, id: JobId) -> Result<JobReport> {
         self.jobs
             .iter()
             .find(|j| j.id == id)
-            .map(JobInfo::report)
+            .map(crate::live::helpers::job_report)
             .ok_or_else(|| Error::not_found(format!("no job {id}")))
     }
 

@@ -29,7 +29,10 @@ pub(super) fn print(method: &str, r: &Response, answer: &ColorAnswer) {
         | ColorAnswer::GalleryMemoryCopy
         | ColorAnswer::GalleryMemoryToStill { .. }
         | ColorAnswer::GalleryMemoryClear => {
-            pretty(&answer.to_public_json());
+            pretty(&vidcut_json::answer_to_public_json(
+                &vidcut_commands::Answer::Color(answer.clone()),
+                &vidcut_commands::TrackNames::default(),
+            ));
         }
         ColorAnswer::GradeAdd { node } => {
             print_mutation_header(method, r);

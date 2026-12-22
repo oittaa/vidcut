@@ -1121,9 +1121,10 @@ mod tests {
         let open = opened(dir.path());
         let env = crate::env::AvEnv::for_project(open.store.path(), Arc::default(), Arc::default());
         let ext = Store::open(open.store.path()).unwrap();
-        let add_b =
-            Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "b"}}))
-                .unwrap();
+        let add_b = vidcut_json::envelope_from_json(
+            serde_json::json!({"method": "bins.add", "params": {"path": "b"}}),
+        )
+        .unwrap();
         let settings = env.settings_for(&add_b.request);
         let err = crate::project_file::transact(&ext, |ed| {
             crate::env::apply_sync(ed, add_b, &settings, &env, None)
@@ -1139,9 +1140,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut open = opened(dir.path());
         let env = crate::env::AvEnv::for_project(open.store.path(), Arc::default(), Arc::default());
-        let add =
-            Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "a"}}))
-                .unwrap();
+        let add = vidcut_json::envelope_from_json(
+            serde_json::json!({"method": "bins.add", "params": {"path": "a"}}),
+        )
+        .unwrap();
         let settings = env.settings_for(&add.request);
         open.apply(add, &settings, &env, None).0.unwrap();
         let _ = open.steps().unwrap();

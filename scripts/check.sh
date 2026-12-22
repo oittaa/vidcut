@@ -206,6 +206,7 @@ dep_err=$(
       may["vidcut-settings"] = "base|log|project"
       may["vidcut-plan"] = "base|log|project"
       may["vidcut-commands"] = "base|log|project|settings"
+      may["vidcut-json"] = "base|log|project|settings|commands"
       may["vidcut-edit"] = "base|log|project|settings|commands"
       may["vidcut-interop"] = "base|log|system|project"
       may["vidcut-bridge"] = "base|log|project|settings|commands"
@@ -219,7 +220,7 @@ dep_err=$(
       may["vidcut-export"] = "base|log|system|project|plan|media|render"
       may["vidcut-analysis"] = "base|log|system|project|plan|media|ai|render"
       may["vidcut-window"] = "base|log|project|settings|commands|bridge"
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play|export|analysis"
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|json|edit|bridge|storage|interop|media|plugins|ai|render|play|export|analysis" # json: step 28
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-export"] = no["vidcut-analysis"] = "eframe|egui|clap|toml|cpal"
       no["vidcut-plugins"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
@@ -228,6 +229,7 @@ dep_err=$(
       no["vidcut-window"] = "clap|ffmpeg-next|cpal|toml"
       no["vidcut-settings"] = "ffmpeg-next|wgpu|eframe|egui|cpal"
       no["vidcut-interop"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
+      no["vidcut-json"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
       no["vidcut-storage"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
     }
     FNR == 1 { split(FILENAME, path, "/"); part = path[2]; dev = 0 }
@@ -855,21 +857,21 @@ ipc_value=$(
       }
       next
     }
-    /^    pub fn (from_ipc_line|from_rpc|from_str_parts)\(/ || /^    fn (from_raw_parts|from_parsed_params|from_str)\(/ || /^fn (batch|batched)\(/ {
+    /^pub fn (envelope_from_ipc_line|envelope_from_rpc|request_from_str_parts|envelope_from_str)\(/ || /^fn (envelope_from_raw_parts|request_from_parsed_params|batch|batched)\(/ {
       in_reader = $0
-      if ($0 ~ /from_ipc_line/) seen_ipc = 1
-      if ($0 ~ /from_rpc/) seen_rpc = 1
+      if ($0 ~ /envelope_from_ipc_line/) seen_ipc = 1
+      if ($0 ~ /envelope_from_rpc/) seen_rpc = 1
     }
-    in_reader != "" && (/^    \}$/ || /^\}$/) { in_reader = "" }
+    in_reader != "" && /^\}$/ { in_reader = "" }
     in_reader != "" && /(^|[^A-Za-z0-9_])(Value|from_json|from_value)([^A-Za-z0-9_]|$)/ {
       printf "%s:%d:%s\n", FILENAME, FNR, $0
     }
     END {
       if (!seen_answer) printf "crates/vidcut-engine/src/ipc/server.rs: missing fn answer\n"
-      if (!seen_ipc) printf "crates/vidcut-commands/src/protocol.rs: missing from_ipc_line\n"
-      if (!seen_rpc) printf "crates/vidcut-commands/src/protocol.rs: missing from_rpc\n"
+      if (!seen_ipc) printf "crates/vidcut-json/src/protocol.rs: missing envelope_from_ipc_line\n"
+      if (!seen_rpc) printf "crates/vidcut-json/src/protocol.rs: missing envelope_from_rpc\n"
     }
-  ' crates/vidcut-engine/src/ipc/server.rs crates/vidcut-commands/src/protocol.rs
+  ' crates/vidcut-engine/src/ipc/server.rs crates/vidcut-json/src/protocol.rs
 )
 if [[ -n "$ipc_value" ]]; then
   echo "IPC server must not read commands into serde_json::Value:" >&2
@@ -1730,8 +1732,6 @@ if [[ -n "$file_writes" ]]; then
 fi
 
 step "vidcut-base, vidcut-commands and vidcut-plan use no files, threads or clock"
-# Line-scoped exception:
-#   crates/vidcut-commands/src/protocol.rs schema thread (# step 28)
 pure_io=$(
   grep -E '^crates/(vidcut-base|vidcut-commands|vidcut-plan)/src/.*\.rs$' "$tmp_check/rs_files" \
     | grep -v -E '^crates/[^/]+/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
@@ -1775,7 +1775,6 @@ pure_io=$(
         if (started && depth <= 0) { in_test = 0; started = 0 }
         next
       }
-      FILENAME == "crates/vidcut-commands/src/protocol.rs" && $0 ~ /^[ \t]*std::thread::Builder::new\(\)[ \t]*$/ { next }
       {
         s = clean($0)
         if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+std::/) in_std_use = 1

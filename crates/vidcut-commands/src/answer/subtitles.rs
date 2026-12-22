@@ -1,14 +1,10 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use vidcut_base::Result;
 use vidcut_project::model::{Cue, CueId, MediaId, SubtitleFileFormat, SubtitleTrackId, TrackId};
 use vidcut_project::retime;
 use vidcut_project::speech::{FindSpeech, HearFrom, SubtitleFormat, SubtitleTimeBase};
 use vidcut_project::transcript::Timing;
-
-use super::{TrackNames, json_err};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubtitlesAnswer {
@@ -216,14 +212,6 @@ pub struct SubtitlesRetimeAnswer {
     pub warnings: Vec<String>,
 }
 
-fn track_names_json(ids: &[TrackId], names: &TrackNames) -> Value {
-    json!(
-        ids.iter()
-            .map(|&id| names.track_name(id))
-            .collect::<Vec<_>>()
-    )
-}
-
 impl SubtitlesAnswer {
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Set | Self::SetWord | Self::Move | Self::Remove)
@@ -238,98 +226,5 @@ impl SubtitlesAnswer {
             Self::Retime(a) => &a.warnings,
             _ => &[],
         }
-    }
-
-    pub fn to_ipc_json(&self) -> Value {
-        match self {
-            Self::List(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Add(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Set | Self::SetWord | Self::Move | Self::Remove => Value::Null,
-            Self::MatchSpeaker(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Split(a) | Self::Join(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Import(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Export(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Transcribe(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::TimeWords(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Retime(a) => serde_json::to_value(a).unwrap_or_default(),
-        }
-    }
-
-    pub fn to_public_json(&self, names: &TrackNames) -> Value {
-        match self {
-            Self::List(tracks) => Value::Array(
-                tracks
-                    .iter()
-                    .map(|t| {
-                        let mut v = serde_json::to_value(t).unwrap_or_default();
-                        v["track"] = json!(names.subtitle_name(t.track));
-                        v
-                    })
-                    .collect(),
-            ),
-            Self::Add(a) => json!({
-                "cue": a.cue,
-                "track": names.subtitle_name(a.track),
-            }),
-            Self::Set | Self::SetWord | Self::Move | Self::Remove => Value::Null,
-            Self::MatchSpeaker(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Split(a) | Self::Join(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::Import(a) => {
-                let mut v = serde_json::to_value(a).unwrap_or_default();
-                v["track"] = json!(a.track.map(|id| names.subtitle_name(id)));
-                v
-            }
-            Self::Export(a) => {
-                let mut v = serde_json::to_value(a).unwrap_or_default();
-                v["track"] = json!(names.subtitle_name(a.track));
-                v
-            }
-            Self::Transcribe(a) => {
-                let mut v = serde_json::to_value(a).unwrap_or_default();
-                v["track"] = json!(a.track.map(|id| names.subtitle_name(id)));
-                v["heard"] = track_names_json(&a.heard, names);
-                v
-            }
-            Self::TimeWords(a) => {
-                let mut v = serde_json::to_value(a).unwrap_or_default();
-                v["track"] = json!(names.subtitle_name(a.track));
-                v["heard"] = track_names_json(&a.heard, names);
-                v
-            }
-            Self::Retime(a) => {
-                let mut v = serde_json::to_value(a).unwrap_or_default();
-                v["track"] = json!(names.subtitle_name(a.track));
-                v["heard"] = track_names_json(&a.heard, names);
-                v
-            }
-        }
-    }
-
-    pub fn from_ipc_json(sub: &str, value: Value) -> Result<Self> {
-        Ok(match sub {
-            "list" => Self::List(serde_json::from_value(value).map_err(json_err)?),
-            "add" => Self::Add(serde_json::from_value(value).map_err(json_err)?),
-            "set" => Self::Set,
-            "set_word" => Self::SetWord,
-            "match_speaker" => Self::MatchSpeaker(serde_json::from_value(value).map_err(json_err)?),
-            "move" => Self::Move,
-            "remove" => Self::Remove,
-            "split" => Self::Split(serde_json::from_value(value).map_err(json_err)?),
-            "join" => Self::Join(serde_json::from_value(value).map_err(json_err)?),
-            "import" => Self::Import(Box::new(serde_json::from_value(value).map_err(json_err)?)),
-            "export" => Self::Export(serde_json::from_value(value).map_err(json_err)?),
-            "transcribe" => {
-                Self::Transcribe(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "time_words" => {
-                Self::TimeWords(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "retime" => Self::Retime(Box::new(serde_json::from_value(value).map_err(json_err)?)),
-            other => {
-                return Err(vidcut_base::Error::internal(format!(
-                    "unknown subtitle answer for subtitles.{other}"
-                )));
-            }
-        })
     }
 }

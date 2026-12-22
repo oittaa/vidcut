@@ -4,7 +4,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
-use vidcut_commands::Envelope;
 use vidcut_edit::ops::clip_filter;
 use vidcut_project::lookup;
 use vidcut_project::model::{
@@ -70,7 +69,7 @@ fn common_source_filter_resolves_playhead_media_and_stays_fixed() {
     let c1 = f.append("m1", 0, 25);
     let _c2 = f.append("m2", 0, 25);
     let c3 = f.append("m1", 25, 50);
-    let env = Envelope::from_json(json!({
+    let env = vidcut_json::envelope_from_json(json!({
         "method": "timeline.set",
         "params": { "clip_filter": { "kind": "common_source" } }
     }))
@@ -599,7 +598,7 @@ fn mattes_available_filter_matches_only_clips_with_attached_clip_matte() {
 fn common_source_filter_rejects_missing_clip_at_playhead() {
     let mut f = Fixture::new(&[(10.0, false)]);
     let _c1 = f.append("m1", 0, 25);
-    let env = Envelope::from_json(json!({
+    let env = vidcut_json::envelope_from_json(json!({
         "method": "timeline.set",
         "params": { "clip_filter": { "kind": "common_source" } }
     }))

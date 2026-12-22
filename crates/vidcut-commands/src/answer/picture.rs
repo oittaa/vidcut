@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Value, json};
-use vidcut_base::Result;
+use serde_json::Value;
 use vidcut_project::model::{
     AnyTrackId, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, CopiedKey, Ease, EffectMask,
     EffectType, Handle, KeyHolder, KeyParam, KeyRepeat, KeyStep, KeyValue, PathBend, PathFollow,
@@ -11,8 +10,6 @@ use vidcut_project::model::{
 use vidcut_project::plugins::{PluginParamInfo, PluginStatus};
 use vidcut_project::time::Rational;
 use vidcut_settings::looks::{LookKind, SubtitleLook, TitleLook};
-
-use super::{TrackNames, json_err};
 
 pub fn is_picture_method(method: &str) -> bool {
     matches!(
@@ -777,33 +774,6 @@ pub struct ClipPluginAnswer {
     pub plugin: usize,
 }
 
-fn keyframes_list_public(a: &KeyframesListAnswer, names: &TrackNames) -> Value {
-    let mut v = serde_json::to_value(a).unwrap_or_default();
-    if let Some(clips) = v.get_mut("clips").and_then(Value::as_array_mut) {
-        for (row, src) in clips.iter_mut().zip(&a.clips) {
-            row["track"] = json!(names.any_track_name(src.track));
-        }
-    }
-    v
-}
-
-fn motion_list_public(a: &MotionListAnswer, names: &TrackNames) -> Value {
-    let mut v = serde_json::to_value(a).unwrap_or_default();
-    if let Some(clips) = v.get_mut("clips").and_then(Value::as_array_mut) {
-        for (row, src) in clips.iter_mut().zip(&a.clips) {
-            row["track"] = json!(names.track_name(src.track));
-        }
-    }
-    v
-}
-
-fn clip_on_track_public(a: &ClipOnTrackAnswer, names: &TrackNames) -> Value {
-    json!({
-        "clip": a.clip,
-        "track": names.track_name(a.track),
-    })
-}
-
 impl PictureAnswer {
     pub fn is_null(&self) -> bool {
         matches!(
@@ -831,218 +801,5 @@ impl PictureAnswer {
                 | Self::PluginsRemove
                 | Self::PluginsMove
         )
-    }
-
-    pub fn to_ipc_json(&self) -> Value {
-        match self {
-            Self::KeyframesList(a) | Self::KeyframesStep(a) | Self::KeyframesLoop(a) => {
-                serde_json::to_value(a).unwrap_or_default()
-            }
-            Self::KeyframesAdd(a) | Self::KeyframesAddAudio(a) => {
-                serde_json::to_value(a).unwrap_or_default()
-            }
-            Self::KeyframesCopy(a) | Self::KeyframesCut(a) => {
-                serde_json::to_value(a).unwrap_or_default()
-            }
-            Self::KeyframesReverse(a) | Self::KeyframesScale(a) => {
-                serde_json::to_value(a).unwrap_or_default()
-            }
-            Self::KeyframesPaste(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::TitlesList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::TitlesAdd(a) | Self::GeneratorsAdd(a) => {
-                serde_json::to_value(a).unwrap_or_default()
-            }
-            Self::GeneratorsList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::PictureGet(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::PictureStabilize(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::PictureReframe(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::PictureAnalyzeLens(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::EffectsAdd(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::EffectsKey(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::EffectsFavorites(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::CompAdd(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::CompRename(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::CompPaste(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::CompKey(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MotionList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MotionAdd(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MotionFind(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MotionTrack(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::LooksList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::LooksSave(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::LooksDelete(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::PluginsList(a) | Self::PluginsRescan(a) => {
-                serde_json::to_value(a).unwrap_or_default()
-            }
-            Self::PluginsParams(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::PluginsAdd(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::KeyframesSet
-            | Self::KeyframesMove
-            | Self::KeyframesRemove
-            | Self::TitlesSet
-            | Self::GeneratorsSet
-            | Self::PictureSet
-            | Self::PictureClear
-            | Self::EffectsSet
-            | Self::EffectsReset
-            | Self::EffectsRemove
-            | Self::EffectsMove
-            | Self::CompSet
-            | Self::CompConnect
-            | Self::CompRemove
-            | Self::CompReset
-            | Self::CompLoop
-            | Self::MotionSet
-            | Self::MotionRemove
-            | Self::PluginsSet
-            | Self::PluginsReset
-            | Self::PluginsRemove
-            | Self::PluginsMove => Value::Null,
-        }
-    }
-
-    pub fn to_public_json(&self, names: &TrackNames) -> Value {
-        match self {
-            Self::KeyframesList(a) | Self::KeyframesStep(a) | Self::KeyframesLoop(a) => {
-                keyframes_list_public(a, names)
-            }
-            Self::TitlesList(rows) => Value::Array(
-                rows.iter()
-                    .map(|row| {
-                        let mut v = serde_json::to_value(row).unwrap_or_default();
-                        v["track"] = json!(names.track_name(row.track));
-                        v
-                    })
-                    .collect(),
-            ),
-            Self::GeneratorsList(rows) => Value::Array(
-                rows.iter()
-                    .map(|row| {
-                        let mut v = serde_json::to_value(row).unwrap_or_default();
-                        v["track"] = json!(names.track_name(row.track));
-                        v
-                    })
-                    .collect(),
-            ),
-            Self::TitlesAdd(a) | Self::GeneratorsAdd(a) => clip_on_track_public(a, names),
-            Self::MotionList(a) => motion_list_public(a, names),
-            other => other.to_ipc_json(),
-        }
-    }
-
-    pub fn from_ipc_json(method: &str, value: Value) -> Result<Self> {
-        Ok(match method {
-            "keyframes.list" => {
-                Self::KeyframesList(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "keyframes.add" => Self::KeyframesAdd(serde_json::from_value(value).map_err(json_err)?),
-            "keyframes.add_audio" => {
-                Self::KeyframesAddAudio(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "keyframes.set" => Self::KeyframesSet,
-            "keyframes.move" => Self::KeyframesMove,
-            "keyframes.remove" => Self::KeyframesRemove,
-            "keyframes.copy" => {
-                Self::KeyframesCopy(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "keyframes.cut" => {
-                Self::KeyframesCut(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "keyframes.reverse" => {
-                Self::KeyframesReverse(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "keyframes.scale" => {
-                Self::KeyframesScale(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "keyframes.step" => {
-                Self::KeyframesStep(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "keyframes.loop" => {
-                Self::KeyframesLoop(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "keyframes.paste" => {
-                Self::KeyframesPaste(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "titles.list" => Self::TitlesList(serde_json::from_value(value).map_err(json_err)?),
-            "titles.add" => Self::TitlesAdd(serde_json::from_value(value).map_err(json_err)?),
-            "titles.set" => Self::TitlesSet,
-            "generators.list" => {
-                Self::GeneratorsList(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "generators.add" => {
-                Self::GeneratorsAdd(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "generators.set" => Self::GeneratorsSet,
-            "picture.get" => {
-                Self::PictureGet(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "picture.set" => Self::PictureSet,
-            "picture.stabilize" => {
-                Self::PictureStabilize(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "picture.reframe" => {
-                Self::PictureReframe(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "picture.analyze_lens" => {
-                Self::PictureAnalyzeLens(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "picture.clear" => Self::PictureClear,
-            "effects.add" => Self::EffectsAdd(serde_json::from_value(value).map_err(json_err)?),
-            "effects.set" => Self::EffectsSet,
-            "effects.key" => Self::EffectsKey(serde_json::from_value(value).map_err(json_err)?),
-            "effects.reset" => Self::EffectsReset,
-            "effects.remove" => Self::EffectsRemove,
-            "effects.move" => Self::EffectsMove,
-            "effects.favorites" => {
-                Self::EffectsFavorites(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "comp.add" => Self::CompAdd(serde_json::from_value(value).map_err(json_err)?),
-            "comp.set" => Self::CompSet,
-            "comp.connect" => Self::CompConnect,
-            "comp.rename" => Self::CompRename(serde_json::from_value(value).map_err(json_err)?),
-            "comp.remove" => Self::CompRemove,
-            "comp.paste" => Self::CompPaste(serde_json::from_value(value).map_err(json_err)?),
-            "comp.key" => Self::CompKey(serde_json::from_value(value).map_err(json_err)?),
-            "comp.reset" => Self::CompReset,
-            "comp.loop" => Self::CompLoop,
-            "motion.list" => {
-                Self::MotionList(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "motion.add" => Self::MotionAdd(serde_json::from_value(value).map_err(json_err)?),
-            "motion.set" => Self::MotionSet,
-            "motion.remove" => Self::MotionRemove,
-            "motion.find" => {
-                Self::MotionFind(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "motion.track" => {
-                Self::MotionTrack(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "looks.list" => {
-                Self::LooksList(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "looks.save" => {
-                Self::LooksSave(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "looks.delete" => Self::LooksDelete(serde_json::from_value(value).map_err(json_err)?),
-            "plugins.list" => {
-                Self::PluginsList(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "plugins.params" => {
-                Self::PluginsParams(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "plugins.rescan" => {
-                Self::PluginsRescan(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "plugins.add" => Self::PluginsAdd(serde_json::from_value(value).map_err(json_err)?),
-            "plugins.set" => Self::PluginsSet,
-            "plugins.reset" => Self::PluginsReset,
-            "plugins.remove" => Self::PluginsRemove,
-            "plugins.move" => Self::PluginsMove,
-            other => {
-                return Err(vidcut_base::Error::internal(format!(
-                    "unknown picture answer for {other}"
-                )));
-            }
-        })
     }
 }

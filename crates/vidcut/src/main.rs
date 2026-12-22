@@ -53,7 +53,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             if cli.json {
-                println!("{}", json!({ "error": e }));
+                println!("{}", vidcut_json::error_json(&e));
             } else {
                 eprintln!("error: {}", e.message);
             }

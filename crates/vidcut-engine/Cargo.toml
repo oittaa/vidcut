@@ -26,6 +26,7 @@ vidcut-project.workspace = true
 vidcut-settings.workspace = true
 vidcut-plan.workspace = true
 vidcut-commands.workspace = true
+vidcut-json.workspace = true
 vidcut-bridge.workspace = true
 vidcut-edit.workspace = true
 vidcut-interop.workspace = true

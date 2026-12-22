@@ -871,7 +871,7 @@ mod tests {
     use vidcut_project::model::{Project, Settings};
 
     fn req(method: &str, params: serde_json::Value) -> Request {
-        Request::from_parts(method, Some(params)).unwrap()
+        vidcut_json::request_from_parts(method, Some(params)).unwrap()
     }
 
     #[test]

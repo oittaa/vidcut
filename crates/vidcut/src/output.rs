@@ -17,7 +17,8 @@ pub fn print(method: &str, r: &Response, json: bool) {
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&r.to_public_json()).unwrap_or_default()
+            serde_json::to_string_pretty(&vidcut_json::response_to_public_json(r))
+                .unwrap_or_default()
         );
         return;
     }

@@ -1462,7 +1462,7 @@ pub(crate) struct TestResponse {
 
 impl From<Response> for TestResponse {
     fn from(r: Response) -> Self {
-        let result = r.result_public_json();
+        let result = vidcut_json::response_result_public_json(&r);
         Self {
             rev: r.rev,
             changes: r.changes,
@@ -1513,7 +1513,7 @@ impl Fixture {
     }
 
     fn try_req(&mut self, req: Value) -> Result<TestResponse> {
-        let env = Envelope::from_json(req)?;
+        let env = vidcut_json::envelope_from_json(req)?;
         self.env
             .apply_with_env(&mut self.editor, env, None)
             .map(TestResponse::from)

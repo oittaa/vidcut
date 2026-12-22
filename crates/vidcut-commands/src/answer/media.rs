@@ -1,8 +1,6 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use vidcut_base::Result;
 use vidcut_project::camera_raw::{
     BrawSettings, ClipCameraRaw, ProjectCameraRaw, RawFormat, RawInfo, ResolvedCameraRaw,
 };
@@ -16,7 +14,6 @@ use vidcut_project::transcript::Timing;
 use vidcut_project::voices::{KnownVoice, VoiceMatch};
 use vidcut_settings::layouts::{PoolMode, PoolSort};
 
-use super::{TrackNames, json_err};
 use crate::SidecarAction;
 
 fn is_false(b: &bool) -> bool {
@@ -649,21 +646,6 @@ pub struct PoolViewAnswer {
     pub search: String,
 }
 
-fn track_opt_json(id: Option<TrackId>, names: &TrackNames) -> Value {
-    match id {
-        Some(id) => json!(names.track_name(id)),
-        None => Value::Null,
-    }
-}
-
-fn track_ids_json(ids: &[TrackId], names: &TrackNames) -> Value {
-    json!(
-        ids.iter()
-            .map(|&id| names.track_name(id))
-            .collect::<Vec<_>>()
-    )
-}
-
 impl MediaAnswer {
     pub fn is_null(&self) -> bool {
         matches!(
@@ -688,178 +670,6 @@ impl MediaAnswer {
             Self::AnalyzeWords(AnalyzeWordsAnswer::Mix(a)) => &a.warnings,
             Self::MediaCompound(a) => &a.warnings,
             _ => &[],
-        }
-    }
-
-    pub fn to_ipc_json(&self) -> Value {
-        match self {
-            Self::MediaAdd(a) | Self::MediaFlagsAdd(a) | Self::MediaFlagsClear(a) => {
-                serde_json::to_value(a).unwrap_or_default()
-            }
-            Self::MediaAddFolder(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaGet(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaDetails(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaRelink(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaSubclip(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaTranscribe(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::VoicesList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::VoicesSave(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::VoicesRename(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::VoicesRemove(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaLeaveOut(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaTranscriptsList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaTranscriptsMain(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaTranscriptsRemove(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaWordsSet(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaMarksSet(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::ProxyGenerate(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::ProxyRemove(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::BinsList(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::AnalyzeSilence(a) | Self::AnalyzeBlack(a) => {
-                serde_json::to_value(a).unwrap_or_default()
-            }
-            Self::AnalyzeScenes(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::AnalyzeLoudness(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::AnalyzeDucking(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::AnalyzeWords(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaCompound(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaCompoundRemove(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::RawGet(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::RawSidecar(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::StoryboardRender(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::PoolSet(a) => serde_json::to_value(a).unwrap_or_default(),
-            Self::MediaRemove
-            | Self::MediaRename
-            | Self::MediaSubclipSet
-            | Self::MediaSet
-            | Self::MediaMarksClear
-            | Self::MediaMove
-            | Self::BinsAdd
-            | Self::BinsRemove
-            | Self::BinsRename
-            | Self::RawSet
-            | Self::RawReset => Value::Null,
-        }
-    }
-
-    pub fn to_public_json(&self, names: &TrackNames) -> Value {
-        match self {
-            Self::AnalyzeSilence(entries) | Self::AnalyzeBlack(entries) => Value::Array(
-                entries
-                    .iter()
-                    .map(|e| {
-                        let mut v = serde_json::to_value(e).unwrap_or_default();
-                        if e.clip.is_some() {
-                            v["track"] = track_opt_json(e.track, names);
-                        }
-                        v
-                    })
-                    .collect(),
-            ),
-            Self::AnalyzeScenes(entries) => Value::Array(
-                entries
-                    .iter()
-                    .map(|e| {
-                        let mut v = serde_json::to_value(e).unwrap_or_default();
-                        if e.clip.is_some() {
-                            v["track"] = track_opt_json(e.track, names);
-                        }
-                        v
-                    })
-                    .collect(),
-            ),
-            Self::AnalyzeDucking(a) => {
-                let mut v = serde_json::to_value(a).unwrap_or_default();
-                v["track"] = json!(names.track_name(a.track));
-                v["duck"]["sources"] = track_ids_json(&a.duck.sources, names);
-                v
-            }
-            Self::AnalyzeWords(AnalyzeWordsAnswer::Targets(entries)) => Value::Array(
-                entries
-                    .iter()
-                    .map(|e| {
-                        let mut v = serde_json::to_value(e).unwrap_or_default();
-                        if e.clip.is_some() {
-                            v["track"] = track_opt_json(e.track, names);
-                        }
-                        v
-                    })
-                    .collect(),
-            ),
-            Self::AnalyzeWords(AnalyzeWordsAnswer::Mix(a)) => {
-                let mut v = serde_json::to_value(a).unwrap_or_default();
-                v["heard"] = track_ids_json(&a.heard, names);
-                v
-            }
-            Self::StoryboardRender(a) => {
-                let mut v = serde_json::to_value(a).unwrap_or_default();
-                if let Some(cells) = v["cells"].as_array_mut() {
-                    for (cell, out) in a.cells.iter().zip(cells.iter_mut()) {
-                        out["track"] = track_opt_json(cell.track, names);
-                    }
-                }
-                v
-            }
-            other => other.to_ipc_json(),
-        }
-    }
-
-    pub fn from_ipc_json(method: &str, value: Value) -> Option<Result<Self>> {
-        fn parse<T: serde::de::DeserializeOwned>(
-            value: Value,
-            wrap: impl FnOnce(T) -> MediaAnswer,
-        ) -> Option<Result<MediaAnswer>> {
-            Some(serde_json::from_value(value).map(wrap).map_err(json_err))
-        }
-        match method {
-            "media.add" => parse(value, Self::MediaAdd),
-            "media.add_folder" => parse(value, Self::MediaAddFolder),
-            "media.list" => parse(value, Self::MediaList),
-            "media.get" => parse(value, |v| Self::MediaGet(Box::new(v))),
-            "media.details" => parse(value, |v| Self::MediaDetails(Box::new(v))),
-            "media.remove" => Some(Ok(Self::MediaRemove)),
-            "media.relink" => parse(value, Self::MediaRelink),
-            "media.rename" => Some(Ok(Self::MediaRename)),
-            "media.subclip" => parse(value, Self::MediaSubclip),
-            "media.subclip_set" => Some(Ok(Self::MediaSubclipSet)),
-            "media.transcribe" => parse(value, Self::MediaTranscribe),
-            "voices.list" => parse(value, Self::VoicesList),
-            "voices.save" => parse(value, Self::VoicesSave),
-            "voices.rename" => parse(value, Self::VoicesRename),
-            "voices.remove" => parse(value, Self::VoicesRemove),
-            "media.leave_out" => parse(value, Self::MediaLeaveOut),
-            "media.transcripts.list" => parse(value, Self::MediaTranscriptsList),
-            "media.transcripts.main" => parse(value, Self::MediaTranscriptsMain),
-            "media.transcripts.remove" => parse(value, Self::MediaTranscriptsRemove),
-            "media.words.set" => parse(value, Self::MediaWordsSet),
-            "media.set" => Some(Ok(Self::MediaSet)),
-            "media.marks.set" => parse(value, Self::MediaMarksSet),
-            "media.flags.add" => parse(value, Self::MediaFlagsAdd),
-            "media.flags.clear" => parse(value, Self::MediaFlagsClear),
-            "media.marks.clear" => Some(Ok(Self::MediaMarksClear)),
-            "media.move" => Some(Ok(Self::MediaMove)),
-            "proxy.generate" => parse(value, Self::ProxyGenerate),
-            "proxy.remove" => parse(value, Self::ProxyRemove),
-            "bins.list" => parse(value, Self::BinsList),
-            "bins.add" => Some(Ok(Self::BinsAdd)),
-            "bins.remove" => Some(Ok(Self::BinsRemove)),
-            "bins.rename" => Some(Ok(Self::BinsRename)),
-            "analyze.silence" => parse(value, Self::AnalyzeSilence),
-            "analyze.scenes" => parse(value, Self::AnalyzeScenes),
-            "analyze.black" => parse(value, Self::AnalyzeBlack),
-            "analyze.loudness" => parse(value, Self::AnalyzeLoudness),
-            "analyze.ducking" => parse(value, Self::AnalyzeDucking),
-            "analyze.words" => parse(value, Self::AnalyzeWords),
-            "media.compound" => parse(value, Self::MediaCompound),
-            "media.compound_remove" => parse(value, Self::MediaCompoundRemove),
-            "raw.get" => parse(value, |v| Self::RawGet(Box::new(v))),
-            "raw.set" => Some(Ok(Self::RawSet)),
-            "raw.reset" => Some(Ok(Self::RawReset)),
-            "raw.sidecar" => parse(value, Self::RawSidecar),
-            "storyboard.render" => parse(value, Self::StoryboardRender),
-            "pool.set" => parse(value, Self::PoolSet),
-            _ => None,
         }
     }
 }

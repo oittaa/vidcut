@@ -6,8 +6,8 @@ pub(crate) mod transport;
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
-use vidcut_base::{Error, ErrorCode, Result};
+use serde_json::Value;
+use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, RegisterScope, Request};
 
 pub use registry::Instance;
@@ -44,7 +44,7 @@ pub fn run(
                 )));
             }
             crate::live::run_headless(project, envelope, cancel, &mut |r| {
-                progress(&progress_json(r))
+                progress(&vidcut_json::progress_json(r))
             })
         }
         Route::Instance(instance) => {
@@ -58,15 +58,6 @@ pub fn run(
             )
         }
     }
-}
-
-fn progress_json(r: &vidcut_commands::ProgressReport) -> Value {
-    json!({
-        "output": r.output, "outputs": r.outputs, "path": r.path,
-        "frames": r.frames, "total": r.total,
-        "pass": r.pass, "passes": r.passes, "measuring": r.measuring,
-        "stage": r.stage, "elapsed": r.elapsed,
-    })
 }
 
 pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) -> Result<Route> {
@@ -210,43 +201,11 @@ fn find_explicit(which: &str) -> Result<Instance> {
 }
 
 pub(crate) fn request_json(id: u64, envelope: &Envelope, project: Option<&Path>) -> Result<Value> {
-    let Value::Object(mut m) =
-        serde_json::to_value(&envelope.request).map_err(|e| Error::internal(e.to_string()))?
-    else {
-        return Err(Error::internal("request did not serialize to an object"));
-    };
-    let method = m.remove("method").unwrap_or(Value::Null);
-    let mut params = m.remove("params").unwrap_or_else(|| json!({}));
-    if let Some(p) = params.as_object_mut() {
-        if let Some(rev) = envelope.if_rev {
-            p.insert("if_rev".into(), json!(rev));
-        }
-        if envelope.dry_run {
-            p.insert("dry_run".into(), json!(true));
-        }
-    }
-    let mut v = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-    if let Some(client) = &envelope.client {
-        v["client"] = json!(client);
-    }
-    if let Some(project) = project {
-        v["project"] = json!(project);
-    }
-    Ok(v)
+    vidcut_json::request_ipc_json(id, envelope, project)
 }
 
 pub(crate) fn error_from_json(v: &Value) -> Error {
-    let code = v
-        .get("data")
-        .and_then(|d| d.get("code"))
-        .and_then(|c| serde_json::from_value::<ErrorCode>(c.clone()).ok())
-        .unwrap_or(ErrorCode::Internal);
-    let message = v
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown error from the vidcut GUI")
-        .to_string();
-    Error::new(code, message)
+    vidcut_json::error_from_json(v)
 }
 
 pub(crate) fn runtime_dir() -> PathBuf {
@@ -445,7 +404,7 @@ mod tests {
 
     #[test]
     fn projectless_requests_never_route() {
-        let r = Request::from_parts("schema", None).unwrap();
+        let r = vidcut_json::request_from_parts("schema", None).unwrap();
         let opts = RouteOptions {
             instance: Some("999999999".into()),
             ..Default::default()

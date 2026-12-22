@@ -304,7 +304,7 @@ fn describe_names_update_word_timings_when_cues_are_given() {
     assert_eq!(
         vidcut_edit::describe::describe(
             &f.sheet(),
-            &vidcut_commands::Request::from_parts(
+            &vidcut_json::request_from_parts(
                 "subtitles.time_words",
                 Some(json!({"cues": ["q1"]})),
             )
@@ -321,11 +321,8 @@ fn describe_names_synchronize_word_timings_for_a_track() {
     assert_eq!(
         vidcut_edit::describe::describe(
             &f.sheet(),
-            &vidcut_commands::Request::from_parts(
-                "subtitles.time_words",
-                Some(json!({"track": "S1"}))
-            )
-            .unwrap(),
+            &vidcut_json::request_from_parts("subtitles.time_words", Some(json!({"track": "S1"})))
+                .unwrap(),
             Some(f.editor.project()),
         ),
         "Synchronize Word Timings on S1"

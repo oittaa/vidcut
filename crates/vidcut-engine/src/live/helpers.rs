@@ -135,12 +135,47 @@ pub(super) fn proxies_title(project: &Project, request: &Request) -> String {
     }
 }
 
+pub(super) fn job_report(j: &JobInfo) -> vidcut_commands::JobReport {
+    vidcut_commands::JobReport {
+        id: j.id,
+        kind: j.kind,
+        title: j.title.clone(),
+        origin: j.origin.to_string(),
+        params: vidcut_json::request_params_json(&j.params),
+        state: j.state,
+        outputs: j.outputs.clone(),
+        output: j.output,
+        frames: j.frames,
+        total: j.total,
+        pass: j.pass,
+        passes: j.passes,
+        measuring: j.measuring,
+        stage: j.stage,
+        progress: j.progress,
+        elapsed: j.elapsed,
+        eta: j.eta,
+        started: j.started,
+        finished: j.finished,
+        result: j
+            .result
+            .as_deref()
+            .map(vidcut_json::response_result_public_json),
+        error: j.error.clone(),
+        details: j.details.clone(),
+        render: j.render,
+        timeline: j.timeline,
+        range: j.range,
+        rewindable: j.rewindable,
+        notes: j.notes.clone(),
+    }
+}
+
 pub(super) fn job_answer(j: &JobInfo) -> Result<Response> {
     match &j.error {
         Some(e) => Err(Error::new(e.code, format!("job {}: {}", j.id, e.message))),
         None => Ok(Response {
             result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::JobsWait(
-                Box::new(j.report()),
+                Box::new(job_report(j)),
             )),
             ..Response::default()
         }),

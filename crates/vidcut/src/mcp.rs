@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vidcut_base::{Error, Result};
-use vidcut_commands::{Client, ClientKind, Envelope, Request};
+use vidcut_commands::{Client, ClientKind, Request};
 use vidcut_project::Project;
 use vidcut_project::model::Settings;
 use vidcut_storage::store::Store;
@@ -244,7 +244,7 @@ impl State {
                 },
             }));
         };
-        let mut envelope = match Envelope::from_json(json!({
+        let mut envelope = match vidcut_json::envelope_from_json(json!({
             "method": method,
             "params": args,
         })) {
@@ -268,10 +268,14 @@ impl State {
             &mut progress,
         ) {
             Ok(r) => {
-                let response = r.to_public_json();
+                let response = vidcut_json::response_to_public_json(&r);
                 let picture = PICTURES
                     .contains(&method.as_str())
-                    .then(|| r.result_public_json()["path"].as_str().map(PathBuf::from))
+                    .then(|| {
+                        vidcut_json::response_result_public_json(&r)["path"]
+                            .as_str()
+                            .map(PathBuf::from)
+                    })
                     .flatten();
                 success(&response, picture.as_deref())
             }
@@ -372,7 +376,7 @@ pub(crate) fn tools() -> Result<Vec<Value>> {
         },
     })];
     for variant in root["oneOf"].as_array().into_iter().flatten() {
-        let Some(&method) = vidcut_commands::method_names(variant).first() else {
+        let Some(&method) = vidcut_json::method_names(variant).first() else {
             continue;
         };
         if HIDDEN.contains(&method) {
@@ -478,7 +482,7 @@ mod tests {
     #[test]
     fn mcp_tools_cover_every_schema_method_without_editor_names() {
         use std::collections::HashSet;
-        use vidcut_commands::{method_names, protocol_schema};
+        use vidcut_json::{method_names, protocol_schema};
 
         let listed = tools().expect("mcp tools");
         let mut names = HashSet::new();

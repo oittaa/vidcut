@@ -1,6 +1,4 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use vidcut_base::Result;
 use vidcut_project::model::{
     ClipId, CueId, NamedCompound, TimelineId, TrackClip, TrackCue, TrackId, TransitionId,
 };
@@ -9,7 +7,7 @@ use vidcut_project::time::Rational;
 
 use crate::FrameRange;
 
-use super::{BreadcrumbAnswer, ClipsAnswer, TrackNames, json_err};
+use super::{BreadcrumbAnswer, ClipsAnswer};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditAnswer {
@@ -126,16 +124,6 @@ impl PlacedClipsAnswer {
         let clips = if ids.len() > 1 { ids } else { Vec::new() };
         Self { clip, clips }
     }
-
-    pub fn first_and_rest(&self) -> Value {
-        let mut v = json!({
-            "clip": self.clip.map_or(json!(""), |id| json!(id))
-        });
-        if self.clips.len() > 1 {
-            v["clips"] = json!(self.clips);
-        }
-        v
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,17 +143,6 @@ impl SmartInsertAnswer {
             at,
         }
     }
-
-    fn to_json(&self) -> Value {
-        let mut v = json!({
-            "clip": self.clip.map_or(json!(""), |id| json!(id)),
-            "at": self.at,
-        });
-        if self.clips.len() > 1 {
-            v["clips"] = json!(self.clips);
-        }
-        v
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,22 +161,6 @@ impl PlaceOnTopAnswer {
             clips: placed.clips,
             track,
         }
-    }
-
-    fn to_json(&self, names: Option<&TrackNames>) -> Value {
-        let track = match (self.track, names) {
-            (Some(id), Some(names)) => json!(names.track_name(id)),
-            (Some(id), None) => json!(id),
-            (None, _) => Value::Null,
-        };
-        let mut v = json!({
-            "clip": self.clip.map_or(json!(""), |id| json!(id)),
-            "track": track,
-        });
-        if self.clips.len() > 1 {
-            v["clips"] = json!(self.clips);
-        }
-        v
     }
 }
 
@@ -395,31 +356,7 @@ pub struct PlacedClipTrackAnswer {
     pub track: TrackId,
 }
 
-fn to_value<T: Serialize>(v: &T) -> Value {
-    serde_json::to_value(v).unwrap_or_default()
-}
-
-fn made_public_json(m: &MadeTransitionAnswer, names: &TrackNames) -> Value {
-    json!({
-        "id": m.id,
-        "track": names.track_name(m.track),
-        "sound": m.sound,
-        "cut": m.cut,
-        "before": m.before,
-        "after": m.after,
-    })
-}
-
-fn placed_edit_public_json(a: &PlacedEditAnswer, names: &TrackNames) -> Value {
-    json!({
-        "clip": a.clip,
-        "track": names.track_name(a.track),
-        "reference": a.reference,
-        "playhead": a.playhead,
-    })
-}
-
-pub(crate) fn is_edit_method(method: &str) -> bool {
+pub fn is_edit_method(method: &str) -> bool {
     matches!(
         method,
         "compound.open"
@@ -555,283 +492,5 @@ impl EditAnswer {
             }
             _ => &[],
         }
-    }
-
-    pub fn to_ipc_json(&self) -> Value {
-        match self {
-            Self::CompoundOpen(a) => to_value(a),
-            Self::CompoundClose(a) => to_value(a),
-            Self::CompoundSet(a) => to_value(a),
-            Self::EditAppend(a)
-            | Self::EditInsert(a)
-            | Self::EditFitToFill(a)
-            | Self::EditReplaceClip(a)
-            | Self::EditOverwrite(a)
-            | Self::EditRippleOverwrite(a) => a.first_and_rest(),
-            Self::EditSmartInsert(a) => a.to_json(),
-            Self::EditPlaceOnTop(a) => a.to_json(None),
-            Self::EditCloseUp(Some(a)) | Self::EditSourceOverwrite(a) => to_value(a),
-            Self::EditCloseUp(None) => json!({}),
-            Self::EditSplit(a) => to_value(a),
-            Self::EditJoin(a) => to_value(a),
-            Self::EditDissolve(a) => to_value(a),
-            Self::EditTransition(a) => to_value(a),
-            Self::EditRemoveTransition(a) => to_value(a),
-            Self::EditDelete(Some(a))
-            | Self::EditDeleteRange(Some(a))
-            | Self::EditDeleteRanges(Some(a))
-            | Self::EditCloseGap(Some(a))
-            | Self::EditDeleteGaps(Some(a))
-            | Self::EditTrimToPlayhead(Some(a)) => to_value(a),
-            Self::EditDelete(None)
-            | Self::EditDeleteRange(None)
-            | Self::EditDeleteRanges(None)
-            | Self::EditCloseGap(None)
-            | Self::EditDeleteGaps(None)
-            | Self::EditTrimToPlayhead(None)
-            | Self::EditRippleGap
-            | Self::EditMove
-            | Self::EditNudge
-            | Self::EditReplace
-            | Self::EditTrim
-            | Self::EditRoll
-            | Self::EditSlip
-            | Self::TakeCreate
-            | Self::TakeSelect
-            | Self::TakeRemove
-            | Self::TakeSlip
-            | Self::TakeRipple
-            | Self::TakeFinalize
-            | Self::EditSlide
-            | Self::EditAudioRoll
-            | Self::EditRollToPlayhead
-            | Self::EditChangeDuration
-            | Self::EditChangeSpeed
-            | Self::EditRateStretch
-            | Self::SpeedSet
-            | Self::SpeedFreeze
-            | Self::SpeedReverse
-            | Self::SpeedEase
-            | Self::SpeedMove
-            | Self::SpeedClear
-            | Self::InsertAdd
-            | Self::InsertSet
-            | Self::InsertRemove
-            | Self::InsertMove
-            | Self::ClipSet
-            | Self::ClipPasteAttributes
-            | Self::ClipRemoveAttributes
-            | Self::ClipLink
-            | Self::ClipUnlink => Value::Null,
-            Self::EditRaise(a) => to_value(a),
-            Self::EditFlattenLayers(a) => to_value(a),
-            Self::TakeAdd(a) => to_value(a),
-            Self::EditCompound(a) | Self::EditCompoundRange(a) | Self::EditDecompose(a) => {
-                to_value(a)
-            }
-            Self::EditRippleDeleteSilence(a) => to_value(a),
-            Self::EditRippleDeleteWords(a) => to_value(a),
-            Self::EditDetectSceneCuts(a) => to_value(a),
-            Self::EditResync(a) => to_value(a),
-            Self::EditCopy(a) => to_value(a),
-            Self::EditCopyRanges(a) => to_value(a),
-            Self::EditCut(a) => to_value(a),
-            Self::EditPaste(a) => to_value(a),
-            Self::ClipFadeToPlayhead(a) => to_value(a),
-            Self::ClipBatchFades(a) => to_value(a),
-            Self::ClipNormalize(a) => to_value(a),
-            Self::AdjustmentAdd(a) => to_value(a),
-        }
-    }
-
-    pub fn to_public_json(&self, names: &TrackNames) -> Value {
-        match self {
-            Self::EditPlaceOnTop(a) => a.to_json(Some(names)),
-            Self::EditCloseUp(Some(a)) | Self::EditSourceOverwrite(a) => {
-                placed_edit_public_json(a, names)
-            }
-            Self::EditDissolve(a) => json!({
-                "transitions": a.transitions.iter().map(|m| made_public_json(m, names)).collect::<Vec<_>>()
-            }),
-            Self::EditTransition(a) => json!({
-                "transition": made_public_json(&a.transition, names)
-            }),
-            Self::EditRaise(a) => json!({
-                "track": names.track_name(a.track)
-            }),
-            Self::EditFlattenLayers(a) => json!({
-                "tracks": a.tracks.iter().map(|id| names.track_name(*id)).collect::<Vec<_>>()
-            }),
-            Self::AdjustmentAdd(a) => json!({
-                "clip": a.clip,
-                "track": names.track_name(a.track),
-            }),
-            other => other.to_ipc_json(),
-        }
-    }
-
-    pub fn from_ipc_json(method: &str, value: Value) -> Result<Self> {
-        let parse_placed = |v: Value| -> Result<PlacedClipsAnswer> {
-            let clip = match v.get("clip") {
-                Some(Value::String(s)) if s.is_empty() => None,
-                Some(x) => serde_json::from_value(x.clone()).map_err(json_err)?,
-                None => None,
-            };
-            let clips = match v.get("clips") {
-                Some(x) => serde_json::from_value(x.clone()).map_err(json_err)?,
-                None => Vec::new(),
-            };
-            Ok(PlacedClipsAnswer { clip, clips })
-        };
-        let parse_playhead = |v: Value| -> Result<Option<PlayheadAnswer>> {
-            if v.is_null() {
-                Ok(None)
-            } else {
-                serde_json::from_value(v).map(Some).map_err(json_err)
-            }
-        };
-        Ok(match method {
-            "compound.open" => {
-                Self::CompoundOpen(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "compound.close" => {
-                Self::CompoundClose(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "compound.set" => Self::CompoundSet(serde_json::from_value(value).map_err(json_err)?),
-            "edit.append" => Self::EditAppend(parse_placed(value)?),
-            "edit.smart_insert" => {
-                let at = serde_json::from_value(value["at"].clone()).map_err(json_err)?;
-                let placed = parse_placed(value)?;
-                Self::EditSmartInsert(SmartInsertAnswer {
-                    clip: placed.clip,
-                    clips: placed.clips,
-                    at,
-                })
-            }
-            "edit.insert" => Self::EditInsert(parse_placed(value)?),
-            "edit.fit_to_fill" => Self::EditFitToFill(parse_placed(value)?),
-            "edit.replace_clip" => Self::EditReplaceClip(parse_placed(value)?),
-            "edit.overwrite" => Self::EditOverwrite(parse_placed(value)?),
-            "edit.ripple_overwrite" => Self::EditRippleOverwrite(parse_placed(value)?),
-            "edit.place_on_top" => {
-                let track = match value.get("track") {
-                    Some(Value::Null) | None => None,
-                    Some(x) => Some(serde_json::from_value(x.clone()).map_err(json_err)?),
-                };
-                let placed = parse_placed(value)?;
-                Self::EditPlaceOnTop(PlaceOnTopAnswer {
-                    clip: placed.clip,
-                    clips: placed.clips,
-                    track,
-                })
-            }
-            "edit.close_up" => {
-                let empty = value.as_object().is_some_and(serde_json::Map::is_empty);
-                if empty {
-                    Self::EditCloseUp(None)
-                } else {
-                    Self::EditCloseUp(Some(serde_json::from_value(value).map_err(json_err)?))
-                }
-            }
-            "edit.source_overwrite" => {
-                Self::EditSourceOverwrite(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "edit.split" => Self::EditSplit(serde_json::from_value(value).map_err(json_err)?),
-            "edit.join" => Self::EditJoin(serde_json::from_value(value).map_err(json_err)?),
-            "edit.dissolve" => Self::EditDissolve(serde_json::from_value(value).map_err(json_err)?),
-            "edit.transition" => {
-                Self::EditTransition(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "edit.remove_transition" => {
-                Self::EditRemoveTransition(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "edit.delete" => Self::EditDelete(parse_playhead(value)?),
-            "edit.delete_range" => Self::EditDeleteRange(parse_playhead(value)?),
-            "edit.delete_ranges" => Self::EditDeleteRanges(parse_playhead(value)?),
-            "edit.close_gap" => Self::EditCloseGap(parse_playhead(value)?),
-            "edit.ripple_gap" => Self::EditRippleGap,
-            "edit.delete_gaps" => Self::EditDeleteGaps(parse_playhead(value)?),
-            "edit.move" => Self::EditMove,
-            "edit.nudge" => Self::EditNudge,
-            "edit.replace" => Self::EditReplace,
-            "edit.raise" => Self::EditRaise(serde_json::from_value(value).map_err(json_err)?),
-            "edit.flatten_layers" => {
-                Self::EditFlattenLayers(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "edit.trim" => Self::EditTrim,
-            "edit.roll" => Self::EditRoll,
-            "edit.slip" => Self::EditSlip,
-            "take.create" => Self::TakeCreate,
-            "take.add" => Self::TakeAdd(serde_json::from_value(value).map_err(json_err)?),
-            "take.select" => Self::TakeSelect,
-            "take.remove" => Self::TakeRemove,
-            "take.slip" => Self::TakeSlip,
-            "take.ripple" => Self::TakeRipple,
-            "take.finalize" => Self::TakeFinalize,
-            "edit.compound" => Self::EditCompound(serde_json::from_value(value).map_err(json_err)?),
-            "edit.compound_range" => {
-                Self::EditCompoundRange(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "edit.decompose" => {
-                Self::EditDecompose(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "edit.slide" => Self::EditSlide,
-            "edit.ripple_delete_silence" => {
-                Self::EditRippleDeleteSilence(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "edit.ripple_delete_words" => {
-                Self::EditRippleDeleteWords(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "edit.detect_scene_cuts" => {
-                Self::EditDetectSceneCuts(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "edit.audio_roll" => Self::EditAudioRoll,
-            "edit.resync" => Self::EditResync(serde_json::from_value(value).map_err(json_err)?),
-            "edit.trim_to_playhead" => Self::EditTrimToPlayhead(parse_playhead(value)?),
-            "edit.roll_to_playhead" => Self::EditRollToPlayhead,
-            "edit.change_duration" => Self::EditChangeDuration,
-            "edit.change_speed" => Self::EditChangeSpeed,
-            "edit.rate_stretch" => Self::EditRateStretch,
-            "speed.set" => Self::SpeedSet,
-            "speed.freeze" => Self::SpeedFreeze,
-            "speed.reverse" => Self::SpeedReverse,
-            "speed.ease" => Self::SpeedEase,
-            "speed.move" => Self::SpeedMove,
-            "speed.clear" => Self::SpeedClear,
-            "edit.copy" => {
-                Self::EditCopy(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "edit.copy_ranges" => {
-                Self::EditCopyRanges(Box::new(serde_json::from_value(value).map_err(json_err)?))
-            }
-            "edit.cut" => Self::EditCut(Box::new(serde_json::from_value(value).map_err(json_err)?)),
-            "edit.paste" => Self::EditPaste(serde_json::from_value(value).map_err(json_err)?),
-            "insert.add" => Self::InsertAdd,
-            "insert.set" => Self::InsertSet,
-            "insert.remove" => Self::InsertRemove,
-            "insert.move" => Self::InsertMove,
-            "clip.set" => Self::ClipSet,
-            "clip.paste_attributes" => Self::ClipPasteAttributes,
-            "clip.remove_attributes" => Self::ClipRemoveAttributes,
-            "clip.link" => Self::ClipLink,
-            "clip.unlink" => Self::ClipUnlink,
-            "clip.fade_to_playhead" => {
-                Self::ClipFadeToPlayhead(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "clip.batch_fades" => {
-                Self::ClipBatchFades(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "clip.normalize" => {
-                Self::ClipNormalize(serde_json::from_value(value).map_err(json_err)?)
-            }
-            "adjustment.add" => {
-                Self::AdjustmentAdd(serde_json::from_value(value).map_err(json_err)?)
-            }
-            other => {
-                return Err(vidcut_base::Error::internal(format!(
-                    "unknown edit answer for {other}"
-                )));
-            }
-        })
     }
 }

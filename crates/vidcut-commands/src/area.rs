@@ -285,7 +285,7 @@ pub enum Request {
 }
 
 impl Request {
-    pub(crate) fn parsed(method: &str, params: &str) -> serde_json::Result<Self> {
+    pub fn parsed(method: &str, params: &str) -> serde_json::Result<Self> {
         let word = method.split('.').next().unwrap_or_default();
         let de = TaggedDeserializer { method, params };
         Ok(match word {

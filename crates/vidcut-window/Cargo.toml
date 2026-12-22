@@ -41,6 +41,7 @@ objc2-foundation.workspace = true
 
 [dev-dependencies]
 vidcut-engine.workspace = true
+vidcut-json.workspace = true
 tempfile.workspace = true
 
 [lints]

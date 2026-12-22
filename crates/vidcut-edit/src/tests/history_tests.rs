@@ -111,7 +111,7 @@ fn a_split_at_a_timecode_names_the_clip_it_cuts() {
 #[test]
 fn a_split_at_the_playhead_names_the_clip_and_the_time() {
     let mut f = trimmed();
-    let split = vidcut_commands::Envelope::from_json(req("edit.split", json!({"at": "playhead"})));
+    let split = vidcut_json::envelope_from_json(req("edit.split", json!({"at": "playhead"})));
     f.editor
         .apply(split.unwrap(), &f.env.settings(), Some(60), 0, |_| Ok(()))
         .unwrap();

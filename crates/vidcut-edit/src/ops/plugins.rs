@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn plugins_set_request_deserializes_string_param_keys() {
-        let req = vidcut_commands::Request::from_parts(
+        let req = vidcut_json::request_from_parts(
             "plugins.set",
             Some(serde_json::json!({ "clip": "c1", "plugin": 0, "params": { "0": 0.75 }, "on": true })),
         )
