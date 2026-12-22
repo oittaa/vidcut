@@ -14,7 +14,6 @@ vidcut-base.workspace = true
 vidcut-system.workspace = true
 vidcut-log.workspace = true
 vidcut-project.workspace = true
-vidcut-settings.workspace = true
 vidcut-commands.workspace = true
 vidcut-json.workspace = true
 vidcut-bridge.workspace = true
