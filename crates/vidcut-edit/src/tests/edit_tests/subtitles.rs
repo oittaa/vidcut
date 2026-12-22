@@ -195,9 +195,15 @@ fn timeline_list_counts_trailing_subtitle_cues_on_open_and_closed_timelines() {
         "method": "subtitles.add",
         "params": {"at": "48f", "end": "96f", "text": "Second"}
     }));
-    let listed = vidcut_edit::ops::timelines::list(f.editor.project());
-    assert_eq!(listed["timelines"][0]["frames"], json!(240));
-    assert_eq!(listed["timelines"][1]["frames"], json!(96));
+    let p = f.editor.project();
+    assert_eq!(
+        p.end(&vidcut_project::model::SheetId::Timeline(p.timelines[0].id)),
+        240
+    );
+    assert_eq!(
+        p.end(&vidcut_project::model::SheetId::Timeline(p.timelines[1].id)),
+        96
+    );
 }
 
 #[test]

@@ -2,9 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
+use vidcut_commands::{
+    MotionAddAnswer, MotionAreaAnswer, MotionClipRow, MotionFindAnswer, MotionFoundPattern,
+    MotionListAnswer, MotionPatternRow, MotionTrackAnswer, MotionTrackerRow, TrackNames,
+    TrackerOutputs,
+};
 use vidcut_project::composition::Frames;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{
@@ -147,7 +150,7 @@ pub fn add(
     tracker: &str,
     name: Option<&str>,
     samples: &[PathSample],
-) -> Result<Value> {
+) -> Result<MotionAddAnswer> {
     if let Some(why) = motion::samples_problem(samples) {
         return Err(Error::invalid(why));
     }
@@ -169,7 +172,11 @@ pub fn add(
         }),
         ..Pattern::new(name)
     });
-    Ok(json!({ "clip": id, "node": tracker, "pattern": t.patterns.len() }))
+    Ok(MotionAddAnswer {
+        clip: id,
+        node: tracker.to_string(),
+        pattern: t.patterns.len(),
+    })
 }
 
 pub fn set(
@@ -283,85 +290,79 @@ pub fn shift(c: &mut Clip, by: i64) {
     }
 }
 
-fn shown(k: usize, pattern: &Pattern, at: Option<i64>, samples: bool) -> Value {
-    let mut v = json!({ "pattern": k + 1, "name": pattern.name, "count": 0 });
-    if let Some(m) = &pattern.path {
-        v["count"] = json!(m.samples.len());
-        if let Some(subject) = m.subject {
-            v["subject"] = json!(subject);
-        }
-        if m.tracked {
-            v["tracked"] = json!(true);
-        }
-        if let Some((first, last)) = m.span() {
-            v["first"] = json!(first);
-            v["last"] = json!(last);
-        }
+fn shown(k: usize, pattern: &Pattern, at: Option<i64>, samples: bool) -> MotionPatternRow {
+    let m = pattern.path.as_ref();
+    let span = m.and_then(MotionPath::span);
+    let area = at.and_then(|frame| {
+        let area = pattern.area_at(frame as f64)?;
+        Some(MotionAreaAnswer {
+            frame,
+            center: area.center,
+            size: area.size,
+            rotation: area.rotation,
+        })
+    });
+    let (samples, tracks, bends) = match (samples, m) {
+        (true, Some(m)) => (
+            Some(m.samples.to_vec()),
+            (!m.tracks.is_empty()).then(|| m.tracks.clone()),
+            (!m.bends.is_empty()).then(|| m.bends.clone()),
+        ),
+        _ => (None, None, None),
+    };
+    MotionPatternRow {
+        pattern: k + 1,
+        name: pattern.name.clone(),
+        count: m.map_or(0, |m| m.samples.len()),
+        subject: m.and_then(|m| m.subject),
+        tracked: m.filter(|m| m.tracked).map(|_| true),
+        first: span.map(|(first, _)| first),
+        last: span.map(|(_, last)| last),
+        area,
+        offset_position: None,
+        perspective_offset_position: None,
+        steady_position: None,
+        unsteady_position: None,
+        samples,
+        tracks,
+        bends,
     }
-    if let Some(frame) = at
-        && let Some(area) = pattern.area_at(frame as f64)
-    {
-        v["area"] = json!({
-            "frame": frame,
-            "center": area.center,
-            "size": area.size,
-            "rotation": area.rotation,
-        });
-    }
-    if samples && let Some(m) = &pattern.path {
-        v["samples"] = json!(m.samples);
-        if !m.tracks.is_empty() {
-            v["tracks"] = json!(m.tracks);
-        }
-        if !m.bends.is_empty() {
-            v["bends"] = json!(m.bends);
-        }
-    }
-    v
 }
 
-fn outputs_of(
-    v: &mut Value,
+fn pattern_point(
     t: &Tracker,
-    pattern: Option<u32>,
+    pattern: u32,
+    output: PointOutput,
     (size, at): ((f64, f64), (i64, f64)),
-) {
+) -> Option<[f64; 2]> {
+    let k = Connect {
+        tracker: String::new(),
+        pattern: Some(pattern),
+        output: Some(output),
+        size: false,
+    };
+    vidcut_project::tracker::point_output(t, &k, size, at)
+}
+
+fn tracker_outputs(t: &Tracker, (size, at): ((f64, f64), (i64, f64))) -> TrackerOutputs {
     let point = |output: PointOutput| {
         let k = Connect {
             tracker: String::new(),
-            pattern,
+            pattern: None,
             output: Some(output),
             size: false,
         };
         vidcut_project::tracker::point_output(t, &k, size, at)
     };
-    let points = match pattern {
-        Some(_) => &[
-            PointOutput::OffsetPosition,
-            PointOutput::PerspectiveOffsetPosition,
-            PointOutput::SteadyPosition,
-            PointOutput::UnsteadyPosition,
-        ][..],
-        None => &[
-            PointOutput::SteadyPosition,
-            PointOutput::UnsteadyPosition,
-            PointOutput::SteadyAxis,
-        ][..],
-    };
-    for o in points {
-        v[o.id()] = json!(point(*o));
-    }
-    if pattern.is_some() {
-        return;
-    }
-    let numbers = [
-        NumberOutput::SteadyAngle,
-        NumberOutput::SteadySize,
-        NumberOutput::UnsteadyAngle,
-        NumberOutput::UnsteadySize,
-    ];
-    for o in numbers {
-        v[o.id()] = json!(vidcut_project::tracker::number_output(t, o, size, at));
+    let num = |o: NumberOutput| vidcut_project::tracker::number_output(t, o, size, at);
+    TrackerOutputs {
+        steady_position: point(PointOutput::SteadyPosition),
+        unsteady_position: point(PointOutput::UnsteadyPosition),
+        steady_axis: point(PointOutput::SteadyAxis),
+        steady_angle: num(NumberOutput::SteadyAngle),
+        steady_size: num(NumberOutput::SteadySize),
+        unsteady_angle: num(NumberOutput::UnsteadyAngle),
+        unsteady_size: num(NumberOutput::UnsteadySize),
     }
 }
 
@@ -371,7 +372,7 @@ pub fn list(
     ids: Option<&[ClipId]>,
     at: Option<i64>,
     samples: bool,
-) -> Result<Value> {
+) -> Result<(MotionListAnswer, TrackNames)> {
     for &id in ids.into_iter().flatten() {
         if p.clip(sheet_id, id).is_none() {
             return Err(Error::not_found(format!("no clip {id}")));
@@ -379,6 +380,7 @@ pub fn list(
     }
     let ids: Option<HashSet<ClipId>> = ids.map(|ids| ids.iter().copied().collect());
     let mut clips = Vec::new();
+    let mut names = TrackNames::default();
     for track in p.tracks(sheet_id) {
         for c in &track.clips {
             let wanted = match &ids {
@@ -399,33 +401,65 @@ pub fn list(
                     (k.start, f as f64),
                 )
             });
-            let nodes: Vec<Value> = trackers(&c)
+            let nodes: Vec<MotionTrackerRow> = trackers(&c)
                 .map(|(name, t)| {
-                    let patterns = t.patterns.iter().enumerate();
-                    let mut patterns: Vec<Value> =
-                        patterns.map(|(k, x)| shown(k, x, frame, samples)).collect();
-                    let mut v = json!({ "node": name });
+                    let mut patterns: Vec<MotionPatternRow> = t
+                        .patterns
+                        .iter()
+                        .enumerate()
+                        .map(|(k, x)| shown(k, x, frame, samples))
+                        .collect();
                     let now = seen
                         .as_ref()
                         .and_then(|(k, at)| Some((k.node(name)?.tool.tracker()?, *at)));
-                    if let Some((t, at)) = now {
+                    let outputs = now.map(|(t, at)| {
                         for (k, x) in patterns.iter_mut().enumerate() {
-                            if x.get("area").is_some() {
-                                outputs_of(x, t, Some(k as u32 + 1), (size, at));
+                            if x.area.is_some() {
+                                let p = k as u32 + 1;
+                                x.offset_position = Some(pattern_point(
+                                    t,
+                                    p,
+                                    PointOutput::OffsetPosition,
+                                    (size, at),
+                                ));
+                                x.perspective_offset_position = Some(pattern_point(
+                                    t,
+                                    p,
+                                    PointOutput::PerspectiveOffsetPosition,
+                                    (size, at),
+                                ));
+                                x.steady_position = Some(pattern_point(
+                                    t,
+                                    p,
+                                    PointOutput::SteadyPosition,
+                                    (size, at),
+                                ));
+                                x.unsteady_position = Some(pattern_point(
+                                    t,
+                                    p,
+                                    PointOutput::UnsteadyPosition,
+                                    (size, at),
+                                ));
                             }
                         }
-                        let mut outputs = json!({});
-                        outputs_of(&mut outputs, t, None, (size, at));
-                        v["outputs"] = outputs;
+                        tracker_outputs(t, (size, at))
+                    });
+                    MotionTrackerRow {
+                        node: name.to_string(),
+                        outputs,
+                        patterns,
                     }
-                    v["patterns"] = json!(patterns);
-                    v
                 })
                 .collect();
-            clips.push(json!({ "clip": c.id, "track": track.place(), "trackers": nodes }));
+            names.tracks.insert(track.id, track.place());
+            clips.push(MotionClipRow {
+                clip: c.id,
+                track: track.id,
+                trackers: nodes,
+            });
         }
     }
-    Ok(json!({ "clips": clips }))
+    Ok((MotionListAnswer { clips }, names))
 }
 
 fn of_subject(t: &Tracker, subject: Subject) -> Vec<usize> {
@@ -620,7 +654,8 @@ pub fn tracked(
     (tracker, k): (&str, u32),
     mut samples: Vec<PathSample>,
     start: (i64, Option<i64>),
-) -> Result<Value> {
+    (score, backward, forward): (f64, &str, &str),
+) -> Result<MotionTrackAnswer> {
     let c = clip_of(p, sheet_id, id)?;
     let append = tracker_of(c, tracker)?.path_center() == PathCenter::TrackCenter;
     let pattern = pattern_mut(p, sheet_id, id, tracker, k)?;
@@ -659,9 +694,21 @@ pub fn tracked(
     pattern.path = Some(path);
     pattern.placed = false;
     pattern.tracked_center = None;
-    let mut v = shown(k as usize - 1, pattern, None, false);
-    v["node"] = json!(tracker);
-    Ok(v)
+    let row = shown(k as usize - 1, pattern, None, false);
+    Ok(MotionTrackAnswer {
+        clip: id,
+        node: tracker.to_string(),
+        pattern: row.pattern,
+        name: row.name,
+        count: row.count,
+        subject: row.subject,
+        tracked: row.tracked,
+        first: row.first,
+        last: row.last,
+        score,
+        backward: backward.to_string(),
+        forward: forward.to_string(),
+    })
 }
 
 pub fn found(
@@ -670,7 +717,7 @@ pub fn found(
     id: ClipId,
     (subject, tracker): (Subject, &str),
     tracks: Vec<motion::FoundPath>,
-) -> Result<Value> {
+) -> Result<MotionFindAnswer> {
     let t = tracker_mut(p, sheet_id, id, tracker)?;
     let old = of_subject(t, subject);
     let mut fresh = Vec::new();
@@ -716,13 +763,26 @@ pub fn found(
             ..Pattern::new(name)
         });
         let k = t.patterns.len() - 1;
-        let mut v = shown(k, &t.patterns[k], None, false);
-        v["seen"] = json!(track.seen);
-        v["score"] = json!(track.score);
-        v["gaps"] = json!(track.gaps);
-        patterns.push(v);
+        let row = shown(k, &t.patterns[k], None, false);
+        patterns.push(MotionFoundPattern {
+            pattern: row.pattern,
+            name: row.name,
+            count: row.count,
+            subject: row.subject,
+            tracked: row.tracked,
+            first: row.first,
+            last: row.last,
+            seen: track.seen,
+            score: track.score,
+            gaps: track.gaps,
+        });
     }
-    Ok(json!({ "clip": id, "node": tracker, "patterns": patterns }))
+    Ok(MotionFindAnswer {
+        clip: id,
+        node: tracker.to_string(),
+        subject,
+        patterns,
+    })
 }
 
 fn first_tracker(c: &Clip) -> Option<String> {

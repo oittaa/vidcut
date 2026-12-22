@@ -1,11 +1,12 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
-use vidcut_project::model::SheetId;
-
-use serde_json::{Value, json};
+use vidcut_project::model::{AnyTrackId, SheetId};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{KeyPicks, KeyScale};
+use vidcut_commands::{
+    KeyHandleJson, KeyPicks, KeyScale, KeyframesClipRow, KeyframesListAnswer, ListedKeyframe,
+    PlacedKeyframe, TrackNames,
+};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::{Axis, CENTER, checked_center};
@@ -743,8 +744,13 @@ fn remove_number(
     Ok(())
 }
 
-pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Result<Value> {
+pub fn list(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: Option<&[KeyHolder]>,
+) -> Result<(KeyframesListAnswer, TrackNames)> {
     let mut clips = Vec::new();
+    let mut names = TrackNames::default();
     let named: Option<HashSet<&KeyHolder>> = ids.map(|ids| ids.iter().collect());
     let wants = |id: &KeyHolder| named.as_ref().is_none_or(|ids| ids.contains(id));
     for t in p.tracks(sheet_id) {
@@ -755,77 +761,92 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
                 continue;
             }
             let mut numbers = vec![
-                (json!("volume"), Number::Volume),
-                (json!("pan"), Number::Pan),
-                (json!("center_x"), Number::Center(Axis::X)),
-                (json!("center_y"), Number::Center(Axis::Y)),
+                (KeyParam::Volume, Number::Volume),
+                (KeyParam::Pan, Number::Pan),
+                (KeyParam::CenterX, Number::Center(Axis::X)),
+                (KeyParam::CenterY, Number::Center(Axis::Y)),
             ];
-            numbers.extend(effect_params(c.into()).map(|q| (json!(q), Number::Effect(q))));
             numbers
-                .extend(style_params(c.into()).map(|(param, v)| (json!(param), Number::Title(v))));
+                .extend(effect_params(c.into()).map(|q| (KeyParam::Effect(q), Number::Effect(q))));
+            numbers.extend(style_params(c.into()).map(|(param, v)| (param, Number::Title(v))));
             for (param, number) in numbers {
                 let held = number.keys(c.into());
                 if held.is_empty() {
                     continue;
                 }
                 let ys = number.ys(c.into());
-                let keys: Vec<Value> = held
+                let keys: Vec<ListedKeyframe> = held
                     .iter()
                     .enumerate()
                     .map(|(i, k)| {
                         let at = c.key_time(k.frame).round() as i64;
                         let value = match number.pair() {
-                            true => json!([k.value, ys.get(i).copied().unwrap_or(0.0)]),
-                            false => json!(k.value),
+                            true => KeyValue::Pair([k.value, ys.get(i).copied().unwrap_or(0.0)]),
+                            false => KeyValue::Scalar(k.value),
                         };
-                        let mut v = json!({
-                            "frame": k.frame,
-                            "at": at,
-                            "at_tc": p.timecode(at),
-                            "value": value,
-                            "ease": ease_of(held, i),
-                        });
-                        if let Some(h) = k.in_handle {
-                            v["in"] = json!(h);
+                        ListedKeyframe {
+                            frame: k.frame,
+                            at,
+                            at_tc: p.timecode(at),
+                            value,
+                            ease: Some(ease_of(held, i)),
+                            in_handle: k.in_handle.map(|h| Some(KeyHandleJson::Curve(h))),
+                            out_handle: k.out_handle.map(|h| Some(KeyHandleJson::Curve(h))),
+                            step: k.step,
+                            repeat: k.repeat,
                         }
-                        if let Some(h) = k.out_handle {
-                            v["out"] = json!(h);
-                        }
-                        shown_shape(&mut v, k);
-                        v
                     })
                     .collect();
-                clips.push(
-                    json!({ "clip": c.id, "track": t.place(), "param": param, "keyframes": keys }),
-                );
+                names.tracks.insert(t.id, t.place());
+                clips.push(KeyframesClipRow {
+                    clip: id,
+                    track: AnyTrackId::Track(t.id),
+                    param,
+                    keyframes: keys,
+                });
             }
             if let Some(speed) = c.speed.as_ref().filter(|s| s.sections.len() > 1) {
-                let keys: Vec<Value> = speed
+                let keys: Vec<ListedKeyframe> = speed
                     .sections
                     .iter()
                     .skip(1)
                     .map(|s| {
                         let at = c.key_time(s.at).round() as i64;
-                        let mut v = json!({
-                            "frame": s.at,
-                            "at": at,
-                            "at_tc": p.timecode(at),
-                            "value": s.speed,
-                        });
-                        if s.ease.is_some() {
-                            v["ease"] = json!(Ease::EaseInOut);
+                        ListedKeyframe {
+                            frame: s.at,
+                            at,
+                            at_tc: p.timecode(at),
+                            value: KeyValue::Scalar(s.speed),
+                            ease: s.ease.map(|_| Some(Ease::EaseInOut)),
+                            in_handle: None,
+                            out_handle: None,
+                            step: None,
+                            repeat: None,
                         }
-                        v
                     })
                     .collect();
-                clips.push(
-                    json!({ "clip": c.id, "track": t.place(), "param": "speed", "keyframes": keys }),
-                );
+                names.tracks.insert(t.id, t.place());
+                clips.push(KeyframesClipRow {
+                    clip: id,
+                    track: AnyTrackId::Track(t.id),
+                    param: KeyParam::Speed,
+                    keyframes: keys,
+                });
             }
             if let Some(title) = c.title() {
                 let lower = title.upper.is_some().then_some(LowerThirdLine::Lower);
                 let text = (&PictureValue::ALL[..], text_names(lower));
-                let rows = listed_values(p, &id, c.into(), &t.place(), &title.as_picture(), text);
+                let rows = listed_values(
+                    p,
+                    &id,
+                    c.into(),
+                    AnyTrackId::Track(t.id),
+                    &title.as_picture(),
+                    text,
+                );
+                if !rows.is_empty() {
+                    names.tracks.insert(t.id, t.place());
+                }
                 clips.extend(rows);
                 if title.upper.is_some() {
                     let picture = title.upper_view().as_picture();
@@ -833,12 +854,22 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
                         &PictureValue::ALL[..],
                         text_names(Some(LowerThirdLine::Upper)),
                     );
-                    clips.extend(listed_values(p, &id, c.into(), &t.place(), &picture, upper));
+                    let rows =
+                        listed_values(p, &id, c.into(), AnyTrackId::Track(t.id), &picture, upper);
+                    if !rows.is_empty() {
+                        names.tracks.insert(t.id, t.place());
+                    }
+                    clips.extend(rows);
                 }
             }
             if let Some(picture) = &c.picture {
-                let names = (&PictureValue::TRACKS[..], clip_names);
-                clips.extend(listed_values(p, &id, c.into(), &t.place(), picture, names));
+                let names_fn = (&PictureValue::TRACKS[..], clip_names);
+                let rows =
+                    listed_values(p, &id, c.into(), AnyTrackId::Track(t.id), picture, names_fn);
+                if !rows.is_empty() {
+                    names.tracks.insert(t.id, t.place());
+                }
+                clips.extend(rows);
             }
         }
     }
@@ -848,15 +879,19 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
             if wants(&id)
                 && let Some(picture) = &q.picture
             {
-                let names = (&PictureValue::TRACKS[..], clip_names);
-                clips.extend(listed_values(
+                let names_fn = (&PictureValue::TRACKS[..], clip_names);
+                let rows = listed_values(
                     p,
                     &id,
                     KeyOwner::Cue(q),
-                    &SubtitleTrack::place(at),
+                    AnyTrackId::Subtitle(t.id),
                     picture,
-                    names,
-                ));
+                    names_fn,
+                );
+                if !rows.is_empty() {
+                    names.subtitles.insert(t.id, SubtitleTrack::place(at));
+                }
+                clips.extend(rows);
             }
         }
     }
@@ -865,19 +900,38 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
             holder(p, sheet_id, id)?;
         }
     }
-    Ok(json!({ "clips": clips }))
+    Ok((KeyframesListAnswer { clips }, names))
 }
 
-type Named = (Value, bool);
+type Named = (KeyParam, bool);
 
 fn clip_names(v: PictureValue) -> Option<Named> {
-    Some((json!(v.name()), false))
+    let param = match v {
+        PictureValue::Position => KeyParam::Position,
+        PictureValue::Zoom => KeyParam::Zoom,
+        PictureValue::PositionX => KeyParam::PositionX,
+        PictureValue::PositionY => KeyParam::PositionY,
+        PictureValue::ZoomX => KeyParam::ZoomX,
+        PictureValue::ZoomY => KeyParam::ZoomY,
+        PictureValue::Rotation => KeyParam::Rotation,
+        PictureValue::Anchor => KeyParam::Anchor,
+        PictureValue::Pitch => KeyParam::Pitch,
+        PictureValue::Yaw => KeyParam::Yaw,
+        PictureValue::CropLeft => KeyParam::CropLeft,
+        PictureValue::CropRight => KeyParam::CropRight,
+        PictureValue::CropTop => KeyParam::CropTop,
+        PictureValue::CropBottom => KeyParam::CropBottom,
+        PictureValue::CropSoftness => KeyParam::CropSoftness,
+        PictureValue::Distortion => KeyParam::Distortion,
+        PictureValue::Opacity => KeyParam::Opacity,
+    };
+    Some((param, false))
 }
 
 fn text_names(line: Option<LowerThirdLine>) -> impl Fn(PictureValue) -> Option<Named> {
     move |v| {
         let param = KeyParam::of_text(v)?;
-        Some((json!(line.map_or(param, |l| param.for_line(l))), true))
+        Some((line.map_or(param, |l| param.for_line(l)), true))
     }
 }
 
@@ -924,22 +978,20 @@ fn listed_values(
     p: &Project,
     id: &KeyHolder,
     c: KeyOwner<'_>,
-    track: &str,
+    track: AnyTrackId,
     picture: &Picture,
     (values, named): (&[PictureValue], impl Fn(PictureValue) -> Option<Named>),
-) -> Vec<Value> {
+) -> Vec<KeyframesClipRow> {
     values
         .iter()
         .copied()
         .filter(|v| picture.has_keys(*v))
         .filter_map(|v| Some((v, named(v)?)))
-        .map(|(v, (param, text))| {
-            json!({
-                "clip": id,
-                "track": track,
-                "param": param,
-                "keyframes": listed(p, c, picture, (v, text)),
-            })
+        .map(|(v, (param, text))| KeyframesClipRow {
+            clip: *id,
+            track,
+            param,
+            keyframes: listed(p, c, picture, (v, text)),
         })
         .collect()
 }
@@ -1246,7 +1298,7 @@ pub fn reverse(
     sheet_id: &SheetId,
     id: &KeyHolder,
     picks: &[ChosenKeys],
-) -> Result<Vec<Value>> {
+) -> Result<Vec<PlacedKeyframe>> {
     let whole = holder(p, sheet_id, id)?;
     let Some(at) = first_time(whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
@@ -1344,7 +1396,7 @@ fn skew_keys(
     id: &KeyHolder,
     picks: &[ChosenKeys],
     skew: KeySkew,
-) -> Result<Vec<Value>> {
+) -> Result<Vec<PlacedKeyframe>> {
     valid_skew(&skew)?;
     let whole = holder(p, sheet_id, id)?;
     let Some(first) = first_time(whole, picks) else {
@@ -1429,7 +1481,7 @@ pub fn scale(
     time: Option<KeyScale>,
     value: Option<KeyScale>,
     skew: Option<KeySkew>,
-) -> Result<Vec<Value>> {
+) -> Result<Vec<PlacedKeyframe>> {
     if let Some(skew) = skew {
         if time.is_some() || value.is_some() {
             return Err(Error::usage("give `skew` without `time` or `value`"));
@@ -1551,7 +1603,7 @@ pub fn paste(
     ids: &[KeyHolder],
     at: i64,
     copied: &Copied<Vec<CopiedKey>>,
-) -> Result<Vec<Value>> {
+) -> Result<Vec<PlacedKeyframe>> {
     let keys = copied.onto(p, None);
     put(p, sheet_id, ids, at, &keys)
 }
@@ -1562,7 +1614,7 @@ fn put(
     ids: &[KeyHolder],
     at: i64,
     keys: &[CopiedKey],
-) -> Result<Vec<Value>> {
+) -> Result<Vec<PlacedKeyframe>> {
     let Some(first) = keys.iter().map(|k| k.offset).min() else {
         return Err(Error::usage("keyframes.paste needs keyframes"));
     };
@@ -1617,7 +1669,12 @@ fn put(
                 }
                 Ok(())
             })?;
-            out.push(json!({ "clip": id, "param": k.param, "value": k.value, "frame": frame }));
+            out.push(PlacedKeyframe {
+                clip: *id,
+                param: k.param,
+                value: k.value,
+                frame,
+            });
         }
     }
     Ok(out)
@@ -2035,43 +2092,34 @@ fn picked_name(
     picked_as(id, c, keys, pick, &named(held))
 }
 
-fn shown_shape(row: &mut Value, k: &Keyframe) {
-    if let Some(s) = k.step {
-        row["step"] = json!(s);
-    }
-    if let Some(r) = k.repeat {
-        row["repeat"] = json!(r);
-    }
-}
-
-fn listed(p: &Project, c: KeyOwner<'_>, picture: &Picture, (v, text): Held) -> Vec<Value> {
+fn listed(p: &Project, c: KeyOwner<'_>, picture: &Picture, (v, text): Held) -> Vec<ListedKeyframe> {
     let keys = picture.keys_of(v);
     keys.iter()
         .enumerate()
         .map(|(i, k)| {
             let at = c.key_time(k.frame).round() as i64;
             let value = picture.key_value(v, k.frame).unwrap_or([k.value, 0.0]);
-            let mut row = json!({
-                "frame": k.frame,
-                "at": at,
-                "at_tc": p.timecode(at),
-                "value": if v.pair() { json!(value) } else { json!(value[0]) },
-                "ease": ease_of(&keys, i),
-            });
-            if let Some(h) = k.in_handle {
-                row["in"] = json!(h);
-            }
-            if let Some(h) = k.out_handle {
-                row["out"] = json!(h);
-            }
-            shown_shape(&mut row, k);
+            let mut row = ListedKeyframe {
+                frame: k.frame,
+                at,
+                at_tc: p.timecode(at),
+                value: match v.pair() {
+                    true => KeyValue::Pair(value),
+                    false => KeyValue::Scalar(value[0]),
+                },
+                ease: Some(ease_of(&keys, i)),
+                in_handle: k.in_handle.map(|h| Some(KeyHandleJson::Curve(h))),
+                out_handle: k.out_handle.map(|h| Some(KeyHandleJson::Curve(h))),
+                step: k.step,
+                repeat: k.repeat,
+            };
             let path = c.title().filter(|_| text && v == PictureValue::Position);
             if let Some(t) = path
                 && let Some(h) = t.handles_at(k.frame)
             {
-                row["ease"] = json!(t.position_ease(k.frame));
-                row["in"] = json!(h.in_handle);
-                row["out"] = json!(h.out_handle);
+                row.ease = Some(Some(t.position_ease(k.frame)));
+                row.in_handle = Some(h.in_handle.map(KeyHandleJson::Point));
+                row.out_handle = Some(h.out_handle.map(KeyHandleJson::Point));
             }
             row
         })

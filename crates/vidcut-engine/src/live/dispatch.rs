@@ -410,7 +410,7 @@ impl Live {
                 None => self
                     .project
                     .project()
-                    .and_then(|p| moved_to(request, &r.result_public_json(), p, &p.open_sheet())),
+                    .and_then(|p| moved_to(request, &r.result, p, &p.open_sheet())),
             };
             if !r.dry_run
                 && let Some(at) = to

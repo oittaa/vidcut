@@ -5,8 +5,6 @@ use vidcut_project::model::{
     SubtitleTrack, SubtitleTrackId, TrackId, TrackOrVca, TrackSlot, TrackView,
 };
 
-use serde_json::Value;
-
 use crate::ops::{self, Source};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
@@ -922,7 +920,10 @@ pub(super) fn shaped_keys(
     id: KeyHolder,
     keys: Option<&[vidcut_commands::KeyPicks]>,
     shape: ops::keyframes::Shape,
-) -> Result<Value> {
+) -> Result<(
+    vidcut_commands::KeyframesListAnswer,
+    vidcut_commands::TrackNames,
+)> {
     if keys.into_iter().flatten().any(|k| k.param.is_speed()) {
         return Err(Error::invalid("speed keyframes take no step or loop"));
     }
