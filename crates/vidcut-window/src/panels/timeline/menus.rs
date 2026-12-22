@@ -329,14 +329,13 @@ impl super::TimelineView {
 
     pub(crate) fn range_menu(&self, env: &MenusEnv<'_>, ui: &mut egui::Ui) -> MenusOut {
         let mut out = MenusOut::default();
-        let specs = Self::range_specs(env);
-        if specs.is_empty() {
+        if env.snap.selection.ranges.is_empty() {
             return out;
         }
         let edit = env.page == Page::Edit;
         if ui.button("Delete Ranges").clicked() {
             out.send_one(Request::Edit(EditCommand::EditDeleteRanges {
-                ranges: specs.clone(),
+                ranges: Self::range_specs(env),
                 lift: true,
                 across: false,
                 auto_select: edit,
@@ -345,7 +344,7 @@ impl super::TimelineView {
         }
         if ui.button("Ripple Delete Ranges").clicked() {
             out.send_one(Request::Edit(EditCommand::EditDeleteRanges {
-                ranges: specs,
+                ranges: Self::range_specs(env),
                 lift: false,
                 across: true,
                 auto_select: edit,
@@ -421,12 +420,13 @@ impl super::TimelineView {
         let bindings = env.snap.bindings.clone();
         let clip_refs =
             |ids: &[ClipId]| OneOrMany::Many(ids.iter().copied().map(ClipRef::Id).collect());
-        let item = |ui: &mut egui::Ui, out: &mut MenusOut, label: &str, req: Request| {
-            if ui.button(label).clicked() {
-                out.send_one(req);
-                ui.close();
-            }
-        };
+        let item =
+            |ui: &mut egui::Ui, out: &mut MenusOut, label: &str, req: &dyn Fn() -> Request| {
+                if ui.button(label).clicked() {
+                    out.send_one(req());
+                    ui.close();
+                }
+            };
         item(
             ui,
             &mut out,
@@ -434,21 +434,20 @@ impl super::TimelineView {
                 if c.enabled { "Disable" } else { "Enable" },
                 Action::PictureOff,
             ),
-            Request::Edit(EditCommand::ClipSet(ClipSet {
-                enabled: Some(!c.enabled),
-                ..ClipSet::new(clip_refs(&clips))
-            })),
+            &|| {
+                Request::Edit(EditCommand::ClipSet(ClipSet {
+                    enabled: Some(!c.enabled),
+                    ..ClipSet::new(clip_refs(&clips))
+                }))
+            },
         );
         if let Some(muted) = muted {
-            item(
-                ui,
-                &mut out,
-                if muted { "Unmute" } else { "Mute" },
+            item(ui, &mut out, if muted { "Unmute" } else { "Mute" }, &|| {
                 Request::Edit(EditCommand::ClipSet(ClipSet {
                     muted: Some(!muted),
                     ..ClipSet::new(clip_refs(&sounding))
-                })),
-            );
+                }))
+            });
         }
         let current = env.project.and_then(|p| {
             let shown = clips
@@ -466,25 +465,19 @@ impl super::TimelineView {
             }
         });
         ui.separator();
-        item(
-            ui,
-            &mut out,
-            &bindings.named("Copy", Action::Copy),
+        item(ui, &mut out, &bindings.named("Copy", Action::Copy), &|| {
             Request::Edit(EditCommand::EditCopy(EditCopy {
                 clips: Some(clip_refs(&clips)),
                 ..EditCopy::default()
-            })),
-        );
-        item(
-            ui,
-            &mut out,
-            &bindings.named("Cut", Action::Cut),
+            }))
+        });
+        item(ui, &mut out, &bindings.named("Cut", Action::Cut), &|| {
             Request::Edit(EditCommand::EditCut(EditCut {
                 clips: Some(clip_refs(&clips)),
                 lift: env.page == Page::Edit,
                 ..EditCut::default()
-            })),
-        );
+            }))
+        });
         let pasted = env.snap.copied_clip.is_some();
         let paste = bindings.named("Paste Attributes…", Action::PasteAttributes);
         let mut attributes = None;
@@ -500,24 +493,23 @@ impl super::TimelineView {
             ui,
             &mut out,
             &bindings.named("Delete", Action::Delete),
-            Request::Edit(EditCommand::EditDelete {
-                clips: clip_refs(&clips),
-                lift: env.page == Page::Edit,
-                alone: false,
-                across: false,
-            }),
+            &|| {
+                Request::Edit(EditCommand::EditDelete {
+                    clips: clip_refs(&clips),
+                    lift: env.page == Page::Edit,
+                    alone: false,
+                    across: false,
+                })
+            },
         );
-        item(
-            ui,
-            &mut out,
-            &bindings.named("Lift", Action::Lift),
+        item(ui, &mut out, &bindings.named("Lift", Action::Lift), &|| {
             Request::Edit(EditCommand::EditDelete {
                 clips: clip_refs(&clips),
                 lift: true,
                 alone: false,
                 across: false,
-            }),
-        );
+            })
+        });
         let linkable = env.project.filter(|_| env.page != Page::Cut);
         let linking = linkable.and_then(|p| self.link_action(env.page, p, sheet_id, &clips));
         let fixes = linkable.and_then(|p| lookup::linked::fixes(p, sheet_id, c.id));
@@ -561,15 +553,12 @@ impl super::TimelineView {
             ui.separator();
             let cut_page = env.page == Page::Cut;
             if !cut_page {
-                item(
-                    ui,
-                    &mut out,
-                    "Open in Timeline",
+                item(ui, &mut out, "Open in Timeline", &|| {
                     Request::Edit(EditCommand::CompoundOpen {
                         clip: Some(ClipRef::Id(c.id)),
                         compound: None,
-                    }),
-                );
+                    })
+                });
             }
             let decompose = egui::Button::new("Decompose in Place");
             if ui.add_enabled(!cut_page, decompose).clicked() {
