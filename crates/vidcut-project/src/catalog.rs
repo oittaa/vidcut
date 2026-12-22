@@ -1,5 +1,3 @@
-use serde_json::{Value, json};
-
 use crate::speech::{SpeakerModel, SpeechModel};
 use crate::transcript::Timing;
 
@@ -89,7 +87,7 @@ impl Measure {
         }
     }
 
-    pub(crate) const fn key(self) -> &'static str {
+    pub const fn key(self) -> &'static str {
         match self {
             Self::AudioSecs => "audio_secs",
             Self::RequestBytes => "request_bytes",
@@ -105,43 +103,12 @@ impl Measure {
 }
 
 impl Kind {
-    pub(crate) const fn key(self) -> &'static str {
+    pub const fn key(self) -> &'static str {
         match self {
             Self::Hard => "hard",
             Self::Cap => "cap",
             Self::Soft => "soft",
         }
-    }
-}
-
-impl File {
-    pub fn json(&self, present: bool) -> Value {
-        json!({
-            "name": self.name,
-            "title": self.title,
-            "url": self.url,
-            "bytes": self.bytes,
-            "sha256": self.sha256,
-            "present": present,
-        })
-    }
-}
-
-impl Limit {
-    pub(crate) fn json(&self) -> Value {
-        let source = match self.source {
-            Source::Doc(url) => json!({ "doc": url }),
-            Source::ModelFile => json!("model file"),
-            Source::Vidcut => json!("vidcut"),
-            Source::Unrecorded => json!("not recorded"),
-        };
-        json!({
-            "measure": self.measure.key(),
-            "value": self.value,
-            "kind": self.kind.key(),
-            "source": source,
-            "checked": self.checked,
-        })
     }
 }
 
@@ -152,22 +119,6 @@ impl Model {
 
     pub(crate) fn limit(&self, measure: Measure) -> Option<Limit> {
         self.limits.iter().find(|l| l.measure == measure).copied()
-    }
-
-    pub fn json(&self, present: impl Fn(&File) -> bool) -> Value {
-        json!({
-            "id": self.id,
-            "title": self.title,
-            "times": self.times,
-            "files": self.files.iter().map(|f| f.json(present(f))).collect::<Vec<_>>(),
-            "service": self.service.map(|s| json!({ "url": s.url, "model": s.model })),
-            "languages": self.languages,
-            "limits": self.limits.iter().map(Limit::json).collect::<Vec<_>>(),
-            "price": self.price.map(|p| json!({
-                "dollars_per_hour": p.dollars_per_hour,
-                "checked": p.checked,
-            })),
-        })
     }
 }
 
@@ -249,20 +200,6 @@ fn timing_name(t: Timing) -> &'static str {
         Timing::Words => "word times",
         Timing::Phrases => "phrase times",
         Timing::Pauses => "no times",
-    }
-}
-
-pub fn runtime_json(present: bool) -> Value {
-    match RUNTIME {
-        Some(r) => json!({
-            "title": "transcribe.cpp's library",
-            "version": TRANSCRIBE_CPP,
-            "url": r.url(),
-            "bytes": r.bytes,
-            "sha256": r.sha256,
-            "present": present,
-        }),
-        None => Value::Null,
     }
 }
 

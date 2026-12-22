@@ -1810,7 +1810,7 @@ impl GaussianBlur {
     pub(crate) const SPREAD: f64 = 0.075;
     pub const SAME: [f64; 4] = [1.0; 4];
 
-    pub(crate) fn across(&self) -> f64 {
+    pub fn across(&self) -> f64 {
         self.strength.unwrap_or(Self::STRENGTH)
     }
 
@@ -1865,7 +1865,7 @@ impl MosaicBlur {
         self.blur_alpha.unwrap_or(true)
     }
 
-    pub(crate) fn smooth(&self) -> f64 {
+    pub fn smooth(&self) -> f64 {
         self.smooth_strength.unwrap_or(0.0)
     }
 

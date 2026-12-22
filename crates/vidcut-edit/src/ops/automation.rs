@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
 use vidcut_project::automation::{Automation, CopiedControl, CopiedLine, Param, Point};
 use vidcut_project::lookup::automation::{
@@ -57,40 +55,6 @@ impl TargetMut<'_> {
                 (Param::Mute, Self::Vca(v)) => v.muted = kept == 1.0,
             }
         }
-    }
-}
-
-pub fn list(p: &Project, sheet_id: &SheetId, track: Option<TrackOrVca>) -> Result<Value> {
-    let targets: Vec<Strip<'_>> = match track {
-        Some(id) => vec![target(p, sheet_id, id)?],
-        None => p
-            .tracks(sheet_id)
-            .iter()
-            .filter(|t| t.kind == TrackKind::Audio)
-            .map(Strip::from)
-            .chain(p.vcas().iter().map(Strip::Vca))
-            .collect(),
-    };
-    let rows: Vec<Value> = (targets.into_iter())
-        .map(|t| {
-            let mut row = json!({ "track": t.label() });
-            for &param in t.params() {
-                let points: Vec<Value> = (t.automation().points(param).iter())
-                    .map(|k| json!({ "frame": k.frame, "tc": p.timecode(k.frame), "value": k.value }))
-                    .collect();
-                row[name(param)] = json!(points);
-            }
-            row
-        })
-        .collect();
-    Ok(json!(rows))
-}
-
-pub(super) fn name(param: Param) -> &'static str {
-    match param {
-        Param::Fader => "fader",
-        Param::Pan => "pan",
-        Param::Mute => "mute",
     }
 }
 

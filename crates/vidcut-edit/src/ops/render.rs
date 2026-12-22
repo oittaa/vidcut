@@ -1,7 +1,4 @@
-use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{ExportCommand, Request};
 use vidcut_project::export::ExportParams;
 use vidcut_project::lookup::render::top;
 use vidcut_project::model::{ClipId, Project, RenderJob, RenderJobId, RenderStatus, TimelineId};
@@ -139,50 +136,4 @@ pub fn ended(
     p.queue[i].status = Some(status);
     super::clip_filter::mark_rendered(p, timeline, rendered_clips);
     Ok(())
-}
-
-pub fn change(p: &mut Project, request: &Request, now_ms: u64) -> Result<Value> {
-    Ok(match request {
-        Request::Export(ExportCommand::RenderAdd(export)) => {
-            json!({ "id": add(p, export.clone(), now_ms)? })
-        }
-        Request::Export(ExportCommand::RenderUpdate { job, export }) => {
-            update(p, *job, export.clone(), now_ms)?;
-            Value::Null
-        }
-        Request::Export(ExportCommand::RenderRemove { jobs }) => {
-            json!({ "removed": remove(p, &jobs.to_vec())? })
-        }
-        Request::Export(ExportCommand::RenderMove { job, to }) => {
-            move_to(p, *job, *to)?;
-            Value::Null
-        }
-        Request::Export(ExportCommand::RenderRename { job, name }) => {
-            rename(p, *job, name)?;
-            Value::Null
-        }
-        Request::Export(ExportCommand::RenderClear { all }) => json!({ "removed": clear(p, *all) }),
-        Request::Export(ExportCommand::RenderClearStatus { jobs }) => {
-            clear_status(p, jobs.as_ref().map(|j| j.to_vec()).as_deref())?;
-            Value::Null
-        }
-        Request::Export(ExportCommand::RenderEnded {
-            job,
-            status,
-            rendered_clips,
-        }) => {
-            ended(p, *job, status.clone(), rendered_clips)?;
-            Value::Null
-        }
-        other => {
-            return Err(Error::internal(format!(
-                "{} is not a change to the render queue",
-                other.method()
-            )));
-        }
-    })
-}
-
-pub fn list(p: &Project) -> Value {
-    json!({ "jobs": p.queue })
 }

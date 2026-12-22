@@ -1,5 +1,4 @@
 use crate::model::SheetId;
-use serde_json::{Value, json};
 use std::borrow::Cow;
 
 use crate::grade::GroupGrade;
@@ -189,26 +188,6 @@ pub enum GradeOf {
 }
 
 impl GradeOf {
-    pub fn fields(&self, key: &str) -> serde_json::Map<String, Value> {
-        let mut m = serde_json::Map::new();
-        match self {
-            Self::Timeline => {
-                m.insert("timeline".into(), Value::Bool(true));
-            }
-            Self::Clip(id, layer) => {
-                m.insert(key.into(), json!(id));
-                if *layer > 1 {
-                    m.insert("layer".into(), Value::from(*layer));
-                }
-            }
-            Self::Group(id, side) => {
-                m.insert(key.into(), json!(id));
-                m.insert("group".into(), json!(side));
-            }
-        }
-        m
-    }
-
     pub fn clip(&self) -> Option<ClipId> {
         match self {
             Self::Timeline => None,

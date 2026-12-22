@@ -1,17 +1,20 @@
-use serde_json::{Value, json};
-use vidcut_project::model::SheetId;
-
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{EffectChange, KindChange};
+use vidcut_commands::{ClipEffectAnswer, EffectChange, EffectKeyAnswer, KindChange};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{
     ClipId, ColorSpaceTransform, Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain,
-    GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, TimelineSpace, Vignette,
+    GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, SheetId, TimelineSpace,
+    Vignette,
 };
 
 use vidcut_project::lookup::picture::{checked, effect_checked};
 
-pub fn add(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId], kind: EffectType) -> Result<Value> {
+pub fn add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    kind: EffectType,
+) -> Result<Vec<ClipEffectAnswer>> {
     let mut out = Vec::new();
     for &id in ids {
         let (ti, ci) = locate(p, sheet_id, id)?;
@@ -27,9 +30,12 @@ pub fn add(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId], kind: EffectType
             .picture
             .get_or_insert_with(Default::default);
         picture.effects.push(kind.made());
-        out.push(json!({ "clip": id, "effect": picture.effects.len() - 1 }));
+        out.push(ClipEffectAnswer {
+            clip: id,
+            effect: picture.effects.len() - 1,
+        });
     }
-    Ok(json!(out))
+    Ok(out)
 }
 
 fn effects_of<'a>(
@@ -381,11 +387,16 @@ pub fn key(
     n: usize,
     at: i64,
     ease: Option<Ease>,
-) -> Result<Value> {
+) -> Result<EffectKeyAnswer> {
     let frame = source_frame(p, sheet_id, id, at)?;
     let e = &mut effects_of(p, sheet_id, id, n)?[n];
     let keyed = toggle_key(e, &format!("effect {n} of {id}"), frame, ease)?;
-    Ok(json!({ "clip": id, "effect": n, "frame": frame, "keyed": keyed }))
+    Ok(EffectKeyAnswer {
+        clip: id,
+        effect: n,
+        frame,
+        keyed,
+    })
 }
 
 pub fn reset(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize) -> Result<()> {

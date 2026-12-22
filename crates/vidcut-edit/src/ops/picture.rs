@@ -1,17 +1,19 @@
-use serde_json::{Value, json};
-use vidcut_project::model::SheetId;
-
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{DynamicZoomSet, StabilizationSet};
+use vidcut_commands::{
+    ColorSpaceTransformShown, DynamicZoomSet, DynamicZoomShown, EffectShown, EffectShownValues,
+    FilmGrainShown, GaussianBlurShown, GlowShown, InputSizingShown, LensAnalyzedClip,
+    MosaicBlurShown, PictureCropAnswer, PictureGetAnswer, PictureStabilizeAnswer, ReframedClip,
+    SharpenShown, StabilizationMotion, StabilizationSet, StabilizationShown, VignetteShown,
+};
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    Clip, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, Picture, PictureTool, Project,
-    Stabilization, cleared,
+    Clip, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, Effect, EffectKind, GaussianBlur,
+    InputSizing, Picture, PictureTool, Project, SheetId, Stabilization, cleared,
 };
 use vidcut_project::shared::Shared;
 
 use vidcut_project::lookup::locate;
-use vidcut_project::lookup::picture::{checked, shown, stabilization_checked, steadies, takes};
+use vidcut_project::lookup::picture::{checked, stabilization_checked, steadies, takes};
 
 pub fn ungraded_usual(mut p: Picture, frame: [f64; 2]) -> Option<Shared<Picture>> {
     p.grade = p.grade.filter(|g| !g.is_usual(frame));
@@ -39,7 +41,7 @@ pub fn stabilized(
     id: ClipId,
     values: Stabilization,
     s: vidcut_project::stabilize::Steadied,
-) -> Result<Value> {
+) -> Result<PictureStabilizeAnswer> {
     let (ti, ci) = locate(p, sheet_id, id)?;
     let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let mut picture = c.picture.clone().unwrap_or_default();
@@ -48,14 +50,17 @@ pub fn stabilized(
         ..values
     });
     c.picture = checked(&picture)?;
-    let shown = |m: vidcut_project::stabilize::Motion| json!({ "motion": rounded(m.motion), "shake": rounded(m.shake) });
-    Ok(json!({
-        "clip": id,
-        "frames": s.frames,
-        "zoom": rounded(s.zoom),
-        "before": shown(s.before),
-        "after": shown(s.after),
-    }))
+    let motion = |m: vidcut_project::stabilize::Motion| StabilizationMotion {
+        motion: rounded(m.motion),
+        shake: rounded(m.shake),
+    };
+    Ok(PictureStabilizeAnswer {
+        clip: id,
+        frames: s.frames,
+        zoom: rounded(s.zoom),
+        before: motion(s.before),
+        after: motion(s.after),
+    })
 }
 
 pub fn reframed(
@@ -63,7 +68,7 @@ pub fn reframed(
     sheet_id: &SheetId,
     id: ClipId,
     moved: vidcut_project::motion::Reframed,
-) -> Result<Value> {
+) -> Result<ReframedClip> {
     let (ti, ci) = locate(p, sheet_id, id)?;
     let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let frames = c.duration.max(1) as f64;
@@ -72,13 +77,17 @@ pub fn reframed(
     picture.position_keys = moved.keys;
     c.picture = checked(&picture)?;
     let axes = [("pan", moved.axes[0]), ("tilt", moved.axes[1])];
-    let axes: Vec<&str> = axes.iter().filter(|(_, on)| *on).map(|(a, _)| *a).collect();
-    Ok(json!({
-        "clip": id,
-        "keys": picture.position_keys.len(),
-        "axes": axes,
-        "seen": rounded(moved.seen as f64 / frames),
-    }))
+    let axes: Vec<String> = axes
+        .iter()
+        .filter(|(_, on)| *on)
+        .map(|(a, _)| (*a).to_string())
+        .collect();
+    Ok(ReframedClip {
+        clip: id,
+        keys: picture.position_keys.len(),
+        axes,
+        seen: rounded(moved.seen as f64 / frames),
+    })
 }
 
 fn rounded(v: f64) -> f64 {
@@ -369,7 +378,7 @@ pub fn lens_analyzed(
     id: ClipId,
     distortion: f64,
     at: Option<i64>,
-) -> Result<Value> {
+) -> Result<LensAnalyzedClip> {
     let (ti, ci) = locate(p, sheet_id, id)?;
     let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let clamped = distortion.clamp(-Picture::DISTORTION, Picture::DISTORTION);
@@ -385,16 +394,223 @@ pub fn lens_analyzed(
         picture.distortion = Some(clamped).filter(|d| *d != 0.0);
     }
     c.picture = checked(&picture)?;
-    Ok(json!({ "clip": id, "distortion": clamped }))
+    Ok(LensAnalyzedClip {
+        clip: id,
+        distortion: clamped,
+    })
 }
 
-pub fn get(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Value> {
+fn input_sizing_shown(s: Option<&InputSizing>) -> InputSizingShown {
+    let usual = InputSizing::default();
+    let s = s.unwrap_or(&usual);
+    let v = &s.values;
+    InputSizingShown {
+        pan: v.pan,
+        tilt: v.tilt,
+        zoom: v.zoom,
+        rotate: v.rotate,
+        width: v.width,
+        height: v.height,
+        pitch: v.pitch,
+        yaw: v.yaw,
+        flip_horizontal: v.flip_horizontal,
+        flip_vertical: v.flip_vertical,
+        keys: s.keys.clone(),
+    }
+}
+
+fn stabilization_shown(s: Option<&Stabilization>) -> StabilizationShown {
+    let usual = Stabilization::default();
+    let s = s.unwrap_or(&usual);
+    let v = &s.values;
+    StabilizationShown {
+        on: !s.off,
+        mode: v.mode,
+        camera_lock: v.camera_lock,
+        zoom: v.zoom,
+        cropping_ratio: v.cropping_ratio(),
+        smooth: v.smooth(),
+        strength: v.strength(),
+        stabilized: s.made.is_some(),
+        changed: s.made.is_some() && !s.ready(),
+    }
+}
+
+fn effect_shown(e: &Effect) -> EffectShown {
+    let values = match &e.kind {
+        EffectKind::GaussianBlur(b) => EffectShownValues::GaussianBlur(GaussianBlurShown {
+            strength: b.across(),
+            split: b.split,
+            vertical_strength: b.vertical_strength.unwrap_or(GaussianBlur::STRENGTH),
+            horizontal_channels: b.across_channels(),
+            vertical_channels: b.down_channels(),
+            border: b.edge(),
+        }),
+        EffectKind::MosaicBlur(m) => EffectShownValues::MosaicBlur(MosaicBlurShown {
+            pixel_frequency: m.frequency(),
+            smooth_strength: m.smooth(),
+            cell_shape: m.shape(),
+            aliasing: m.box_size(),
+            x_offset: m.offsets()[0],
+            y_offset: m.offsets()[1],
+            aspect: m.stretch(),
+            position: m.place(),
+            border: m.edge(),
+            antialias: m.antialias,
+            blur_alpha: m.blurs_alpha(),
+            whole_cells: m.whole_cells,
+        }),
+        EffectKind::Glow(g) => EffectShownValues::Glow(Box::new(GlowShown {
+            output: g.shows(),
+            input_alpha: g.alpha(),
+            threshold: g.shine(),
+            alpha_threshold: g.alpha_shine(),
+            spread: g.wide(),
+            hv_ratio: g.ratio(),
+            relative_spread: g.relative(),
+            gain: g.bright(),
+            gamma: g.curve(),
+            saturation: g.colorful(),
+            color_filter: g.filter(),
+            secondary: g.secondary,
+            secondary_gain: g.second_bright(),
+            secondary_spread: g.second_wide(),
+            secondary_color: g.second_color(),
+            atmosphere: g.atmosphere,
+            atmosphere_strength: g.noise_strength(),
+            atmosphere_detail: g.noise_detail(),
+            atmosphere_scale: g.noise_scale(),
+            atmosphere_ratio: g.noise_ratio(),
+            atmosphere_evolution: g.noise_evolution(),
+            atmosphere_seethe: g.noise_seethe(),
+            atmosphere_tracked: g.atmosphere_tracked,
+            framing: g.frames(),
+            composite_type: g.over(),
+            opacity: g.shown(),
+            invert: g.invert,
+            recovery: g.recovers(),
+        })),
+        EffectKind::FilmGrain(g) => EffectShownValues::FilmGrain(Box::new(FilmGrainShown {
+            preset: g.preset(),
+            grain_composite: g.over(),
+            opacity: g.shown(),
+            grain_only: g.grain_only,
+            freeze: g.freeze,
+            texture: g.rough(),
+            grain_size: g.large(),
+            grain_aspect: g.stretch(),
+            grain_strength: g.strong(),
+            offset: g.middle(),
+            symmetry: g.lean(),
+            softness: g.soft(),
+            saturation: g.colorful(),
+            detail_loss: g.lost(),
+            channel_gains: g.gains(),
+            shadows: g.tones()[0],
+            midtones: g.tones()[1],
+            highlights: g.tones()[2],
+            animate: g.animate,
+        })),
+        EffectKind::Vignette(v) => EffectShownValues::Vignette(VignetteShown {
+            operating_mode: v.mode(),
+            border_shape: v.shape(),
+            size: v.large(),
+            rotation: v.turn(),
+            anamorphism: v.stretch(),
+            center: v.middle(),
+            softness: v.soft(),
+            transparency: v.through(),
+            color: v.tint(),
+            composite_type: v.mixing(),
+        }),
+        EffectKind::Sharpen(s) => EffectShownValues::Sharpen(SharpenShown {
+            sharpen_amount: s.amount(),
+            fine_detail_size: s.size(),
+            fine_details: s.fine(),
+            medium_details: s.medium(),
+            large_details: s.large(),
+            sharpen_chroma: s.chroma(),
+        }),
+        EffectKind::ColorSpaceTransform(t) => {
+            EffectShownValues::ColorSpaceTransform(Box::new(ColorSpaceTransformShown {
+                input_color_space: t.input_space(),
+                input_gamma: t.input_curve(),
+                output_color_space: t.output_space(),
+                output_gamma: t.output_curve(),
+                tone_mapping: t.tone(),
+                custom_max_input: t.custom_max_in(),
+                max_input: t.max_in_nits(),
+                custom_max_output: t.custom_max(),
+                max_output: t.max_nits(),
+                adaptation: t.adapt(),
+                sat_rolloff_start: t.rolloff_start(),
+                sat_rolloff_limit: t.rolloff_limit(),
+                gamut_mapping: t.gamut(),
+                saturation_knee: t.sat_knee(),
+                saturation_max: t.sat_max(),
+                forward_ootf: t.forward(),
+                inverse_ootf: t.inverse(),
+                white_point_adaptation: t.adapts(),
+                diffuse_white_203: t.white_203(),
+                hdr_standard_conversion: t.standard_conversion(),
+            }))
+        }
+    };
+    EffectShown {
+        kind: e.kind(),
+        on: e.on,
+        blend: e.mixed(),
+        use_alpha: e.use_alpha,
+        render_cache: e.render_cache,
+        mask: e.mask.clone(),
+        values,
+    }
+}
+
+pub fn get(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<PictureGetAnswer> {
     let (ti, ci) = p
         .find_clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let c = p.tracks(sheet_id).at(ti).clips.at(ci);
     takes(p, sheet_id, ti, &c)?;
-    Ok(shown(&c))
+    let pic = c.picture.clone().unwrap_or_default();
+    let crop = pic.crop;
+    Ok(PictureGetAnswer {
+        clip: c.id,
+        position: pic.place(),
+        zoom: pic.scale(),
+        zoom_link: pic.zoom_link != Some(false),
+        rotation: pic.turn(),
+        anchor: pic.pivot(),
+        pitch: pic.pitch(),
+        yaw: pic.yaw(),
+        flip_horizontal: pic.flip_horizontal,
+        flip_vertical: pic.flip_vertical,
+        transform_off: pic.transform_off,
+        crop: PictureCropAnswer {
+            left: crop.left,
+            right: crop.right,
+            top: crop.top,
+            bottom: crop.bottom,
+            softness: pic.softness(),
+        },
+        crop_off: pic.crop_off,
+        distortion: pic.distortion(),
+        lens_correction_off: pic.lens_correction_off,
+        dynamic_zoom: pic.dynamic_zoom.as_ref().map(|z| DynamicZoomShown {
+            start: z.start,
+            end: z.end,
+            ease: z.ease,
+        }),
+        composite_mode: pic.mode(),
+        opacity: pic.opaque(),
+        scaling: Some(pic.scaling),
+        resize_filter: Some(pic.resize_filter),
+        stabilization: stabilization_shown(pic.stabilization.as_ref()),
+        input_sizing: input_sizing_shown(pic.input_sizing.as_ref()),
+        follow: pic.follow.clone(),
+        effects: pic.effects.iter().map(effect_shown).collect(),
+    })
 }
 
 pub fn point(what: &str, raw: &[f64]) -> Result<Option<[f64; 2]>> {

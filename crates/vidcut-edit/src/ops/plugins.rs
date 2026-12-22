@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use vidcut_commands::ClipPluginAnswer;
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
@@ -82,7 +82,7 @@ pub fn add(
     ids: &[ClipId],
     plugin: &AudioPlugin,
     at: Option<usize>,
-) -> Result<Value> {
+) -> Result<Vec<ClipPluginAnswer>> {
     if let Some(why) = vidcut_project::plugins::problem(plugin) {
         return Err(Error::invalid(why));
     }
@@ -108,9 +108,12 @@ pub fn add(
             }
         };
         audio.plugins.insert(k, plugin.clone());
-        out.push(json!({ "clip": id, "plugin": k }));
+        out.push(ClipPluginAnswer {
+            clip: id,
+            plugin: k,
+        });
     }
-    Ok(json!(out))
+    Ok(out)
 }
 
 fn plugins_of<'a>(
@@ -170,14 +173,13 @@ pub fn shift(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize, to: usiz
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use vidcut_commands::{PictureCommand, Request};
 
     #[test]
     fn plugins_set_request_deserializes_string_param_keys() {
         let req = vidcut_commands::Request::from_parts(
             "plugins.set",
-            Some(json!({ "clip": "c1", "plugin": 0, "params": { "0": 0.75 }, "on": true })),
+            Some(serde_json::json!({ "clip": "c1", "plugin": 0, "params": { "0": 0.75 }, "on": true })),
         )
         .unwrap();
         assert!(matches!(
