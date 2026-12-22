@@ -51,7 +51,7 @@ pub fn split_source_pos(exact: f64) -> (i64, f64) {
     (whole, phase)
 }
 
-pub fn add_to_pos(source_in: i64, phase: f64, delta: f64) -> (i64, f64) {
+pub(crate) fn add_to_pos(source_in: i64, phase: f64, delta: f64) -> (i64, f64) {
     split_source_pos(source_in as f64 + phase + delta)
 }
 
@@ -63,7 +63,7 @@ pub fn at_rate(x: f64, rate: Rational) -> f64 {
     }
 }
 
-pub fn started_frames(frames: f64) -> i64 {
+pub(crate) fn started_frames(frames: f64) -> i64 {
     (frames - TIME_EPS).ceil().max(0.0) as i64
 }
 
@@ -290,7 +290,7 @@ impl ClipPlay {
         at_rate(self.exact_pos(k), self.per_frame)
     }
 
-    pub fn frame_span(&self, k: i64) -> (f64, f64) {
+    pub(crate) fn frame_span(&self, k: i64) -> (f64, f64) {
         let a = self.exact_media_pos(k as f64);
         let b = self.exact_media_pos((k + 1) as f64);
         (a.min(b), a.max(b))
@@ -446,7 +446,7 @@ fn overlaps(lo: f64, hi: f64, limit: f64) -> bool {
     }
 }
 
-pub fn held_inside(pos: f64, per_frame: Rational, limit: f64) -> f64 {
+pub(crate) fn held_inside(pos: f64, per_frame: Rational, limit: f64) -> f64 {
     let media = at_rate(pos, per_frame);
     if limit <= TIME_EPS || overlaps(media, media, limit) {
         return pos;

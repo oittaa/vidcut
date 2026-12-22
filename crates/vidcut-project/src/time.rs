@@ -247,7 +247,7 @@ pub fn rescale(f: i64, from: Rational, to: Rational) -> i64 {
     (2 * n + d).div_euclid(2 * d) as i64
 }
 
-pub fn relabel(start_tc: i64, was: (Rational, bool), now: (Rational, bool)) -> i64 {
+pub(crate) fn relabel(start_tc: i64, was: (Rational, bool), now: (Rational, bool)) -> i64 {
     if was == now {
         return start_tc;
     }

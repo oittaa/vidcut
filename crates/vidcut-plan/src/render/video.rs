@@ -1629,7 +1629,7 @@ pub(super) fn origin_of(m: &Media) -> (MediaFile, f64) {
     (m.file(), m.origin())
 }
 
-pub fn image_of(m: &Media) -> Option<Image> {
+pub(crate) fn image_of(m: &Media) -> Option<Image> {
     let v = m.info.video.as_ref()?;
     match &m.sequence {
         Some(s) => Some(Image::Sequence(Box::new(Numbered {

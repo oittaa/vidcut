@@ -111,26 +111,6 @@ pub enum CliField {
     Json(String),
 }
 
-pub fn request_from_cli_fields(method: &str, fields: Vec<(String, CliField)>) -> Result<Request> {
-    let mut map = Map::new();
-    for (k, v) in fields {
-        let val = match v {
-            CliField::Bool(b) => json!(b),
-            CliField::Int(n) => json!(n),
-            CliField::Float(n) => json!(n),
-            CliField::Text(s) => json!(s),
-            CliField::Ints(xs) => json!(xs),
-            CliField::Floats(xs) => json!(xs),
-            CliField::Texts(xs) => json!(xs),
-            CliField::Json(raw) => {
-                serde_json::from_str(&raw).map_err(|e| Error::usage(format!("not JSON: {e}")))?
-            }
-        };
-        map.insert(k, val);
-    }
-    request_from_parts(method, Some(Value::Object(map)))
-}
-
 pub fn request_from_cli_scalar_or_list(
     method: &str,
     fields: Vec<(String, CliField, bool)>,

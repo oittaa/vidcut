@@ -661,7 +661,7 @@ fn angle_source_tracks(p: &Project, track: TrackView<'_>) -> Vec<(TrackFormat, V
     }
 }
 
-pub fn audio_layout<'a>(p: &Project, k: impl Into<Played<'a>>) -> Vec<MulticamTrack> {
+pub(crate) fn audio_layout<'a>(p: &Project, k: impl Into<Played<'a>>) -> Vec<MulticamTrack> {
     let k = k.into();
     let tracks = k.contents().tracks;
     let count = tracks
@@ -827,7 +827,12 @@ fn switches_part(p: &Project, c: &Clip, kind: TrackKind, tracks: AngleTracks) ->
             .is_some_and(|k| k.multicam() && k.multicam_audio() == MulticamAudio::All))
 }
 
-pub fn parts_at(p: &Project, sheet_id: &SheetId, at: i64, tracks: AngleTracks) -> Vec<ClipId> {
+pub(crate) fn parts_at(
+    p: &Project,
+    sheet_id: &SheetId,
+    at: i64,
+    tracks: AngleTracks,
+) -> Vec<ClipId> {
     p.tracks(sheet_id)
         .iter()
         .filter(|t| !t.locked && takes(tracks, t.kind))
@@ -935,7 +940,7 @@ fn store_rows(g: &mut SyncGroup, rows: Vec<GroupRow>) {
     g.rows = rows;
 }
 
-pub fn set_rows(p: &mut Project, id: SyncGroupId, rows: &[GroupRow]) -> Result<()> {
+pub(crate) fn set_rows(p: &mut Project, id: SyncGroupId, rows: &[GroupRow]) -> Result<()> {
     let g = group_mut(p, id)?;
     let ids: Vec<MediaId> = g.clips().map(|c| c.media).collect();
     let placed = by_hand(p, &ids, rows)?;
@@ -960,7 +965,7 @@ pub fn place(p: &mut Project, id: SyncGroupId, media: MediaId, at: i64) -> Resul
     Ok(())
 }
 
-pub fn group_mut(p: &mut Project, id: SyncGroupId) -> Result<&mut SyncGroup> {
+pub(crate) fn group_mut(p: &mut Project, id: SyncGroupId) -> Result<&mut SyncGroup> {
     p.groups
         .iter_mut()
         .find(|g| g.id == id)
@@ -973,7 +978,7 @@ pub fn remove(p: &mut Project, id: SyncGroupId) -> Result<()> {
     Ok(())
 }
 
-pub fn move_to_bin(p: &mut Project, id: SyncGroupId, bin: &str) -> Result<()> {
+pub(crate) fn move_to_bin(p: &mut Project, id: SyncGroupId, bin: &str) -> Result<()> {
     if !has_bin(p, bin) {
         return Err(Error::not_found(format!(
             "no bin {bin:?}; add it with bins.add"

@@ -35,7 +35,11 @@ pub fn add_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> R
     Ok(SubtitleTrack::place(ti))
 }
 
-pub fn add_shown_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> Result<usize> {
+pub(crate) fn add_shown_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    name: Option<String>,
+) -> Result<usize> {
     let ti = add_index(p, sheet_id, name)?;
     show_only(p, sheet_id, ti);
     Ok(ti)
@@ -177,7 +181,7 @@ pub fn remove_track(
     Ok(())
 }
 
-pub fn move_track(
+pub(crate) fn move_track(
     p: &mut Project,
     sheet_id: &SheetId,
     from: SubtitleTrackId,
@@ -204,7 +208,7 @@ pub struct TrackProps {
     pub style: Option<SubtitleStyle>,
 }
 
-pub fn set_style(
+pub(crate) fn set_style(
     p: &mut Project,
     sheet_id: &SheetId,
     id: CueId,
@@ -219,7 +223,7 @@ pub fn set_style(
     Ok(())
 }
 
-pub fn set_track(
+pub(crate) fn set_track(
     p: &mut Project,
     sheet_id: &SheetId,
     id: SubtitleTrackId,
@@ -270,7 +274,7 @@ pub fn target(p: &mut Project, sheet_id: &SheetId, track: Option<SubtitleSlot>) 
     add_shown_track(p, sheet_id, None)
 }
 
-pub fn cue_at(t: &SubtitleTrack, frame: i64) -> Option<usize> {
+pub(crate) fn cue_at(t: &SubtitleTrack, frame: i64) -> Option<usize> {
     t.cues
         .iter()
         .rposition(|c| c.start <= frame && frame < c.end())
@@ -329,7 +333,7 @@ pub fn add_cue(
     Ok(id)
 }
 
-pub fn set_who(
+pub(crate) fn set_who(
     p: &mut Project,
     sheet_id: &SheetId,
     id: CueId,
@@ -379,7 +383,7 @@ pub fn match_speaker(p: &mut Project, sheet_id: &SheetId, id: CueId) -> Result<V
     Ok(changed)
 }
 
-pub fn scaled_words(words: &[i64], from: i64, to: i64) -> Vec<i64> {
+pub(crate) fn scaled_words(words: &[i64], from: i64, to: i64) -> Vec<i64> {
     let scaled: Vec<i64> = words
         .iter()
         .map(|&w| (w as f64 * to as f64 / from.max(1) as f64).round() as i64)
@@ -387,7 +391,13 @@ pub fn scaled_words(words: &[i64], from: i64, to: i64) -> Vec<i64> {
     clamped(&scaled, 0, to)
 }
 
-pub fn set_words(p: &mut Project, sheet_id: &SheetId, ti: usize, ci: usize, words: Vec<i64>) {
+pub(crate) fn set_words(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ti: usize,
+    ci: usize,
+    words: Vec<i64>,
+) {
     let Ok(tracks) = p.subtitles_mut(sheet_id) else {
         return;
     };
@@ -401,7 +411,7 @@ pub fn set_words(p: &mut Project, sheet_id: &SheetId, ti: usize, ci: usize, word
     c.words = store_times(&next, &keep);
 }
 
-pub fn set_word_style(
+pub(crate) fn set_word_style(
     p: &mut Project,
     sheet_id: &SheetId,
     id: CueId,
@@ -447,7 +457,7 @@ pub enum Words {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn set_cue(
+pub(crate) fn set_cue(
     p: &mut Project,
     sheet_id: &SheetId,
     id: CueId,
@@ -534,7 +544,7 @@ fn take(p: &mut Project, sheet_id: &SheetId, ids: &[CueId]) -> Result<Vec<(usize
     Ok(taken)
 }
 
-pub fn move_cues(
+pub(crate) fn move_cues(
     p: &mut Project,
     sheet_id: &SheetId,
     ids: &[CueId],
@@ -608,7 +618,7 @@ pub(crate) fn overwrite(
     }
 }
 
-pub fn paste_cues(
+pub(crate) fn paste_cues(
     p: &mut Project,
     sheet_id: &SheetId,
     copied: &Copied<Vec<TrackCue>>,
@@ -645,7 +655,7 @@ pub fn paste_cues(
     Ok(ids)
 }
 
-pub fn remove_cues(p: &mut Project, sheet_id: &SheetId, ids: &[CueId]) -> Result<()> {
+pub(crate) fn remove_cues(p: &mut Project, sheet_id: &SheetId, ids: &[CueId]) -> Result<()> {
     if ids.is_empty() {
         return Err(Error::usage("no cues to remove"));
     }
@@ -676,7 +686,7 @@ pub(crate) fn cut_all(p: &mut Project, sheet_id: &SheetId, at: i64) {
     }
 }
 
-pub fn split_cue(p: &mut Project, sheet_id: &SheetId, id: CueId, at: i64) -> Result<CueId> {
+pub(crate) fn split_cue(p: &mut Project, sheet_id: &SheetId, id: CueId, at: i64) -> Result<CueId> {
     let (ti, ci) = find(p, sheet_id, id)?;
     unlocked(p, sheet_id, ti)?;
     let c = &p.subtitles(sheet_id)[ti].cues[ci];
@@ -710,7 +720,7 @@ fn halve(p: &mut Project, left: &mut Cue, at: i64) -> Cue {
     right
 }
 
-pub fn join_cues(p: &mut Project, sheet_id: &SheetId, ids: &[CueId]) -> Result<CueId> {
+pub(crate) fn join_cues(p: &mut Project, sheet_id: &SheetId, ids: &[CueId]) -> Result<CueId> {
     let mut seen = HashSet::new();
     let mut found = Vec::new();
     let all = places(p, sheet_id, ids);

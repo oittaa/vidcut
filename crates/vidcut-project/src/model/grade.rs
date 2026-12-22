@@ -1595,7 +1595,7 @@ impl GradeTool {
         }
     }
 
-    pub fn key_outputs(&self) -> u8 {
+    pub(crate) fn key_outputs(&self) -> u8 {
         match self {
             Self::Corrector(_) | Self::KeyMixer { .. } => 1,
             Self::Matte(_) => MATTE_KEYS,

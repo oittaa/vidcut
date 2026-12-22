@@ -33,7 +33,7 @@ fn clip_on_track_public(a: &ClipOnTrackAnswer, names: &TrackNames) -> Value {
     })
 }
 
-pub fn to_ipc_json(a: &PictureAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &PictureAnswer) -> Value {
     match a {
         PictureAnswer::KeyframesList(a)
         | PictureAnswer::KeyframesStep(a)
@@ -101,7 +101,7 @@ pub fn to_ipc_json(a: &PictureAnswer) -> Value {
     }
 }
 
-pub fn to_public_json(a: &PictureAnswer, names: &TrackNames) -> Value {
+pub(super) fn to_public_json(a: &PictureAnswer, names: &TrackNames) -> Value {
     match a {
         PictureAnswer::KeyframesList(a)
         | PictureAnswer::KeyframesStep(a)
@@ -133,7 +133,7 @@ pub fn to_public_json(a: &PictureAnswer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn from_ipc_json(method: &str, value: Value) -> Result<PictureAnswer> {
+pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<PictureAnswer> {
     Ok(match method {
         "keyframes.list" => {
             PictureAnswer::KeyframesList(Box::new(serde_json::from_value(value).map_err(json_err)?))

@@ -329,7 +329,7 @@ impl ResolvedChar {
     }
 }
 
-pub fn normalize_styles(input: &[CharacterStyle]) -> Vec<CharacterStyle> {
+pub(crate) fn normalize_styles(input: &[CharacterStyle]) -> Vec<CharacterStyle> {
     let valid: Vec<&CharacterStyle> = input
         .iter()
         .filter(|s| s.start < s.end && !s.is_empty())

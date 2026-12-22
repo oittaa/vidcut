@@ -154,7 +154,7 @@ fn selection_public_json(a: &SelectionAnswer, names: &TrackNames) -> Value {
     v
 }
 
-pub fn to_ipc_json(a: &TimelineAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &TimelineAnswer) -> Value {
     match a {
         TimelineAnswer::MulticamLayout(a) => serde_json::to_value(a).unwrap_or_default(),
         TimelineAnswer::MulticamCreate(a)
@@ -213,7 +213,7 @@ pub fn to_ipc_json(a: &TimelineAnswer) -> Value {
     }
 }
 
-pub fn to_public_json(a: &TimelineAnswer, names: &TrackNames) -> Value {
+pub(super) fn to_public_json(a: &TimelineAnswer, names: &TrackNames) -> Value {
     match a {
         TimelineAnswer::Get(a) => timeline_get_public_json(a, names),
         TimelineAnswer::At(a) => timeline_at_public_json(a, names),
@@ -231,7 +231,7 @@ pub fn to_public_json(a: &TimelineAnswer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn from_ipc_json(method: &str, value: Value) -> Result<TimelineAnswer> {
+pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<TimelineAnswer> {
     Ok(match method {
         "multicam.layout" => TimelineAnswer::MulticamLayout(Box::new(
             serde_json::from_value(value).map_err(json_err)?,

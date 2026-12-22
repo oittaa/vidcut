@@ -2911,17 +2911,17 @@ impl AudioMix {
         Self::of(lanes, rate, channel_layout(channels).bits(), declick)
     }
 
-    pub fn with_plugins(mut self, plugins: ScanConfig) -> Self {
+    pub(crate) fn with_plugins(mut self, plugins: ScanConfig) -> Self {
         self.plugins = plugins;
         self
     }
 
-    pub fn with_plugin_cache(mut self, plugin_cache: CatalogCache) -> Self {
+    pub(crate) fn with_plugin_cache(mut self, plugin_cache: CatalogCache) -> Self {
         self.plugin_cache = plugin_cache;
         self
     }
 
-    pub fn with_live_plugins(mut self, live_plugins: Option<LivePlugins>) -> Self {
+    pub(crate) fn with_live_plugins(mut self, live_plugins: Option<LivePlugins>) -> Self {
         self.live_plugins = live_plugins;
         self
     }

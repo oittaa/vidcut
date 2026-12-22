@@ -425,7 +425,7 @@ fn normalize_flags(raw: &[String]) -> Result<Vec<String>> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn paste_with_flags(
+pub(crate) fn paste_with_flags(
     p: &mut Project,
     sheet_id: &SheetId,
     from: &[Timed],

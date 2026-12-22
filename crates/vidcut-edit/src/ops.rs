@@ -62,14 +62,13 @@ use vidcut_project::model::{PoolItemId, SheetId, Timed, TimelineId};
 pub use close_up::close_up;
 pub use source_overwrite::{Placed, SourceLining, source_overwrite};
 pub(crate) use source_overwrite::{file_start_at, synced_at};
-pub use tracks::{
-    TrackProps, add_track, insert_at as insert_track_at, move_track, remove_track, retain_tracks,
-    set_track, set_track_with,
-};
+pub use tracks::{TrackProps, add_track, insert_at as insert_track_at, remove_track, set_track};
+pub(crate) use tracks::{move_track, retain_tracks, set_track_with};
 pub use transition::{
-    Made, cross_fade_joins, dissolve, dissolve_clips, planned as dissolve_sides,
-    room_at as dissolve_room, set_audio_transition, set_transition, sound_paired, to_cut,
+    Made, dissolve, planned as dissolve_sides, room_at as dissolve_room, set_audio_transition,
+    set_transition, sound_paired,
 };
+pub(crate) use transition::{cross_fade_joins, dissolve_clips, to_cut};
 
 use follow::{Rider, Steps};
 use repace::repace;
@@ -607,7 +606,7 @@ pub(crate) fn sound_format(p: &Project, c: &Clip) -> TrackFormat {
     }
 }
 
-pub fn ensure_track(p: &mut Project, sheet_id: &SheetId, slot: TrackSlot) -> usize {
+pub(crate) fn ensure_track(p: &mut Project, sheet_id: &SheetId, slot: TrackSlot) -> usize {
     tracks::nth(p, sheet_id, slot.kind, slot.index())
 }
 
@@ -625,7 +624,7 @@ fn above_main_row(p: &mut Project, sheet_id: &SheetId) -> usize {
     tracks::nth(p, sheet_id, TrackKind::Audio, row.map_or(1, |k| k + 1))
 }
 
-pub fn append_block(
+pub(crate) fn append_block(
     p: &mut Project,
     sheet_id: &SheetId,
     srcs: &[Source],
@@ -656,7 +655,7 @@ pub fn append_block(
     linked::with_sound_around(p, sheet_id, ids, &srcs[0])
 }
 
-pub fn smart_insert_block(
+pub(crate) fn smart_insert_block(
     p: &mut Project,
     sheet_id: &SheetId,
     srcs: &[Source],
@@ -667,7 +666,7 @@ pub fn smart_insert_block(
     insert_at_block(p, sheet_id, srcs, at, lead, false)
 }
 
-pub fn insert_at_block(
+pub(crate) fn insert_at_block(
     p: &mut Project,
     sheet_id: &SheetId,
     srcs: &[Source],
@@ -697,7 +696,7 @@ pub fn insert_at_block(
     compound::landed(p, sheet_id, ids, &srcs[0])
 }
 
-pub fn insert_across(
+pub(crate) fn insert_across(
     p: &mut Project,
     sheet_id: &SheetId,
     srcs: &[Source],
@@ -739,7 +738,7 @@ fn open_all(
     subtitles::remap(p, sheet_id, |x| Some(if x >= at { x + len } else { x }));
 }
 
-pub fn marked_start(
+pub(crate) fn marked_start(
     p: &Project,
     sheet_id: &SheetId,
     srcs: &[Source],
@@ -794,7 +793,7 @@ fn fit_back(srcs: &[Source], len: i64) -> Vec<Source> {
     out
 }
 
-pub fn fit_to_fill_block(
+pub(crate) fn fit_to_fill_block(
     p: &mut Project,
     sheet_id: &SheetId,
     srcs: &[Source],
@@ -852,7 +851,7 @@ fn fill_range(t: TrackView<'_>, at: i64) -> Result<(i64, i64)> {
     })
 }
 
-pub fn overwrite_block(
+pub(crate) fn overwrite_block(
     p: &mut Project,
     sheet_id: &SheetId,
     srcs: &[Source],
@@ -917,7 +916,7 @@ fn gap_around(t: TrackView<'_>, at: i64) -> (Option<i64>, Option<i64>) {
     (before.or(after.map(|_| 0)), after)
 }
 
-pub fn ripple_overwrite_block(
+pub(crate) fn ripple_overwrite_block(
     p: &mut Project,
     sheet_id: &SheetId,
     srcs: &[Source],
@@ -971,7 +970,7 @@ fn track_above(p: &mut Project, sheet_id: &SheetId, start: i64, end: i64) -> usi
     tracks::nth(p, sheet_id, TrackKind::Video, top.map_or(0, |k| k + 1))
 }
 
-pub fn place_on_top_block(
+pub(crate) fn place_on_top_block(
     p: &mut Project,
     sheet_id: &SheetId,
     srcs: &[Source],
@@ -1274,14 +1273,14 @@ pub fn delete(
     Ok(spans)
 }
 
-pub fn position_held(p: &Project, sheet_id: &SheetId) -> bool {
+pub(crate) fn position_held(p: &Project, sheet_id: &SheetId) -> bool {
     p.settings.position_lock
         || p.tracks(sheet_id)
             .iter()
             .any(|t| t.position_lock && !t.locked)
 }
 
-pub fn past_cuts(at: i64, spans: &[(i64, i64)]) -> i64 {
+pub(crate) fn past_cuts(at: i64, spans: &[(i64, i64)]) -> i64 {
     merged(spans.to_vec())
         .iter()
         .rev()
@@ -1292,7 +1291,7 @@ pub fn past_cuts(at: i64, spans: &[(i64, i64)]) -> i64 {
         })
 }
 
-pub fn back_by(at: i64, spans: &[(i64, i64)], floor: i64) -> i64 {
+pub(crate) fn back_by(at: i64, spans: &[(i64, i64)], floor: i64) -> i64 {
     let gone: i64 = merged(spans.to_vec())
         .iter()
         .filter(|&&(a, _)| a < at)
@@ -1409,7 +1408,7 @@ fn delete_clips(
     Ok(taken)
 }
 
-pub fn split_clip(
+pub(crate) fn split_clip(
     p: &mut Project,
     sheet_id: &SheetId,
     id: ClipId,
@@ -1701,7 +1700,7 @@ pub fn slide_room(
     (!blocks.is_empty()).then(|| (least, most.max(least)))
 }
 
-pub fn cut_ranges(
+pub(crate) fn cut_ranges(
     p: &mut Project,
     sheet_id: &SheetId,
     spans: &[(i64, i64)],
@@ -1729,7 +1728,7 @@ pub fn cut_ranges(
     Ok(merged)
 }
 
-pub fn delete_range_on(
+pub(crate) fn delete_range_on(
     p: &mut Project,
     sheet_id: &SheetId,
     a: i64,
@@ -1742,7 +1741,7 @@ pub fn delete_range_on(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn delete_range_tracks(
+pub(crate) fn delete_range_tracks(
     p: &mut Project,
     sheet_id: &SheetId,
     a: i64,
@@ -1789,7 +1788,7 @@ fn delete_spans(
     })
 }
 
-pub fn delete_ranges_tracks(
+pub(crate) fn delete_ranges_tracks(
     p: &mut Project,
     sheet_id: &SheetId,
     ranges: &[vidcut_commands::FrameRange],
@@ -1860,7 +1859,7 @@ pub fn mark_clip(
     Ok((a, b))
 }
 
-pub fn mark_clip_timeline(
+pub(crate) fn mark_clip_timeline(
     p: &mut Project,
     id: TimelineId,
     at: i64,
@@ -1989,7 +1988,7 @@ fn onto_main(p: &Project, sheet_id: &SheetId, dest: Option<TrackId>, leads: &[Cl
     }
 }
 
-pub fn move_clips(
+pub(crate) fn move_clips(
     p: &mut Project,
     sheet_id: &SheetId,
     ids: &[ClipId],
@@ -2313,7 +2312,12 @@ fn riders(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
     out.into_iter().collect()
 }
 
-pub fn move_replace(p: &mut Project, sheet_id: &SheetId, id: ClipId, onto: ClipId) -> Result<()> {
+pub(crate) fn move_replace(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    onto: ClipId,
+) -> Result<()> {
     let main = main_index(p, sheet_id);
     if id == onto {
         return Err(Error::invalid("a clip cannot replace itself"));
@@ -2484,7 +2488,7 @@ pub(super) fn trim_one_from(
     Ok(())
 }
 
-pub fn trim_across(
+pub(crate) fn trim_across(
     p: &mut Project,
     sheet_id: &SheetId,
     edges: &[(ClipId, Edge)],
@@ -2862,7 +2866,7 @@ fn frames_to_playhead(
     })
 }
 
-pub fn trim_to(
+pub(crate) fn trim_to(
     p: &mut Project,
     sheet_id: &SheetId,
     edge: Edge,
@@ -2879,7 +2883,7 @@ pub fn trim_to(
     Ok(())
 }
 
-pub fn trim_to_across(
+pub(crate) fn trim_to_across(
     p: &mut Project,
     sheet_id: &SheetId,
     edge: Edge,
@@ -2995,7 +2999,7 @@ pub fn ripple_gap(
     Ok(())
 }
 
-pub fn roll_to(
+pub(crate) fn roll_to(
     p: &mut Project,
     sheet_id: &SheetId,
     edge: Edge,
@@ -3305,7 +3309,7 @@ fn set_channel(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId], n: u32) -> R
 
 const FIRST_ISOLATION: f64 = 100.0;
 
-pub fn checked_isolation(amount: f64) -> Result<f64> {
+pub(crate) fn checked_isolation(amount: f64) -> Result<f64> {
     if ISOLATION.contains(&amount) {
         Ok(amount)
     } else {
@@ -3535,7 +3539,7 @@ pub fn set_clips(
     Ok(())
 }
 
-pub fn extend_to_media_end(
+pub(crate) fn extend_to_media_end(
     p: &mut Project,
     sheet_id: &SheetId,
     ids: &[ClipId],
@@ -3578,7 +3582,7 @@ pub fn extend_to_media_end(
     Ok(())
 }
 
-pub fn set_marks(
+pub(crate) fn set_marks(
     p: &mut Project,
     sheet_id: &SheetId,
     part: Option<MarkPart>,
@@ -3650,7 +3654,11 @@ pub fn leave_out(
     Ok(merged)
 }
 
-pub fn set_media_color_space(p: &mut Project, ids: &[MediaId], space: ColorSpace) -> Result<()> {
+pub(crate) fn set_media_color_space(
+    p: &mut Project,
+    ids: &[MediaId],
+    space: ColorSpace,
+) -> Result<()> {
     for id in ids {
         let m = p
             .media
@@ -3665,7 +3673,11 @@ pub fn set_media_color_space(p: &mut Project, ids: &[MediaId], space: ColorSpace
     Ok(())
 }
 
-pub fn set_media_input_lut(p: &mut Project, ids: &[MediaId], lut: Option<PathBuf>) -> Result<()> {
+pub(crate) fn set_media_input_lut(
+    p: &mut Project,
+    ids: &[MediaId],
+    lut: Option<PathBuf>,
+) -> Result<()> {
     for id in ids {
         let m = p
             .media
@@ -3680,7 +3692,11 @@ pub fn set_media_input_lut(p: &mut Project, ids: &[MediaId], lut: Option<PathBuf
     Ok(())
 }
 
-pub fn set_media_alpha_mode(p: &mut Project, ids: &[MediaId], mode: AlphaMode) -> Result<()> {
+pub(crate) fn set_media_alpha_mode(
+    p: &mut Project,
+    ids: &[MediaId],
+    mode: AlphaMode,
+) -> Result<()> {
     for id in ids {
         let m = p
             .media
@@ -3695,7 +3711,7 @@ pub fn set_media_alpha_mode(p: &mut Project, ids: &[MediaId], mode: AlphaMode) -
     Ok(())
 }
 
-pub fn ai_retimes(
+pub(crate) fn ai_retimes(
     p: &Project,
     sheet_id: &SheetId,
     ids: &[ClipId],
@@ -3719,7 +3735,10 @@ pub fn ai_retimes(
     out
 }
 
-pub fn smooth_retimes(p: &Project, sheet_id: &SheetId) -> Vec<vidcut_project::model::Retime> {
+pub(crate) fn smooth_retimes(
+    p: &Project,
+    sheet_id: &SheetId,
+) -> Vec<vidcut_project::model::Retime> {
     let mut out = Vec::new();
     for t in p.tracks(sheet_id).iter().flat_map(|t| &t.head.transitions) {
         if let Some(vidcut_project::model::PictureTransition::SmoothCut { process, .. }) =
@@ -3734,7 +3753,7 @@ pub fn smooth_retimes(p: &Project, sheet_id: &SheetId) -> Vec<vidcut_project::mo
     out
 }
 
-pub fn set_media_upscale(p: &mut Project, ids: &[MediaId], set: UpscaleSet) -> Result<()> {
+pub(crate) fn set_media_upscale(p: &mut Project, ids: &[MediaId], set: UpscaleSet) -> Result<()> {
     for id in ids {
         let m = p
             .media
@@ -3752,7 +3771,11 @@ pub fn set_media_upscale(p: &mut Project, ids: &[MediaId], set: UpscaleSet) -> R
     Ok(())
 }
 
-pub fn set_media_color(p: &mut Project, ids: &[MediaId], color: Option<String>) -> Result<()> {
+pub(crate) fn set_media_color(
+    p: &mut Project,
+    ids: &[MediaId],
+    color: Option<String>,
+) -> Result<()> {
     if let Some(c) = &color {
         check_clip_color(c)?;
     }
@@ -3796,7 +3819,7 @@ pub fn add_flag(p: &mut Project, ids: &[MediaId], color: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn clear_flags(p: &mut Project, ids: &[MediaId], color: Option<&str>) -> Result<()> {
+pub(crate) fn clear_flags(p: &mut Project, ids: &[MediaId], color: Option<&str>) -> Result<()> {
     if let Some(c) = color {
         check_flag(c)?;
     }
@@ -3839,7 +3862,7 @@ fn marker_ids(p: &Project, sheet_id: &SheetId) -> HashSet<MarkerId> {
     markers.map(|m| m.id).collect()
 }
 
-pub fn build_markers(
+pub(crate) fn build_markers(
     p: &mut Project,
     sheet_id: &SheetId,
     markers: Vec<NewMarker>,
@@ -3858,7 +3881,7 @@ pub fn build_markers(
     Ok(out)
 }
 
-pub fn add_markers(
+pub(crate) fn add_markers(
     p: &mut Project,
     sheet_id: &SheetId,
     markers: Vec<NewMarker>,
@@ -3870,7 +3893,7 @@ pub fn add_markers(
     Ok(ids)
 }
 
-pub fn add_source_marker(p: &mut Project, media: MediaId, k: NewMarker) -> Result<MarkerId> {
+pub(crate) fn add_source_marker(p: &mut Project, media: MediaId, k: NewMarker) -> Result<MarkerId> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -3892,7 +3915,7 @@ pub fn add_source_marker(p: &mut Project, media: MediaId, k: NewMarker) -> Resul
     Ok(id)
 }
 
-pub fn add_clip_marker(
+pub(crate) fn add_clip_marker(
     p: &mut Project,
     sheet_id: &SheetId,
     clip_id: ClipId,
@@ -3935,7 +3958,12 @@ fn markers_with<'a>(
     found.ok_or_else(|| Error::not_found(format!("no marker {id}")))
 }
 
-pub fn move_marker(p: &mut Project, sheet_id: &SheetId, id: MarkerId, to: i64) -> Result<()> {
+pub(crate) fn move_marker(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: MarkerId,
+    to: i64,
+) -> Result<()> {
     if to < 0 {
         return Err(Error::invalid("marker before 0"));
     }
@@ -3948,7 +3976,7 @@ pub fn move_marker(p: &mut Project, sheet_id: &SheetId, id: MarkerId, to: i64) -
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn set_marker(
+pub(crate) fn set_marker(
     p: &mut Project,
     sheet_id: &SheetId,
     id: MarkerId,
@@ -3986,7 +4014,7 @@ pub fn set_marker(
     Ok(())
 }
 
-pub fn remove_marker(p: &mut Project, sheet_id: &SheetId, id: MarkerId) -> Result<()> {
+pub(crate) fn remove_marker(p: &mut Project, sheet_id: &SheetId, id: MarkerId) -> Result<()> {
     markers_with(p, sheet_id, id)?.retain(|k| k.id != id);
     Ok(())
 }
@@ -4040,7 +4068,7 @@ pub fn create_subclip(
     Ok(id)
 }
 
-pub fn is_date(text: &str) -> bool {
+pub(crate) fn is_date(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();
     let [year, month, day] = parts[..] else {
         return false;
@@ -4091,7 +4119,7 @@ fn shift_clips(tracks: &mut Tracks, media: MediaId, by: (vidcut_project::time::R
     );
 }
 
-pub fn set_subclip_limits(
+pub(crate) fn set_subclip_limits(
     p: &mut Project,
     sheet_id: &SheetId,
     media: MediaId,
@@ -4231,7 +4259,7 @@ pub fn set_subclip_limits(
     Ok(())
 }
 
-pub fn use_full_extents(p: &mut Project, sheet_id: &SheetId, media: MediaId) -> Result<()> {
+pub(crate) fn use_full_extents(p: &mut Project, sheet_id: &SheetId, media: MediaId) -> Result<()> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -4239,7 +4267,7 @@ pub fn use_full_extents(p: &mut Project, sheet_id: &SheetId, media: MediaId) -> 
     set_subclip_limits(p, sheet_id, media, (0, frames))
 }
 
-pub fn set_media_marks(
+pub(crate) fn set_media_marks(
     p: &mut Project,
     media: MediaId,
     part: Option<MarkPart>,
@@ -4341,7 +4369,7 @@ fn write_mirror(
     )
 }
 
-pub fn set_tape_marks(
+pub(crate) fn set_tape_marks(
     p: &mut Project,
     new_in: Option<i64>,
     new_out: Option<i64>,
@@ -4391,7 +4419,7 @@ pub fn set_tape_marks(
     Ok(())
 }
 
-pub fn clear_tape_marks(p: &mut Project, media: Option<MediaId>) -> Result<()> {
+pub(crate) fn clear_tape_marks(p: &mut Project, media: Option<MediaId>) -> Result<()> {
     let previous = std::mem::take(&mut p.tape_marks);
     let crossed = if previous.order.is_empty() {
         false
@@ -4412,7 +4440,7 @@ pub fn clear_tape_marks(p: &mut Project, media: Option<MediaId>) -> Result<()> {
     Ok(())
 }
 
-pub fn copy_range_on(
+pub(crate) fn copy_range_on(
     p: &Project,
     sheet_id: &SheetId,
     a: i64,
@@ -4451,7 +4479,7 @@ pub fn copy_range_on(
     Ok(out)
 }
 
-pub fn copy_ranges_on(
+pub(crate) fn copy_ranges_on(
     p: &Project,
     sheet_id: &SheetId,
     ranges: &[vidcut_commands::FrameRange],
@@ -4496,7 +4524,7 @@ pub fn copy_ranges_on(
     Ok(out)
 }
 
-pub fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {
+pub(crate) fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {
     let Some(first) = clips.iter().map(|c| c.clip.start).min() else {
         return Vec::new();
     };
@@ -4533,7 +4561,7 @@ fn paste_room(p: &Project, sheet_id: &SheetId, clips: &[TrackClip], at: i64) -> 
     Ok(end - first)
 }
 
-pub fn paste_open_all(
+pub(crate) fn paste_open_all(
     p: &mut Project,
     sheet_id: &SheetId,
     clips: &[TrackClip],
@@ -4544,7 +4572,11 @@ pub fn paste_open_all(
     paste(p, sheet_id, clips, at)
 }
 
-pub fn auto_select_tracks(p: &Project, sheet_id: &SheetId, clips: &mut [TrackClip]) -> Result<()> {
+pub(crate) fn auto_select_tracks(
+    p: &Project,
+    sheet_id: &SheetId,
+    clips: &mut [TrackClip],
+) -> Result<()> {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let all = p.tracks_of(sheet_id, kind);
         if all.iter().all(|&ti| p.tracks(sheet_id).at(ti).auto_select) {
@@ -4578,7 +4610,7 @@ pub fn auto_select_tracks(p: &Project, sheet_id: &SheetId, clips: &mut [TrackCli
     Ok(())
 }
 
-pub fn paste_across(
+pub(crate) fn paste_across(
     p: &mut Project,
     sheet_id: &SheetId,
     clips: &[TrackClip],
@@ -4731,7 +4763,7 @@ pub fn add_bin(p: &mut Project, path: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn remove_bin(p: &mut Project, path: &str) -> Result<()> {
+pub(crate) fn remove_bin(p: &mut Project, path: &str) -> Result<()> {
     if !has_bin(p, path) || path.is_empty() {
         return Err(Error::not_found(format!("no bin {path:?}")));
     }
@@ -4766,7 +4798,7 @@ pub fn remove_bin(p: &mut Project, path: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn rename_bin(p: &mut Project, path: &str, to: &str) -> Result<()> {
+pub(crate) fn rename_bin(p: &mut Project, path: &str, to: &str) -> Result<()> {
     if !has_bin(p, path) || path.is_empty() {
         return Err(Error::not_found(format!("no bin {path:?}")));
     }
@@ -4813,7 +4845,7 @@ pub fn rename_bin(p: &mut Project, path: &str, to: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn move_media(p: &mut Project, ids: &[PoolItemId], bin: &str) -> Result<()> {
+pub(crate) fn move_media(p: &mut Project, ids: &[PoolItemId], bin: &str) -> Result<()> {
     if !has_bin(p, bin) {
         return Err(Error::not_found(format!(
             "no bin {bin:?}; add it with bins.add"

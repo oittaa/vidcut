@@ -19,7 +19,7 @@ pub fn state_dir() -> PathBuf {
     vidcut_system::dirs::state()
 }
 
-pub fn reset_dirs() -> (PathBuf, PathBuf) {
+pub(crate) fn reset_dirs() -> (PathBuf, PathBuf) {
     (config_dir(), state_dir())
 }
 
@@ -53,22 +53,22 @@ pub fn looks_dir() -> PathBuf {
     config_dir().join("looks")
 }
 
-pub fn themes_dir() -> PathBuf {
+pub(crate) fn themes_dir() -> PathBuf {
     config_dir().join("themes")
 }
 
-pub fn layouts_dir() -> PathBuf {
+pub(crate) fn layouts_dir() -> PathBuf {
     config_dir().join("layouts")
 }
 
-pub fn key_sets_dir() -> PathBuf {
+pub(crate) fn key_sets_dir() -> PathBuf {
     config_dir().join("keys")
 }
 
-pub fn dynamics_presets_dir() -> PathBuf {
+pub(crate) fn dynamics_presets_dir() -> PathBuf {
     config_dir().join("dynamics_presets")
 }
 
-pub fn omarchy_current_dir() -> PathBuf {
+pub(crate) fn omarchy_current_dir() -> PathBuf {
     vidcut_system::dirs::home().join(".local/state/omarchy/current")
 }

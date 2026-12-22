@@ -7,11 +7,11 @@ mod viewer;
 use vidcut_plan::render::VideoPiece;
 use vidcut_project::model::{Media, Project};
 
-pub use cells::Cells;
+pub(crate) use cells::Cells;
 pub(crate) use frame::{render, scope};
-pub use sound::SyncSound;
-pub use strips::Strips;
-pub use viewer::Viewer;
+pub(crate) use sound::SyncSound;
+pub(crate) use strips::Strips;
+pub(crate) use viewer::Viewer;
 pub(crate) use viewer::ViewerHandle;
 
 fn offline_ref_piece(p: &Project, m: &Media, frame: i64) -> (VideoPiece, bool) {

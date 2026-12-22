@@ -15,14 +15,14 @@ use vidcut_storage::Store;
 const STEP: i64 = 12;
 const EDITS: usize = 70;
 
-pub struct Open {
+pub(crate) struct Open {
     pub live: Bridge,
     news: Receiver<()>,
     store: Store,
 }
 
 impl Open {
-    pub fn card() -> Result<Card> {
+    pub(crate) fn card() -> Result<Card> {
         let (adapter, device, queue) = device("gui_speed", None).map_err(|e| anyhow!(e))?;
         Ok(Card {
             device,
@@ -31,7 +31,7 @@ impl Open {
         })
     }
 
-    pub fn start(project: &Path, card: &Card) -> Result<Self> {
+    pub(crate) fn start(project: &Path, card: &Card) -> Result<Self> {
         let (tell, news) = channel();
         let wake = Arc::new(move || {
             let _ = tell.send(());
@@ -50,7 +50,7 @@ impl Open {
         self.live.snapshot().project().map_or(0, |p| p.rev)
     }
 
-    pub fn show(&self, method: &str, params: &Value) -> Result<Instant> {
+    pub(crate) fn show(&self, method: &str, params: &Value) -> Result<Instant> {
         while self.news.try_recv().is_ok() {}
         let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
         let (was, sent) = (self.rev(), Instant::now());
@@ -62,7 +62,7 @@ impl Open {
         Ok(sent)
     }
 
-    pub fn apply(&self, method: &str, params: &Value) -> Result<[f64; 3]> {
+    pub(crate) fn apply(&self, method: &str, params: &Value) -> Result<[f64; 3]> {
         let sent = self.show(method, params)?;
         let shown = ms(sent);
         super::call(&*self.live, "bins.list", json!({}))?;
@@ -74,12 +74,12 @@ impl Open {
         Ok([shown, answers, ms(sent)])
     }
 
-    pub fn close(self) {
+    pub(crate) fn close(self) {
         self.live.finish_session();
     }
 }
 
-pub fn ms(since: Instant) -> f64 {
+pub(crate) fn ms(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1000.0
 }
 
@@ -91,7 +91,7 @@ fn plain(c: &Clip) -> bool {
     c.enabled && c.compound().is_none() && c.speed.is_none()
 }
 
-pub fn pick(t: TrackView<'_>) -> Option<(ClipId, i64, i64)> {
+pub(crate) fn pick(t: TrackView<'_>) -> Option<(ClipId, i64, i64)> {
     let bare = |c: &Clip| {
         let graded = c.picture.as_ref().is_some_and(|p| p.grade.is_some());
         graded && plain(c) && !joined(t, c)
@@ -102,7 +102,7 @@ pub fn pick(t: TrackView<'_>) -> Option<(ClipId, i64, i64)> {
         .map(|([_, b], _)| (b.id, b.start, b.duration))
 }
 
-pub fn many(p: &Project, middle: i64) -> Vec<(&'static str, Value)> {
+pub(crate) fn many(p: &Project, middle: i64) -> Vec<(&'static str, Value)> {
     let t = p.tracks(&p.open_sheet()).at(0);
     let free = |c: &Timed<&Clip>| {
         !joined(t, c) && c.enabled && c.compound().is_none() && c.duration > STEP * 2
@@ -261,7 +261,7 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
     Ok(list)
 }
 
-pub fn time(project: &Path) -> Result<()> {
+pub(crate) fn time(project: &Path) -> Result<()> {
     let open = Open::start(project, &Open::card()?)?;
     let edits = edits(open.live.snapshot().project().context("no project")?)?;
     print!("{:<36}", "ms");

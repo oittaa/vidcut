@@ -28,7 +28,7 @@ const SOUND_FADES: [(&str, &str); 2] = [
     ("faderOut", "fadeOutCurvePoint"),
 ];
 
-pub fn handle_value(name: &str, frames: f64, value: f64) -> Value {
+pub(crate) fn handle_value(name: &str, frames: f64, value: f64) -> Value {
     let mut v = json!({ "Variant Type": "POINTF" });
     v[name] = json!([rounded(frames), rounded(value)]);
     v
@@ -136,7 +136,7 @@ pub fn pan_keys(item: &Value) -> Vec<Keyframe> {
     read_keys(pan_node(item).and_then(pan_param), PAN)
 }
 
-pub fn drop_pan(list: &mut Vec<Value>) {
+pub(crate) fn drop_pan(list: &mut Vec<Value>) {
     list.retain(|e| !is_pan(e));
 }
 
@@ -262,7 +262,7 @@ pub fn equalizer(item: &Value) -> Option<Equalizer> {
     equalizer::problem(&eq).is_none().then_some(eq)
 }
 
-pub fn drop_equalizer(list: &mut Vec<Value>, taken: bool) {
+pub(crate) fn drop_equalizer(list: &mut Vec<Value>, taken: bool) {
     if taken {
         list.retain(|e| !is_equalizer(e) && !is_eq_band(e));
     }
@@ -319,7 +319,7 @@ fn read_keys(param: Option<&Value>, range: std::ops::RangeInclusive<f64>) -> Vec
     out
 }
 
-pub fn sound_fade(item: &Value, head: bool) -> Option<SoundFade> {
+pub(crate) fn sound_fade(item: &Value, head: bool) -> Option<SoundFade> {
     let (length, curve) = SOUND_FADES[usize::from(!head)];
     let all: Vec<&Value> = item["effects"]
         .as_array()?
@@ -347,7 +347,7 @@ pub fn sound_fade(item: &Value, head: bool) -> Option<SoundFade> {
     }
 }
 
-pub fn drop_fades(list: &mut Vec<Value>) {
+pub(crate) fn drop_fades(list: &mut Vec<Value>) {
     let ids: Vec<&str> = SOUND_FADES.iter().flat_map(|&(a, b)| [a, b]).collect();
     let is_fade = |p: &Value| ids.iter().any(|id| p["Parameter ID"] == *id);
     let mut faded = Vec::new();
@@ -395,7 +395,7 @@ pub fn gain_keys(item: &Value) -> Vec<Keyframe> {
     read_keys(volume_param(item), GAIN)
 }
 
-pub fn drop_gain_keys(list: &mut Vec<Value>) {
+pub(crate) fn drop_gain_keys(list: &mut Vec<Value>) {
     for e in list.iter_mut().filter(|e| is_volume(e)) {
         for p in params_of(e).into_iter().flatten() {
             if p["Parameter ID"] == "volume"

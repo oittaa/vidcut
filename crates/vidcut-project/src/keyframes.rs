@@ -521,7 +521,7 @@ pub fn problem(keys: &[Keyframe]) -> Option<String> {
     keys_problem(keys, "volume", checked)
 }
 
-pub fn pan_problem(keys: &[Keyframe]) -> Option<String> {
+pub(crate) fn pan_problem(keys: &[Keyframe]) -> Option<String> {
     keys_problem(keys, "pan", checked_pan)
 }
 
@@ -1560,13 +1560,13 @@ pub fn put_pair(keys: &mut Vec<Keyframe>, y: &mut Vec<f64>, frame: i64, value: [
     }
 }
 
-pub fn picture_problem(p: &Picture) -> Option<String> {
+pub(crate) fn picture_problem(p: &Picture) -> Option<String> {
     PictureValue::ALL
         .into_iter()
         .find_map(|v| lists_problem(p, v, true))
 }
 
-pub fn title_keys_problem(p: &Picture) -> Option<String> {
+pub(crate) fn title_keys_problem(p: &Picture) -> Option<String> {
     PictureValue::ALL
         .into_iter()
         .find_map(|v| lists_problem(p, v, v != PictureValue::Position))
@@ -1631,7 +1631,7 @@ pub fn value_limits(v: PictureValue) -> (f64, f64) {
     }
 }
 
-pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
+pub(crate) fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
     let (low, high) = value_limits(v);
     let within = |n: &f64| (low..=high).contains(n);
     let ok = match v.pair() {

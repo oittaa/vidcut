@@ -27,7 +27,7 @@ fn strip_name(id: Strip, names: &TrackNames) -> String {
     }
 }
 
-pub fn to_ipc_json(a: &SoundAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &SoundAnswer) -> Value {
     match a {
         SoundAnswer::SpeakersList(a) => serde_json::to_value(a).unwrap_or_default(),
         SoundAnswer::SpeakersSet(a) => serde_json::to_value(a).unwrap_or_default(),
@@ -70,7 +70,7 @@ pub fn to_ipc_json(a: &SoundAnswer) -> Value {
     }
 }
 
-pub fn to_public_json(a: &SoundAnswer, names: &TrackNames) -> Value {
+pub(super) fn to_public_json(a: &SoundAnswer, names: &TrackNames) -> Value {
     match a {
         SoundAnswer::BusList(buses) => Value::Array(
             buses
@@ -137,7 +137,7 @@ pub fn to_public_json(a: &SoundAnswer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn from_ipc_json(method: &str, value: Value) -> Result<SoundAnswer> {
+pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<SoundAnswer> {
     Ok(match method {
         "speakers.list" => {
             SoundAnswer::SpeakersList(serde_json::from_value(value).map_err(json_err)?)

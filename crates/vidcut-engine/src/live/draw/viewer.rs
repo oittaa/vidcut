@@ -69,7 +69,7 @@ impl Shared {
     }
 }
 
-pub struct Viewer {
+pub(crate) struct Viewer {
     handle: ViewerHandle,
     gate: Arc<Gate>,
     thread: Option<JoinHandle<()>>,

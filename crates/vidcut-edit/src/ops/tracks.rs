@@ -93,7 +93,11 @@ pub fn remove_track(p: &mut Project, sheet_id: &SheetId, id: TrackId, force: boo
     Ok(())
 }
 
-pub fn retain_tracks(p: &mut Project, sheet_id: &SheetId, keep: impl Fn(TrackView<'_>) -> bool) {
+pub(crate) fn retain_tracks(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    keep: impl Fn(TrackView<'_>) -> bool,
+) {
     p.tracks_mut(sheet_id).retain(keep);
     let tracks = p.tracks(sheet_id);
     let gone = (p.timeline_of(sheet_id))
@@ -106,7 +110,12 @@ pub fn retain_tracks(p: &mut Project, sheet_id: &SheetId, keep: impl Fn(TrackVie
     vidcut_project::dynamics::tidy(p, sheet_id);
 }
 
-pub fn move_track(p: &mut Project, sheet_id: &SheetId, from: TrackId, to: TrackId) -> Result<()> {
+pub(crate) fn move_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    from: TrackId,
+    to: TrackId,
+) -> Result<()> {
     let tracks = p.tracks(sheet_id);
     let fi = tracks
         .index_of(from)
@@ -175,7 +184,7 @@ pub fn set_track(
     set_track_with(p, sheet_id, id, props, &[])
 }
 
-pub fn set_track_with(
+pub(crate) fn set_track_with(
     p: &mut Project,
     sheet_id: &SheetId,
     id: TrackId,

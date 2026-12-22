@@ -3,12 +3,12 @@ use vidcut_project::model::SheetId;
 
 use crate::ops::{self};
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{ColorAnswer, ColorCommand, PictureCommand, Request};
+use vidcut_commands::{ColorAnswer, ColorCommand, Request};
 use vidcut_project::measure::PlanSpec;
 use vidcut_project::model::{ClipId, Played, Project, TimelineId};
 
-use super::looks::{solo_plan, track_start};
-use super::resolve::{resolve, resolve_clip, target_of, time_or_playhead};
+use super::looks::solo_plan;
+use super::resolve::{resolve, target_of, time_or_playhead};
 use super::*;
 use vidcut_project::lookup;
 
@@ -1297,31 +1297,4 @@ pub fn mask_looks(
 ) -> Vec<MaskNeed> {
     mask_edit(p, sheet_id, request, playhead, has_mask, get_mask)
         .map_or_else(|_| Vec::new(), |e| e.needs)
-}
-
-pub fn track_looks(
-    p: &Project,
-    sheet_id: &SheetId,
-    request: &Request,
-    playhead: Option<i64>,
-) -> Vec<TrackLook> {
-    let Request::Picture(PictureCommand::MotionTrack(vidcut_commands::MotionTrack {
-        clip,
-        node,
-        pattern,
-        frame,
-        way,
-        length,
-        download,
-    })) = request
-    else {
-        return Vec::new();
-    };
-    let id = resolve_clip(p, sheet_id, clip, playhead).ok();
-    let on = (node.as_str(), pattern.unwrap_or(1), *frame);
-    let start = id.and_then(|id| track_start(p, sheet_id, id, on, playhead, (*way, *length)).ok());
-    start
-        .map(|(media, _, plan, follow)| (media, plan, follow, *download))
-        .into_iter()
-        .collect()
 }

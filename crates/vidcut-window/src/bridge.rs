@@ -1,4 +1,4 @@
-pub use vidcut_bridge::*;
+pub(crate) use vidcut_bridge::*;
 
 #[cfg(test)]
 pub(crate) fn ask() -> &'static dyn Ask {

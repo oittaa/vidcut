@@ -11,7 +11,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind, FadeEnd};
 
-pub fn to_playhead(
+pub(crate) fn to_playhead(
     p: &mut Project,
     sheet_id: &SheetId,
     ids: &[ClipId],

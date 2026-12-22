@@ -117,7 +117,7 @@ fn span_at(p: &Project, sheet_id: &SheetId, f: &ClipFilter, now_ms: u64) -> Resu
         .ok_or_else(|| Error::invalid("no clip meets the clip filter"))
 }
 
-pub fn admits(p: &Project, c: Timed<&Clip>, f: &ClipFilter, now_ms: u64) -> bool {
+pub(crate) fn admits(p: &Project, c: Timed<&Clip>, f: &ClipFilter, now_ms: u64) -> bool {
     admits_at(p, c, f, now_ms)
 }
 

@@ -12,7 +12,7 @@ fn to_val<T: Serialize>(v: &T) -> Value {
     serde_json::to_value(v).unwrap_or(Value::Null)
 }
 
-pub fn to_public_json(a: &ColorAnswer) -> Value {
+pub(super) fn to_public_json(a: &ColorAnswer) -> Value {
     match a {
         ColorAnswer::GradeGet(g) => to_val(g),
         ColorAnswer::GradeAdd { node } => json!({ "node": node }),
@@ -61,11 +61,11 @@ pub fn to_public_json(a: &ColorAnswer) -> Value {
     }
 }
 
-pub fn to_ipc_json(a: &ColorAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &ColorAnswer) -> Value {
     to_public_json(a)
 }
 
-pub fn from_ipc_json(method: &str, value: Value) -> Result<ColorAnswer> {
+pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<ColorAnswer> {
     #[derive(Deserialize)]
     struct NodeOut {
         node: u32,

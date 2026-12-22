@@ -27,7 +27,7 @@ pub fn spanned(marks: &Marks) -> Marks {
     }
 }
 
-pub fn for_fill(sources: &mut [Source]) {
+pub(crate) fn for_fill(sources: &mut [Source]) {
     for s in sources {
         if let Some(parts) = s.parts {
             s.range = parts.video;

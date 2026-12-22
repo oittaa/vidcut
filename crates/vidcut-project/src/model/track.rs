@@ -479,7 +479,7 @@ pub struct KeptEffect {
 }
 
 impl KeptEffect {
-    pub fn tail_fade(&self) -> f64 {
+    pub(crate) fn tail_fade(&self) -> f64 {
         self.tail_fade_video.max(self.tail_fade_audio)
     }
 

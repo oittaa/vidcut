@@ -6,7 +6,7 @@ use vidcut_project::analysis::Found;
 use super::bad;
 use vidcut_media::error::{Error, Result};
 
-pub use vidcut_project::catalog::YUNET_ONNX as FILE;
+pub(crate) use vidcut_project::catalog::YUNET_ONNX as FILE;
 
 pub(crate) const SIDE: u32 = 640;
 pub(crate) const LEAST: f32 = 0.3;

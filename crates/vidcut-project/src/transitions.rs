@@ -462,7 +462,7 @@ fn shows_media(p: &Project, fps: Rational, c: Timed<&Clip>, a: i64, b: i64) -> b
     (a..b).all(|t| play.frame_overlaps(t - h.start, limit))
 }
 
-pub fn shorten(p: &mut Project, sheet_id: &SheetId) {
+pub(crate) fn shorten(p: &mut Project, sheet_id: &SheetId) {
     let fps = p.rate(sheet_id);
     for ti in 0..p.tracks(sheet_id).len() {
         let track = p.tracks(sheet_id).at(ti);

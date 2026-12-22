@@ -146,7 +146,7 @@ pub fn stream(
     )
 }
 
-pub fn stream_cached(
+pub(crate) fn stream_cached(
     fps: Rational,
     sizes: Sizes,
     pixel: format::Pixel,

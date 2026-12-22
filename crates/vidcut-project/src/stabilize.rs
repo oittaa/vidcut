@@ -122,7 +122,7 @@ fn determinant(m: &Matrix) -> f64 {
     a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
 }
 
-pub fn invertible(m: &Matrix) -> bool {
+pub(crate) fn invertible(m: &Matrix) -> bool {
     determinant(m).abs() >= REACH
 }
 

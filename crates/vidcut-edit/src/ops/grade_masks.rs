@@ -92,7 +92,7 @@ pub fn put(
     })
 }
 
-pub fn clicked_subjects(mask: &MagicMask, frame: i64) -> Vec<u32> {
+pub(crate) fn clicked_subjects(mask: &MagicMask, frame: i64) -> Vec<u32> {
     let mut found: Vec<u32> = (mask.clicks.iter())
         .filter(|c| c.on && c.frame == frame)
         .map(|c| c.subject)
@@ -112,7 +112,7 @@ pub fn points(mask: &MagicMask, frame: i64, subject: u32) -> Vec<Point> {
         .collect()
 }
 
-pub fn track_start(mask: &MagicMask, reference: i64, frame: i64, subject: u32) -> i64 {
+pub(crate) fn track_start(mask: &MagicMask, reference: i64, frame: i64, subject: u32) -> i64 {
     let (lo, hi) = (reference.min(frame), reference.max(frame));
     (mask.clicks.iter())
         .filter(|c| c.on && c.subject == subject && c.frame > lo && c.frame < hi)
@@ -142,7 +142,11 @@ fn last_subject(mask: &MagicMask, frame: i64) -> Option<u32> {
         .map(|c| c.subject)
 }
 
-pub fn outdated(current: Option<[i64; 2]>, reference: Option<i64>, frame: i64) -> Option<[i64; 2]> {
+pub(crate) fn outdated(
+    current: Option<[i64; 2]>,
+    reference: Option<i64>,
+    frame: i64,
+) -> Option<[i64; 2]> {
     let [first, last] = current?;
     let [a, b] = match frame.cmp(&reference?) {
         std::cmp::Ordering::Equal => return None,
@@ -211,7 +215,7 @@ fn click_index(mask: &MagicMask, click: usize) -> Result<usize> {
     }
 }
 
-pub fn click_changed(
+pub(crate) fn click_changed(
     mask: &mut MagicMask,
     click: usize,
     change: &ClickChange,
@@ -231,7 +235,7 @@ pub fn click_changed(
     Ok((c.frame, c.subject))
 }
 
-pub fn click_removed(mask: &mut MagicMask, click: usize) -> Result<(i64, u32)> {
+pub(crate) fn click_removed(mask: &mut MagicMask, click: usize) -> Result<(i64, u32)> {
     let i = click_index(mask, click)?;
     let c = mask.clicks.remove(i);
     Ok((c.frame, c.subject))

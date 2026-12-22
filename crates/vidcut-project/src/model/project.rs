@@ -1301,7 +1301,7 @@ impl Settings {
         Ok(())
     }
 
-    pub fn set_fps(&mut self, fps: Rational) {
+    pub(crate) fn set_fps(&mut self, fps: Rational) {
         self.fps = fps;
         self.drop_frame &= fps.has_drop_frame();
     }
@@ -1333,7 +1333,8 @@ impl Settings {
             .expect("one hour")
     }
 
-    pub fn relabel(&self, start_tc: i64, was: &Settings) -> i64 {
+    #[cfg(test)]
+    pub(crate) fn relabel(&self, start_tc: i64, was: &Settings) -> i64 {
         crate::time::relabel(
             start_tc,
             (was.fps, was.counts_drop_frame()),
@@ -1530,31 +1531,6 @@ impl NextIds {
 }
 
 impl Project {
-    pub fn bytes_apart(&self, was: &Self) -> usize {
-        let compound = |now: &Compound, was: &Compound| {
-            (now.sheet.tracks).bytes_apart(&was.sheet.tracks)
-                + (now.sheet.markers).bytes_apart(&was.sheet.markers)
-        };
-        let timeline = |now: &Timeline, was: &Timeline| {
-            (now.sheet.tracks).bytes_apart(&was.sheet.tracks)
-                + (now.sheet.markers).bytes_apart(&was.sheet.markers)
-                + now.subtitles.bytes_apart(&was.subtitles)
-        };
-        self.media.bytes_apart(&was.media)
-            + self.draft.tracks.bytes_apart(&was.draft.tracks)
-            + self.compounds.bytes_apart_in(&was.compounds, compound)
-            + self.draft.markers.bytes_apart(&was.draft.markers)
-            + self.draft.subtitles.bytes_apart(&was.draft.subtitles)
-            + self.timelines.bytes_apart_in(&was.timelines, timeline)
-            + self.groups.bytes_apart(&was.groups)
-            + self.queue.bytes_apart(&was.queue)
-            + self.stills.bytes_apart(&was.stills)
-            + self.shared_nodes.bytes_apart(&was.shared_nodes)
-            + self.albums.bytes_apart(&was.albums)
-            + self.color_groups.bytes_apart(&was.color_groups)
-            + self.memories.bytes_apart(&was.memories)
-    }
-
     pub fn new(settings: Settings) -> Self {
         Self {
             settings,
@@ -2661,7 +2637,7 @@ impl Project {
         self.media_range_at(media, c, self.fps())
     }
 
-    pub fn media_range_at(&self, media: &Media, c: &Clip, fps: Rational) -> Range<i64> {
+    pub(crate) fn media_range_at(&self, media: &Media, c: &Clip, fps: Rational) -> Range<i64> {
         let (rate, limit) = self.media_limit_at(media, fps);
         let frames = if media.is_still() {
             frames_at(STILL_LIMIT_SECS, fps)
@@ -2680,7 +2656,7 @@ impl Project {
         self.source_range_at(c, self.fps())
     }
 
-    pub fn source_range_at(&self, c: &Clip, fps: Rational) -> Option<Range<i64>> {
+    pub(crate) fn source_range_at(&self, c: &Clip, fps: Rational) -> Option<Range<i64>> {
         if let Some(cid) = c.compound() {
             return self.played(cid).map(|k| 0..self.compound_frames_at(k, fps));
         }

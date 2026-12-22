@@ -20,11 +20,21 @@ use super::plan::{RenderPlan, flatten, flatten_video, output_colors, timeline_co
 use super::video::{VideoPiece, file, image_of, origin_of, push_video, raw_for};
 use vidcut_project::pace::{TIME_EPS, at_rate as scale_rate, per_frame, split_source_pos};
 
-pub fn composition_alone(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
+#[cfg(test)]
+pub(crate) fn composition_alone(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: ClipId,
+) -> Result<RenderPlan> {
     alone(p, sheet_id, clip, None, true)
 }
 
-pub fn node_input(p: &Project, sheet_id: &SheetId, clip: ClipId, node: &str) -> Result<RenderPlan> {
+pub(crate) fn node_input(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: ClipId,
+    node: &str,
+) -> Result<RenderPlan> {
     let input = node_of(p, sheet_id, clip, node)?
         .input
         .clone()
@@ -63,11 +73,11 @@ pub fn node_output(
     )
 }
 
-pub fn own_picture(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
+pub(crate) fn own_picture(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
     alone(p, sheet_id, clip, None, true)
 }
 
-pub fn lens_source(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
+pub(crate) fn lens_source(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
     alone(p, sheet_id, clip, None, false)
 }
 
@@ -82,7 +92,7 @@ fn node_of<'a>(p: &'a Project, sheet_id: &SheetId, clip: ClipId, node: &str) -> 
         .ok_or_else(|| Error::not_found(format!("{clip} has no node {node}")))
 }
 
-pub fn with_only(
+pub(crate) fn with_only(
     p: &Project,
     sheet_id: &SheetId,
     clips: impl IntoIterator<Item = ClipId>,
@@ -189,7 +199,8 @@ pub struct ClipExport {
     pub source_resolution: bool,
 }
 
-pub fn flatten_clip(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
+#[cfg(test)]
+pub(crate) fn flatten_clip(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
     flatten_clip_with(p, sheet_id, clip, ClipExport::default())
 }
 
@@ -700,7 +711,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
     }
 }
 
-pub fn sound_of_media(p: &Project, m: &Media) -> SoundMix {
+pub(crate) fn sound_of_media(p: &Project, m: &Media) -> SoundMix {
     let fps = m.rate(p.settings.fps);
     let samples = fps.frame_to_sample(p.clip_frames(m), p.settings.sample_rate);
     SoundMix::of_lanes(vec![vec![sound_of(p, m, 0, fps, samples)]])

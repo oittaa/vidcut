@@ -71,7 +71,7 @@ fn parse<T: for<'de> Deserialize<'de>>(value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(json_err)
 }
 
-pub fn to_ipc_json(a: &WindowAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &WindowAnswer) -> Value {
     match a {
         WindowAnswer::FrameRender(a) => serde_json::to_value(a).unwrap_or_default(),
         WindowAnswer::FrameScope(a) => serde_json::to_value(a).unwrap_or_default(),
@@ -140,7 +140,7 @@ pub fn to_ipc_json(a: &WindowAnswer) -> Value {
     }
 }
 
-pub fn to_public_json(a: &WindowAnswer, names: &TrackNames) -> Value {
+pub(super) fn to_public_json(a: &WindowAnswer, names: &TrackNames) -> Value {
     match a {
         WindowAnswer::ViewerSet(s)
         | WindowAnswer::ViewerFrame(s)
@@ -194,7 +194,7 @@ pub fn to_public_json(a: &WindowAnswer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn from_ipc_json(method: &str, value: Value) -> Result<WindowAnswer> {
+pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<WindowAnswer> {
     Ok(match method {
         "frame.render" => WindowAnswer::FrameRender(Box::new(parse(value)?)),
         "frame.scope" => WindowAnswer::FrameScope(Box::new(parse(value)?)),

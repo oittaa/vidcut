@@ -37,7 +37,10 @@ pub fn method_names(variant: &Value) -> Vec<&str> {
     }
 }
 
-pub fn resolve_ref<'a>(schema: &'a Value, defs: &'a serde_json::Map<String, Value>) -> &'a Value {
+pub(crate) fn resolve_ref<'a>(
+    schema: &'a Value,
+    defs: &'a serde_json::Map<String, Value>,
+) -> &'a Value {
     static NULL: Value = Value::Null;
     let mut schema = schema;
     for _ in 0..8 {
@@ -53,7 +56,7 @@ pub fn resolve_ref<'a>(schema: &'a Value, defs: &'a serde_json::Map<String, Valu
     schema
 }
 
-pub fn method_params() -> &'static HashMap<String, HashSet<String>> {
+pub(crate) fn method_params() -> &'static HashMap<String, HashSet<String>> {
     static PARAMS: OnceLock<HashMap<String, HashSet<String>>> = OnceLock::new();
     PARAMS.get_or_init(|| {
         let root = protocol_schema();
@@ -73,7 +76,7 @@ pub fn method_params() -> &'static HashMap<String, HashSet<String>> {
     })
 }
 
-pub fn schema_for_method(method: Option<&str>) -> Result<Value> {
+pub(crate) fn schema_for_method(method: Option<&str>) -> Result<Value> {
     let root = protocol_schema();
     let Some(method) = method else {
         return Ok(root.clone());

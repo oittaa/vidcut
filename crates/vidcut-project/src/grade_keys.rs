@@ -1482,7 +1482,7 @@ impl GradeNode {
         node.into_iter().chain(windows).chain(effect).collect()
     }
 
-    pub fn has_edl_keys(&self) -> bool {
+    pub(crate) fn has_edl_keys(&self) -> bool {
         self.keys.iter().any(|k| k.edl) || self.windows.iter().any(|w| w.keys.iter().any(|k| k.edl))
     }
 

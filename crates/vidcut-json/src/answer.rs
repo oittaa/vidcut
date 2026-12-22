@@ -31,7 +31,7 @@ pub fn answer_to_public_json(answer: &Answer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn answer_to_ipc_json(answer: &Answer) -> Value {
+pub(crate) fn answer_to_ipc_json(answer: &Answer) -> Value {
     match answer {
         Answer::Color(c) => color::to_ipc_json(c),
         Answer::Edit(e) => edit::to_ipc_json(e),
@@ -46,7 +46,7 @@ pub fn answer_to_ipc_json(answer: &Answer) -> Value {
     }
 }
 
-pub fn answer_from_ipc_json(method: &str, value: Value) -> Result<Answer> {
+pub(crate) fn answer_from_ipc_json(method: &str, value: Value) -> Result<Answer> {
     if is_color_method(method) {
         return color::from_ipc_json(method, value).map(Answer::Color);
     }

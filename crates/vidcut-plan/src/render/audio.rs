@@ -1126,7 +1126,7 @@ fn clip_sound<'a>(
     }))
 }
 
-pub fn sound_of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<SoundMix> {
+pub(crate) fn sound_of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<SoundMix> {
     let missing = || Error::not_found(format!("no clip {id}"));
     let track = p
         .tracks(sheet_id)
@@ -1604,7 +1604,7 @@ fn sidechain_of(
     })
 }
 
-pub fn levelled_tracks(
+pub(crate) fn levelled_tracks(
     p: &Project,
     sheet_id: &SheetId,
     ids: &[TrackId],

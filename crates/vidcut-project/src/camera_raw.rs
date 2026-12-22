@@ -74,15 +74,6 @@ impl RawDecodeQuality {
         *self == Self::Full
     }
 
-    pub fn divisor(self) -> u32 {
-        match self {
-            Self::Full => 1,
-            Self::Half => 2,
-            Self::Quarter => 4,
-            Self::Eighth => 8,
-        }
-    }
-
     pub fn for_format(self, format: RawFormat) -> Self {
         match (format, self) {
             (RawFormat::CinemaDng, Self::Eighth) => Self::Quarter,

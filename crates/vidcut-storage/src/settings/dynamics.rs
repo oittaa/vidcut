@@ -28,7 +28,7 @@ fn read_user_preset_file(path: &Path) -> Result<DynamicsUserPreset> {
     Ok(p)
 }
 
-pub fn list_user_preset_files(dir: &Path) -> Vec<(PathBuf, DynamicsUserPreset)> {
+pub(crate) fn list_user_preset_files(dir: &Path) -> Vec<(PathBuf, DynamicsUserPreset)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -101,7 +101,8 @@ fn find_user_file(dir: &Path, name: &str) -> Option<(PathBuf, DynamicsUserPreset
     None
 }
 
-pub fn user_preset_exists(dir: &Path, name: &str) -> bool {
+#[cfg(test)]
+pub(crate) fn user_preset_exists(dir: &Path, name: &str) -> bool {
     let Ok(clean) = vidcut_settings::looks::checked_name("preset", name) else {
         return false;
     };

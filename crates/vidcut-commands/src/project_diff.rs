@@ -190,7 +190,7 @@ impl SheetDiff {
             && !self.frames_changed
     }
 
-    pub fn closed_changed(&self) -> bool {
+    pub(crate) fn closed_changed(&self) -> bool {
         self.tracks_changed || self.marks_changed || self.markers_changed || self.subtitles_changed
     }
 }

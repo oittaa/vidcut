@@ -69,12 +69,6 @@ impl<T> Pages<T> {
         same(self.top.as_ref(), other.top.as_ref())
     }
 
-    pub(crate) fn bytes_apart(&self, other: &Self) -> usize {
-        let mut slots = 0;
-        self.each_apart(other, |_, _, _| slots += 1);
-        slots * size_of::<Option<T>>()
-    }
-
     pub(crate) fn each_apart<'a>(
         &'a self,
         other: &'a Self,

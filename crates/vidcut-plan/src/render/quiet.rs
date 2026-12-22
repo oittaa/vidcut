@@ -3,7 +3,7 @@ use vidcut_project::analysis::{SilenceSettings, SpeechSettings, non_speech, sile
 use super::ducking::Measured;
 use super::sounds::FileSound;
 
-pub fn quiet_parts(
+pub(crate) fn quiet_parts(
     heard: &[(FileSound, Measured)],
     (a, b): (i64, i64),
     per_frame: f64,

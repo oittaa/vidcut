@@ -41,7 +41,7 @@ pub(super) struct Import<'a> {
 
 pub type MediaIds = HashMap<(String, bool, Option<MediaId>), MediaId>;
 
-pub fn media_key(c: &otio::ImportedClip) -> (String, bool, Option<MediaId>) {
+pub(crate) fn media_key(c: &otio::ImportedClip) -> (String, bool, Option<MediaId>) {
     (
         c.media.url.clone(),
         c.media.sequence.is_some(),
@@ -111,11 +111,11 @@ pub(super) fn find_media<'a>(
     Ok((ids, media))
 }
 
-pub fn at_project_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds) {
+pub(crate) fn at_project_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds) {
     to_rate(p, t, ids, false);
 }
 
-pub fn frames_kept(p: &Project, t: &mut otio::Imported, ids: &MediaIds) {
+pub(crate) fn frames_kept(p: &Project, t: &mut otio::Imported, ids: &MediaIds) {
     to_rate(p, t, ids, true);
 }
 

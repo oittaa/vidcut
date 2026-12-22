@@ -69,7 +69,7 @@ fn place_on_top_json(a: &PlaceOnTopAnswer, names: Option<&TrackNames>) -> Value 
     v
 }
 
-pub fn to_ipc_json(a: &EditAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &EditAnswer) -> Value {
     match a {
         EditAnswer::CompoundOpen(a) => to_value(a),
         EditAnswer::CompoundClose(a) => to_value(a),
@@ -156,7 +156,7 @@ pub fn to_ipc_json(a: &EditAnswer) -> Value {
     }
 }
 
-pub fn to_public_json(a: &EditAnswer, names: &TrackNames) -> Value {
+pub(super) fn to_public_json(a: &EditAnswer, names: &TrackNames) -> Value {
     match a {
         EditAnswer::EditPlaceOnTop(a) => place_on_top_json(a, Some(names)),
         EditAnswer::EditCloseUp(Some(a)) | EditAnswer::EditSourceOverwrite(a) => {
@@ -182,7 +182,7 @@ pub fn to_public_json(a: &EditAnswer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn from_ipc_json(method: &str, value: Value) -> Result<EditAnswer> {
+pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<EditAnswer> {
     let parse_placed = |v: Value| -> Result<PlacedClipsAnswer> {
         let clip = match v.get("clip") {
             Some(Value::String(s)) if s.is_empty() => None,

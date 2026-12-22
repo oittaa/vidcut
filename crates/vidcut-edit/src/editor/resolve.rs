@@ -95,7 +95,11 @@ pub fn resolve_subtitle_track(
         .ok_or_else(|| Error::not_found(format!("no subtitle track {track}")))
 }
 
-pub fn resolve_any_track(p: &Project, sheet_id: &SheetId, track: &AnyTrackRef) -> Result<TrackId> {
+pub(super) fn resolve_any_track(
+    p: &Project,
+    sheet_id: &SheetId,
+    track: &AnyTrackRef,
+) -> Result<TrackId> {
     let view = match track {
         AnyTrackRef::Id(AnyTrackId::Track(id)) => p.tracks(sheet_id).by_id(*id),
         AnyTrackRef::Slot(AnyTrackSlot::Track(slot)) => p.tracks(sheet_id).by_slot(*slot),
@@ -107,7 +111,7 @@ pub fn resolve_any_track(p: &Project, sheet_id: &SheetId, track: &AnyTrackRef) -
         .ok_or_else(|| Error::not_found(format!("no track {track}")))
 }
 
-pub fn resolve_any_subtitle_track(
+pub(super) fn resolve_any_subtitle_track(
     p: &Project,
     sheet_id: &SheetId,
     track: &AnyTrackRef,
@@ -169,7 +173,7 @@ pub(super) fn resolve_vca_strip(
     resolve_strip(p, sheet_id, strip)
 }
 
-pub fn resolve_strip(p: &Project, sheet_id: &SheetId, strip: &StripRef) -> Result<Strip> {
+pub(crate) fn resolve_strip(p: &Project, sheet_id: &SheetId, strip: &StripRef) -> Result<Strip> {
     match strip {
         StripRef::Id(Strip::Track(id)) => p
             .tracks(sheet_id)
@@ -299,7 +303,7 @@ pub(super) fn resolve_subtitle_slot(
     }
 }
 
-pub fn patch_duck(
+pub(crate) fn patch_duck(
     p: &Project,
     sheet_id: &SheetId,
     target: TrackId,

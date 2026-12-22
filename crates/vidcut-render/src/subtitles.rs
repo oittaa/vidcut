@@ -513,7 +513,13 @@ impl Subtitles {
         *lock(&self.timed) = Arc::new(timed_from_burn(cues, style));
     }
 
-    pub fn burn_ahead(&self, cues: &[Cue], style: &SubtitleStyle, canvas: Canvas, frames: i64) {
+    pub(crate) fn burn_ahead(
+        &self,
+        cues: &[Cue],
+        style: &SubtitleStyle,
+        canvas: Canvas,
+        frames: i64,
+    ) {
         self.burned(cues, style);
         let timed = lock(&self.timed).clone();
         let end = timed
@@ -530,7 +536,7 @@ impl Subtitles {
         *lock(&self.ahead) = Some(Arc::new(ahead));
     }
 
-    pub fn skip_to(&self, t: i64) {
+    pub(crate) fn skip_to(&self, t: i64) {
         if let Some(ahead) = lock(&self.ahead).clone() {
             ahead.skip_to(t);
         }

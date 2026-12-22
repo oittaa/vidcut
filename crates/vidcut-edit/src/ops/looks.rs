@@ -97,14 +97,14 @@ pub fn find(mine: Listing, kind: LookKind, name: &str) -> Result<Styled> {
     Ok(find_in(&all(mine, kind), kind, name)?.styled)
 }
 
-pub fn subtitle_look(mine: Listing, name: &str) -> Result<SubtitleLook> {
+pub(crate) fn subtitle_look(mine: Listing, name: &str) -> Result<SubtitleLook> {
     match find(mine, LookKind::Subtitles, name)? {
         Styled::Subtitles(l) => Ok(l),
         Styled::Titles(_) => Err(Error::internal("a title look among the subtitle looks")),
     }
 }
 
-pub fn title_look(mine: Listing, name: &str) -> Result<TitleLook> {
+pub(crate) fn title_look(mine: Listing, name: &str) -> Result<TitleLook> {
     match find(mine, LookKind::Titles, name)? {
         Styled::Titles(l) => Ok(l),
         Styled::Subtitles(_) => Err(Error::internal("a subtitle look among the title looks")),

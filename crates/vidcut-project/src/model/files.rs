@@ -105,7 +105,7 @@ impl<'a> Walk<'a> {
 }
 
 impl Project {
-    pub fn files_for<'a>(
+    pub(crate) fn files_for<'a>(
         &'a self,
         files: Files,
         clips: impl IntoIterator<Item = &'a Clip>,

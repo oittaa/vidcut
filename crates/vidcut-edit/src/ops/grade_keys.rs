@@ -297,7 +297,7 @@ fn edl_frames(p: &Project, sheet_id: &SheetId) -> Vec<i64> {
     frames.into_iter().collect()
 }
 
-pub fn add_marks(
+pub(crate) fn add_marks(
     p: &mut Project,
     sheet_id: &SheetId,
     n: Option<u32>,

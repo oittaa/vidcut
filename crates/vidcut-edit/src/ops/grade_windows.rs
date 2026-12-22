@@ -315,7 +315,7 @@ pub fn set_frame(
     })
 }
 
-pub fn move_add(
+pub(crate) fn move_add(
     p: &mut Project,
     sheet_id: &SheetId,
     of: &GradeOf,
@@ -337,7 +337,7 @@ pub fn move_add(
     })
 }
 
-pub fn move_remove(
+pub(crate) fn move_remove(
     p: &mut Project,
     sheet_id: &SheetId,
     of: &GradeOf,
@@ -474,7 +474,7 @@ pub fn track(
     })
 }
 
-pub fn track_run(
+pub(crate) fn track_run(
     p: &mut Project,
     sheet_id: &SheetId,
     of: &GradeOf,
@@ -525,7 +525,7 @@ pub fn track_run(
     Ok(reached)
 }
 
-pub fn track_cut(
+pub(crate) fn track_cut(
     p: &mut Project,
     sheet_id: &SheetId,
     of: &GradeOf,

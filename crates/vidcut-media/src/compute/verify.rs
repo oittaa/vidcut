@@ -1759,7 +1759,7 @@ fn check_deconv2_res_half(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<(
     check_guarded(gpu, &dst_g, &exp, (2.5e-2, 1.5e-2), "deconv2 res f16")
 }
 
-pub fn run_all(report: &mut dyn std::io::Write) -> Result<()> {
+pub(crate) fn run_all(report: &mut dyn std::io::Write) -> Result<()> {
     let gpu = Gpu::start("kernel_check", crate::compute::ops::SHARED).map_err(Error::Invalid)?;
     let basic = Kernels::with_half(&gpu);
     let own = mk::Kernels::new(&gpu);

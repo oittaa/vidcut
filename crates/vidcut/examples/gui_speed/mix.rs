@@ -9,7 +9,7 @@ use vidcut_project::model::{ClipId, MediaId, Project, TrackKind};
 
 use super::{CLIPS, Dice};
 
-pub const TITLES: usize = 900;
+pub(crate) const TITLES: usize = 900;
 const COMPOUNDS: usize = 40;
 const MARKERS: usize = 300;
 const SUBTITLES: usize = 2000;
@@ -303,7 +303,7 @@ impl Mix {
     }
 }
 
-pub fn dressed(p: Project, _path: &Path) -> Result<Project> {
+pub(crate) fn dressed(p: Project, _path: &Path) -> Result<Project> {
     let mut mix = Mix {
         editor: Editor::new(p, History::default()),
         dice: Dice(7),
@@ -312,7 +312,7 @@ pub fn dressed(p: Project, _path: &Path) -> Result<Project> {
     Ok(mix.editor.project().clone())
 }
 
-pub fn checksum(p: &Project) -> Result<String> {
+pub(crate) fn checksum(p: &Project) -> Result<String> {
     fn settle(v: &mut Value) {
         match v {
             Value::Object(map) => {
@@ -331,7 +331,7 @@ pub fn checksum(p: &Project) -> Result<String> {
     Ok(fingerprint::short_digest(&serde_json::to_vec(&v)?))
 }
 
-pub fn parts(p: &Project) -> String {
+pub(crate) fn parts(p: &Project) -> String {
     let clips = || {
         p.tracks(&p.open_sheet())
             .iter()

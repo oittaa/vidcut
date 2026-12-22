@@ -20,7 +20,7 @@ fn track_ids_json(ids: &[TrackId], names: &TrackNames) -> Value {
     )
 }
 
-pub fn to_ipc_json(a: &MediaAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &MediaAnswer) -> Value {
     match a {
         MediaAnswer::MediaAdd(a)
         | MediaAnswer::MediaFlagsAdd(a)
@@ -72,7 +72,7 @@ pub fn to_ipc_json(a: &MediaAnswer) -> Value {
     }
 }
 
-pub fn to_public_json(a: &MediaAnswer, names: &TrackNames) -> Value {
+pub(super) fn to_public_json(a: &MediaAnswer, names: &TrackNames) -> Value {
     match a {
         MediaAnswer::AnalyzeSilence(entries) | MediaAnswer::AnalyzeBlack(entries) => Value::Array(
             entries
@@ -134,7 +134,7 @@ pub fn to_public_json(a: &MediaAnswer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn from_ipc_json(method: &str, value: Value) -> Option<Result<MediaAnswer>> {
+pub(super) fn from_ipc_json(method: &str, value: Value) -> Option<Result<MediaAnswer>> {
     fn parse<T: serde::de::DeserializeOwned>(
         value: Value,
         wrap: impl FnOnce(T) -> MediaAnswer,

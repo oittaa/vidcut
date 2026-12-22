@@ -132,18 +132,6 @@ impl<T> SharedVec<T> {
         self.0.is_empty()
     }
 
-    pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
-        self.bytes_apart_in(was, |_, _| 0)
-    }
-
-    pub(crate) fn bytes_apart_in(&self, was: &Self, inside: impl Fn(&T, &T) -> usize) -> usize {
-        if Self::ptr_eq(self, was) {
-            return 0;
-        }
-        let pairs = self.0.iter().zip(was.0.iter());
-        size_of_val(self.0.as_slice()) + pairs.map(|(now, was)| inside(now, was)).sum::<usize>()
-    }
-
     pub fn into_vec(self) -> Vec<T>
     where
         T: Clone,

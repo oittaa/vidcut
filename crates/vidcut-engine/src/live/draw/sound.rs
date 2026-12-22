@@ -8,7 +8,7 @@ use vidcut_project::model::{GroupRow, Project};
 
 use super::ViewerHandle;
 
-pub struct SyncSound {
+pub(crate) struct SyncSound {
     player: Player,
 }
 

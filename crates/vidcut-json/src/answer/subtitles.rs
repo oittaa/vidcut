@@ -13,7 +13,7 @@ fn track_names_json(ids: &[TrackId], names: &TrackNames) -> Value {
     )
 }
 
-pub fn to_ipc_json(a: &SubtitlesAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &SubtitlesAnswer) -> Value {
     match a {
         SubtitlesAnswer::List(a) => serde_json::to_value(a).unwrap_or_default(),
         SubtitlesAnswer::Add(a) => serde_json::to_value(a).unwrap_or_default(),
@@ -33,7 +33,7 @@ pub fn to_ipc_json(a: &SubtitlesAnswer) -> Value {
     }
 }
 
-pub fn to_public_json(a: &SubtitlesAnswer, names: &TrackNames) -> Value {
+pub(super) fn to_public_json(a: &SubtitlesAnswer, names: &TrackNames) -> Value {
     match a {
         SubtitlesAnswer::List(tracks) => Value::Array(
             tracks
@@ -88,7 +88,7 @@ pub fn to_public_json(a: &SubtitlesAnswer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn from_ipc_json(sub: &str, value: Value) -> Result<SubtitlesAnswer> {
+pub(super) fn from_ipc_json(sub: &str, value: Value) -> Result<SubtitlesAnswer> {
     Ok(match sub {
         "list" => SubtitlesAnswer::List(serde_json::from_value(value).map_err(json_err)?),
         "add" => SubtitlesAnswer::Add(serde_json::from_value(value).map_err(json_err)?),

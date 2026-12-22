@@ -189,13 +189,6 @@ impl Clip {
         self.source == ClipSource::Adjustment
     }
 
-    pub fn media_mut(&mut self) -> Option<&mut MediaId> {
-        match &mut self.source {
-            ClipSource::Media(id) => Some(id),
-            _ => None,
-        }
-    }
-
     pub fn compound_mut(&mut self) -> Option<&mut TimelineId> {
         match &mut self.source {
             ClipSource::Timeline { id, .. } => Some(id),
@@ -213,13 +206,6 @@ impl Clip {
     pub fn title_mut(&mut self) -> Option<&mut Title> {
         match &mut self.source {
             ClipSource::Title(t) => Some(&mut **t),
-            _ => None,
-        }
-    }
-
-    pub fn generator_mut(&mut self) -> Option<&mut Generator> {
-        match &mut self.source {
-            ClipSource::Generator(g) => Some(g),
             _ => None,
         }
     }

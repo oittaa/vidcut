@@ -166,7 +166,7 @@ struct Queue {
 
 type Tiles = BTreeMap<(u32, i64), Kept>;
 
-pub struct Strips {
+pub(crate) struct Strips {
     kept: HashMap<MediaId, Tiles>,
     graded_tiles: HashMap<Tiled, Tiles>,
     strips: RefCell<Lru<MediaId, Arc<ColorStrip>, STRIPS_KEPT>>,

@@ -70,7 +70,7 @@ fn levels(
     levels_with(path, ordinal, per_second, level, split, |_, _, s| s)
 }
 
-pub fn levels_with<F>(
+pub(crate) fn levels_with<F>(
     path: &Path,
     ordinal: u32,
     per_second: u32,

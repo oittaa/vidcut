@@ -197,7 +197,7 @@ pub struct SendProps {
     pub mute: Option<bool>,
 }
 
-pub fn add_send(
+pub(crate) fn add_send(
     p: &mut Project,
     sheet_id: &SheetId,
     strip: BusOrTrack,
@@ -277,7 +277,7 @@ pub fn add_send(
     }
 }
 
-pub fn set_send(
+pub(crate) fn set_send(
     p: &mut Project,
     sheet_id: &SheetId,
     strip: BusOrTrack,
@@ -313,7 +313,7 @@ pub fn set_send(
     }
 }
 
-pub fn remove_send(
+pub(crate) fn remove_send(
     p: &mut Project,
     sheet_id: &SheetId,
     strip: BusOrTrack,
@@ -398,7 +398,7 @@ fn send_problem(s: &BusSend) -> Option<String> {
     None
 }
 
-pub fn sends_problem(buses: &[Bus], t: &Head) -> Option<String> {
+pub(crate) fn sends_problem(buses: &[Bus], t: &Head) -> Option<String> {
     sends_problem_of(buses, &t.outputs, &t.sends, None)
 }
 
@@ -459,7 +459,7 @@ fn audio_track_index(p: &Project, sheet_id: &SheetId, track: TrackId) -> Result<
     Ok((ti, place))
 }
 
-pub fn set_outputs(
+pub(crate) fn set_outputs(
     p: &mut Project,
     sheet_id: &SheetId,
     track: TrackId,

@@ -15,12 +15,12 @@ use vidcut_project::shared::Shared;
 use vidcut_project::lookup::locate;
 use vidcut_project::lookup::picture::{checked, stabilization_checked, steadies, takes};
 
-pub fn ungraded_usual(mut p: Picture, frame: [f64; 2]) -> Option<Shared<Picture>> {
+pub(crate) fn ungraded_usual(mut p: Picture, frame: [f64; 2]) -> Option<Shared<Picture>> {
     p.grade = p.grade.filter(|g| !g.is_usual(frame));
     p.stored()
 }
 
-pub fn stabilizable(
+pub(crate) fn stabilizable(
     p: &Project,
     sheet_id: &SheetId,
     id: ClipId,
@@ -372,7 +372,7 @@ pub fn clear(
     Ok(())
 }
 
-pub fn lens_analyzed(
+pub(crate) fn lens_analyzed(
     p: &mut Project,
     sheet_id: &SheetId,
     id: ClipId,

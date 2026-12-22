@@ -95,7 +95,7 @@ pub fn checked_font(font: Option<&str>, what: &str) -> Result<Option<String>> {
     }
 }
 
-pub fn checked_size(size: Option<f64>, what: &str, most: u32) -> Result<Option<f64>> {
+pub(crate) fn checked_size(size: Option<f64>, what: &str, most: u32) -> Result<Option<f64>> {
     match size {
         None => Ok(None),
         Some(s) if size_fits(s, most) => Ok(Some(s)),
@@ -111,7 +111,9 @@ pub fn checked_color(color: Option<&str>, what: &str) -> Result<Option<String>> 
         .transpose()
 }
 
-pub fn checked_outline(outline: Option<&SubtitleOutline>) -> Result<Option<SubtitleOutline>> {
+pub(crate) fn checked_outline(
+    outline: Option<&SubtitleOutline>,
+) -> Result<Option<SubtitleOutline>> {
     let Some(o) = outline else {
         return Ok(None);
     };
@@ -138,7 +140,7 @@ pub fn checked_outline(outline: Option<&SubtitleOutline>) -> Result<Option<Subti
     )
 }
 
-pub fn checked_background(
+pub(crate) fn checked_background(
     background: Option<&SubtitleBackground>,
 ) -> Result<Option<SubtitleBackground>> {
     let Some(b) = background else {

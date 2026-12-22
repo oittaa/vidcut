@@ -1279,7 +1279,7 @@ extern "system" fn cb_read_audio_complete(
 
 extern "system" fn cb_decode_complete(_this: *mut c_void, _job: *mut c_void, _result: i32) {}
 
-pub fn write_sidecar(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_sidecar(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)
             .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", parent.display())))?;
@@ -1300,7 +1300,10 @@ pub fn read_braw_sidecar(path: &Path, base: &BrawSettings) -> vidcut_base::Resul
     parse_braw_sidecar(&bytes, base)
 }
 
-pub fn parse_braw_sidecar(bytes: &[u8], base: &BrawSettings) -> vidcut_base::Result<BrawSettings> {
+pub(crate) fn parse_braw_sidecar(
+    bytes: &[u8],
+    base: &BrawSettings,
+) -> vidcut_base::Result<BrawSettings> {
     let val: Value = serde_json::from_slice(bytes)
         .map_err(|e| vidcut_base::Error::media(format!("sidecar JSON is not valid: {e}")))?;
     let Some(obj) = val.as_object() else {
@@ -1391,7 +1394,7 @@ pub fn parse_braw_sidecar(bytes: &[u8], base: &BrawSettings) -> vidcut_base::Res
     Ok(out)
 }
 
-pub fn format_braw_sidecar(settings: &BrawSettings) -> vidcut_base::Result<Vec<u8>> {
+pub(crate) fn format_braw_sidecar(settings: &BrawSettings) -> vidcut_base::Result<Vec<u8>> {
     settings.validate()?;
     let mut map = Map::new();
     if let Some(generation) = settings.color_science.generation() {

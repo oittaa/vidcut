@@ -43,7 +43,7 @@ enum Draws {
     Graded(Option<(ClipId, u32)>),
 }
 
-pub struct Cells {
+pub(crate) struct Cells {
     viewer: ViewerHandle,
     wake: Wake,
     cells: Vec<Option<Cell>>,

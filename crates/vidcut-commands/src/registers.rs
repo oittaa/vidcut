@@ -1,5 +1,3 @@
-use std::path::{Path, PathBuf};
-
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -70,10 +68,6 @@ pub fn check_slot(slot: u8) -> Result<usize> {
         )));
     }
     Ok(usize::from(slot - 1))
-}
-
-pub fn global_path(config_dir: &Path) -> PathBuf {
-    config_dir.join("registers.json")
 }
 
 pub fn summaries(scope: RegisterScope, slots: &Slots) -> Vec<RegisterSummary> {

@@ -318,7 +318,7 @@ fn export_start_from_json(mut value: Value) -> Result<ExportStartAnswer> {
         .map_err(json_err)
 }
 
-pub fn to_ipc_json(a: &ExportAnswer) -> Value {
+pub(super) fn to_ipc_json(a: &ExportAnswer) -> Value {
     match a {
         ExportAnswer::Plan(a) => {
             let mut v = serde_json::to_value(a).unwrap_or_default();
@@ -366,7 +366,7 @@ pub fn to_ipc_json(a: &ExportAnswer) -> Value {
     }
 }
 
-pub fn to_public_json(a: &ExportAnswer, names: &TrackNames) -> Value {
+pub(super) fn to_public_json(a: &ExportAnswer, names: &TrackNames) -> Value {
     match a {
         ExportAnswer::Plan(a) => plan_to_public_json(a, names),
         ExportAnswer::Start(a) => export_start_to_json(a, true),
@@ -383,7 +383,7 @@ pub fn to_public_json(a: &ExportAnswer, names: &TrackNames) -> Value {
     }
 }
 
-pub fn from_ipc_json(method: &str, value: Value) -> Result<ExportAnswer> {
+pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<ExportAnswer> {
     Ok(match method {
         "export.plan" => {
             let mut value = value;

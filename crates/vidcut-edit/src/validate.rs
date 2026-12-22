@@ -225,7 +225,7 @@ fn sheet(
     }
 }
 
-pub fn check_after_edit(
+pub(crate) fn check_after_edit(
     before: &Project,
     after: &Project,
     sheet_id: &SheetId,
@@ -524,7 +524,12 @@ fn relink_lacks(p: &Project, old: &Media, new: &Media, c: Timed<&Clip>) -> Optio
         })
 }
 
-pub fn lacking(p: &Project, sheet_id: &SheetId, old: &Media, media: MediaId) -> Option<String> {
+pub(crate) fn lacking(
+    p: &Project,
+    sheet_id: &SheetId,
+    old: &Media,
+    media: MediaId,
+) -> Option<String> {
     let first = |p: &Project, sheet_id: &SheetId| {
         let m = p.media(media)?;
         let mut users = (p.tracks(sheet_id).every_clip()).filter(|c| c.media() == Some(media));

@@ -728,7 +728,7 @@ fn first_remote(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<Media
     Ok(m)
 }
 
-pub fn use_kind(p: &mut Project, sheet_id: &SheetId, kind: VersionKind) -> Result<()> {
+pub(crate) fn use_kind(p: &mut Project, sheet_id: &SheetId, kind: VersionKind) -> Result<()> {
     let clips = graded(p, sheet_id, kind == VersionKind::Remote);
     if clips.is_empty() {
         return Err(Error::invalid(
@@ -750,7 +750,7 @@ pub fn use_kind(p: &mut Project, sheet_id: &SheetId, kind: VersionKind) -> Resul
     Ok(())
 }
 
-pub fn copy_all(p: &mut Project, sheet_id: &SheetId, to: VersionKind) -> Result<()> {
+pub(crate) fn copy_all(p: &mut Project, sheet_id: &SheetId, to: VersionKind) -> Result<()> {
     let clips = graded(p, sheet_id, true);
     if clips.is_empty() {
         return Err(Error::invalid(
@@ -845,7 +845,7 @@ pub(super) fn kept(p: &Project, c: &mut Clip) {
     c.versions = versions.map(|v| imported(p, media, v, live(c)));
 }
 
-pub fn stores_filled(p: &mut Project) {
+pub(crate) fn stores_filled(p: &mut Project) {
     let mut used: Vec<Option<MediaId>> = Vec::new();
     for (tracks, _) in p.sets() {
         used.extend(tracks.every_clip().filter_map(|c| key(&c)).map(|(m, _)| m));

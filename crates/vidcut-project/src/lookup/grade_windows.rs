@@ -256,7 +256,7 @@ pub fn checked(w: &GradeWindow) -> Result<()> {
     moves_checked(&w.moves)
 }
 
-pub fn keys_checked(w: &GradeWindow, n: u32) -> Result<()> {
+pub(crate) fn keys_checked(w: &GradeWindow, n: u32) -> Result<()> {
     if w.keys.windows(2).any(|p| p[0].frame >= p[1].frame) {
         return Err(Error::invalid(format!(
             "the keyframes of each window of node {n} must be in the order of their frames, one on a frame"

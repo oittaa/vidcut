@@ -23,7 +23,7 @@ use vidcut_project::lookup::gallery::{color_clip, number_in, numbered_in};
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::locate;
 
-pub fn graded_clip(p: &Project, sheet_id: &SheetId, at: i64) -> Result<ClipId> {
+pub(crate) fn graded_clip(p: &Project, sheet_id: &SheetId, at: i64) -> Result<ClipId> {
     color_clip(p, sheet_id, at)
         .ok_or_else(|| Error::not_found(format!("no clip at frame {at} takes a grade")))
 }
@@ -83,7 +83,11 @@ fn album_found<'a>(p: &'a Project, pg: &'a PowerGrades, id: AlbumId) -> Result<(
     Err(Error::not_found(format!("no album {id}")))
 }
 
-pub fn album_of(p: &Project, pg: &PowerGrades, album: Option<AlbumId>) -> Result<(AlbumId, bool)> {
+pub(crate) fn album_of(
+    p: &Project,
+    pg: &PowerGrades,
+    album: Option<AlbumId>,
+) -> Result<(AlbumId, bool)> {
     match album {
         Some(id) => {
             let (a, is_pg) = album_found(p, pg, id)?;
@@ -102,7 +106,7 @@ fn named(name: &str) -> Result<String> {
     }
 }
 
-pub fn add_album(
+pub(crate) fn add_album(
     p: &mut Project,
     pg: &mut PowerGrades,
     kind: AlbumKind,
@@ -132,7 +136,12 @@ pub fn add_album(
     }
 }
 
-pub fn rename_album(p: &mut Project, pg: &mut PowerGrades, id: AlbumId, name: &str) -> Result<()> {
+pub(crate) fn rename_album(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    id: AlbumId,
+    name: &str,
+) -> Result<()> {
     let name = named(name)?;
     let (_, is_pg) = album_found(p, pg, id)?;
     let list = match is_pg {
@@ -145,7 +154,7 @@ pub fn rename_album(p: &mut Project, pg: &mut PowerGrades, id: AlbumId, name: &s
     Ok(())
 }
 
-pub fn remove_album(p: &mut Project, pg: &mut PowerGrades, id: AlbumId) -> Result<()> {
+pub(crate) fn remove_album(p: &mut Project, pg: &mut PowerGrades, id: AlbumId) -> Result<()> {
     let (_, is_pg) = album_found(p, pg, id)?;
     match is_pg {
         true => {
@@ -173,7 +182,7 @@ type MovedStills = (
     std::collections::BTreeMap<StillId, StillId>,
 );
 
-pub fn move_stills(
+pub(crate) fn move_stills(
     p: &mut Project,
     pg: &mut PowerGrades,
     ids: &[StillId],
@@ -371,7 +380,7 @@ fn memory_found(p: &Project, slot: char) -> Result<&Memory> {
         .ok_or_else(|| Error::not_found(format!("memory {slot} is empty")))
 }
 
-pub fn copy_to_memory(
+pub(crate) fn copy_to_memory(
     p: &mut Project,
     pg: &PowerGrades,
     id: StillId,
@@ -394,7 +403,7 @@ pub fn copy_to_memory(
     Ok(copy_pic)
 }
 
-pub fn copy_from_memory(
+pub(crate) fn copy_from_memory(
     p: &mut Project,
     sheet_id: &SheetId,
     pg: &mut PowerGrades,
@@ -428,7 +437,7 @@ pub fn copy_from_memory(
     Ok((id, copy_pic))
 }
 
-pub fn clear_memory(p: &mut Project, slot: char) -> Result<()> {
+pub(crate) fn clear_memory(p: &mut Project, slot: char) -> Result<()> {
     let slot = memory_found(p, slot)?.slot;
     p.memories.retain(|m| m.slot != slot);
     Ok(())
@@ -491,7 +500,7 @@ pub fn load_memory(
     }
 }
 
-pub fn apply_memory(
+pub(crate) fn apply_memory(
     p: &mut Project,
     sheet_id: &SheetId,
     slot: char,
@@ -1024,7 +1033,7 @@ pub struct PlannedImportGroup {
     pub drx: Option<PathBuf>,
 }
 
-pub fn sibling_image_candidates(dir: &Path, stem: &str) -> Vec<PathBuf> {
+pub(crate) fn sibling_image_candidates(dir: &Path, stem: &str) -> Vec<PathBuf> {
     let mut out = Vec::with_capacity(StillFormat::IMAGE_EXTENSIONS.len() * 2);
     for ext in StillFormat::IMAGE_EXTENSIONS {
         out.push(dir.join(format!("{stem}.{ext}")));
@@ -1033,7 +1042,7 @@ pub fn sibling_image_candidates(dir: &Path, stem: &str) -> Vec<PathBuf> {
     out
 }
 
-pub fn sibling_lut_candidates(dir: &Path, stem: &str) -> Vec<PathBuf> {
+pub(crate) fn sibling_lut_candidates(dir: &Path, stem: &str) -> Vec<PathBuf> {
     let mut out = Vec::with_capacity(vidcut_project::cube::EXTENSIONS.len() * 2);
     for ext in vidcut_project::cube::EXTENSIONS {
         out.push(dir.join(format!("{stem}.{ext}")));
@@ -1042,7 +1051,7 @@ pub fn sibling_lut_candidates(dir: &Path, stem: &str) -> Vec<PathBuf> {
     out
 }
 
-pub fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
+pub(crate) fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
     let g = sc.grab.raw_mut();
     g.unshare();
     if g.layers == 0 {
@@ -1086,7 +1095,7 @@ pub fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn plan_import_stills(
+pub(crate) fn plan_import_stills(
     p: &Project,
     pg: &PowerGrades,
     paths: &[PathBuf],
@@ -1138,7 +1147,7 @@ pub fn plan_import_stills(
     Ok((album_id, is_pg, groups))
 }
 
-pub fn finish_import_stills(
+pub(crate) fn finish_import_stills(
     p: &mut Project,
     pg: &mut PowerGrades,
     album_id: AlbumId,

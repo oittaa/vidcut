@@ -16,7 +16,7 @@ pub fn load_editor(store: &Store) -> Result<Editor> {
     Ok(editor_from_loaded(loaded, None))
 }
 
-pub fn load_project_editor(store: &Store) -> Result<Editor> {
+pub(crate) fn load_project_editor(store: &Store) -> Result<Editor> {
     let loaded = store.load_project()?;
     vidcut_edit::validate::check_loaded(store.path(), &loaded.project)?;
     Ok(editor_from_loaded(loaded, None))
