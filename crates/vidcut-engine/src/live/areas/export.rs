@@ -714,7 +714,7 @@ pub(super) fn run_project_task(
                 )?;
                 let subtitles =
                     crate::export::subtitles_beside(project, sheet_id, &prepared, params)?;
-                let mut plan = crate::export::describe(&prepared, project, sheet_id, &available);
+                let mut plan = crate::export::describe(&prepared, &available);
                 let track_names = crate::export::plan_track_names(project, sheet_id);
                 plan.auto =
                     crate::export::auto_picks(&prepared, project, &available, gpu, &decoding);

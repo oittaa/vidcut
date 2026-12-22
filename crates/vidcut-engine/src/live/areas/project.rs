@@ -686,6 +686,11 @@ pub(super) fn run_projectless(
     let project_answer = crate::session::project_answer;
     let response = match &envelope.request {
         Request::Project(ProjectCommand::Schema { method }) => {
+            if let Some(m) = method.as_deref()
+                && !Request::is_known_method(m)
+            {
+                return Err(Error::not_found(format!("unknown method {m:?}")));
+            }
             project_answer(vidcut_commands::ProjectAnswer::Schema(method.clone()))
         }
         Request::Project(ProjectCommand::Doctor {}) => {

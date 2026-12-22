@@ -1295,8 +1295,12 @@ pub fn write_braw_sidecar(path: &Path, settings: &BrawSettings) -> vidcut_base::
 }
 
 pub fn read_braw_sidecar(path: &Path, base: &BrawSettings) -> vidcut_base::Result<BrawSettings> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| vidcut_base::Error::media(format!("{}: {e}", path.display())))?;
+    let bytes = std::fs::read(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            vidcut_base::Error::not_found(format!("{}: {e}", path.display()))
+        }
+        _ => vidcut_base::Error::usage(format!("{}: {e}", path.display())),
+    })?;
     parse_braw_sidecar(&bytes, base)
 }
 

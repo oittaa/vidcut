@@ -165,7 +165,7 @@ pub fn request_params_for_rpc(request: &Request) -> String {
 pub enum CliParamValue {
     Bool(bool),
     Text(String),
-    List(Vec<String>),
+    List { items: Vec<String>, json: String },
     Json(String),
     Null,
 }
@@ -181,14 +181,16 @@ pub fn request_params_for_cli(request: &Request) -> BTreeMap<String, CliParamVal
             Value::Null => CliParamValue::Null,
             Value::Bool(b) => CliParamValue::Bool(*b),
             Value::String(s) => CliParamValue::Text(s.clone()),
-            Value::Array(a) => CliParamValue::List(
-                a.iter()
+            Value::Array(a) => CliParamValue::List {
+                items: a
+                    .iter()
                     .map(|x| match x {
                         Value::String(s) => s.clone(),
                         other => other.to_string(),
                     })
                     .collect(),
-            ),
+                json: v.to_string(),
+            },
             other => CliParamValue::Json(other.to_string()),
         };
         out.insert(k.clone(), cv);

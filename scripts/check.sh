@@ -220,7 +220,7 @@ dep_err=$(
       may["vidcut-export"] = "base|log|system|project|plan|media|render"
       may["vidcut-analysis"] = "base|log|system|project|plan|media|ai|render"
       may["vidcut-window"] = "base|log|project|settings|commands|bridge"
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|json|edit|bridge|storage|interop|media|plugins|ai|render|play|export|analysis" # json: step 28
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|render|play|export|analysis"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-export"] = no["vidcut-analysis"] = "eframe|egui|clap|toml|cpal"
       no["vidcut-plugins"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
