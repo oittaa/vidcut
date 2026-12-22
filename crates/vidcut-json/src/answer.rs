@@ -153,5 +153,11 @@ pub(crate) fn json_err(e: serde_json::Error) -> Error {
 }
 
 pub(crate) fn generator_shown_json(g: &vidcut_project::model::Generator) -> Value {
-    vidcut_project::generators::shown(g)
+    let name = vidcut_project::generators::name(g);
+    if !g.draws() {
+        return serde_json::json!({ "kind": "carried", "name": name });
+    }
+    let mut v = serde_json::json!(g);
+    v["name"] = serde_json::json!(name);
+    v
 }

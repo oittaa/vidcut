@@ -513,6 +513,13 @@ impl FakeEnv {
                 let res = self.read_file(&path);
                 known.files.insert(path, res);
             }
+            Need::ReadBrawSidecar { path, .. } => {
+                let res = self.read_file(&path).and_then(|bytes| {
+                    serde_json::from_slice(&bytes)
+                        .map_err(|e| Error::media(format!("sidecar JSON is not valid: {e}")))
+                });
+                known.braw_sidecars.insert(path, res);
+            }
             Need::Exists { path } => {
                 let ok = self.exists(&path);
                 known.exists.insert(path, ok);
@@ -1001,7 +1008,16 @@ impl FakeEnv {
             self.write_still_sidecar(&s.path, &s.sidecar)?;
         }
         for w in &effects.file_writes {
-            self.write_file(&w.path, &w.bytes)?;
+            match w {
+                vidcut_edit::editor::FileWrite::Interop { path, bytes } => {
+                    self.write_file(path, bytes)?;
+                }
+                vidcut_edit::editor::FileWrite::BrawSidecar { path, settings } => {
+                    let bytes = serde_json::to_vec_pretty(settings)
+                        .map_err(|e| Error::media(e.to_string()))?;
+                    self.write_file(path, &bytes)?;
+                }
+            }
         }
         for (name, map) in &effects.mask_puts {
             if let Some(bytes) = vidcut_project::masks::to_bytes(map)
