@@ -63,17 +63,16 @@ pub fn present_key(m: &Media) -> PresentKey {
     (m.path.clone(), m.size, m.mtime_ns, m.sequence.clone())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileWriteKind {
-    Interop,
-    BrawSidecar,
-}
-
 #[derive(Debug, Clone, PartialEq)]
-pub struct FileWrite {
-    pub kind: FileWriteKind,
-    pub path: PathBuf,
-    pub bytes: Vec<u8>,
+pub enum FileWrite {
+    Interop {
+        path: PathBuf,
+        bytes: Vec<u8>,
+    },
+    BrawSidecar {
+        path: PathBuf,
+        settings: Box<vidcut_project::camera_raw::BrawSettings>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -355,6 +354,10 @@ pub enum Need {
         project: Box<Project>,
         spec: Box<PlanSpec>,
         places: Vec<[f64; 2]>,
+    },
+    ReadBrawSidecar {
+        path: PathBuf,
+        base: Box<vidcut_project::camera_raw::BrawSettings>,
     },
     VoiceIsolation {
         download: bool,
@@ -923,6 +926,7 @@ pub struct KnownValues {
     pub folders: HashMap<PathBuf, Result<Folder>>,
     pub media_details: HashMap<PresentKey, Result<MediaDetails>>,
     pub files: HashMap<PathBuf, Result<Vec<u8>>>,
+    pub braw_sidecars: HashMap<PathBuf, Result<vidcut_project::camera_raw::BrawSettings>>,
     pub exists: HashMap<PathBuf, bool>,
     pub present: HashMap<PresentKey, bool>,
     pub timelines: Vec<KnownTimeline>,
@@ -1328,6 +1332,20 @@ impl CalcCtx<'_> {
         })))
     }
 
+    pub fn read_braw_sidecar(
+        &self,
+        path: &Path,
+        base: &vidcut_project::camera_raw::BrawSettings,
+    ) -> Ask<Result<vidcut_project::camera_raw::BrawSettings>> {
+        if let Some(r) = self.known.braw_sidecars.get(path) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::ReadBrawSidecar {
+            path: path.to_path_buf(),
+            base: Box::new(base.clone()),
+        })))
+    }
+
     pub fn exists(&self, path: &Path) -> Ask<bool> {
         if let Some(&ok) = self.known.exists.get(path) {
             return Ok(ok);
@@ -1562,8 +1580,19 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn write_file(&mut self, kind: FileWriteKind, path: PathBuf, bytes: Vec<u8>) {
-        self.file_writes.push(FileWrite { kind, path, bytes });
+    pub fn write_interop_file(&mut self, path: PathBuf, bytes: Vec<u8>) {
+        self.file_writes.push(FileWrite::Interop { path, bytes });
+    }
+
+    pub fn write_braw_sidecar(
+        &mut self,
+        path: PathBuf,
+        settings: vidcut_project::camera_raw::BrawSettings,
+    ) {
+        self.file_writes.push(FileWrite::BrawSidecar {
+            path,
+            settings: Box::new(settings),
+        });
     }
 
     pub fn copy_still(&mut self, from_dir: &Path, to_dir: &Path, name: &str) {

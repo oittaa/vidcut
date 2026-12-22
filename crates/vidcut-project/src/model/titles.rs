@@ -165,7 +165,7 @@ impl Generator {
     pub const BT2111_PQ_NARROW: &str = "BT.2111 Color Bar PQ Narrow";
     pub const WINDOW: &str = "Window";
 
-    pub(crate) fn draws(&self) -> bool {
+    pub fn draws(&self) -> bool {
         !matches!(self, Self::Carried { .. })
     }
 

@@ -904,9 +904,9 @@ pub(super) fn raw_sidecar(
     let path = vidcut_project::camera_raw::sidecar_path(&media_path);
     match action {
         vidcut_commands::SidecarAction::Save => {
-            let bytes = vidcut_project::camera_raw::format_braw_sidecar(&resolved_braw)?;
+            resolved_braw.validate()?;
             if !dry_run {
-                calc.write_file(super::calc::FileWriteKind::BrawSidecar, path.clone(), bytes);
+                calc.write_braw_sidecar(path.clone(), resolved_braw.clone());
             }
             if let Some(m) = p.media.get_mut(media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
@@ -927,8 +927,7 @@ pub(super) fn raw_sidecar(
             })
         }
         vidcut_commands::SidecarAction::Reload => {
-            let bytes = calc.read_file(&path)??;
-            let parsed = vidcut_project::camera_raw::parse_braw_sidecar(&bytes, &base_braw)?;
+            let parsed = calc.read_braw_sidecar(&path, &base_braw)??;
             if let Some(m) = p.media.get_mut(media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
             {

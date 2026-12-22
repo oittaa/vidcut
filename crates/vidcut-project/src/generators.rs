@@ -1,7 +1,5 @@
 use std::ops::RangeInclusive;
 
-use serde_json::{Value, json};
-
 use crate::color_spaces::{BT2020_LUMA, HLG_GAMMA, sdr_picture_code};
 use crate::keyframes::{checked_handle, value_at};
 use crate::model::{Chart, EbuLevel, Generator, Gradient, Keyframe, TimelineSpace};
@@ -616,15 +614,6 @@ pub fn name(g: &Generator) -> &str {
         Generator::Carried { name, .. } if name.is_empty() => "generator",
         Generator::Carried { name, .. } => name,
     }
-}
-
-pub fn shown(g: &Generator) -> Value {
-    if !g.draws() {
-        return json!({ "kind": "carried", "name": name(g) });
-    }
-    let mut v = json!(g);
-    v["name"] = json!(name(g));
-    v
 }
 
 #[cfg(test)]

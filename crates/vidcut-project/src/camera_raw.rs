@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
 use crate::model::Hdr;
 use vidcut_base::error::{Error, Result};
@@ -929,7 +928,7 @@ impl Default for BrawSettings {
 }
 
 impl BrawSettings {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         if let Some(iso) = self.iso
             && iso == 0
         {
@@ -1500,169 +1499,6 @@ pub fn sidecar_path(clip_path: &Path) -> PathBuf {
     clip_path.with_extension("sidecar")
 }
 
-pub fn parse_braw_sidecar(bytes: &[u8], base: &BrawSettings) -> Result<BrawSettings> {
-    let val: Value = serde_json::from_slice(bytes)
-        .map_err(|e| Error::media(format!("sidecar JSON is not valid: {e}")))?;
-    let Some(obj) = val.as_object() else {
-        return Err(Error::media("sidecar JSON must be an object"));
-    };
-    let mut out = base.clone();
-    if let Some(generation) = obj.get("colorScienceGen").and_then(Value::as_u64)
-        && let Some(cs) = RawColorScience::from_generation(generation as u16)
-    {
-        out.color_science = cs;
-    }
-    if let Some(gamma) = obj.get("gamma").and_then(Value::as_str)
-        && let Some(g) = BrawGamma::from_sdk_name(gamma)
-    {
-        out.gamma = g;
-    }
-    if let Some(gamut) = obj.get("gamut").and_then(Value::as_str)
-        && let Some(cs) = BrawColorSpace::from_sdk_name(gamut)
-    {
-        out.color_space = cs;
-    }
-    if let Some(k) = obj.get("whiteBalanceKelvin").and_then(Value::as_f64) {
-        out.color_temp = k.clamp(*KELVIN_RANGE.start(), *KELVIN_RANGE.end());
-        out.white_balance = WhiteBalancePreset::Custom;
-    }
-    if let Some(t) = obj.get("whiteBalanceTint").and_then(Value::as_f64) {
-        out.tint = t.clamp(*TINT_RANGE.start(), *TINT_RANGE.end());
-        out.white_balance = WhiteBalancePreset::Custom;
-    }
-    if let Some(e) = obj.get("exposure").and_then(Value::as_f64) {
-        out.exposure = e.clamp(*EXPOSURE_RANGE.start(), *EXPOSURE_RANGE.end());
-    }
-    if let Some(iso) = obj.get("iso").and_then(Value::as_u64)
-        && iso > 0
-    {
-        out.iso = Some(iso as u32);
-    }
-    if let Some(v) = sidecar_bool(obj, "highlightRecovery") {
-        out.highlight_recovery = v;
-    }
-    if let Some(v) = sidecar_bool(obj, "gamutCompressionEnable") {
-        out.gamut_compression = v;
-    }
-    if let Some(mode) = obj.get("post3DLUTMode").and_then(Value::as_str) {
-        match mode {
-            "Disabled" => out.apply_lut = false,
-            "Sidecar" => {
-                out.apply_lut = true;
-                out.lut_source = BrawLutSource::Sidecar;
-            }
-            "Embedded" => {
-                out.apply_lut = true;
-                out.lut_source = BrawLutSource::Embedded;
-            }
-            _ => {}
-        }
-    }
-    if let Some(v) = obj.get("toneCurveSaturation").and_then(Value::as_f64) {
-        out.saturation = v.clamp(*BRAW_SATURATION_RANGE.start(), *BRAW_SATURATION_RANGE.end());
-    }
-    if let Some(v) = obj.get("toneCurveContrast").and_then(Value::as_f64) {
-        out.contrast = v.clamp(*BRAW_CONTRAST_RANGE.start(), *BRAW_CONTRAST_RANGE.end());
-    }
-    if let Some(v) = obj.get("toneCurveMidpoint").and_then(Value::as_f64) {
-        out.midpoint = v.clamp(*BRAW_MIDPOINT_RANGE.start(), *BRAW_MIDPOINT_RANGE.end());
-    }
-    if let Some(v) = obj.get("toneCurveHighlights").and_then(Value::as_f64) {
-        out.highlight_rolloff = v.clamp(*BRAW_ROLLOFF_RANGE.start(), *BRAW_ROLLOFF_RANGE.end());
-    }
-    if let Some(v) = obj.get("toneCurveShadows").and_then(Value::as_f64) {
-        out.shadow_rolloff = v.clamp(*BRAW_ROLLOFF_RANGE.start(), *BRAW_ROLLOFF_RANGE.end());
-    }
-    if let Some(v) = obj.get("toneCurveWhiteLevel").and_then(Value::as_f64) {
-        out.white_level = v.clamp(
-            *BRAW_WHITE_LEVEL_RANGE.start(),
-            *BRAW_WHITE_LEVEL_RANGE.end(),
-        );
-    }
-    if let Some(v) = obj.get("toneCurveBlackLevel").and_then(Value::as_f64) {
-        out.black_level = v.clamp(
-            *BRAW_BLACK_LEVEL_RANGE.start(),
-            *BRAW_BLACK_LEVEL_RANGE.end(),
-        );
-    }
-    if let Some(v) = sidecar_bool(obj, "toneCurveVideoBlackLevel") {
-        out.use_video_black_level = v;
-    }
-    Ok(out)
-}
-
-pub fn format_braw_sidecar(settings: &BrawSettings) -> Result<Vec<u8>> {
-    settings.validate()?;
-    let mut map = Map::new();
-    if let Some(generation) = settings.color_science.generation() {
-        map.insert("colorScienceGen".into(), Value::from(generation));
-    }
-    map.insert("gamma".into(), Value::from(settings.gamma.sdk_name()));
-    map.insert("gamut".into(), Value::from(settings.color_space.sdk_name()));
-    map.insert(
-        "whiteBalanceKelvin".into(),
-        Value::from(settings.color_temp.round() as u32),
-    );
-    map.insert(
-        "whiteBalanceTint".into(),
-        Value::from(settings.tint.round() as i32),
-    );
-    map.insert("exposure".into(), Value::from(settings.exposure));
-    if let Some(iso) = settings.iso {
-        map.insert("iso".into(), Value::from(iso));
-    }
-    map.insert(
-        "highlightRecovery".into(),
-        Value::from(u8::from(settings.highlight_recovery)),
-    );
-    map.insert(
-        "gamutCompressionEnable".into(),
-        Value::from(u8::from(settings.gamut_compression)),
-    );
-    map.insert(
-        "post3DLUTMode".into(),
-        Value::from(settings.lut_source.sdk_mode(settings.apply_lut)),
-    );
-    if settings.gamma.is_custom() {
-        map.insert(
-            "toneCurveSaturation".into(),
-            Value::from(settings.saturation),
-        );
-        map.insert("toneCurveContrast".into(), Value::from(settings.contrast));
-        map.insert("toneCurveMidpoint".into(), Value::from(settings.midpoint));
-        map.insert(
-            "toneCurveHighlights".into(),
-            Value::from(settings.highlight_rolloff),
-        );
-        map.insert(
-            "toneCurveShadows".into(),
-            Value::from(settings.shadow_rolloff),
-        );
-        map.insert(
-            "toneCurveWhiteLevel".into(),
-            Value::from(settings.white_level),
-        );
-        map.insert(
-            "toneCurveBlackLevel".into(),
-            Value::from(settings.black_level),
-        );
-        map.insert(
-            "toneCurveVideoBlackLevel".into(),
-            Value::from(u8::from(settings.use_video_black_level)),
-        );
-    }
-    serde_json::to_vec_pretty(&Value::Object(map))
-        .map_err(|e| Error::media(format!("could not format sidecar JSON: {e}")))
-}
-
-fn sidecar_bool(obj: &Map<String, Value>, key: &str) -> Option<bool> {
-    let v = obj.get(key)?;
-    if let Some(b) = v.as_bool() {
-        return Some(b);
-    }
-    v.as_u64().map(|n| n != 0)
-}
-
 fn check_range(name: &str, value: f64, range: RangeInclusive<f64>) -> Result<()> {
     if !value.is_finite() || !range.contains(&value) {
         return Err(Error::usage(format!(
@@ -1801,32 +1637,7 @@ mod tests {
     }
 
     #[test]
-    fn braw_sidecar_round_trips_custom_tone_curve_and_lut_mode() {
-        let s = BrawSettings {
-            color_science: RawColorScience::Gen5,
-            white_balance: WhiteBalancePreset::Custom,
-            color_space: BrawColorSpace::Rec2020,
-            gamma: BrawGamma::BlackmagicDesignCustom,
-            iso: Some(1600),
-            exposure: 0.75,
-            color_temp: 4800.0,
-            tint: 14.0,
-            highlight_recovery: true,
-            gamut_compression: true,
-            apply_lut: true,
-            lut_source: BrawLutSource::Embedded,
-            saturation: 1.25,
-            contrast: 1.1,
-            midpoint: 0.41,
-            highlight_rolloff: 1.3,
-            shadow_rolloff: 0.9,
-            white_level: 1.05,
-            black_level: -0.05,
-            use_video_black_level: true,
-        };
-        let json = format_braw_sidecar(&s).unwrap();
-        let parsed = parse_braw_sidecar(&json, &BrawSettings::default()).unwrap();
-        assert_eq!(parsed, s);
+    fn sidecar_path_replaces_extension() {
         assert_eq!(
             sidecar_path(Path::new("/shoot/A001.braw")),
             PathBuf::from("/shoot/A001.sidecar")

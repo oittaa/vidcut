@@ -77,6 +77,7 @@ pub(in crate::live) fn need_part(need: &vidcut_edit::editor::Need) -> &'static s
         | Need::ReadFolder { .. }
         | Need::MediaDetails { .. }
         | Need::ReadFile { .. }
+        | Need::ReadBrawSidecar { .. }
         | Need::Exists { .. }
         | Need::Present { .. }
         | Need::ProxyFile { .. }

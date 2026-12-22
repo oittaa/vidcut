@@ -3102,6 +3102,10 @@ pub(crate) fn fetch_sync_need(
             let res = env.read_file(&path);
             known.files.insert(path, res);
         }
+        Need::ReadBrawSidecar { path, base } => {
+            let res = vidcut_media::decode::braw::read_braw_sidecar(&path, &base);
+            known.braw_sidecars.insert(path, res);
+        }
         Need::Exists { path } => {
             let ok = env.exists(&path);
             known.exists.insert(path, ok);
@@ -3387,15 +3391,16 @@ pub(crate) fn apply_file_effects(
         env.write_still_sidecar(&s.path, &s.sidecar)?;
     }
     for w in &effects.file_writes {
-        let res = match w.kind {
-            vidcut_edit::editor::FileWriteKind::Interop => {
-                vidcut_interop::write_file(&w.path, &w.bytes)
+        let res = match w {
+            vidcut_edit::editor::FileWrite::Interop { path, bytes } => {
+                vidcut_interop::write_file(path, bytes)
+                    .map_err(|e| Error::new(vidcut_base::ErrorCode::Export, e.to_string()))
             }
-            vidcut_edit::editor::FileWriteKind::BrawSidecar => {
-                vidcut_media::decode::braw::write_sidecar(&w.path, &w.bytes)
+            vidcut_edit::editor::FileWrite::BrawSidecar { path, settings } => {
+                vidcut_media::decode::braw::write_braw_sidecar(path, settings)
             }
         };
-        res.map_err(|e| Error::new(vidcut_base::ErrorCode::Export, e.to_string()))?;
+        res?;
     }
     for r in &effects.remove_transcripts {
         env.remove_transcript(&r.media, r.stream, &r.key)?;
