@@ -1,14 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Instance {
-    pub pid: u32,
-    pub socket: PathBuf,
-    pub project: Option<PathBuf>,
-    pub version: String,
-}
+pub use vidcut_engine::link::Instance;
 
 pub(crate) fn dir() -> PathBuf {
     super::runtime_dir().join("instances")

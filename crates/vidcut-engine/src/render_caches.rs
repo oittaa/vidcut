@@ -44,10 +44,7 @@ fn canonical(project: &Path) -> PathBuf {
     vidcut_system::dirs::canonical(project).unwrap_or(project.to_path_buf())
 }
 
-pub(crate) fn sharing(
-    projects: &[PathBuf],
-    files: &PlaybackFiles,
-) -> impl Fn(&Path) -> bool + use<> {
+pub fn sharing(projects: &[PathBuf], files: &PlaybackFiles) -> impl Fn(&Path) -> bool + use<> {
     let files = files.clone();
     let wanted: BTreeSet<PathBuf> = projects
         .iter()

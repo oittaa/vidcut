@@ -2435,7 +2435,7 @@ pub(crate) fn detected(refresh: bool) -> Availability {
         return a;
     }
     let crashed = vidcut_storage::cache_db::CacheDb::load_encoder_probing()
-        .is_some_and(|pid| !crate::ipc::registry::alive(pid));
+        .is_some_and(|pid| !crate::link::alive(pid));
     if let Err(e) =
         vidcut_storage::cache_db::CacheDb::write_encoder_probing(Some(std::process::id()))
     {

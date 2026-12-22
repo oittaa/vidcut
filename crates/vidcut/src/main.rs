@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vidcut::cli::{Action, Cli};
+use vidcut::ipc::{self, Route, RouteOptions};
 use vidcut::output;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Response};
-use vidcut_engine::ipc::{self, Route, RouteOptions};
 
 fn main() -> ExitCode {
     if std::env::var_os("SVT_LOG").is_none() {

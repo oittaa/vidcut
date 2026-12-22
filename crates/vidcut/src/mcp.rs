@@ -13,7 +13,7 @@ use vidcut_project::Project;
 use vidcut_project::model::Settings;
 use vidcut_storage::store::Store;
 
-use vidcut_engine::ipc::{self, RouteOptions};
+use crate::ipc::{self, RouteOptions};
 
 const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -86,10 +86,10 @@ pub fn serve(project: Option<PathBuf>, options: RouteOptions) -> Result<()> {
         client: Mutex::new(None),
     });
     let mut calls = Vec::new();
-    let max = vidcut_engine::ipc::server::Limits::default().line;
+    let max = ipc::server::Limits::default().line;
     let mut input = std::io::stdin().lock();
     loop {
-        let line = match vidcut_engine::ipc::read_capped_line(&mut input, max) {
+        let line = match ipc::read_capped_line(&mut input, max) {
             Ok(None) => break,
             Ok(Some(line)) => line,
             Err(e) => {
@@ -308,7 +308,7 @@ impl State {
             let want = vidcut_system::dirs::canonical(&path).ok();
             let live_gui = !self.options.headless
                 && want.is_some()
-                && vidcut_engine::ipc::registry::list()
+                && ipc::registry::list()
                     .iter()
                     .any(|i| i.project.is_some() && i.project.as_deref() == want.as_deref());
             if !live_gui && self.options.instance.is_none() {

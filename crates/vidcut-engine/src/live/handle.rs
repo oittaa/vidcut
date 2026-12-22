@@ -1,4 +1,4 @@
-use crate::ipc::Instance;
+use crate::link::Instance;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
