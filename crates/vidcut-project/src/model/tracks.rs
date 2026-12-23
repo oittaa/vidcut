@@ -284,6 +284,10 @@ impl<'a> Clips<'a> {
         })
     }
 
+    pub fn index_of(&self, id: ClipId) -> Option<usize> {
+        self.place_of(self.table.find_on(id, self.order.row)?)
+    }
+
     fn start_of(&self, no: ClipNo) -> Option<i64> {
         self.placed_at(self.place_of(no)?).map(|c| c.start)
     }
@@ -445,8 +449,7 @@ impl<'a> TrackView<'a> {
     }
 
     pub fn index_of(&self, id: ClipId) -> Option<usize> {
-        let no = self.table.find_on(id, self.head.clips.row)?;
-        self.clips.place_of(no)
+        self.clips.index_of(id)
     }
 
     pub(crate) fn edits_beside(&self, t: i64) -> Vec<i64> {
@@ -474,8 +477,7 @@ impl<'a> TrackView<'a> {
 
     pub fn layer_of(&self, id: ClipId) -> Option<(usize, usize)> {
         (self.head.layers.iter().enumerate()).find_map(|(k, order)| {
-            let no = self.table.find_on(id, order.row)?;
-            let at = Clips::of(self.table, order).place_of(no)?;
+            let at = Clips::of(self.table, order).index_of(id)?;
             Some((k, at))
         })
     }
@@ -1338,16 +1340,15 @@ impl RowMut<'_> {
         }
     }
 
-    pub fn take_ids(&mut self, ids: impl IntoIterator<Item = ClipId>) -> Vec<Timed> {
-        let row = self.order.row;
+    pub fn remove_ids(&mut self, ids: impl IntoIterator<Item = ClipId>) {
         let mut at: Vec<usize> = (ids.into_iter())
-            .filter_map(|id| self.view().place_of(self.table.find_on(id, row)?))
+            .filter_map(|id| self.view().index_of(id))
             .collect();
         at.sort_unstable();
         at.dedup();
-        let gone = self.order.clips.take(&at, self.table).into_iter();
-        let clips = gone.map(|c| (c.start, self.table.take(c.no)));
-        clips.map(|(start, clip)| timed(start, clip)).collect()
+        for c in self.order.clips.take(&at, self.table) {
+            self.table.take(c.no);
+        }
     }
 
     pub fn take_if(&mut self, mut pick: impl FnMut(Timed<&Clip>) -> bool) -> Vec<Timed> {

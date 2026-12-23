@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +11,8 @@ use vidcut_project::model::{
     MediaId, MediaPool, Memory, MulticamAudio, NextIds, OfflineRef, OpenCompound, Project,
     RenderJob, RenderJobId, RenderRange, RenderStatus, Settings, SharedNode, Sheet, Speakers,
     Still, StillId, SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup, SyncGroupId, TapeMarks,
-    Timed, Timeline, TimelineId, Track, TrackId, TrackView, Tracks, Transition, TransitionId, Vca,
+    Timed, Timeline, TimelineId, Track, TrackId, TrackView, Tracks, Transition, TransitionId,
+    Transitions, Vca,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -1562,37 +1564,36 @@ fn insert_sorted<T: Clone>(list: &mut Vec<T>, items: &[(usize, T)]) -> Result<()
     Ok(())
 }
 
-fn apply_runs<Id: Copy + Eq + Hash + std::fmt::Display>(
-    ids: &[Id],
-    runs: &[ShiftRun<Id>],
+fn run_places<Id: Copy + std::fmt::Display>(
+    run: &ShiftRun<Id>,
     forward: bool,
-    mut shift: impl FnMut(usize, i64) -> Result<(), String>,
-) -> Result<(), String> {
-    if runs.is_empty() {
-        return Ok(());
+    mut find: impl FnMut(Id) -> Option<usize>,
+) -> Result<(RangeInclusive<usize>, i64), String> {
+    let first = find(run.first).ok_or_else(|| format!("no {}", run.first))?;
+    let last = find(run.last).ok_or_else(|| format!("no {}", run.last))?;
+    if first > last {
+        return Err(format!("{} comes after {}", run.first, run.last));
     }
-    let at: HashMap<Id, usize> = ids.iter().copied().zip(0..).collect();
-    for run in runs {
-        let first = *at
-            .get(&run.first)
-            .ok_or_else(|| format!("no {}", run.first))?;
-        let last = *at
-            .get(&run.last)
-            .ok_or_else(|| format!("no {}", run.last))?;
-        if first > last {
-            return Err(format!("{} comes after {}", run.first, run.last));
-        }
-        let by = if forward {
-            Some(run.by)
-        } else {
-            run.by.checked_neg()
-        }
-        .ok_or_else(|| format!("a shift by {} can't be undone", run.by))?;
-        for i in first..=last {
-            shift(i, by)?;
-        }
+    let by = if forward {
+        Some(run.by)
+    } else {
+        run.by.checked_neg()
     }
-    Ok(())
+    .ok_or_else(|| format!("a shift by {} can't be undone", run.by))?;
+    Ok((first..=last, by))
+}
+
+fn finder<Id: PartialEq, Item>(
+    id_of: impl Fn(&Item) -> Id,
+) -> impl FnMut(&[Item], Id) -> Option<usize> {
+    let mut from = 0;
+    move |list, id| {
+        let (before, after) = list.split_at(from);
+        let is = |x: &Item| id_of(x) == id;
+        let later = after.iter().position(is).map(|i| from + i);
+        from = later.or_else(|| before.iter().position(is))?;
+        Some(from)
+    }
 }
 
 fn apply_vec_change<Id, Item, Edit>(
@@ -1620,16 +1621,16 @@ where
         let ids: Vec<Id> = list.iter().map(&id_of).collect();
         arrange_vec(list, &arrangement(&ids, after));
     }
-    let ids: Vec<Id> = list.iter().map(&id_of).collect();
-    apply_runs(&ids, &change.runs, forward, |i, by| {
-        shift_item(&mut list[i], by)
-    })?;
-    if !change.modified.is_empty() {
-        let at: HashMap<Id, usize> = ids.iter().copied().zip(0..).collect();
-        for (id, edit) in &change.modified {
-            let i = *at.get(id).ok_or_else(|| format!("no {id}"))?;
-            apply_edit(&mut list[i], edit, forward)?;
+    let mut find = finder(&id_of);
+    for run in &change.runs {
+        let (places, by) = run_places(run, forward, |id| find(list, id))?;
+        for i in places {
+            shift_item(&mut list[i], by)?;
         }
+    }
+    for (id, edit) in &change.modified {
+        let i = find(list, *id).ok_or_else(|| format!("no {id}"))?;
+        apply_edit(&mut list[i], edit, forward)?;
     }
     if !forward && let Some((before, _)) = &change.order {
         let ids: Vec<Id> = list.iter().map(&id_of).collect();
@@ -1649,10 +1650,40 @@ where
     Id: Copy + Eq + Hash + std::fmt::Display,
     Item: Clone,
 {
-    let mut vec = list.to_vec();
-    apply_vec_change(&mut vec, change, forward, id_of, apply_edit, |_, _| Ok(()))?;
-    *list = vec.into();
-    Ok(())
+    apply_vec_change(list, change, forward, id_of, apply_edit, |_, _| Ok(()))
+}
+
+fn apply_transitions_change(
+    transitions: &mut Transitions,
+    change: &ListChange<TransitionId, Transition, Swap<Transition>>,
+    forward: bool,
+) -> Result<(), String> {
+    let (gone, come) = if forward {
+        (&change.removed, &change.added)
+    } else {
+        (&change.added, &change.removed)
+    };
+    if !gone.is_empty() {
+        let going: HashSet<TransitionId> = gone.iter().map(|(_, x)| x.id).collect();
+        transitions.retain(|x| !going.contains(&x.id));
+    }
+    if forward && let Some((_, after)) = &change.order {
+        let ids: Vec<TransitionId> = transitions.iter().map(|x| x.id).collect();
+        transitions.change(|list| arrange_vec(list, &arrangement(&ids, after)));
+    }
+    let mut find = finder(|x: &Transition| x.id);
+    for (id, swap) in &change.modified {
+        let i = find(transitions, *id).ok_or_else(|| format!("no {id}"))?;
+        transitions.set(i, swap.pick(forward).clone());
+    }
+    if !forward && let Some((before, _)) = &change.order {
+        let ids: Vec<TransitionId> = transitions.iter().map(|x| x.id).collect();
+        transitions.change(|list| arrange_vec(list, &arrangement(&ids, before)));
+    }
+    if come.is_empty() {
+        return Ok(());
+    }
+    transitions.change(|list| insert_sorted(list, come))
 }
 
 fn apply_media_change(
@@ -1673,17 +1704,16 @@ fn apply_media_change(
         let ids: Vec<MediaId> = pool.iter().map(|m| m.id).collect();
         pool.arrange(&arrangement(&ids, after));
     }
-    if !change.modified.is_empty() {
-        let ids: Vec<MediaId> = pool.iter().map(|m| m.id).collect();
-        let at: HashMap<MediaId, usize> = ids.into_iter().zip(0..).collect();
-        for (id, swap) in &change.modified {
-            let i = *at.get(id).ok_or_else(|| format!("no {id}"))?;
-            *pool.at_mut(i) = swap.pick(forward).clone();
-        }
+    for (id, swap) in &change.modified {
+        let m = pool.get_mut(*id).ok_or_else(|| format!("no {id}"))?;
+        *m = swap.pick(forward).clone();
     }
     if !forward && let Some((before, _)) = &change.order {
         let ids: Vec<MediaId> = pool.iter().map(|m| m.id).collect();
         pool.arrange(&arrangement(&ids, before));
+    }
+    if come.is_empty() {
+        return Ok(());
     }
     let mut sorted: Vec<(usize, Media)> = come.clone();
     sorted.sort_by_key(|(at, _)| *at);
@@ -1703,9 +1733,8 @@ fn apply_markers_change(
     change: &ListChange<MarkerId, Marker, MarkerEdit>,
     forward: bool,
 ) -> Result<(), String> {
-    let mut vec = markers.to_vec();
     apply_vec_change(
-        &mut vec,
+        markers,
         change,
         forward,
         |m| m.id,
@@ -1716,9 +1745,7 @@ fn apply_markers_change(
                     .ok_or_else(|| format!("at of {} goes out of range", m.id))?;
             Ok(())
         },
-    )?;
-    *markers = vec.into();
-    Ok(())
+    )
 }
 
 fn apply_cue_edit(c: &mut Cue, edit: &CueEdit, forward: bool) -> Result<(), String> {
@@ -1744,9 +1771,8 @@ fn apply_subtitle_track_change(
         s.style = meta.style;
     }
     if let Some(cues) = &change.cues {
-        let mut vec = s.cues.to_vec();
         apply_vec_change(
-            &mut vec,
+            &mut s.cues,
             cues,
             forward,
             |c| c.id,
@@ -1759,7 +1785,6 @@ fn apply_subtitle_track_change(
                 Ok(())
             },
         )?;
-        s.cues = vec.into();
     }
     Ok(())
 }
@@ -1892,8 +1917,8 @@ fn remove_row_clips(
 ) {
     let gone = if forward { &lc.removed } else { &lc.added };
     if !gone.is_empty() {
-        let going: HashSet<ClipId> = gone.iter().map(|(_, c)| c.id).collect();
-        tracks.row_mut(ti, layer).retain(|c| !going.contains(&c.id));
+        let ids = gone.iter().map(|(_, c)| c.id);
+        tracks.row_mut(ti, layer).remove_ids(ids);
     }
 }
 
@@ -1909,44 +1934,42 @@ fn apply_row_phase2(
         let ids: Vec<ClipId> = row.view().iter().map(|c| c.id).collect();
         row.arrange(&arrangement(&ids, after));
     }
-    let ids: Vec<ClipId> = row.view().iter().map(|c| c.id).collect();
-    apply_runs(&ids, &lc.runs, forward, |i, by| {
-        let mut c = row.edit(i);
-        c.start = c
-            .start
-            .checked_add(by)
-            .ok_or_else(|| format!("start of {} goes out of range", c.id))?;
-        Ok(())
-    })?;
-    if !lc.modified.is_empty() {
-        let at: HashMap<ClipId, usize> = ids.iter().copied().zip(0..).collect();
-        for (id, cc) in &lc.modified {
-            let i = *at.get(id).ok_or_else(|| format!("no {id}"))?;
+    for run in &lc.runs {
+        let (places, by) = run_places(run, forward, |id| row.view().index_of(id))?;
+        for i in places {
             let mut c = row.edit(i);
-            if let Some(s) = &cc.start {
-                c.start = *s.pick(forward);
+            c.start = c
+                .start
+                .checked_add(by)
+                .ok_or_else(|| format!("start of {} goes out of range", c.id))?;
+        }
+    }
+    for (id, cc) in &lc.modified {
+        let i = (row.view().index_of(*id)).ok_or_else(|| format!("no {id}"))?;
+        let mut c = row.edit(i);
+        if let Some(s) = &cc.start {
+            c.start = *s.pick(forward);
+        }
+        if let Some(b) = &cc.body {
+            let pic = if cc.picture.is_none() {
+                c.picture.take()
+            } else {
+                None
+            };
+            let ren = c.rendered;
+            *c = b.pick(forward).clone();
+            if cc.picture.is_none() {
+                c.picture = pic;
             }
-            if let Some(b) = &cc.body {
-                let pic = if cc.picture.is_none() {
-                    c.picture.take()
-                } else {
-                    None
-                };
-                let ren = c.rendered;
-                *c = b.pick(forward).clone();
-                if cc.picture.is_none() {
-                    c.picture = pic;
-                }
-                if cc.rendered.is_none() {
-                    c.rendered = ren;
-                }
+            if cc.rendered.is_none() {
+                c.rendered = ren;
             }
-            if let Some(p) = &cc.picture {
-                c.picture = p.pick(forward).clone();
-            }
-            if let Some(r) = &cc.rendered {
-                c.rendered = *r.pick(forward);
-            }
+        }
+        if let Some(p) = &cc.picture {
+            c.picture = p.pick(forward).clone();
+        }
+        if let Some(r) = &cc.rendered {
+            c.rendered = *r.pick(forward);
         }
     }
     if !forward && let Some((before, _)) = &lc.order {
@@ -2024,9 +2047,7 @@ impl TracksChange {
                 tracks.track_mut(ti).set_meta(head.pick(forward).clone());
             }
             if let Some(tr) = &tc.transitions {
-                tracks.track_mut(ti).transitions.change(|list| {
-                    apply_vec_change(list, tr, forward, |x| x.id, apply_swap, |_, _| Ok(()))
-                })?;
+                apply_transitions_change(&mut tracks.track_mut(ti).transitions, tr, forward)?;
             }
             if let Some(lc) = &tc.clips {
                 apply_row_phase2(tracks, ti, 0, lc, forward)?;

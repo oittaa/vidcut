@@ -20,12 +20,28 @@ struct Index {
     reach: i64,
 }
 
+fn clips(x: &Transition) -> impl Iterator<Item = ClipId> + use<> {
+    let to = x.to.filter(|_| x.to != x.from);
+    x.from.into_iter().chain(to)
+}
+
+fn longest<'a>(list: impl IntoIterator<Item = &'a Transition>) -> i64 {
+    let reach = list.into_iter().map(|x| x.before.max(x.after));
+    reach.fold(0, i64::max)
+}
+
 impl Index {
     fn add(&mut self, at: usize, x: &Transition) {
-        self.reach = self.reach.max(x.before).max(x.after);
-        let to = x.to.filter(|_| x.to != x.from);
-        for clip in x.from.into_iter().chain(to) {
+        self.reach = self.reach.max(longest([x]));
+        for clip in clips(x) {
             self.on.entry(clip).or_default().push(at);
+        }
+    }
+
+    fn put(&mut self, at: usize, clip: ClipId) {
+        let on = self.on.entry(clip).or_default();
+        if let Err(place) = on.binary_search(&at) {
+            on.insert(place, at);
         }
     }
 }
@@ -62,6 +78,27 @@ impl Transitions {
         }
         self.index = index.into();
         out
+    }
+
+    pub fn set(&mut self, at: usize, x: Transition) {
+        let was = std::mem::replace(&mut self.list[at], x);
+        let now = &self.list[at];
+        if (was.from, was.to) != (now.from, now.to) {
+            for clip in clips(&was) {
+                if let Some(on) = self.index.on.get_mut(&clip) {
+                    on.retain(|&k| k != at);
+                }
+            }
+            for clip in clips(now) {
+                self.index.put(at, clip);
+            }
+        }
+        let (old, new) = (longest([&was]), longest([now]));
+        if new > self.index.reach {
+            self.index.reach = new;
+        } else if new < old && old == self.index.reach {
+            self.index.reach = longest(&self.list);
+        }
     }
 
     pub fn push(&mut self, x: Transition) {
@@ -103,10 +140,7 @@ impl Transitions {
             if !left && let Some(on) = self.index.on.get_mut(&from) {
                 on.retain(|&k| k != at);
             }
-            let on = self.index.on.entry(to).or_default();
-            if let Err(place) = on.binary_search(&at) {
-                on.insert(place, at);
-            }
+            self.index.put(at, to);
         }
     }
 }
