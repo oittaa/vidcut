@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::ops::RangeInclusive;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -107,7 +107,7 @@ pub struct ClipChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<Swap<i64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body: Option<Swap<Clip>>,
+    pub body: Option<Box<Swap<Clip>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Swap<Option<Shared<vidcut_project::model::Picture>>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -776,14 +776,23 @@ fn render_job_change(old: &RenderJob, new: &RenderJob) -> RenderJobChange {
     RenderJobChange { body, status }
 }
 
-fn fold_runs<Id: Clone, Item, Edit>(
-    mut change: ListChange<Id, Item, Edit>,
-    entries: impl IntoIterator<Item = (usize, Id, Edit, Option<i64>)>,
-) -> ListChange<Id, Item, Edit> {
-    let mut run: Option<(ShiftRun<Id>, Edit, usize, usize)> = None;
-    for (at, id, edit, shift) in entries {
-        let usable = shift.filter(|&b| b != 0 && b != i64::MIN);
-        if let (Some(by), Some((r, _, n, last))) = (usable, run.as_mut())
+type Folded<Id, Edit> = (Vec<ShiftRun<Id>>, Vec<(Id, Edit)>);
+
+fn fold_runs<Id: Clone, Kept, Edit>(
+    entries: impl IntoIterator<Item = (usize, Id, Kept, Option<i64>)>,
+    edit_of: impl Fn(Kept) -> Option<Edit>,
+) -> Folded<Id, Edit> {
+    let (mut runs, mut modified) = (Vec::new(), Vec::new());
+    let mut close = |run: Option<(ShiftRun<Id>, Kept, usize, usize)>| match run {
+        Some((r, _, n, _)) if n > 1 => runs.push(r),
+        Some((r, kept, ..)) => modified.extend(edit_of(kept).map(|edit| (r.first, edit))),
+        None => {}
+    };
+    let mut run: Option<(ShiftRun<Id>, Kept, usize, usize)> = None;
+    for (at, id, kept, shift) in entries {
+        let by = shift.filter(|&b| b != 0 && b != i64::MIN).unwrap_or(0);
+        if let Some((r, _, n, last)) = run.as_mut()
+            && by != 0
             && *last + 1 == at
             && r.by == by
         {
@@ -792,32 +801,15 @@ fn fold_runs<Id: Clone, Item, Edit>(
             *last = at;
             continue;
         }
-        close_run(&mut change, run.take());
-        match usable {
-            Some(by) => {
-                let first = ShiftRun {
-                    first: id.clone(),
-                    last: id,
-                    by,
-                };
-                run = Some((first, edit, 1, at));
-            }
-            None => change.modified.push((id, edit)),
-        }
+        let first = ShiftRun {
+            first: id.clone(),
+            last: id,
+            by,
+        };
+        close(run.replace((first, kept, 1, at)));
     }
-    close_run(&mut change, run);
-    change
-}
-
-fn close_run<Id, Item, Edit>(
-    change: &mut ListChange<Id, Item, Edit>,
-    run: Option<(ShiftRun<Id>, Edit, usize, usize)>,
-) {
-    match run {
-        Some((r, _, n, _)) if n > 1 => change.runs.push(r),
-        Some((r, edit, ..)) => change.modified.push((r.first, edit)),
-        None => {}
-    }
+    close(run);
+    (runs, modified)
 }
 
 fn from_plain_diff<Id: Copy, Item: Clone>(
@@ -861,16 +853,14 @@ fn from_list_diff<Id: Copy, Item: Clone, Edit>(
         let kept_at = j - diff.added.partition_point(|x| x.1 < j);
         Some((kept_at, id, edit, shift))
     });
-    let out = fold_runs(
-        ListChange {
-            removed,
-            added,
-            order,
-            runs: Vec::new(),
-            modified: Vec::new(),
-        },
-        entries,
-    );
+    let (runs, modified) = fold_runs(entries, Some);
+    let out = ListChange {
+        removed,
+        added,
+        order,
+        runs,
+        modified,
+    };
     (!out.is_empty()).then_some(out)
 }
 
@@ -1288,28 +1278,14 @@ fn clip_index(view: TrackView<'_>, layer: usize, id: ClipId) -> Option<usize> {
     }
 }
 
-fn clip_change(
-    before: Timed<&Clip>,
-    after: Timed<&Clip>,
-    same_clip: bool,
-) -> Option<(ClipChange, Option<i64>)> {
+fn clip_change(before: Timed<&Clip>, after: Timed<&Clip>, same_clip: bool) -> Option<ClipChange> {
+    let start = Swap::between(&before.start, &after.start);
     if same_clip {
-        return (before.start != after.start).then(|| {
-            (
-                ClipChange {
-                    start: Some(Swap {
-                        before: before.start,
-                        after: after.start,
-                    }),
-                    body: None,
-                    picture: None,
-                    rendered: None,
-                },
-                after.start.checked_sub(before.start),
-            )
+        return start.is_some().then(|| ClipChange {
+            start,
+            ..ClipChange::default()
         });
     }
-    let start = Swap::between(&before.start, &after.start);
     let same_pic = match (&before.picture, &after.picture) {
         (None, None) => true,
         (Some(pa), Some(pb)) => Shared::ptr_eq(pa, pb) || pa == pb,
@@ -1326,26 +1302,21 @@ fn clip_change(
     a_body.picture = None;
     b_body.rendered = false;
     a_body.rendered = false;
-    let body = (b_body != a_body).then_some(Swap {
-        before: b_body,
-        after: a_body,
+    let body = (b_body != a_body).then(|| {
+        Box::new(Swap {
+            before: b_body,
+            after: a_body,
+        })
     });
     if start.is_none() && body.is_none() && picture.is_none() && rendered.is_none() {
         return None;
     }
-    let shift = match (&start, &body, &picture, &rendered) {
-        (Some(s), None, None, None) => s.after.checked_sub(s.before),
-        _ => None,
-    };
-    Some((
-        ClipChange {
-            start,
-            body,
-            picture,
-            rendered,
-        },
-        shift,
-    ))
+    Some(ClipChange {
+        start,
+        body,
+        picture,
+        rendered,
+    })
 }
 
 fn diff_row(
@@ -1394,23 +1365,18 @@ fn diff_row(
         };
         (left(b_row, &removed), left(a_row, &added))
     });
-    let entries: Vec<_> = kept
-        .into_iter()
-        .filter_map(|(_, j, b, a, same_clip)| {
-            let (cc, shift) = clip_change(b, a, same_clip)?;
-            Some((rank(j, &added), a.id, cc, shift))
-        })
-        .collect();
-    let out = fold_runs(
-        ListChange {
-            removed,
-            added,
-            order,
-            runs: Vec::new(),
-            modified: Vec::new(),
-        },
-        entries,
-    );
+    let entries = kept.into_iter().map(|(_, j, b, a, same_clip)| {
+        let by = same_clip.then(|| a.start.checked_sub(b.start)).flatten();
+        (rank(j, &added), a.id, (b, a, same_clip), by)
+    });
+    let (runs, modified) = fold_runs(entries, |(b, a, same_clip)| clip_change(b, a, same_clip));
+    let out = ListChange {
+        removed,
+        added,
+        order,
+        runs,
+        modified,
+    };
     (!out.is_empty()).then_some(out)
 }
 
@@ -1568,7 +1534,7 @@ fn run_places<Id: Copy + std::fmt::Display>(
     run: &ShiftRun<Id>,
     forward: bool,
     mut find: impl FnMut(Id) -> Option<usize>,
-) -> Result<(RangeInclusive<usize>, i64), String> {
+) -> Result<(Range<usize>, i64), String> {
     let first = find(run.first).ok_or_else(|| format!("no {}", run.first))?;
     let last = find(run.last).ok_or_else(|| format!("no {}", run.last))?;
     if first > last {
@@ -1580,7 +1546,7 @@ fn run_places<Id: Copy + std::fmt::Display>(
         run.by.checked_neg()
     }
     .ok_or_else(|| format!("a shift by {} can't be undone", run.by))?;
-    Ok((first..=last, by))
+    Ok((first..last + 1, by))
 }
 
 fn finder<Id: PartialEq, Item>(
@@ -1936,13 +1902,14 @@ fn apply_row_phase2(
     }
     for run in &lc.runs {
         let (places, by) = run_places(run, forward, |id| row.view().index_of(id))?;
-        for i in places {
-            let mut c = row.edit(i);
-            c.start = c
-                .start
-                .checked_add(by)
-                .ok_or_else(|| format!("start of {} goes out of range", c.id))?;
+        let moved = row.view().part(places.clone());
+        let far = moved
+            .placed()
+            .position(|c| c.start.checked_add(by).is_none());
+        if let Some(k) = far {
+            return Err(format!("start of {} goes out of range", moved.at(k).id));
         }
+        row.slide(places, by);
     }
     for (id, cc) in &lc.modified {
         let i = (row.view().index_of(*id)).ok_or_else(|| format!("no {id}"))?;
