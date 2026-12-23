@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
-use vidcut_project::model::{Clip, ClipId, Project, Timed, TrackKind};
+use vidcut_project::model::{Clip, ClipId, Clips, Project, Timed, TrackKind};
 
 use super::{linked, split_one, subtitles, tracks};
 use vidcut_project::lookup::main_index;
@@ -246,6 +246,22 @@ fn move_later_markers(p: &mut Project, sheet_id: &SheetId, old_end: i64, by: i64
     *p.markers_mut(sheet_id) = stayed.into();
 }
 
+fn overlapping(row: Clips<'_>, moved: &HashSet<ClipId>) -> Vec<usize> {
+    let clips: Vec<(Timed<&Clip>, bool)> = row.iter().map(|c| (c, moved.contains(&c.id))).collect();
+    let mut later = clips.iter().filter(|(_, moved)| !moved).peekable();
+    let (mut end, mut over) = (i64::MIN, Vec::new());
+    for (at, (c, moved)) in clips.iter().enumerate() {
+        if !moved {
+            later.next();
+        } else if end > c.start || later.peek().is_some_and(|(next, _)| next.start < c.end()) {
+            over.push(at);
+            continue;
+        }
+        end = end.max(c.end());
+    }
+    over
+}
+
 pub(crate) fn settle(p: &mut Project, sheet_id: &SheetId, moved: &HashSet<ClipId>) {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let mut k = 0;
@@ -255,26 +271,27 @@ pub(crate) fn settle(p: &mut Project, sheet_id: &SheetId, moved: &HashSet<ClipId
                 k += 1;
                 continue;
             }
-            let mut keep = p.tracks_mut(sheet_id).clips_mut(ti);
-            keep.sort();
-            if keep.view().are_apart() {
+            let row = p.tracks(sheet_id).at(ti).clips;
+            if row.are_apart() {
                 k += 1;
                 continue;
             }
-            let mut bumped = Vec::new();
-            for c in keep.take_if(|c| moved.contains(&c.id)) {
-                match keep.view().any_within(c.start, c.end()) {
-                    true => bumped.push(c),
-                    false => keep.place(c),
-                }
+            if !row.placed().is_sorted_by_key(|c| c.start) {
+                p.tracks_mut(sheet_id).clips_mut(ti).sort();
             }
-            if !bumped.is_empty() {
+            let over = overlapping(p.tracks(sheet_id).at(ti).clips, moved);
+            if !over.is_empty() {
+                let bumped = p.tracks_mut(sheet_id).clips_mut(ti).take_at(&over);
                 let mut n = k + 1;
                 loop {
                     let to = tracks::nth(p, sheet_id, kind, n);
                     if !p.tracks(sheet_id).at(to).locked {
-                        p.tracks_mut(sheet_id).clips_mut(to).extend(bumped);
-                        p.tracks_mut(sheet_id).clips_mut(to).sort();
+                        let mut row = p.tracks_mut(sheet_id).clips_mut(to);
+                        row.sort();
+                        for c in bumped {
+                            let at = row.view().partition_point(|x| x.start <= c.start);
+                            row.insert(at, c);
+                        }
                         break;
                     }
                     n += 1;

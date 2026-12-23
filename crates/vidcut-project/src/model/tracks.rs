@@ -1382,6 +1382,12 @@ impl RowMut<'_> {
         }
     }
 
+    pub fn take_at(&mut self, at: &[usize]) -> Vec<Timed> {
+        let gone = self.order.clips.take(at, self.table).into_iter();
+        let clips = gone.map(|c| (c.start, self.table.take(c.no)));
+        clips.map(|(start, clip)| timed(start, clip)).collect()
+    }
+
     pub fn take_if(&mut self, mut pick: impl FnMut(Timed<&Clip>) -> bool) -> Vec<Timed> {
         let gone = self.split(|c| !pick(c)).into_iter();
         let clips = gone.map(|c| (c.start, self.table.take(c.no)));
