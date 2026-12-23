@@ -1406,7 +1406,7 @@ fn delete_clips(
         taken.extend(closed.into_iter().rev());
     }
     let gone = main_spans.iter().map(|&(_, _, id)| id);
-    p.tracks_mut(sheet_id).clips_mut(main).take_ids(gone);
+    p.tracks_mut(sheet_id).clips_mut(main).remove_ids(gone);
     Ok(taken)
 }
 
@@ -1923,7 +1923,7 @@ fn take_clips(p: &mut Project, sheet_id: &SheetId, clips: impl Iterator<Item = (
         gone.entry(ti).or_default().push(id);
     }
     for (ti, gone) in gone {
-        p.tracks_mut(sheet_id).clips_mut(ti).take_ids(gone);
+        p.tracks_mut(sheet_id).clips_mut(ti).remove_ids(gone);
     }
 }
 

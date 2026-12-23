@@ -59,10 +59,6 @@ impl MediaPool {
         Some(&mut self[no])
     }
 
-    pub fn at_mut(&mut self, at: usize) -> &mut Media {
-        &mut self[MediaNo(at)]
-    }
-
     pub fn numbers(&self) -> impl Iterator<Item = MediaNo> + use<> {
         (0..self.len()).map(MediaNo)
     }
