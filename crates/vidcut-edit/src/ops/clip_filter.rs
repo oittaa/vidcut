@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
-use vidcut_project::edited::{self, Held};
+use vidcut_project::edited::{self, EditedClips, Held};
 use vidcut_project::lookup::clip_filter::{
     MODIFIED_HOURS, admits_at, source_of, strip, strip_at, top_at,
 };
@@ -163,7 +163,8 @@ fn own_grades(c: &Clip) -> (Option<&Grade>, Option<&Grade>) {
     (grade, picture.and_then(|x| x.pre_clip_grade.as_ref()))
 }
 
-pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
+pub fn after_edit(edited: &mut EditedClips<'_>, after: &mut Project, now_ms: u64) {
+    let before = edited.before;
     let mut changed_groups: HashSet<ColorGroupId> = HashSet::new();
     let mut after_graded_groups: HashSet<ColorGroupId> = HashSet::new();
     for g in &after.color_groups {
@@ -192,8 +193,7 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
             .is_some_and(|(was, now)| Shared::ptr_eq(was, now));
         switched || !kept && own_grades(was) != own_grades(now)
     };
-    let mut stale: Vec<(Held, ClipId)> = edited::clips(before, after)
-        .into_iter()
+    let mut stale: Vec<(Held, ClipId)> = (edited.now(after).clips())
         .filter(|e| e.was.is_some_and(|was| regraded(was, e.now)))
         .map(|e| (e.held, e.now.id))
         .collect();
@@ -207,6 +207,9 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
             });
             stale.extend(grouped.map(|c| (held, c.id)));
         }
+    }
+    if !stale.is_empty() {
+        edited.let_go();
     }
     for (held, id) in stale {
         let tracks = edited::tracks_mut(after, held);

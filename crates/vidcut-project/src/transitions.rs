@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::edited::EditedClips;
 use crate::fades::Curve;
 use crate::model::{
     AudioTransition, Clip, ClipId, Course, EdgeWipe, Handle, Keyframe, MotionEase,
@@ -497,8 +498,9 @@ pub(crate) fn shorten(p: &mut Project, sheet_id: &SheetId) {
     }
 }
 
-pub fn prune_touched(p: &mut Project, sheet_id: &SheetId, before: &Project) -> usize {
-    let edited = p.tracks(sheet_id).edited(before.tracks(sheet_id));
+pub fn prune_touched(p: &mut Project, sheet_id: &SheetId, edited: &mut EditedClips<'_>) -> usize {
+    let before = edited.before;
+    let edited = edited.now(p).on(sheet_id.of());
     if edited.len() > p.tracks(sheet_id).iter().map(|t| t.transitions.len()).sum() {
         return prune(p, sheet_id);
     }
@@ -510,15 +512,17 @@ pub fn prune_touched(p: &mut Project, sheet_id: &SheetId, before: &Project) -> u
         }
     }
     for e in edited {
-        for spot in [e.was, e.now].into_iter().flatten() {
+        let was = e.was.map(|s| (s, before.tracks(sheet_id).on_spot(s)));
+        let now = e.now.map(|s| (s, p.tracks(sheet_id).on_spot(s)));
+        for (spot, clip) in [was, now].into_iter().flatten() {
             let Some(ti) = p.tracks(sheet_id).iter().position(|t| t.id == spot.track) else {
                 continue;
             };
             let t = p.tracks(sheet_id).at(ti);
             let near = [
-                Some(spot.clip),
-                t.clips.ending(spot.clip.start),
-                t.clips.starting(spot.clip.end()),
+                Some(clip),
+                t.clips.ending(clip.start),
+                t.clips.starting(clip.end()),
             ];
             let on = near.into_iter().flatten();
             touched[ti].extend(on.flat_map(|c| t.head.transitions.places(c.id)));
@@ -546,6 +550,9 @@ pub fn prune(p: &mut Project, sheet_id: &SheetId) -> usize {
         let fits: Vec<bool> = (track.transitions.iter())
             .map(|t| place_at(p, fps, track, t).is_some())
             .collect();
+        if fits.iter().all(|&fits| fits) {
+            continue;
+        }
         let mut keep = fits.into_iter();
         let before = p.tracks(sheet_id).at(ti).transitions.len();
         p.tracks_mut(sheet_id)

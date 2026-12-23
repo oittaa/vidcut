@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
-use vidcut_project::edited::{self, EditedClip};
+use vidcut_project::edited::{EditedClip, EditedClips};
 use vidcut_project::export::FlatPass;
 use vidcut_project::model::{
     Clip, ClipId, Copied, Grade, GradeVersion, GradeVersions, Media, MediaId, MediaNo, Project,
@@ -897,9 +897,10 @@ fn key(c: &Clip) -> Option<VersionKey> {
     Some((c.media(), v.current))
 }
 
-pub fn linked(before: &Project, p: &mut Project) {
+pub fn linked(edited: &mut EditedClips<'_>, p: &mut Project) {
+    let before = edited.before;
     let remote = |e: &EditedClip<'_>| e.was.and_then(key).or_else(|| key(e.now)).is_some();
-    if p.media.same(&before.media) && !edited::clips(before, p).iter().any(remote) {
+    if p.media.same(&before.media) && !edited.now(p).clips().any(|e| remote(&e)) {
         return;
     }
     let mut old: HashMap<ClipId, (VersionKey, &Clip, Rational)> = HashMap::new();
