@@ -110,17 +110,19 @@ impl From<ClipAt> for RowAt {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Spot<'a> {
+#[derive(Debug, Clone, Copy)]
+pub struct Spot {
+    pub no: ClipNo,
     pub track: TrackId,
     pub layer: usize,
-    pub clip: Timed<&'a Clip>,
+    pub start: i64,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct Edited<'a> {
-    pub was: Option<Spot<'a>>,
-    pub now: Option<Spot<'a>>,
+pub struct Edited {
+    pub was: Option<Spot>,
+    pub now: Option<Spot>,
+    pub same_clip: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -766,37 +768,55 @@ impl Tracks {
         self.table.may_be_masked()
     }
 
-    pub fn edited<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
+    pub fn edited(&self, was: &Self) -> Vec<Edited> {
         let (rows, old_rows) = (self.named_rows(), was.named_rows());
-        let spot = |rows: &HashMap<RowNo, RowName>, x: Option<OnRow<'a>>| {
+        let spot = |rows: &HashMap<RowNo, RowName>, no: ClipNo, x: Option<OnRow<'_>>| {
             let x = x?;
             let &(track, layer) = rows.get(&x.row)?;
-            let clip = x.clip;
-            Some(Spot { track, layer, clip })
+            Some(Spot {
+                no,
+                track,
+                layer,
+                start: x.clip.start,
+            })
+        };
+        let pair = |a: Spot, b: Spot| {
+            let same_clip = was.on_spot(a).same_clip(self.on_spot(b));
+            let place = |s: Spot| (s.track, s.layer, s.start);
+            (!same_clip || place(a) != place(b)).then_some(Edited {
+                was: Some(a),
+                now: Some(b),
+                same_clip,
+            })
         };
         let mut out = Vec::new();
         let (mut gone, mut come) = (HashMap::new(), Vec::new());
         let changed = self.changed(was);
         let touched: HashSet<ClipNo> = changed.iter().map(|c| c.no).collect();
         for c in changed {
-            let (was, now) = (spot(&old_rows, c.was), spot(&rows, c.now));
-            match (was, now) {
-                (Some(a), Some(b)) if a.clip.id == b.clip.id => {
-                    out.extend((a != b).then_some(Edited { was, now }));
-                }
-                (a, b) => {
-                    gone.extend(a.map(|a| (a.clip.id, a)));
+            let (a, b) = (spot(&old_rows, c.no, c.was), spot(&rows, c.no, c.now));
+            match a.zip(b) {
+                Some((a, b)) if was.by_no(c.no).id == self.by_no(c.no).id => out.extend(pair(a, b)),
+                _ => {
+                    gone.extend(a.map(|a| (was.by_no(c.no).id, a)));
                     come.extend(b);
                 }
             }
         }
         for now in come {
-            let (was, now) = (gone.remove(&now.clip.id), Some(now));
-            out.extend((was != now).then_some(Edited { was, now }));
+            out.extend(match gone.remove(&self.by_no(now.no).id) {
+                Some(was) => pair(was, now),
+                None => Some(Edited {
+                    was: None,
+                    now: Some(now),
+                    same_clip: false,
+                }),
+            });
         }
         out.extend((gone.into_values()).map(|was| Edited {
             was: Some(was),
             now: None,
+            same_clip: false,
         }));
         for order in self.heads.iter().flat_map(orders) {
             let (now, was_named) = (rows[&order.row], old_rows.get(&order.row));
@@ -804,15 +824,19 @@ impl Tracks {
                 continue;
             };
             let kept = order.all().filter(|c| !touched.contains(&c.no));
-            let kept = kept.map(|c| Timed {
-                start: c.start,
-                clip: self.table.get(c.no),
-            });
-            out.extend(kept.map(|clip| {
-                let at = |(track, layer)| Some(Spot { track, layer, clip });
+            out.extend(kept.map(|c| {
+                let on = |(track, layer)| {
+                    Some(Spot {
+                        no: c.no,
+                        track,
+                        layer,
+                        start: c.start,
+                    })
+                };
                 Edited {
-                    was: at(named),
-                    now: at(now),
+                    was: on(named),
+                    now: on(now),
+                    same_clip: true,
                 }
             }));
         }
@@ -825,6 +849,13 @@ impl Tracks {
 
     pub fn by_no(&self, no: ClipNo) -> &Clip {
         self.table.get(no)
+    }
+
+    pub fn on_spot(&self, spot: Spot) -> Timed<&Clip> {
+        Timed {
+            start: spot.start,
+            clip: self.table.get(spot.no),
+        }
     }
 
     pub fn at_place(&self, c: Placed) -> Timed<&Clip> {

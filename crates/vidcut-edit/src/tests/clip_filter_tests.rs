@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
 use vidcut_edit::ops::clip_filter;
+use vidcut_project::edited::EditedClips;
 use vidcut_project::lookup;
 use vidcut_project::model::{
     ClipFilter, ClipId, Composition, Grade, GradeNode, GradeTool, MagicMask, MaskClick, Matte,
@@ -641,7 +642,7 @@ fn pre_clip_grade_edit_clears_rendered_and_updates_grade_modified() {
         }
         .into(),
     );
-    clip_filter::after_edit(&before, &mut after, 9_000_000);
+    clip_filter::after_edit(&mut EditedClips::since(&before), &mut after, 9_000_000);
     let c = after.clip(&after.open_sheet(), c1).unwrap();
     assert!(!c.rendered);
     assert_eq!(c.grade_modified, Some(9_000_000));

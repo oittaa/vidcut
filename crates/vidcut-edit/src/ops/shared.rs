@@ -1,6 +1,6 @@
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::GradeAdd;
-use vidcut_project::edited;
+use vidcut_project::edited::{self, EditedClips, Edits};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::grade::{current, shared_part};
 use vidcut_project::model::SheetId;
@@ -169,8 +169,9 @@ fn in_group(p: &Project, n: u64) -> bool {
         .any(|g| g.raw().every_node().any(|d| d.shared == Some(n)))
 }
 
-pub fn after_edit(before: &Project, p: &mut Project) {
-    if before.shared_nodes != p.shared_nodes || edited_stale(before, p) {
+pub fn after_edit(edited: &mut EditedClips<'_>, p: &mut Project) {
+    if edited.before.shared_nodes != p.shared_nodes || edited_stale(edited.now(p)) {
+        edited.let_go();
         synced(p);
     }
 }
@@ -193,7 +194,8 @@ fn synced(p: &mut Project) {
     p.shared_nodes = registry;
 }
 
-fn edited_stale(before: &Project, p: &Project) -> bool {
+fn edited_stale(edits: Edits<'_>) -> bool {
+    let (before, p) = (edits.before, edits.after);
     let any = |g: &Grade, fps| {
         g.every_node().any(|d| {
             d.shared.is_some_and(|n| {
@@ -207,8 +209,7 @@ fn edited_stale(before: &Project, p: &Project) -> bool {
             (m.remote_versions.iter()).filter_map(|v| Some((v, v.raw().grade.as_ref()?)));
         grades.any(|(v, g)| any(g, v.fps()))
     };
-    let mut clips = edited::clips(before, p).into_iter();
-    clips.any(|e| (e.now.grades()).any(|g| any(g, edited::rate(p, e.held))))
+    (edits.clips()).any(|e| (e.now.grades()).any(|g| any(g, edited::rate(p, e.held))))
         || (p.timelines.iter()).any(|t| {
             let fps = t.sheet.fps;
             t.grade.as_ref().is_some_and(|g| any(g, fps))

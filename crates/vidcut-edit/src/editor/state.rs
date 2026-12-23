@@ -3,12 +3,13 @@ use std::sync::{Arc, Mutex};
 use vidcut_base::error::{Error, ErrorCode, Result};
 use vidcut_base::lru::ByBytes;
 use vidcut_commands::history::WriteSlice;
-use vidcut_commands::project_diff::ProjectDiff;
+use vidcut_commands::project_diff::{ProjectDiff, ground_changed};
 use vidcut_commands::steps::{Mark, Step, Steps};
 use vidcut_commands::{
     Answer, Changes, Envelope, ExportCommand, ProjectCommand, Request, Response, SoundCommand,
     SubtitlesCommand, TimelineCommand, TrackNames,
 };
+use vidcut_project::edited::EditedClips;
 use vidcut_project::model::{PowerGradesDelta, Project};
 use vidcut_project::shared::Shared;
 
@@ -89,7 +90,7 @@ impl Editor {
         };
         if !Arc::ptr_eq(&loaded, &editor.project) {
             let now = &editor.project;
-            let diff = vidcut_commands::project_diff::compare_on(&loaded, &now.open_sheet(), now);
+            let diff = vidcut_commands::project_diff::compare(&loaded, now);
             editor.record_write(diff, 0);
         }
         editor
@@ -516,8 +517,9 @@ impl Editor {
         };
         let sheet_id = &working.open_sheet();
         ops::linked::end_lone(&mut working, sheet_id);
-        ops::shared::after_edit(&self.project, &mut working);
-        ops::grade_versions::linked(&self.project, &mut working);
+        let mut edited = EditedClips::since(&self.project);
+        ops::shared::after_edit(&mut edited, &mut working);
+        ops::grade_versions::linked(&mut edited, &mut working);
         let sheet_id = &need_timeline(&mut working, sheet_id)?;
         let label = match (&request, parts.as_slice()) {
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [one]) => one.clone(),
@@ -544,12 +546,11 @@ impl Editor {
             ..Step::default()
         };
         let mut warnings = Vec::new();
-        let pre_diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &working);
-        let dropped = match !pre_diff.ground_changed {
-            true => {
-                vidcut_project::transitions::prune_touched(&mut working, sheet_id, &self.project)
+        let dropped = match ground_changed(&self.project, sheet_id, &working) {
+            true => vidcut_project::transitions::prune(&mut working, sheet_id),
+            false => {
+                vidcut_project::transitions::prune_touched(&mut working, sheet_id, &mut edited)
             }
-            false => vidcut_project::transitions::prune(&mut working, sheet_id),
         };
         debug_assert!(
             vidcut_project::transitions::prune(&mut working.clone(), sheet_id) == 0
@@ -571,18 +572,13 @@ impl Editor {
         working.rev = self.project.rev + 1;
         working.edited = Some(now_ms);
         let mut working = finished(working.into());
-        ops::clip_filter::after_edit(&self.project, Arc::make_mut(&mut working), now_ms);
+        ops::clip_filter::after_edit(&mut edited, Arc::make_mut(&mut working), now_ms);
         let pg_pending = (use_pg && !dry_run)
             .then(|| PowerGradesDelta::between(&pg_before, &working_pg))
             .flatten();
-        let p_diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &working);
-        validate::check_after_edit(
-            &self.project,
-            &working,
-            sheet_id,
-            &p_diff,
-            &request.method(),
-        )?;
+        let edits = edited.now(&working);
+        let p_diff = vidcut_commands::project_diff::compare_on(edits, sheet_id);
+        validate::check_after_edit(edits, sheet_id, &p_diff, &request.method())?;
         let changes = p_diff.changes.clone();
         if dry_run {
             let response = Response {
@@ -849,11 +845,7 @@ impl Editor {
             .iter()
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
             .collect();
-        let diff = vidcut_commands::project_diff::compare_on(
-            &self.project,
-            &project.open_sheet(),
-            &project,
-        );
+        let diff = vidcut_commands::project_diff::compare(&self.project, &project);
         let changes = diff.changes.clone();
         let result = Answer::Project(vidcut_commands::ProjectAnswer::HistoryRestore(
             vidcut_commands::HistoryRestoreAnswer {
@@ -997,7 +989,6 @@ impl Editor {
 
     fn recorded(&mut self, request: &Request, dry_run: bool) -> Result<Response> {
         let mut working = (*self.project).clone();
-        let sheet_id = &working.open_sheet();
         let Request::Export(ExportCommand::RenderEnded {
             job,
             status,
@@ -1010,7 +1001,7 @@ impl Editor {
             super::export::render_ended(&mut working, *job, status.clone(), rendered_clips)?;
         working.rev = self.project.rev + 1;
         let working = finished(working.into());
-        let diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &working);
+        let diff = vidcut_commands::project_diff::compare(&self.project, &working);
         let changes = diff.changes.clone();
         if !dry_run {
             let from_moved = self.moved.len();
@@ -1041,11 +1032,7 @@ impl Editor {
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms);
         let project = finished(project.into());
-        let diff = vidcut_commands::project_diff::compare_on(
-            &self.project,
-            &project.open_sheet(),
-            &project,
-        );
+        let diff = vidcut_commands::project_diff::compare(&self.project, &project);
         let changes = diff.changes.clone();
         let (u, _) = self.history_counts();
         let at = if undo {

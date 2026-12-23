@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    AnyTrackId, Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, Marks, Project, Spot,
-    SubtitleTrack, SubtitleTrackId, Timed, TimelineId, Track, TrackId, TrackView, Tracks,
-    Transition, TransitionId, Transitions,
+    AnyTrackId, Canvas, ClipId, CompoundTarget, Contents, Cue, CueId, Marks, Project,
+    SubtitleTrack, SubtitleTrackId, TimelineId, Track, TrackView, Tracks, Transition, TransitionId,
+    Transitions,
 };
 use vidcut_project::pages::Pages;
 use vidcut_project::shared::{Shared, SharedVec};
@@ -636,11 +636,12 @@ fn sheets_of(p: &Project) -> Vec<(SheetAt, Contents<'_>)> {
 fn sheet_since(before: Contents<'_>, after: Contents<'_>) -> Since {
     let mut c = Counts::default();
     for e in after.tracks.edited(before.tracks) {
-        match (e.was.map(|x| x.clip), e.now.map(|x| x.clip)) {
+        let was = e.was.map(|s| before.tracks.on_spot(s));
+        match (was, e.now.map(|s| after.tracks.on_spot(s))) {
             (None, None) => {}
             (None, Some(_)) => c.added += 1,
             (Some(_), None) => c.deleted += 1,
-            (Some(x), Some(y)) if x.clip == y.clip => c.moved += 1,
+            (Some(_), Some(_)) if e.same_clip => c.moved += 1,
             (Some(x), Some(y)) if (x.duration, x.source_in) != (y.duration, y.source_in) => {
                 c.trimmed += 1;
             }
@@ -802,10 +803,6 @@ pub fn note_branch_tracks(
     for sub in &branch.branches {
         note_branch_tracks(p, names, sub);
     }
-}
-
-pub(crate) fn clip_on<'a>(x: Spot<'a>, track: TrackId) -> Option<Timed<&'a Clip>> {
-    (x.track == track).then_some(x.clip)
 }
 
 pub(crate) fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {

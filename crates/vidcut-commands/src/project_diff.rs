@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::Changes;
-use crate::steps::{Span, clip_on, cues, cut, merged, transitions_on};
-use vidcut_project::edited::{self, Of};
+use crate::steps::{Span, cues, cut, merged, transitions_on};
+use vidcut_project::edited::{self, EditedClips, Edits, Of};
 use vidcut_project::model::{
     AlbumId, AnyTrackId, Canvas, ChangedId, ClipId, ColorGroupId, Compound, Contents, Cue, CueId,
-    MarkerId, Media, MediaId, Project, RenderJobId, SheetId, StillId, SubtitleTrack,
+    Edited, MarkerId, Media, MediaId, Project, RenderJobId, SheetId, Spot, StillId, SubtitleTrack,
     SubtitleTrackId, SyncGroupId, Timeline, TimelineId, TrackId, Tracks, Transition, TransitionId,
 };
 use vidcut_project::nesting;
@@ -189,17 +189,27 @@ impl SheetDiff {
             && !self.buses_changed
             && !self.frames_changed
     }
-
-    pub(crate) fn closed_changed(&self) -> bool {
-        self.tracks_changed || self.marks_changed || self.markers_changed || self.subtitles_changed
-    }
 }
 
 pub fn compare(before: &Project, after: &Project) -> ProjectDiff {
-    compare_on(before, &after.open_sheet(), after)
+    compare_on(EditedClips::since(before).now(after), &after.open_sheet())
 }
 
-pub fn compare_on(before: &Project, sheet_id: &SheetId, after: &Project) -> ProjectDiff {
+pub fn ground_changed(before: &Project, sheet_id: &SheetId, after: &Project) -> bool {
+    before.open_sheet() != *sheet_id
+        || after.open_sheet() != *sheet_id
+        || before.media != after.media
+        || before.settings != after.settings
+        || before.bins != after.bins
+        || before.color_groups != after.color_groups
+        || before.shared_nodes != after.shared_nodes
+        || !timeline_own_same(before, after)
+        || !held_lengths_same(before, after)
+        || !closed_kept(before, after, sheet_id)
+}
+
+pub fn compare_on(edits: Edits<'_>, sheet_id: &SheetId) -> ProjectDiff {
+    let (before, after) = (edits.before, edits.after);
     let settings_changed = before.settings != after.settings;
     let flat_settings_changed = before.flat_settings() != after.flat_settings();
     let bins_changed = before.bins != after.bins;
@@ -240,36 +250,25 @@ pub fn compare_on(before: &Project, sheet_id: &SheetId, after: &Project) -> Proj
     let open_sheet_changed = before.open_sheet() != after.open_sheet();
     let sheet_key_changed = before.sheet_key() != after.sheet_key();
     let media = diff_media(before, after);
-    let (timelines, retimed) = diff_timelines(before, after);
-    let compounds = diff_compounds(before, after);
-    let draft = diff_draft(before, after);
+    let (timelines, retimed) = diff_timelines(edits);
+    let compounds = diff_compounds(edits);
+    let draft = diff_draft(edits);
     let is_empty = !meta_changed
         && !media.changed
         && timelines.is_empty()
         && compounds.is_empty()
         && draft.is_none();
     let same_open = !sheet_key_changed && before.open_sheet() == *sheet_id;
-    let ground_changed = before.open_sheet() != *sheet_id
-        || after.open_sheet() != *sheet_id
-        || media.changed
-        || settings_changed
-        || bins_changed
-        || color_groups_changed
-        || shared_nodes_changed
-        || !timeline_own_same(before, after, &timelines)
-        || !held_lengths_same(before, after, &timelines, &compounds)
-        || !closed_kept(before, after, sheet_id, &timelines, &compounds, &draft);
     let changes = build_changes(
-        before,
+        edits,
         sheet_id,
-        after,
         same_open,
         &media,
         groups_changed,
         stills_changed || albums_changed,
         color_groups_changed,
     );
-    let places = build_places(before, sheet_id, after, same_open);
+    let places = build_places(edits, sheet_id, same_open);
     ProjectDiff {
         is_empty,
         meta_changed,
@@ -291,7 +290,7 @@ pub fn compare_on(before: &Project, sheet_id: &SheetId, after: &Project) -> Proj
         speakers_changed,
         queue_changed,
         memories_changed,
-        ground_changed,
+        ground_changed: ground_changed(before, sheet_id, after),
         media,
         groups,
         queue,
@@ -435,12 +434,12 @@ fn compound_meta_same(a: &Compound, b: &Compound) -> bool {
 }
 
 fn diff_timelines(
-    before: &Project,
-    after: &Project,
+    edits: Edits<'_>,
 ) -> (
     SheetListDiff<TimelineId>,
     Vec<(TimelineId, Rational, Rational)>,
 ) {
+    let (before, after) = (edits.before, edits.after);
     let mut out = SheetListDiff::default();
     let mut retimed = Vec::new();
     if SharedVec::ptr_eq(&before.timelines, &after.timelines) {
@@ -476,7 +475,12 @@ fn diff_timelines(
         if let Some((a, b)) = fps_changed {
             retimed.push((new_t.id, a, b));
         }
-        let mut sheet = diff_tracks(&old_t.sheet.tracks, &new_t.sheet.tracks);
+        let mut sheet = diff_tracks(
+            edits,
+            Some(Of::Timeline(new_t.id)),
+            &old_t.sheet.tracks,
+            &new_t.sheet.tracks,
+        );
         diff_subtitles(&mut sheet, &old_t.subtitles, &new_t.subtitles);
         sheet.markers = diff_list(&old_t.sheet.markers, &new_t.sheet.markers, |m| m.id);
         sheet.markers_changed = !sheet.markers.is_empty();
@@ -502,7 +506,8 @@ fn diff_timelines(
     (out, retimed)
 }
 
-fn diff_compounds(before: &Project, after: &Project) -> SheetListDiff<TimelineId> {
+fn diff_compounds(edits: Edits<'_>) -> SheetListDiff<TimelineId> {
+    let (before, after) = (edits.before, edits.after);
     let mut out = SheetListDiff::default();
     if SharedVec::ptr_eq(&before.compounds, &after.compounds) {
         return out;
@@ -532,7 +537,12 @@ fn diff_compounds(before: &Project, after: &Project) -> SheetListDiff<TimelineId
         kept_after.push(new_k.id);
         let ord_changed = old_ord != ord;
         let meta_changed = !compound_meta_same(old_k, new_k);
-        let mut sheet = diff_tracks(&old_k.sheet.tracks, &new_k.sheet.tracks);
+        let mut sheet = diff_tracks(
+            edits,
+            Some(Of::Compound(new_k.id)),
+            &old_k.sheet.tracks,
+            &new_k.sheet.tracks,
+        );
         sheet.markers = diff_list(&old_k.sheet.markers, &new_k.sheet.markers, |m| m.id);
         sheet.markers_changed = !sheet.markers.is_empty();
         sheet.marks_changed = old_k.sheet.marks != new_k.sheet.marks;
@@ -557,12 +567,9 @@ fn diff_compounds(before: &Project, after: &Project) -> SheetListDiff<TimelineId
     out
 }
 
-fn diff_draft(before: &Project, after: &Project) -> Option<SheetDiff> {
-    if before.draft == after.draft {
-        return None;
-    }
-    let (old_s, new_s) = (&before.draft, &after.draft);
-    let mut sheet = diff_tracks(&old_s.tracks, &new_s.tracks);
+fn diff_draft(edits: Edits<'_>) -> Option<SheetDiff> {
+    let (old_s, new_s) = (&edits.before.draft, &edits.after.draft);
+    let mut sheet = diff_tracks(edits, None, &old_s.tracks, &new_s.tracks);
     diff_subtitles(&mut sheet, &old_s.subtitles, &new_s.subtitles);
     sheet.markers = diff_list(&old_s.markers, &new_s.markers, |m| m.id);
     sheet.markers_changed = !sheet.markers.is_empty();
@@ -608,7 +615,7 @@ fn track_meta_same(a: &vidcut_project::model::Head, b: &vidcut_project::model::H
         && a.adc == b.adc
 }
 
-fn diff_tracks(old: &Tracks, new: &Tracks) -> SheetDiff {
+fn diff_tracks(edits: Edits<'_>, of: Option<Of>, old: &Tracks, new: &Tracks) -> SheetDiff {
     let mut d = SheetDiff::default();
     if old.same(new) {
         return d;
@@ -639,31 +646,24 @@ fn diff_tracks(old: &Tracks, new: &Tracks) -> SheetDiff {
             }
         }
     }
-    for e in new.edited(old) {
-        let same_clip =
-            matches!((e.was, e.now), (Some(was), Some(now)) if was.clip.same_clip(now.clip));
-        if let Some(spot) = e.now.or(e.was) {
+    for e in edits.on(of) {
+        let was_id = e.was.map(|s| old.by_no(s.no).id);
+        let now_id = e.now.map(|s| new.by_no(s.no).id);
+        if let Some(id) = now_id.or(was_id) {
             d.clip_edits.push(ClipEdit {
-                id: spot.clip.id,
+                id,
                 was: e.was.map(|s| (s.track, s.layer)),
                 now: e.now.map(|s| (s.track, s.layer)),
-                same_clip,
+                same_clip: e.same_clip,
             });
         }
-        match (e.was, e.now) {
-            (Some(was), Some(now)) if was.clip.same_clip(now.clip) => {
-                d.clips_moved
-                    .push((now.clip.id, now.track, now.layer, now.clip.start));
+        match (was_id, now_id.zip(e.now)) {
+            (Some(_), Some((id, now))) if e.same_clip => {
+                d.clips_moved.push((id, now.track, now.layer, now.start));
             }
-            (Some(_), Some(now)) => {
-                d.clips_modified.push((now.clip.id, now.track, now.layer));
-            }
-            (None, Some(now)) => {
-                d.clips_added.push((now.clip.id, now.track, now.layer));
-            }
-            (Some(was), None) => {
-                d.clips_removed.push(was.clip.id);
-            }
+            (Some(_), Some((id, now))) => d.clips_modified.push((id, now.track, now.layer)),
+            (None, Some((id, now))) => d.clips_added.push((id, now.track, now.layer)),
+            (Some(id), None) => d.clips_removed.push(id),
             (None, None) => {}
         }
     }
@@ -788,20 +788,9 @@ fn kept_slice<T: PartialEq>(a: &[T], b: &[T]) -> bool {
     std::ptr::eq(a, b) || a == b
 }
 
-fn timeline_own_same(
-    before: &Project,
-    after: &Project,
-    timelines: &SheetListDiff<TimelineId>,
-) -> bool {
-    if !timelines.added.is_empty() || !timelines.removed.is_empty() {
-        return false;
-    }
-    if timelines.modified.iter().any(|e| {
-        e.sheet
-            .as_ref()
-            .is_some_and(|s| s.own_changed || s.fps_changed.is_some() || s.drop_frame_changed)
-    }) {
-        return false;
+fn timeline_own_same(before: &Project, after: &Project) -> bool {
+    if SharedVec::ptr_eq(&before.timelines, &after.timelines) {
+        return true;
     }
     let own = |p: &Project| -> Vec<(TimelineId, Option<Canvas>, Rational, bool)> {
         p.timelines
@@ -809,16 +798,23 @@ fn timeline_own_same(
             .map(|t| (t.id, t.own, t.sheet.fps, t.sheet.drop_frame))
             .collect()
     };
-    !timelines.modified.iter().any(|e| e.ord_changed) || own(before) == own(after)
+    own(before) == own(after)
 }
 
-fn held_lengths_same(
-    before: &Project,
-    after: &Project,
-    timelines: &SheetListDiff<TimelineId>,
-    compounds: &SheetListDiff<TimelineId>,
-) -> bool {
-    if timelines.is_empty() && compounds.is_empty() {
+fn sheets_shared(before: &Project, after: &Project) -> bool {
+    SharedVec::ptr_eq(&before.timelines, &after.timelines)
+        && SharedVec::ptr_eq(&before.compounds, &after.compounds)
+}
+
+fn contents_kept(was: Contents<'_>, now: Contents<'_>) -> bool {
+    now.tracks.same(was.tracks)
+        && now.marks == was.marks
+        && kept_slice(now.markers, was.markers)
+        && kept_slice(now.subtitles, was.subtitles)
+}
+
+fn held_lengths_same(before: &Project, after: &Project) -> bool {
+    if sheets_shared(before, after) && before.draft.tracks.same(&after.draft.tracks) {
         return true;
     }
     let lengths = |p: &Project| -> Vec<(TimelineId, Rational, i64, bool)> {
@@ -839,47 +835,24 @@ fn held_lengths_same(
     lengths(before) == lengths(after)
 }
 
-fn closed_kept(
-    before: &Project,
-    after: &Project,
-    sheet_id: &SheetId,
-    timelines: &SheetListDiff<TimelineId>,
-    compounds: &SheetListDiff<TimelineId>,
-    draft: &Option<SheetDiff>,
-) -> bool {
-    if timelines.is_empty() && compounds.is_empty() && draft.is_none() {
+fn closed_kept(before: &Project, after: &Project, sheet_id: &SheetId) -> bool {
+    if sheets_shared(before, after)
+        && contents_kept(before.draft.contents(), after.draft.contents())
+    {
         return true;
     }
     let open = sheet_id.of();
-    let tl_bad = timelines.modified.iter().any(|e| {
-        Some(Of::Timeline(e.id)) != open && e.sheet.as_ref().is_some_and(SheetDiff::closed_changed)
-    });
-    let cp_bad = compounds.modified.iter().any(|e| {
-        Some(Of::Compound(e.id)) != open && e.sheet.as_ref().is_some_and(SheetDiff::closed_changed)
-    });
-    let draft_bad = open.is_some() && draft.as_ref().is_some_and(SheetDiff::closed_changed);
-    if tl_bad || cp_bad || draft_bad {
-        return false;
-    }
     let was: HashMap<Option<Of>, Contents<'_>> =
         edited::contents(before).map(|(_, of, s)| (of, s)).collect();
     edited::contents(after)
         .filter(|(_, of, _)| *of != open)
-        .all(|(_, of, s)| {
-            was.get(&of).is_some_and(|w| {
-                s.tracks.same(w.tracks)
-                    && s.marks == w.marks
-                    && kept_slice(s.markers, w.markers)
-                    && kept_slice(s.subtitles, w.subtitles)
-            })
-        })
+        .all(|(_, of, s)| was.get(&of).is_some_and(|w| contents_kept(*w, s)))
 }
 
 #[allow(clippy::too_many_arguments)]
 fn build_changes(
-    before: &Project,
+    edits: Edits<'_>,
     sheet_id: &SheetId,
-    after: &Project,
     same: bool,
     media: &MediaDiff,
     groups_changed: bool,
@@ -976,9 +949,10 @@ fn build_changes(
         }
         m
     }
+    let (before, after) = (edits.before, edits.after);
     let edited = match same {
-        true => after.tracks(sheet_id).edited(before.tracks(sheet_id)),
-        false => Vec::new(),
+        true => edits.on(sheet_id.of()),
+        false => &[],
     };
     let mut skip_subs = HashSet::new();
     if same {
@@ -1010,11 +984,12 @@ fn build_changes(
     let a = index(before, sheet_id, &skip);
     let b = index(after, sheet_id, &skip);
     let mut c = Changes::default();
+    let id = |p: &Project, s: Spot| ChangedId::Clip(p.tracks(sheet_id).by_no(s.no).id);
     for e in edited {
         match (e.was, e.now) {
-            (None, Some(now)) => c.created.push(ChangedId::Clip(now.clip.id)),
-            (Some(was), None) => c.deleted.push(ChangedId::Clip(was.clip.id)),
-            (_, now) => c.modified.extend(now.map(|x| ChangedId::Clip(x.clip.id))),
+            (None, Some(now)) => c.created.push(id(after, now)),
+            (Some(was), None) => c.deleted.push(id(before, was)),
+            (_, now) => c.modified.extend(now.map(|now| id(after, now))),
         }
     }
     for (id, v) in &b {
@@ -1035,12 +1010,8 @@ fn build_changes(
     c
 }
 
-fn build_places(
-    before: &Project,
-    sheet_id: &SheetId,
-    after: &Project,
-    same: bool,
-) -> (Vec<ClipId>, Vec<Span>) {
+fn build_places(edits: Edits<'_>, sheet_id: &SheetId, same: bool) -> (Vec<ClipId>, Vec<Span>) {
+    let (before, after) = (edits.before, edits.after);
     if !same {
         return (Vec::new(), Vec::new());
     }
@@ -1054,7 +1025,21 @@ fn build_places(
         .map(|t| t.id)
         .collect();
     let mut seen = HashSet::new();
-    let edited = after.tracks(sheet_id).edited(before.tracks(sheet_id));
+    let (old_tracks, new_tracks) = (before.tracks(sheet_id), after.tracks(sheet_id));
+    let mut on_track: HashMap<TrackId, Vec<Edited>> = HashMap::new();
+    for &e in edits.on(sheet_id.of()) {
+        let (was, now) = (e.was.map(|s| s.track), e.now.map(|s| s.track));
+        if let Some(id) = was {
+            let now = e.now.filter(|_| was == now);
+            on_track.entry(id).or_default().push(Edited { now, ..e });
+        }
+        if let Some(id) = now.filter(|_| was != now) {
+            on_track
+                .entry(id)
+                .or_default()
+                .push(Edited { was: None, ..e });
+        }
+    }
     for id in tracks {
         if !seen.insert(id) {
             continue;
@@ -1068,24 +1053,17 @@ fn build_places(
             from,
             to,
         };
-        let mut here: Vec<_> = edited
-            .iter()
-            .map(|e| {
-                (
-                    e.was.and_then(|x| clip_on(x, id)),
-                    e.now.and_then(|x| clip_on(x, id)),
-                )
-            })
-            .filter(|(was, now)| was.is_some() || now.is_some())
-            .collect();
-        here.sort_by_key(|(was, now)| match (was, now) {
+        let mut here = on_track.remove(&id).unwrap_or_default();
+        here.sort_by_key(|e| match (e.was, e.now) {
             (Some(c), _) => (0, c.start),
             (None, n) => (1, n.map_or(0, |n| n.start)),
         });
-        for (was, now) in here {
+        for e in here {
+            let was = e.was.map(|s| old_tracks.on_spot(s));
+            let now = e.now.map(|s| new_tracks.on_spot(s));
             match (was, now) {
                 (Some(c), None) => spans.push(on(c.start, c.end())),
-                (Some(c), Some(n)) if c.clip == n.clip => {
+                (Some(c), Some(n)) if e.same_clip => {
                     shifted.push((n.id, on(c.start, c.end())));
                     shifted.push((n.id, on(n.start, n.end())));
                 }

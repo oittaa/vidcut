@@ -20,6 +20,32 @@ pub struct EditedClip<'a> {
     pub now: &'a Clip,
 }
 
+#[derive(Debug)]
+struct SheetEdits {
+    held: Held,
+    of: Option<Of>,
+    clips: Vec<Edited>,
+}
+
+#[derive(Debug)]
+struct Listed {
+    state: Vec<(Option<Of>, Tracks)>,
+    sheets: Vec<SheetEdits>,
+}
+
+#[derive(Debug)]
+pub struct EditedClips<'a> {
+    pub before: &'a Project,
+    listed: Option<Listed>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Edits<'a> {
+    pub before: &'a Project,
+    pub after: &'a Project,
+    sheets: &'a [SheetEdits],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Of {
     Timeline(TimelineId),
@@ -106,24 +132,82 @@ pub fn clip(p: &Project, id: ClipId) -> Option<&Clip> {
     tracks(p).find_map(|(_, t)| t.clip(id)).map(|c| c.clip)
 }
 
-pub fn clips<'a>(before: &'a Project, after: &'a Project) -> Vec<EditedClip<'a>> {
-    let old: HashMap<Option<Of>, &Tracks> =
-        contents(before).map(|(_, of, s)| (of, s.tracks)).collect();
-    let mut out = Vec::new();
-    for (held, of, Contents { tracks, .. }) in contents(after) {
-        let was = old.get(&of).copied();
-        if was.is_some_and(|was| was.same(tracks)) {
-            continue;
-        }
-        let one = |now: &'a Clip, was: Option<&'a Clip>| {
-            let was = was.or_else(|| clip(before, now.id));
-            EditedClip { held, was, now }
-        };
-        let edit = |e: Edited<'a>| Some(one(e.now?.clip.clip, e.was.map(|x| x.clip.clip)));
-        match was {
-            Some(was) => out.extend(tracks.edited(was).into_iter().filter_map(edit)),
-            None => out.extend(tracks.every_clip().map(|now| one(now.clip, None))),
+fn tracks_of(p: &Project, of: Option<Of>) -> Option<&Tracks> {
+    contents(p).find(|s| s.1 == of).map(|(.., s)| s.tracks)
+}
+
+impl Listed {
+    fn between(before: &Project, after: &Project) -> Self {
+        let old: HashMap<Option<Of>, &Tracks> =
+            contents(before).map(|(_, of, s)| (of, s.tracks)).collect();
+        let none = Tracks::default();
+        let sheets = contents(after).filter_map(|(held, of, Contents { tracks, .. })| {
+            let was = old.get(&of).copied().unwrap_or(&none);
+            (!was.same(tracks)).then(|| SheetEdits {
+                held,
+                of,
+                clips: tracks.edited(was),
+            })
+        });
+        Self {
+            sheets: sheets.collect(),
+            state: contents(after)
+                .map(|(_, of, s)| (of, s.tracks.clone()))
+                .collect(),
         }
     }
-    out
+
+    fn describes(&self, p: &Project) -> bool {
+        let same = |(_, of, s): (Held, Option<Of>, Contents<'_>), was: &(Option<Of>, Tracks)| {
+            of == was.0 && s.tracks.same(&was.1)
+        };
+        let mut state = self.state.iter();
+        contents(p).all(|now| state.next().is_some_and(|was| same(now, was)))
+            && state.next().is_none()
+    }
+}
+
+impl<'a> EditedClips<'a> {
+    pub fn since(before: &'a Project) -> Self {
+        Self {
+            before,
+            listed: None,
+        }
+    }
+
+    pub fn now<'l>(&'l mut self, after: &'l Project) -> Edits<'l> {
+        let listed = self.listed.take().filter(|l| l.describes(after));
+        let listed = listed.unwrap_or_else(|| Listed::between(self.before, after));
+        Edits {
+            before: self.before,
+            after,
+            sheets: &self.listed.insert(listed).sheets,
+        }
+    }
+
+    pub fn let_go(&mut self) {
+        self.listed = None;
+    }
+}
+
+impl<'a> Edits<'a> {
+    pub fn on(self, of: Option<Of>) -> &'a [Edited] {
+        let sheet = self.sheets.iter().find(|s| s.of == of);
+        sheet.map_or(&[], |s| &s.clips)
+    }
+
+    pub fn clips(self) -> impl Iterator<Item = EditedClip<'a>> {
+        self.sheets.iter().flat_map(move |s| {
+            let (was, now) = (tracks_of(self.before, s.of), tracks_of(self.after, s.of));
+            s.clips.iter().filter_map(move |e| {
+                let now = now?.on_spot(e.now?).clip;
+                let was = e.was.zip(was).map(|(spot, was)| was.on_spot(spot).clip);
+                Some(EditedClip {
+                    held: s.held,
+                    was: was.or_else(|| clip(self.before, now.id)),
+                    now,
+                })
+            })
+        })
+    }
 }

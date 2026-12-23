@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use vidcut_project::model::{MediaId, SheetId, Timed, TimelineId};
 
-use vidcut_project::edited;
+use vidcut_project::edited::{self, Edits};
 use vidcut_project::lookup;
 use vidcut_project::model::{
     Clip, ClipAt, ClipId, Clips, ColorGroupId, Copied, CueId, Draft, Edited, Grab, Grade, MarkerId,
@@ -226,36 +226,36 @@ fn sheet(
 }
 
 pub(crate) fn check_after_edit(
-    before: &Project,
-    after: &Project,
+    edits: Edits<'_>,
     sheet_id: &SheetId,
     diff: &vidcut_commands::project_diff::ProjectDiff,
     method: &str,
 ) -> vidcut_base::Result<()> {
-    let problems = after_edit(before, sheet_id, after, diff);
+    let problems = after_edit(edits, sheet_id, diff);
     if !problems.is_empty() {
         return Err(vidcut_base::Error::internal(format!(
             "{method} would break project invariants (a vidcut bug): {}",
             problems.join("; ")
         )));
     }
-    crate::ops::position_lock::check(before, sheet_id, after, diff)
+    crate::ops::position_lock::check(edits.before, sheet_id, edits.after, diff)
 }
 
 pub fn after_edit(
-    before: &Project,
+    edits: Edits<'_>,
     sheet_id: &SheetId,
-    p: &Project,
     diff: &vidcut_commands::project_diff::ProjectDiff,
 ) -> Vec<String> {
-    if !(!diff.ground_changed && edits_fit(before, sheet_id, p)) {
+    let p = edits.after;
+    if !(!diff.ground_changed && edits_fit(edits, sheet_id)) {
         return violations(p, sheet_id);
     }
     debug_assert_eq!(violations(p, sheet_id), Vec::<String>::new());
     Vec::new()
 }
 
-fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
+fn edits_fit(edits: Edits<'_>, sheet_id: &SheetId) -> bool {
+    let (before, p) = (edits.before, edits.after);
     let mut v = Vec::new();
     let known = whole(p, &mut v);
     heads(p, sheet_id, &mut v);
@@ -269,14 +269,15 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
     let places: HashMap<TrackId, usize> = (p.tracks(sheet_id).iter().enumerate())
         .map(|(i, t)| (t.id, i))
         .collect();
-    let edited = p.tracks(sheet_id).edited(was.tracks);
+    let edited = edits.on(of);
+    let old_clip = |e: &Edited| e.was.map(|s| was.tracks.on_spot(s).clip);
     let names_of = |c: &'_ Clip, id: MarkerId| c.markers.iter().any(|k| k.id == id);
     let mut names = Names::besides(&known.markers);
-    let named = |e: &Edited<'_>| {
-        let Some(now) = e.now.map(|x| x.clip.clip) else {
+    let named = |e: &Edited| {
+        let Some(now) = e.now.map(|s| p.tracks(sheet_id).on_spot(s).clip) else {
             return false;
         };
-        let was = e.was.map(|x| x.clip.clip);
+        let was = old_clip(e);
         let marked = |was: &Clip| now.markers.iter().any(|k| !names_of(was, k.id));
         was.is_none_or(|was| was.id != now.id || marked(was))
     };
@@ -291,7 +292,8 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
         let Some(now) = e.now else {
             continue;
         };
-        let c = now.clip;
+        let c = p.tracks(sheet_id).on_spot(now);
+        let was = old_clip(e);
         let Some((i, row, at)) = places.get(&now.track).and_then(|&i| {
             let row = p.tracks(sheet_id).at(i).row(now.layer)?;
             Some((i, row, row.position_of(c)?))
@@ -308,20 +310,11 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
             return false;
         }
         names.clip(&c, &mut v);
-        let old = e.was.map_or(&[][..], |was| &was.clip.clip.markers);
+        let old = was.map_or(&[][..], |was| &was.markers);
         let new = (c.markers.iter()).filter(|k| !old.iter().any(|o| o.id == k.id));
         new_markers.extend(new.map(|k| k.id));
-        clip(
-            p,
-            sheet_id,
-            (i, c),
-            e.was.map(|was| was.clip.clip),
-            &known,
-            &mut v,
-        );
-        let held: Vec<TimelineId> = e
-            .was
-            .map_or(Vec::new(), |was| was.clip.compound_refs().collect());
+        clip(p, sheet_id, (i, c), was, &known, &mut v);
+        let held: Vec<TimelineId> = was.map_or(Vec::new(), |was| was.compound_refs().collect());
         if c.compound_refs().any(|id| !held.contains(&id)) || !v.is_empty() {
             return false;
         }
