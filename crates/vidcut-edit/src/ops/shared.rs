@@ -171,6 +171,7 @@ fn in_group(p: &Project, n: u64) -> bool {
 
 pub fn after_edit(edited: &mut EditedClips<'_>, p: &mut Project) {
     if edited.before.shared_nodes != p.shared_nodes || edited_stale(edited.now(p)) {
+        edited.let_go();
         synced(p);
     }
 }

@@ -789,6 +789,9 @@ fn kept_slice<T: PartialEq>(a: &[T], b: &[T]) -> bool {
 }
 
 fn timeline_own_same(before: &Project, after: &Project) -> bool {
+    if SharedVec::ptr_eq(&before.timelines, &after.timelines) {
+        return true;
+    }
     let own = |p: &Project| -> Vec<(TimelineId, Option<Canvas>, Rational, bool)> {
         p.timelines
             .iter()
@@ -798,11 +801,22 @@ fn timeline_own_same(before: &Project, after: &Project) -> bool {
     own(before) == own(after)
 }
 
-fn sheets_same(before: &Project, after: &Project) -> bool {
-    before.timelines == after.timelines && before.compounds == after.compounds
+fn sheets_shared(before: &Project, after: &Project) -> bool {
+    SharedVec::ptr_eq(&before.timelines, &after.timelines)
+        && SharedVec::ptr_eq(&before.compounds, &after.compounds)
+}
+
+fn contents_kept(was: Contents<'_>, now: Contents<'_>) -> bool {
+    now.tracks.same(was.tracks)
+        && now.marks == was.marks
+        && kept_slice(now.markers, was.markers)
+        && kept_slice(now.subtitles, was.subtitles)
 }
 
 fn held_lengths_same(before: &Project, after: &Project) -> bool {
+    if sheets_shared(before, after) && before.draft.tracks.same(&after.draft.tracks) {
+        return true;
+    }
     let lengths = |p: &Project| -> Vec<(TimelineId, Rational, i64, bool)> {
         let held: HashSet<TimelineId> = edited::tracks(p)
             .flat_map(|(_, t)| t.compounds_held())
@@ -818,24 +832,21 @@ fn held_lengths_same(before: &Project, after: &Project) -> bool {
             .map(|t| (t.id, t.sheet.fps, ends[&t.id].0, false));
         c.chain(t).filter(|(id, ..)| held.contains(id)).collect()
     };
-    lengths(before) == lengths(after) || sheets_same(before, after)
+    lengths(before) == lengths(after)
 }
 
 fn closed_kept(before: &Project, after: &Project, sheet_id: &SheetId) -> bool {
+    if sheets_shared(before, after)
+        && contents_kept(before.draft.contents(), after.draft.contents())
+    {
+        return true;
+    }
     let open = sheet_id.of();
     let was: HashMap<Option<Of>, Contents<'_>> =
         edited::contents(before).map(|(_, of, s)| (of, s)).collect();
-    let kept = edited::contents(after)
+    edited::contents(after)
         .filter(|(_, of, _)| *of != open)
-        .all(|(_, of, s)| {
-            was.get(&of).is_some_and(|w| {
-                s.tracks.same(w.tracks)
-                    && s.marks == w.marks
-                    && kept_slice(s.markers, w.markers)
-                    && kept_slice(s.subtitles, w.subtitles)
-            })
-        });
-    kept || sheets_same(before, after) && before.draft == after.draft
+        .all(|(_, of, s)| was.get(&of).is_some_and(|w| contents_kept(*w, s)))
 }
 
 #[allow(clippy::too_many_arguments)]

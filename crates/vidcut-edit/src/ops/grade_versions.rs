@@ -903,6 +903,7 @@ pub fn linked(edited: &mut EditedClips<'_>, p: &mut Project) {
     if p.media.same(&before.media) && !edited.now(p).clips().any(|e| remote(&e)) {
         return;
     }
+    edited.let_go();
     let mut old: HashMap<ClipId, (VersionKey, &Clip, Rational)> = HashMap::new();
     for (tracks, fps) in before.sets() {
         for c in tracks.every_clip() {
