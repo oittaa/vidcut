@@ -110,16 +110,15 @@ impl From<ClipAt> for RowAt {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Spot {
     pub no: ClipNo,
     pub track: TrackId,
     pub layer: usize,
-    pub at: usize,
     pub start: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Edited {
     pub was: Option<Spot>,
     pub now: Option<Spot>,
@@ -742,13 +741,10 @@ impl Tracks {
 
     fn on_row<'a>(&'a self, no: ClipNo, rows: &HashMap<RowNo, &Order>) -> Option<OnRow<'a>> {
         let (clip, row) = self.table.held_by(no)?;
-        let clips = Clips::of(&self.table, rows.get(&row)?);
-        let at = clips.place_of(no)?;
-        let start = clips.placed_at(at)?.start;
+        let start = Clips::of(&self.table, rows.get(&row)?).start_of(no)?;
         Some(OnRow {
             clip: Timed { start, clip },
             row,
-            at,
         })
     }
 
@@ -781,7 +777,6 @@ impl Tracks {
                 no,
                 track,
                 layer,
-                at: x.at,
                 start: x.clip.start,
             })
         };
@@ -823,33 +818,27 @@ impl Tracks {
             now: None,
             same_clip: false,
         }));
-        let old_orders = was.rows();
         for order in self.heads.iter().flat_map(orders) {
-            let (named, old) = (rows[&order.row], old_rows.get(&order.row));
-            let (Some(&old), Some(old_order)) = (old, old_orders.get(&order.row)) else {
+            let (now, was_named) = (rows[&order.row], old_rows.get(&order.row));
+            let Some(&named) = was_named.filter(|&&named| named != now) else {
                 continue;
             };
-            if old == named {
-                continue;
-            }
-            let before = Clips::of(&was.table, old_order);
-            for (at, c) in order.all().enumerate() {
-                if touched.contains(&c.no) {
-                    continue;
-                }
-                let on = |(track, layer), at| Spot {
-                    no: c.no,
-                    track,
-                    layer,
-                    at,
-                    start: c.start,
+            let kept = order.all().filter(|c| !touched.contains(&c.no));
+            out.extend(kept.map(|c| {
+                let on = |(track, layer)| {
+                    Some(Spot {
+                        no: c.no,
+                        track,
+                        layer,
+                        start: c.start,
+                    })
                 };
-                out.push(Edited {
-                    was: before.place_of(c.no).map(|at| on(old, at)),
-                    now: Some(on(named, at)),
+                Edited {
+                    was: on(named),
+                    now: on(now),
                     same_clip: true,
-                });
-            }
+                }
+            }));
         }
         out
     }

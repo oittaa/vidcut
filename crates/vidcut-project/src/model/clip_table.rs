@@ -23,7 +23,6 @@ pub struct RowNo(u32);
 pub struct OnRow<'a> {
     pub clip: Timed<&'a Clip>,
     pub row: RowNo,
-    pub at: usize,
 }
 
 #[derive(Debug, Clone, Copy)]

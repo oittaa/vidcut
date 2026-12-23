@@ -194,8 +194,7 @@ pub(crate) fn shift_after(
 
 pub fn settle(p: &mut Project, sheet_id: &SheetId) {
     let settled = |t: TrackView<'_>| {
-        (t.rows().skip(1))
-            .all(|row| t.kind == TrackKind::Audio && !row.is_empty() && row.are_apart())
+        (t.over()).all(|row| t.kind == TrackKind::Audio && !row.is_empty() && row.are_apart())
     };
     for ti in 0..p.tracks(sheet_id).len() {
         if settled(p.tracks(sheet_id).at(ti)) {
