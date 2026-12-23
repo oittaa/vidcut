@@ -937,6 +937,7 @@ impl Live {
         {
             vidcut_edit::ops::timelines::open_id(&mut snapshot, tid)?;
         }
+        let snapshot = Arc::unwrap_or_clone(vidcut_edit::editor::finished(snapshot.into()));
         let on_same = p.compound_path.is_empty() && p.open_id() == snapshot.open_id();
         let playhead = on_same.then(|| self.playback.position(TIMELINE));
         let resolved = snapshot

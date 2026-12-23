@@ -405,11 +405,10 @@ impl Live {
         heard
     }
 
-    pub(super) fn make_masks(&mut self, p: &mut Project, sheet_id: &SheetId) {
+    pub(super) fn make_masks(&mut self, p: &Project, sheet_id: &SheetId) {
         if !vidcut_edit::editor::masked(p, sheet_id) {
             return;
         }
-        vidcut_edit::editor::masks_refreshed(p, sheet_id);
         if self.media_facts.masks_making() {
             return;
         }
@@ -579,7 +578,7 @@ impl Live {
         }
         let mut p = self.project.project()?.clone();
         let sheet_id = &p.open_sheet();
-        self.make_masks(&mut p, sheet_id);
+        self.make_masks(&p, sheet_id);
         vidcut_edit::editor::masks_made_only(&mut p, &vidcut_render::has_stored_mask);
         self.dirty |= self
             .playback

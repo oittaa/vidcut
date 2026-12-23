@@ -150,7 +150,7 @@ fn stash(p: &mut Project, sheet_id: &SheetId, id: ClipId, v: &mut GradeVersions)
         false => v.local[v.current - 1].grade = live,
         true => {
             let (m, fps) = (source(p, sheet_id, id)?, p.fps());
-            if *shared_grade(p, m, v.current - 1) != live {
+            if !alike((*shared_grade(p, m, v.current - 1)).as_ref(), live.as_ref()) {
                 share(&mut p.media[m].remote_versions[v.current - 1], live, fps);
             }
         }
@@ -826,7 +826,7 @@ pub fn imported(
         let r = m.remote_versions.get(v.current.wrapping_sub(1))?;
         Some(shown(p, m, r, p.fps()))
     });
-    if !v.remote || shared.is_some_and(|g| (*g).as_ref() == own) {
+    if !v.remote || shared.is_some_and(|g| alike((*g).as_ref(), own)) {
         return v;
     }
     let name = fresh_name(v.local.iter());
@@ -862,13 +862,26 @@ pub(crate) fn stores_filled(p: &mut Project) {
 
 fn same(p: &Project, (a, from): (&Clip, Rational), (b, to): (&Clip, Rational)) -> bool {
     match from == to {
-        true => live(a) == live(b),
+        true => alike(live(a), live(b)),
         false => {
             let file = vidcut_project::conform::file_of(p, b);
             let was = live(a).map(|g| Copied::new(g.clone(), from));
-            was.as_ref().map(|g| g.at(to, file)).as_deref() == live(b)
+            alike(was.as_ref().map(|g| g.at(to, file)).as_deref(), live(b))
         }
     }
+}
+
+fn alike(a: Option<&Grade>, b: Option<&Grade>) -> bool {
+    let unnamed = |g: &Grade| {
+        let mut g = g.clone();
+        g.visit_nodes_mut(&mut |d| {
+            let maps = d.magic_mask.iter_mut().flat_map(|m| &mut m.maps);
+            maps.for_each(|m| m.name.clear());
+        });
+        g
+    };
+    let masked = || a.zip(b).filter(|(a, b)| a.is_masked() && b.is_masked());
+    a == b || masked().is_some_and(|(a, b)| unnamed(a) == unnamed(b))
 }
 
 fn live(c: &Clip) -> Option<&Grade> {
@@ -917,7 +930,7 @@ pub fn linked(before: &Project, p: &mut Project) {
             && let Some(v) = p.media[i].remote_versions.get(n - 1)
         {
             let fps = g.fps();
-            if *shown(p, &p.media[i], v, fps) != *g.raw() {
+            if !alike((*shown(p, &p.media[i], v, fps)).as_ref(), g.raw().as_ref()) {
                 share(&mut p.media[i].remote_versions[n - 1], g.raw().clone(), fps);
             }
         }
@@ -938,7 +951,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     let want = |c: &Clip, fps: Rational| -> Option<&Option<Grade>> {
         let (m, n) = key(c)?;
         let (_, _, g) = (store.get(&m)?.iter()).find(|(k, r, _)| (*k, *r) == (n, fps))?;
-        (live(c) != g.as_ref()).then_some(g)
+        (!alike(live(c), g.as_ref())).then_some(g)
     };
     p.change_clips(
         |c, fps| want(c, fps).is_some(),
@@ -968,7 +981,7 @@ pub(crate) fn problem(
                 m.remote_versions.len()
             ));
         };
-        if (*shown(p, m, r, fps)).as_ref() != live(c) {
+        if !alike((*shown(p, m, r, fps)).as_ref(), live(c)) {
             return Some(format!(
                 "its grade is not the grade of remote version {}",
                 v.current

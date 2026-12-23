@@ -1,6 +1,6 @@
 mod change;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::ByBytes;
@@ -138,13 +138,13 @@ pub struct History {
 
 impl History {
     pub fn of(mut tree: Tree<Shared<Entry>>) -> Self {
-        let mut redo = tree.line.split_off(tree.done.min(tree.line.len()));
+        let mut redo = tree.line.split_off(tree.done);
         redo.reverse();
         Self {
-            undo: tree.line,
+            undo: tree.line.split_off(0),
             redo,
-            branches: tree.branches,
-            marks: tree.marks,
+            branches: tree.branches.into_vec(),
+            marks: tree.marks.into_vec(),
         }
     }
 }
@@ -179,7 +179,7 @@ impl Moved {
 
 #[derive(Debug, Clone)]
 pub struct WriteSlice {
-    pub project: Project,
+    pub project: Arc<Project>,
     pub diff: Option<crate::project_diff::ProjectDiff>,
     pub moves: Vec<Moved>,
     pub generation: u64,

@@ -186,7 +186,7 @@ pub(crate) enum FailedJob {
 pub(in crate::live) struct HistoryPreviewWork {
     pub(in crate::live) store: vidcut_storage::Store,
     pub(in crate::live) saving: vidcut_storage::live_file::Saving,
-    pub(in crate::live) project: Project,
+    pub(in crate::live) project: Arc<Project>,
     pub(in crate::live) at: PreviewAt,
     pub(in crate::live) rev: u64,
     pub(in crate::live) past: vidcut_edit::past::Past,

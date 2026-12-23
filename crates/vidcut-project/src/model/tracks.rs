@@ -752,6 +752,14 @@ impl Tracks {
         rows.collect()
     }
 
+    pub fn masked(&self) -> Vec<ClipAt> {
+        self.places(self.table.masked())
+    }
+
+    pub fn playing(&self) -> impl Iterator<Item = &Clip> {
+        self.table.playing()
+    }
+
     pub fn may_be_masked(&self) -> bool {
         self.table.may_be_masked()
     }

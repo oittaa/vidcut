@@ -44,6 +44,7 @@ pub mod motion;
 pub mod nesting;
 pub mod noise_reduction;
 pub mod pace;
+pub mod pages;
 pub mod patch;
 pub mod place;
 pub mod playback;
