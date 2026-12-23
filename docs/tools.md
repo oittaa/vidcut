@@ -75,7 +75,7 @@ cargo run --release -p vidcut --example gui_speed -- edits
 - It prints the time of each, in milliseconds.
 - "Shown" is the time until the window gets the new project. "Undo" is the same for the undo.
 - "Answers" is the time until the app answers the next question.
-- "Saved" is the time until the project file has the edit.
+- "Saved" is the time until the app says that the project file has the edit.
 
 To see what a long undo history changes, add `history`. This opens no window either:
 

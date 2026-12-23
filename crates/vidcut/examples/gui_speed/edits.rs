@@ -1,16 +1,15 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
-use vidcut_bridge::{Bridge, Card};
+use vidcut_bridge::{Bridge, Card, Origin};
 use vidcut_commands::Envelope;
 use vidcut_engine::live;
 use vidcut_media::card::device;
 use vidcut_project::model::{Clip, ClipId, Project, Timed, TrackView};
-use vidcut_storage::Store;
 
 const STEP: i64 = 12;
 const EDITS: usize = 70;
@@ -18,7 +17,6 @@ const EDITS: usize = 70;
 pub(crate) struct Open {
     pub live: Bridge,
     news: Receiver<()>,
-    store: Store,
 }
 
 impl Open {
@@ -42,12 +40,19 @@ impl Open {
         while live.snapshot().project().is_none() {
             news.recv_timeout(super::PATIENCE)?;
         }
-        let store = Store::open(project).map_err(|e| anyhow!(e.message))?;
-        Ok(Self { live, news, store })
+        Ok(Self { live, news })
     }
 
     fn rev(&self) -> u64 {
         self.live.snapshot().project().map_or(0, |p| p.rev)
+    }
+
+    fn wait(&self, method: &str, was: u64) -> Result<Instant> {
+        while self.rev() == was {
+            let seen = self.news.recv_timeout(super::PATIENCE);
+            seen.with_context(|| format!("{method}: vidcut does not answer"))?;
+        }
+        Ok(Instant::now())
     }
 
     pub(crate) fn show(&self, method: &str, params: &Value) -> Result<Instant> {
@@ -55,23 +60,33 @@ impl Open {
         let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
         let (was, sent) = (self.rev(), Instant::now());
         self.live.send(Envelope::new(request));
-        while self.rev() == was {
-            let seen = self.news.recv_timeout(super::PATIENCE);
-            seen.with_context(|| format!("{method}: vidcut does not answer"))?;
-        }
+        self.wait(method, was)?;
         Ok(sent)
     }
 
     pub(crate) fn apply(&self, method: &str, params: &Value) -> Result<[f64; 3]> {
-        let sent = self.show(method, params)?;
-        let shown = ms(sent);
+        while self.news.try_recv().is_ok() {}
+        let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
+        let (was, live) = (self.rev(), self.live.clone());
+        let (tell, told) = channel();
+        std::thread::spawn(move || {
+            let sent = Instant::now();
+            let edit = live.call(Envelope::new(request), Origin::Ipc, None, &mut |_| true);
+            let _ = tell.send((sent, Instant::now(), edit));
+        });
+        let shown = self.wait(method, was);
         super::call(&*self.live, "bins.list", json!({}))?;
-        let answers = ms(sent);
-        let now = self.rev();
-        while self.store.rev().map_err(|e| anyhow!(e.message))? < now {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        Ok([shown, answers, ms(sent)])
+        let answers = Instant::now();
+        let (sent, saved, edit) = told
+            .recv_timeout(super::PATIENCE)
+            .with_context(|| format!("{method}: vidcut does not say that the edit is saved"))?;
+        let edit = edit.map_err(|e| anyhow!("{method}: {}", e.message))?;
+        anyhow::ensure!(
+            edit.saved != Some(false),
+            "{method}: {}",
+            edit.warnings.join("; ")
+        );
+        Ok([shown?, answers, saved].map(|at| (at - sent).as_secs_f64() * 1000.0))
     }
 
     pub(crate) fn close(self) {
