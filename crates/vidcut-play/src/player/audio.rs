@@ -104,6 +104,7 @@ struct Producer {
     metering: Option<Arc<Metering>>,
     fresh: bool,
     metered: Arc<[MeteredBus]>,
+    listed: bool,
 }
 
 pub(crate) fn run(shared: Arc<Shared>) {
@@ -136,6 +137,7 @@ pub(crate) fn run(shared: Arc<Shared>) {
         metering: None,
         fresh: false,
         metered: Arc::default(),
+        listed: false,
         sound,
         shared,
     };
@@ -192,10 +194,11 @@ impl Producer {
         }
         self.metered = metered.into();
         self.mix.add_tracks(&tracks);
-        self.list_buses();
+        self.listed = false;
     }
 
-    fn list_buses(&self) {
+    fn list_buses(&mut self) {
+        self.listed = true;
         if let Some(metering) = &self.metering
             && !self.sound.plan.buses.is_empty()
         {
@@ -214,7 +217,7 @@ impl Producer {
         self.forget_unheard();
         self.metering = shown;
         self.fresh = true;
-        self.list_buses();
+        self.listed = false;
     }
 
     fn forget_unheard(&mut self) {
@@ -275,6 +278,9 @@ impl Producer {
         self.follow_metering();
         self.follow(snap);
         let current = snap.plan_gen == self.plan_gen;
+        if current && !self.listed {
+            self.list_buses();
+        }
         self.muted = snap.muted;
         let shuttle_changed = self.shuttle_audio != snap.shuttle_audio;
         if shuttle_changed {

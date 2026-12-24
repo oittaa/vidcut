@@ -422,6 +422,8 @@
   - vidcut: a play never waits for the meters. When they fall behind at a fast shuttle speed, some sound is not measured. M and Short then start again, as at a new play.
     - Start, Pause and Reset act on the sound that is heard at that moment, also when the meters are behind.
   - vidcut: `loudness.get` lists the buses as they are now, also while the play is stopped.
+    - Another timeline or a compound clip that only shows changes no values. A bus loses its values at Reset, and when a play measures a timeline without it.
+    - A bus with another format is another bus here.
   - vidcut does not have the standards of the options menu, Lock Metering to Transport and the curves of the Loudness History on the timeline (pp. 4055–4058).
 - **Target Loudness Level** (pp. 4055, 4060):
   - It is the loudness that the meter shows as 0 LU. A new project has −23 LUFS (p. 4055).

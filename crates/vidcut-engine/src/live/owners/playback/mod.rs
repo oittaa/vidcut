@@ -551,7 +551,7 @@ impl PlaybackOwner {
             |p| {
                 let meters = p.loudness().meters().lock();
                 let meters = meters.unwrap_or_else(|e| e.into_inner());
-                (meters.running(), meters.readings())
+                (meters.running, meters.buses.clone())
             },
         )
     }

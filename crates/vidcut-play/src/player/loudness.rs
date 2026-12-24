@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::clock::Heard;
 use super::lock;
 use super::ring::Ring;
-use vidcut_project::loudness::MeteredBus;
+use vidcut_project::loudness::{BusMeters, BusReadings, MeteredBus};
 use vidcut_project::playback::LoudnessMeters;
 use vidcut_system::threads::{self, Work};
 
@@ -109,8 +109,8 @@ impl Waiting {
 
 #[derive(Default)]
 struct Inner {
-    meters: LoudnessMeters,
-    measuring: Mutex<()>,
+    readings: LoudnessMeters,
+    meters: Mutex<BusMeters>,
     waiting: Mutex<Waiting>,
     changed: Condvar,
 }
@@ -125,7 +125,7 @@ impl Inner {
     }
 
     fn measure_next(&self) -> bool {
-        let _measuring = lock(&self.measuring);
+        let mut meters = lock(&self.meters);
         let step = {
             let mut waiting = lock(&self.waiting);
             if !waiting.steps.front().is_some_and(Step::due) {
@@ -135,19 +135,17 @@ impl Inner {
             waiting.samples -= step.as_ref().map_or(0, Step::samples);
             step
         };
-        let mut meters = lock(&self.meters);
         match &step {
             Some(Step::Sound(piece)) => {
-                meters.fit(piece.list.rate, &piece.list.buses);
-                if piece.cut {
-                    meters.cut();
-                }
-                meters.push(&piece.sounds);
+                meters.list(piece.list.rate, &piece.list.buses);
+                meters.measure(piece.cut, &piece.sounds);
             }
-            Some(Step::Buses(list)) => meters.fit(list.rate, &list.buses),
+            Some(Step::Buses(list)) => meters.list(list.rate, &list.buses),
             Some(Step::Running(on)) => meters.gather(*on),
             None => {}
         }
+        let mut buses = meters.readings();
+        std::mem::swap(&mut lock(&self.readings).buses, &mut buses);
         true
     }
 
@@ -189,11 +187,11 @@ pub struct Metering {
 
 impl Metering {
     pub fn meters(&self) -> &LoudnessMeters {
-        &self.inner.meters
+        &self.inner.readings
     }
 
     pub fn set_running(&self, on: bool) {
-        lock(&self.inner.meters).set_running(on);
+        lock(&self.inner.readings).running = on;
         let mut waiting = lock(&self.inner.waiting);
         let steps = &mut waiting.steps;
         let at = (steps.iter().position(|step| !step.begun())).unwrap_or(steps.len());
@@ -204,9 +202,13 @@ impl Metering {
 
     pub fn reset(&self) {
         self.inner.forget_begun();
-        let _measuring = lock(&self.inner.measuring);
+        let mut meters = lock(&self.inner.meters);
         self.inner.forget_begun();
-        lock(&self.inner.meters).reset();
+        meters.reset();
+        *lock(&self.inner.readings) = BusReadings {
+            running: false,
+            buses: meters.readings(),
+        };
     }
 
     pub(crate) fn start(&self) {
