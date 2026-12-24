@@ -32,9 +32,7 @@ pub fn loudness_weights(format: Option<TrackFormat>, channels: u16) -> Vec<f64> 
     let side = ffi::AV_CH_SIDE_LEFT | ffi::AV_CH_SIDE_RIGHT;
     let back = ffi::AV_CH_BACK_LEFT | ffi::AV_CH_BACK_RIGHT;
     let surround = if mask & side != 0 { side } else { side | back };
-    let weights: Vec<f64> = (0..64)
-        .map(|b| 1u64 << b)
-        .filter(|bit| mask & bit != 0)
+    let weights: Vec<f64> = (bits(mask).into_iter())
         .map(|bit| match bit {
             _ if bit & lfe != 0 => 0.0,
             _ if bit & surround != 0 => SURROUND,
@@ -64,13 +62,34 @@ pub fn channel_layout(channels: u16) -> ffmpeg::ChannelLayout {
     layout_of(mask)
 }
 
-pub fn layout_of(mask: u64) -> ffmpeg::ChannelLayout {
+fn layout_of(mask: u64) -> ffmpeg::ChannelLayout {
     // SAFETY: the layout is a plain struct that `av_channel_layout_from_mask` fills.
     unsafe {
         let mut layout: ffi::AVChannelLayout = std::mem::zeroed();
         ffi::av_channel_layout_from_mask(&mut layout, mask);
         layout.into()
     }
+}
+
+pub fn layout_in_order(speakers: &[u64]) -> ffmpeg::ChannelLayout {
+    if speakers.is_sorted() {
+        return layout_of(speakers.iter().fold(0, |m, s| m | s));
+    }
+    let names: Vec<String> = speakers.iter().map(|&s| speaker_names(s)).collect();
+    let names = std::ffi::CString::new(names.join("+")).unwrap_or_default();
+    // SAFETY: the layout is a plain struct that `av_channel_layout_from_string` fills.
+    unsafe {
+        let mut layout: ffi::AVChannelLayout = std::mem::zeroed();
+        ffi::av_channel_layout_from_string(&mut layout, names.as_ptr());
+        layout.into()
+    }
+}
+
+pub fn bits(mask: u64) -> Vec<u64> {
+    (0..64)
+        .map(|b| 1u64 << b)
+        .filter(|bit| mask & bit != 0)
+        .collect()
 }
 
 pub fn track_mask(format: Option<TrackFormat>, channels: u16) -> u64 {
@@ -330,13 +349,7 @@ pub fn speakers(format: TrackFormat) -> Vec<u64> {
         TrackFormat::SevenFilm => vec![l, c, r, sl, sr, bl, br],
         TrackFormat::SevenOne => vec![l, r, c, lfe, sl, sr, bl, br],
         TrackFormat::SevenOneFilm => vec![l, c, r, sl, sr, bl, br, lfe],
-        TrackFormat::Adaptive(n) => {
-            let mask = channel_layout(u16::from(n)).bits();
-            (0..64)
-                .map(|b| 1u64 << b)
-                .filter(|bit| mask & bit != 0)
-                .collect()
-        }
+        TrackFormat::Adaptive(n) => bits(channel_layout(u16::from(n)).bits()),
     }
 }
 

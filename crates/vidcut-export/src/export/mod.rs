@@ -1757,7 +1757,7 @@ struct AudioOut {
     encoder: encoder::Audio,
     spec: AudioEncoder,
     track: u64,
-    layout: u64,
+    speakers: Vec<u64>,
     stream: usize,
     stream_tb: ffmpeg::Rational,
     frame_size: usize,
@@ -1765,31 +1765,26 @@ struct AudioOut {
     sent: i64,
 }
 
-fn widen(samples: &[f32], from: u64, to: u64) -> Vec<f32> {
-    let (ins, outs) = (from.count_ones() as usize, to.count_ones() as usize);
-    let slots: Vec<usize> = ((0..64).map(|b| 1u64 << b))
-        .filter(|s| from & s != 0)
-        .map(|s| (to & (s - 1)).count_ones() as usize)
+fn arranged(samples: &[f32], from: u64, to: &[u64]) -> Vec<f32> {
+    let slots: Vec<Option<usize>> = (to.iter())
+        .map(|s| (from & s != 0).then(|| (from & (s - 1)).count_ones() as usize))
         .collect();
-    let mut out = vec![0.0; samples.len() / ins * outs];
-    for (frame, into) in samples.chunks_exact(ins).zip(out.chunks_exact_mut(outs)) {
-        for (s, &k) in frame.iter().zip(&slots) {
-            into[k] = *s;
-        }
-    }
-    out
+    (samples.chunks_exact(from.count_ones() as usize))
+        .flat_map(|frame| slots.iter().map(move |k| k.map_or(0.0, |k| frame[k])))
+        .collect()
 }
 
 impl AudioOut {
     fn widened(&self) -> Option<String> {
         use vidcut_media::sound::{layout_name, speaker_names};
-        (self.layout != self.track).then(|| {
+        let written = self.speakers.iter().fold(0, |m, s| m | s);
+        (written != self.track).then(|| {
             format!(
                 "{} takes no {}: writes {} with {} silent",
                 self.spec.name,
                 layout_name(self.track),
-                layout_name(self.layout),
-                speaker_names(self.layout & !self.track),
+                layout_name(written),
+                speaker_names(written & !self.track),
             )
         })
     }
@@ -1797,16 +1792,12 @@ impl AudioOut {
     fn frame(&self, samples: &[f32]) -> frame::Audio {
         use format::Sample;
         use format::sample::Type::{Packed, Planar};
-        let widened;
-        let (samples, ch) = match self.layout == self.track {
-            true => (samples, usize::from(self.spec.channels)),
-            false => {
-                widened = widen(samples, self.track, self.layout);
-                (&widened[..], self.layout.count_ones() as usize)
-            }
-        };
+        let arranged = (self.speakers != vidcut_media::sound::bits(self.track))
+            .then(|| arranged(samples, self.track, &self.speakers));
+        let samples = arranged.as_deref().unwrap_or(samples);
+        let ch = self.speakers.len();
         let n = samples.len() / ch;
-        let layout = vidcut_media::sound::layout_of(self.layout);
+        let layout = vidcut_media::sound::layout_in_order(&self.speakers);
         let mut f = frame::Audio::new(self.spec.sample, n, layout);
         f.set_rate(self.spec.rate);
         match self.spec.sample {
@@ -2324,8 +2315,8 @@ fn encode(
                         plan.sample_rate, spec.rate
                     )));
                 }
-                let rate = plan.sample_rate;
-                let out = open_audio(spec, plan, bus, &mut octx, global_header, first + k, rate)?;
+                let into = settings.container;
+                let out = open_audio(spec, plan, bus, &mut octx, global_header, first + k, into)?;
                 outs.push(out);
             }
             let heard: Vec<(usize, u16)> = (tracks.iter().zip(&outs))
@@ -2374,7 +2365,7 @@ fn encode(
                         .map_or_else(String::new, |id| id.to_string()),
                     encoder: o.spec.name.clone(),
                     rate: o.spec.rate,
-                    channels: o.layout.count_ones() as u16,
+                    channels: o.speakers.len() as u16,
                     bitrate: o.spec.bitrate,
                     loudness,
                     widened: o.widened(),
@@ -2790,7 +2781,7 @@ fn open_audio(
     octx: &mut format::context::Output,
     global_header: bool,
     stream: usize,
-    rate: u32,
+    container: Container,
 ) -> Result<AudioOut> {
     let codec = encoder::find_by_name(&spec.name)
         .ok_or_else(|| Error::Invalid(format!("no {}", spec.name)))?;
@@ -2800,9 +2791,9 @@ fn open_audio(
         .ctx(|| format!("creating {}", spec.name))?;
     let format = plan.buses.get(bus).map(|b| b.format);
     let track = vidcut_media::sound::track_mask(format, spec.channels);
-    let layout = encode::written_layout(&spec.name, track);
+    let speakers = encode::written_speakers(&spec.name, container, format, spec.channels);
     ctx.set_rate(spec.rate as i32);
-    ctx.set_channel_layout(vidcut_media::sound::layout_of(layout));
+    ctx.set_channel_layout(vidcut_media::sound::layout_in_order(&speakers));
     ctx.set_format(spec.sample);
     ctx.set_time_base(ffmpeg::Rational(1, spec.rate as i32));
     if let Some(b) = spec.bitrate {
@@ -2819,13 +2810,9 @@ fn open_audio(
     if global_header {
         ctx.set_flags(ffmpeg::codec::Flags::GLOBAL_HEADER);
     }
-    let encoder = ctx.open_as(codec).ctx(|| {
-        format!(
-            "opening {} with {} channels",
-            spec.name,
-            layout.count_ones()
-        )
-    })?;
+    let encoder = ctx
+        .open_as(codec)
+        .ctx(|| format!("opening {} with {} channels", spec.name, speakers.len()))?;
     let mut ost = octx
         .add_stream(codec)
         .ctx(|| "adding audio stream".into())?;
@@ -2839,9 +2826,9 @@ fn open_audio(
         encoder,
         spec,
         track,
-        layout,
+        speakers,
         stream,
-        stream_tb: ffmpeg::Rational(1, rate as i32),
+        stream_tb: ffmpeg::Rational(1, plan.sample_rate as i32),
         frame_size,
         fifo: Vec::new(),
         sent: 0,
@@ -3063,8 +3050,8 @@ fn open_more(
     if let Some(a) = &t.settings.audio {
         for (k, &(bus, channels, _)) in output_tracks(plan, a)?.iter().enumerate() {
             let spec = encode::resolve_audio(a, plan.sample_rate, channels)?;
-            let rate = plan.sample_rate;
-            let out = open_audio(spec, plan, bus, &mut octx, global_header, 1 + k, rate)?;
+            let into = t.settings.container;
+            let out = open_audio(spec, plan, bus, &mut octx, global_header, 1 + k, into)?;
             audio.push(out);
         }
     }

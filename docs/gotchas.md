@@ -125,6 +125,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
 - **FFmpeg's default layout of a channel count is not the layout of the bus formats** (9.0, `av_channel_layout_default`).
   - 3 channels give 2.1, 4 give 4.0, and 7 give 6.1. LRC, Quad and 7.0 have other speakers.
   - Thus an Output Track with all the channels of its bus takes the bus's speakers (`track_mask`).
+  - FFmpeg's native layouts have one fixed order. `layout_in_order` gives a custom layout to a bus with another order, such as LCR.
 - **libopus refuses a layout outside the Vorbis order** (9.0, mapping family 1).
   - It takes mono, stereo, 3.0, quad, 5.0, 5.1, 6.1 and 7.1. It refuses 2.1, 4.0, 5.0(side), 5.1(side) and 7.0.
   - Thus `speakers` puts the surrounds of 5.0 and 5.1 at back left and back right.

@@ -276,7 +276,10 @@ The Audio page follows the Fairlight page of the manual.
   - Left out, the `channels` of a track are the channels of its bus.
   - The channels of an Output Track are in the order of the name of its bus.
     - In a QuickTime file, LCR has the layout FL+FC+FR, and LCRS has FL+FC+FR+BC. LRC, LRCS and Quad have no layout.
-  - vidcut: an Output Track with all the channels of its bus takes the layout of the bus's speakers. The channels are in FFmpeg's order ([todo](../todo/audio-page.md)).
+  - vidcut: an Output Track with all the channels of its bus takes the layout of the bus's speakers.
+    - In a QuickTime file with Linear PCM, the channels are in the order of the name of the bus.
+    - In every other file, and with every other codec, the channels are in FFmpeg's order ([todo](../todo/audio-page.md)). A 3.0 layout there is L, R and C.
+    - In a QuickTime file, LRC, LRCS and Quad also name their channels.
     - LRC and LCR give 3.0, LRCS and LCRS 4.0, and Quad quad.
     - 5.0 and 5.1 (and Film) give 5.0 and 5.1, with the surrounds as back left and back right. 7.0 and 7.0 Film give 7.0, and 7.1 and 7.1 Film give 7.1.
     - libopus takes only mono, stereo, 3.0, quad, 5.0, 5.1, 6.1 and 7.1. It writes another layout as the smallest of these that holds all its speakers, with the others silent: 4.0 as 6.1, and 7.0 as 7.1.
