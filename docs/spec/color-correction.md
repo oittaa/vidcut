@@ -370,9 +370,10 @@ Requests: `grade.set` with `curves`, `curve_handles`, `curve_intensity`, `soft_c
 
 `grade.set` with `join` makes its change and the newest undo step one undo step:
 
-- The newest step must be a `grade.set` of the same client with the same target, `node` and `at`.
+- The newest step must be one `grade.set` of the same client with the same target, `node` and `at`. A joined step takes no third change.
 - It must hold all the values that the change gives.
 - It must have no name (Mark This Version) and no undone steps after it.
+- `at` must be given in frames, and the clips by their ids.
 - Else the change is a step of its own.
 
 `gui.page` sets `curve_mode`, `curve`, `curve_splines`, `curve_histogram`, `curve_expanded` and `soft_clip`. `gui.state` gives all six.

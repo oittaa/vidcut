@@ -335,6 +335,8 @@ impl Editor {
         };
         let fits = last.step.by == step.by
             && last.step.restored.is_none()
+            && last.powergrades.is_none()
+            && now.is_fixed()
             && (&first.target, first.node, &first.at) == (&now.target, now.node, &now.at)
             && now.change.gives_only(&first.change)
             && now.node_change.gives_only(&first.node_change);
