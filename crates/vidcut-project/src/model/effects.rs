@@ -181,7 +181,8 @@ pub struct EffectKeys {
 /// `freeze` of a Film Grain is a curve from 0 to 1. Freeze is on where the
 /// curve is 0.5 or more. A Color Space Transform has `max_input`,
 /// `max_output`, `adaptation`, `sat_rolloff_start`, `sat_rolloff_limit`,
-/// `saturation_knee` and `saturation_max`.
+/// `saturation_knee` and `saturation_max`. A Keyer has `key_width`,
+/// `softness` and `despill`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -267,6 +268,8 @@ pub enum EffectValue {
     SatRolloffLimit,
     SaturationKnee,
     SaturationMax,
+    KeyWidth,
+    Despill,
     YSize,
     Level,
     SoftEdge,
@@ -453,6 +456,8 @@ pub enum EffectKind {
     Sharpen(Sharpen),
     /// Takes the picture from one color space and gamma to another.
     ColorSpaceTransform(ColorSpaceTransform),
+    /// Makes a green or blue screen clear.
+    Keyer(Box<Keyer>),
 }
 
 /// The effects there are.
@@ -466,6 +471,7 @@ pub enum EffectType {
     Vignette,
     Sharpen,
     ColorSpaceTransform,
+    Keyer,
 }
 
 /// A Gaussian blur. Its spread (the sigma of its curve) is 0.075 × the
@@ -1756,6 +1762,7 @@ impl EffectType {
             Self::Vignette => "Vignette",
             Self::Sharpen => "Sharpen",
             Self::ColorSpaceTransform => "Color Space Transform",
+            Self::Keyer => "Keyer",
         }
     }
 
@@ -1770,6 +1777,7 @@ impl EffectType {
             Self::ColorSpaceTransform => {
                 EffectKind::ColorSpaceTransform(ColorSpaceTransform::default())
             }
+            Self::Keyer => EffectKind::Keyer(Box::default()),
         };
         Effect {
             on: true,
@@ -1786,6 +1794,10 @@ impl EffectType {
 impl Effect {
     pub fn kind(&self) -> EffectType {
         EffectType::of(&self.kind)
+    }
+
+    pub fn clears(&self) -> bool {
+        self.on && matches!(self.kind, EffectKind::Keyer(_))
     }
 
     pub fn moves_by_itself(&self) -> bool {

@@ -67,8 +67,10 @@
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.
 - VST and AU plugins.
-- Bus meters in the Mixer, and the Loudness History.
+- The Loudness History.
+- The standards of the options menu of the loudness meter.
 - Recording on armed tracks with patched inputs, and ADR.
+- Voiceover: try the Record Voiceover window by hand: the countdown, Record, Stop and Discard. Check that the playhead goes back to the start, and that the voice is in line with the picture.
 - Voiceover: the level meter and the monitoring of the input, and the button on the Cut page.
 - Voiceover: a script to read, and Voice Isolation of the recording.
 - The Sound Library.

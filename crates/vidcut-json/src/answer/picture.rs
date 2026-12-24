@@ -84,6 +84,7 @@ pub(super) fn to_ipc_json(a: &PictureAnswer) -> Value {
         | PictureAnswer::PictureSet
         | PictureAnswer::PictureClear
         | PictureAnswer::EffectsSet
+        | PictureAnswer::EffectsPick
         | PictureAnswer::EffectsReset
         | PictureAnswer::EffectsRemove
         | PictureAnswer::EffectsMove
@@ -198,6 +199,7 @@ pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<PictureAnswer>
             PictureAnswer::EffectsAdd(serde_json::from_value(value).map_err(json_err)?)
         }
         "effects.set" => PictureAnswer::EffectsSet,
+        "effects.pick" => PictureAnswer::EffectsPick,
         "effects.key" => {
             PictureAnswer::EffectsKey(serde_json::from_value(value).map_err(json_err)?)
         }

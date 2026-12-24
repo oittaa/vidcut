@@ -35,7 +35,7 @@ pub enum PlanSpec {
         clip: ClipId,
         pre: Option<Grade>,
         grade: Option<Grade>,
-        first: bool,
+        effects: Option<usize>,
         from: i64,
         to: i64,
     },

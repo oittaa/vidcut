@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use vidcut_project::automation::{CopiedLine, Param};
-use vidcut_project::loudness::Reading;
+use vidcut_project::loudness::BusReading;
 use vidcut_project::model::{
     BusId, BusOrTrack, BusSend, ClipId, EffectsOrder, Insert, LoudnessScale, MediaId, Strip,
     TrackDynamics, TrackFormat, TrackId, TrackOrVca, VcaId,
@@ -255,8 +255,8 @@ pub struct MixerPreviewAnswer {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LoudnessAnswer {
-    #[serde(flatten)]
-    pub reading: Reading,
+    pub running: bool,
+    pub buses: Vec<BusReading>,
     pub absolute: bool,
     pub target: f64,
     pub scale: LoudnessScale,

@@ -208,8 +208,13 @@ fn analyze_loudness(a: &AnalyzeLoudnessAnswer, r: &Response) {
             BusOrTrack::Bus(id) => id.to_string(),
             BusOrTrack::Track(id) => r.track_names.track_name(id),
         };
+        let title = if b.name == place {
+            place
+        } else {
+            format!("{place} {}", b.name)
+        };
         if b.sample_peak.is_none() {
-            println!("{place} {}: silent", b.name);
+            println!("{title}: silent");
             continue;
         }
         let verdict = match b.from_target {
@@ -219,8 +224,7 @@ fn analyze_loudness(a: &AnalyzeLoudnessAnswer, r: &Response) {
             Some(_) => ", on target".into(),
         };
         println!(
-            "{place} {}: {} integrated{verdict}, range {:.1} LU, momentary max {}, short max {}, true peak {}, sample peak {}",
-            b.name,
+            "{title}: {} integrated{verdict}, range {:.1} LU, momentary max {}, short max {}, true peak {}, sample peak {}",
             db(b.integrated, "LUFS"),
             b.range,
             db(b.momentary_max, "LUFS"),

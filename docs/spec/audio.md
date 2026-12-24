@@ -411,7 +411,10 @@
   - vidcut: the meter is at the right of the Mix strip of the Mixer. The true peak shows under the readouts, as vidcut has no Control Room meter.
   - vidcut: the windows of M and Short start again at each play. The time before the start of a play counts as silence.
   - vidcut: Short ends at the last sound heard.
-  - vidcut: `loudness.get` reads the meter. `loudness.set` starts or pauses it and sets LU or LUFS. `loudness.reset` resets it.
+  - vidcut: playback measures each bus of the timeline, not only the bus that is heard. Pause and Reset act on all of them.
+    - The meter keeps the values of a bus when another bus is heard.
+    - At another speed, it measures the sound of the timeline before the change of the speed.
+  - vidcut: `loudness.get` reads the meters of all buses, with the bus that is heard first. `loudness.set` starts or pauses them and sets LU or LUFS. `loudness.reset` resets them.
   - vidcut: `analyze.loudness` gives the same measurement for a range, as the Offline Loudness Analyzer does (p. 4057). It needs no playback.
     - It gives the values of each bus of the timeline, and the distance of Integrated from the Target Loudness Level (`from_target`). A monitored audio track comes after the buses.
     - A bus with no level has no value.

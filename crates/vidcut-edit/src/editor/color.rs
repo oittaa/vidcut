@@ -739,6 +739,17 @@ fn grade_auto_color(
     Ok(ColorAnswer::GradeAutoColor)
 }
 
+pub(super) fn picked_points(place: Option<[f64; 2]>, places: &[[f64; 2]]) -> Result<Vec<[f64; 2]>> {
+    let points: Vec<_> = place.into_iter().chain(places.iter().copied()).collect();
+    if points.is_empty() {
+        return Err(Error::usage("give `place` or `places`"));
+    }
+    match points.iter().flatten().all(|v| (0.0..=1.0).contains(v)) {
+        true => Ok(points),
+        false => Err(Error::usage("`place` is from 0 to 1 across and down")),
+    }
+}
+
 fn grade_qualifier_pick(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -747,20 +758,7 @@ fn grade_qualifier_pick(
     calc: &CalcCtx<'_>,
     playhead: Option<i64>,
 ) -> Ask<ColorAnswer> {
-    let mut pts = Vec::new();
-    if let Some(p0) = params.place {
-        pts.push(p0);
-    }
-    pts.extend_from_slice(&params.places);
-    if pts.is_empty() {
-        return Err(Error::usage("give `place` or `places`").into());
-    }
-    if !pts
-        .iter()
-        .all(|pt| pt.iter().all(|v| (0.0..=1.0).contains(v)))
-    {
-        return Err(Error::usage("`place` is from 0 to 1 across and down").into());
-    }
+    let pts = picked_points(params.place, &params.places)?;
     let of = target_of(p, sheet_id, &params.target, playhead)?;
     let n = params.node.unwrap_or(1);
     let at = time_or_playhead(p, sheet_id, params.at.as_ref(), playhead)?;

@@ -716,9 +716,9 @@ impl crate::panels::sound::SoundUi {
                 .and_then(|b| p.bus(b))
                 .is_some_and(|b| b.format == TrackFormat::Stereo);
             out.sidechain = if stereo_bus {
-                m.post_fader_left
+                m.post_fader.first().copied().unwrap_or(0.0)
             } else {
-                m.post_fader
+                m.post_fader.iter().copied().fold(0.0, f32::max)
             };
         }
         out

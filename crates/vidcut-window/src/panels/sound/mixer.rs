@@ -11,7 +11,7 @@ use vidcut_commands::{
 use vidcut_project::automation::Param;
 pub(crate) use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::model::{
-    Bus, BusId, BusOrTrack, BusSend, EffectsOrder, MediaId, Project, SENDS_MOST,
+    Bus, BusId, BusOrTrack, BusSend, EffectsOrder, LoudnessScale, MediaId, Project, SENDS_MOST,
     Strip as MixerStrip, StripStage, TrackFormat, TrackId, TrackOrVca, TrackView, Vca, VcaId,
 };
 use vidcut_settings::window::MixerOptions;
@@ -176,23 +176,20 @@ fn source_peaks(w: &vidcut_project::waveform::Waveform, a: f64, b: f64) -> Vec<f
         .collect()
 }
 
-fn loudness_ui(snap: &crate::bridge::Snapshot, ui: &mut egui::Ui, height: f32) -> Option<Request> {
-    let reading = (snap.loudness.lock())
-        .unwrap_or_else(|e| e.into_inner())
-        .reading();
+fn loudness_scale(snap: &crate::bridge::Snapshot) -> (f64, LoudnessScale, bool) {
     let (target, scale) = snap.project().map_or(
-        (
-            vidcut_project::loudness::TARGET,
-            vidcut_project::model::LoudnessScale::Ebu9,
-        ),
+        (vidcut_project::loudness::TARGET, LoudnessScale::Ebu9),
         |p| (p.settings.target_loudness, p.settings.loudness_scale),
     );
-    super::loudness::loudness_meter(
-        ui,
-        height,
-        &reading,
-        (target, scale, snap.loudness_absolute),
-    )
+    (target, scale, snap.loudness_absolute)
+}
+
+fn loudness_ui(snap: &crate::bridge::Snapshot, ui: &mut egui::Ui, height: f32) -> Option<Request> {
+    let (running, reading) = {
+        let meters = snap.loudness.lock().unwrap_or_else(|e| e.into_inner());
+        (meters.running(), meters.heard())
+    };
+    super::loudness::loudness_meter(ui, height, (running, &reading), loudness_scale(snap))
 }
 
 fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> Vec<f32> {
@@ -415,6 +412,15 @@ impl crate::panels::sound::SoundUi {
             }
         }
         timeline_meters(&p, sheet_id, snap.timeline.position, &snap.waveforms)
+    }
+
+    fn bus_level(&self, snap: &crate::bridge::Snapshot, b: &Bus) -> Vec<f32> {
+        let playing = snap.viewer == ViewerMode::Timeline && snap.timeline.playing;
+        (self.levels.as_ref().filter(|_| playing))
+            .and_then(|l| (l.strips.iter()).find(|s| s.id == BusOrTrack::Bus(b.id)))
+            .map(|s| s.post_fader.clone())
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| vec![0.0; b.format.channels()])
     }
 
     fn viewer_channels(&self, snap: &crate::bridge::Snapshot, sheet_id: &SheetId) -> Vec<f32> {
@@ -1088,8 +1094,11 @@ impl crate::panels::sound::SoundUi {
         let strip_id = MixerStrip::Bus(b.id);
         let now = snap.player(crate::bridge::PlayerId::Timeline).position as f64;
         let vca = p.vca_level_at(b.vca, now);
+        let bus = BusOrTrack::Bus(b.id);
+        let level = self.bus_level(snap, b);
+        let held = self.hold_channels(&b.id.to_string(), &level);
         ui.vertical(|ui| {
-            ui.set_width(BUS_STRIP_W);
+            ui.set_width((meter_column_width(level.len()) + STRIP_SPARE_W).max(BUS_STRIP_W));
             let selected = self.mixer.selected.contains(&strip_id);
             let accent = bus_accent(b);
             let header =
@@ -1123,6 +1132,7 @@ impl crate::panels::sound::SoundUi {
             );
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
+                self.channel_bars(ui, &level, &held, bars, "bus meter");
                 self.fader(
                     ui,
                     Fader::Bus(b.id),
@@ -1141,6 +1151,10 @@ impl crate::panels::sound::SoundUi {
                     ..BusSet::new(b.id)
                 })));
             }
+            let integrated = (snap.loudness.lock())
+                .unwrap_or_else(|e| e.into_inner())
+                .integrated(bus);
+            super::loudness::integrated_label(ui, integrated, loudness_scale(snap));
             ui.label(dim(b.format.title()));
             self.effects_order_row(ui, Fader::Bus(b.id), b.effects_order, out);
             if b.effects_order.fx_before_dy() {
@@ -1176,7 +1190,7 @@ impl crate::panels::sound::SoundUi {
             if self.mixer.options.vca {
                 self.vca_row(ui, p, sheet_id, &strip_id, b.vca, out);
             }
-            self.strip_sends_row(ui, p, sheet_id, BusOrTrack::Bus(b.id), out);
+            self.strip_sends_row(ui, p, sheet_id, bus, out);
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner

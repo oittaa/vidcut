@@ -552,7 +552,7 @@ pub struct Snapshot {
     pub shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     pub shuttle_ramp: bool,
     pub shuttle_step: f64,
-    pub loudness: vidcut_project::playback::LoudnessMeter,
+    pub loudness: vidcut_project::playback::LoudnessMeters,
     pub loudness_absolute: bool,
     pub looping: bool,
     pub fast_review: bool,

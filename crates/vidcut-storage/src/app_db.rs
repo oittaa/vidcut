@@ -421,12 +421,12 @@ impl AppDb {
         Self::open()?.voices_change(false, edit)
     }
 
-    fn read_powergrades_tx(tx: &Transaction<'_>, path: &Path) -> Result<(PowerGrades, u64)> {
-        let (next_album, next_still, rev): (i64, i64, i64) = tx
+    fn read_powergrades_tx(tx: &Transaction<'_>, path: &Path) -> Result<PowerGrades> {
+        let (next_album, next_still): (i64, i64) = tx
             .query_row(
-                "SELECT next_album, next_still, rev FROM powergrades_meta WHERE id = 1",
+                "SELECT next_album, next_still FROM powergrades_meta WHERE id = 1",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(|e| db_err(path, e))?;
         let mut albums = Vec::new();
@@ -481,7 +481,7 @@ impl AppDb {
                 });
             }
         }
-        let pg = if albums.is_empty() {
+        Ok(if albums.is_empty() {
             PowerGrades::default()
         } else {
             PowerGrades {
@@ -490,8 +490,7 @@ impl AppDb {
                 next_album: next_album.max(1) as u64,
                 next_still: next_still.max(1) as u64,
             }
-        };
-        Ok((pg, rev.max(0) as u64))
+        })
     }
 
     fn write_powergrades_tx(tx: &Transaction<'_>, path: &Path, pg: &PowerGrades) -> Result<()> {
@@ -553,7 +552,7 @@ impl AppDb {
         Ok(())
     }
 
-    pub(crate) fn powergrades_with_rev(&self) -> Result<(PowerGrades, u64)> {
+    pub(crate) fn powergrades(&self) -> Result<PowerGrades> {
         let tx = self
             .conn
             .unchecked_transaction()
@@ -575,7 +574,7 @@ impl AppDb {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| db_err(&db.path, e))?;
-        let (mut now, _) = Self::read_powergrades_tx(&tx, &db.path)?;
+        let mut now = Self::read_powergrades_tx(&tx, &db.path)?;
         for (delta, forward) in deltas {
             delta.apply(&mut now, *forward);
         }
@@ -607,7 +606,7 @@ impl AppDb {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| db_err(&db.path, e))?;
-        let (mut now, _) = Self::read_powergrades_tx(&tx, &db.path)?;
+        let mut now = Self::read_powergrades_tx(&tx, &db.path)?;
         if expected.is_some_and(|e| now != *e) {
             return Err(Error::conflict(
                 "the PowerGrades changed while computing the edit; run it again",
@@ -632,39 +631,14 @@ impl AppDb {
     }
 
     pub(crate) fn load_powergrades_in(dir: &Path) -> Result<PowerGrades> {
-        Ok(Self::load_powergrades_with_rev_in(dir)?.0)
-    }
-
-    pub(crate) fn load_powergrades_with_rev_in(dir: &Path) -> Result<(PowerGrades, u64)> {
         match Self::open_readonly(dir)? {
-            Some(db) => db.powergrades_with_rev(),
-            None => Ok((PowerGrades::default(), 0)),
+            Some(db) => db.powergrades(),
+            None => Ok(PowerGrades::default()),
         }
     }
 
     pub fn load_powergrades() -> Result<PowerGrades> {
         Self::load_powergrades_in(&vidcut_system::dirs::config())
-    }
-
-    pub fn load_powergrades_with_rev() -> Result<(PowerGrades, u64)> {
-        Self::load_powergrades_with_rev_in(&vidcut_system::dirs::config())
-    }
-
-    pub(crate) fn powergrades_rev_in(dir: &Path) -> Result<u64> {
-        let Some(db) = Self::open_readonly(dir)? else {
-            return Ok(0);
-        };
-        let rev: i64 = db
-            .conn
-            .query_row("SELECT rev FROM powergrades_meta WHERE id = 1", [], |r| {
-                r.get(0)
-            })
-            .map_err(|e| db_err(&db.path, e))?;
-        Ok(rev.max(0) as u64)
-    }
-
-    pub fn powergrades_rev() -> Result<u64> {
-        Self::powergrades_rev_in(&vidcut_system::dirs::config())
     }
 
     fn read_paths_tx(tx: &Transaction<'_>, path: &Path, table: &str) -> Result<Vec<PathBuf>> {
