@@ -12,11 +12,11 @@ use vidcut_project::render_cache::MadeRecord;
 
 pub(crate) const FILE_NAME: &str = "cache.db";
 const APP_ID: i32 = 0x5643_4344;
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 1;
 
 const SCHEMA: &str = "\
 PRAGMA application_id = 1447248708;
-PRAGMA user_version = 2;
+PRAGMA user_version = 1;
 CREATE TABLE encoder_tests (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     key TEXT NOT NULL,
