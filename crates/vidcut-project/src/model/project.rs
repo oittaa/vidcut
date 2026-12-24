@@ -92,6 +92,13 @@ impl SheetId {
             Self::Draft | Self::Timeline(_) => None,
         }
     }
+
+    pub fn timeline(&self) -> Option<TimelineId> {
+        match self {
+            Self::Timeline(id) => Some(*id),
+            Self::Draft | Self::Compound(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

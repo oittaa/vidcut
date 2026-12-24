@@ -5,9 +5,9 @@ use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     AutomationClear, AutomationListedPoint, AutomationPaste, AutomationPointAnswer,
     AutomationRemove, AutomationSet, AutomationTrackRow, AutomationTrim, BusAddAnswer, BusSet,
-    CopiedAutomationAnswer, FrameSpanAnswer, ListedBus, ListedVca, RecordedAutomation, Request,
-    SendAdd, SendSet, SoundAnswer, SoundCommand, SpeakerInfo, SpeakerSetAnswer, SpeakerVoice,
-    SpeakersAssign, SpeakersAssignAnswer, SpeakersJoinAnswer, SpeakersLinkAnswer,
+    CopiedAutomationAnswer, FrameSpanAnswer, ListedBus, ListedVca, LoudnessSet, RecordedAutomation,
+    Request, SendAdd, SendSet, SoundAnswer, SoundCommand, SpeakerInfo, SpeakerSetAnswer,
+    SpeakerVoice, SpeakersAssign, SpeakersAssignAnswer, SpeakersJoinAnswer, SpeakersLinkAnswer,
     SpeakersListAnswer, SpeakersMatch, SpeakersMatchAnswer, SpeakersResetAnswer, StripRef,
     TrackNames, TrackOrBusRef, TrackOrVcaRef, VcaSet,
 };
@@ -187,7 +187,7 @@ pub(super) fn try_edit(
         | SoundCommand::DynamicsPresetsDelete { .. }
         | SoundCommand::MixerPreview { .. }
         | SoundCommand::LoudnessGet {}
-        | SoundCommand::LoudnessSet { .. }
+        | SoundCommand::LoudnessSet(_)
         | SoundCommand::LoudnessReset {}
         | SoundCommand::VoiceoverDevices {}
         | SoundCommand::VoiceoverStop {} => return None,
@@ -265,7 +265,7 @@ pub(super) fn try_query(
         | SoundCommand::VcaSet(_)
         | SoundCommand::MixerPreview { .. }
         | SoundCommand::LoudnessGet {}
-        | SoundCommand::LoudnessSet { .. }
+        | SoundCommand::LoudnessSet(_)
         | SoundCommand::LoudnessReset {}
         | SoundCommand::VoiceoverRecord(_)
         | SoundCommand::VoiceoverStop {} => return None,
@@ -1409,17 +1409,38 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &SoundCommand) ->
         SoundCommand::VoiceoverDevices {} => "List the audio inputs".into(),
         SoundCommand::VoiceoverRecord(_) => "Record voiceover".into(),
         SoundCommand::VoiceoverStop {} => "Stop the voiceover".into(),
-        SoundCommand::LoudnessSet { running, absolute } => {
-            let mut parts = Vec::new();
+        SoundCommand::LoudnessSet(LoudnessSet {
+            running,
+            absolute,
+            history_bus,
+            integrated,
+            momentary,
+            short,
+        }) => {
+            let mut parts: Vec<String> = Vec::new();
             match running {
-                Some(true) => parts.push("start"),
-                Some(false) => parts.push("pause"),
+                Some(true) => parts.push("start".into()),
+                Some(false) => parts.push("pause".into()),
                 None => {}
             }
             match absolute {
-                Some(true) => parts.push("show LUFS"),
-                Some(false) => parts.push("show LU"),
+                Some(true) => parts.push("show LUFS".into()),
+                Some(false) => parts.push("show LU".into()),
                 None => {}
+            }
+            if let Some(bus) = history_bus {
+                parts.push(format!("show the history of {bus}"));
+            }
+            for (name, on) in [
+                ("Integrated", integrated),
+                ("Momentary", momentary),
+                ("Short Term", short),
+            ] {
+                match on {
+                    Some(true) => parts.push(format!("show {name}")),
+                    Some(false) => parts.push(format!("hide {name}")),
+                    None => {}
+                }
             }
             match parts.is_empty() {
                 true => "Loudness meter".into(),

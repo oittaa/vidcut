@@ -109,8 +109,10 @@ pub(in crate::live) fn after_answered(
     request: &Request,
     result: &Result<Response>,
 ) {
-    if let Request::Project(cmd) = request {
-        project::after_answered(live, cmd, result);
+    match request {
+        Request::Project(cmd) => project::after_answered(live, cmd, result),
+        Request::Media(_) => media::after_answered(live, result),
+        _ => {}
     }
 }
 

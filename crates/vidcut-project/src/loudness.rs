@@ -5,7 +5,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::Loudness;
-use crate::model::BusOrTrack;
+use crate::loudness_curves::{LoudnessCurves, NewPoint};
+use crate::model::{Bus, BusId, BusOrTrack};
 
 pub const LOUDNESS: std::ops::RangeInclusive<f64> = -30.0..=0.0;
 
@@ -284,7 +285,6 @@ pub struct Meter {
     sample_peak: f32,
     blocks: Bins,
     shorts: Bins,
-    history: Option<Vec<LoudnessPoint>>,
 }
 
 impl Meter {
@@ -316,20 +316,8 @@ impl Meter {
             sample_peak: 0.0,
             blocks: Bins::default(),
             shorts: Bins::default(),
-            history: None,
             weights,
         }
-    }
-
-    pub fn with_history(self) -> Self {
-        Self {
-            history: Some(Vec::new()),
-            ..self
-        }
-    }
-
-    pub fn into_history(self) -> Option<Vec<LoudnessPoint>> {
-        self.history
     }
 
     pub fn cut(&mut self) {
@@ -345,9 +333,17 @@ impl Meter {
         self.true_peak = self.true_peak.max(self.peaks.flush());
     }
 
-    pub fn push(&mut self, samples: &[f32]) {
+    pub fn point(&self) -> Option<LoudnessPoint> {
+        self.running.then(|| LoudnessPoint {
+            integrated: self.blocks.integrated(),
+            momentary: level(self.momentary),
+            short: level(self.short),
+        })
+    }
+
+    pub fn push(&mut self, samples: &[f32], mut stepped: impl FnMut(usize, &Self)) {
         let n = self.weights.len();
-        for frame in samples.chunks_exact(n) {
+        for (i, frame) in samples.chunks_exact(n).enumerate() {
             self.true_peak = self.true_peak.max(self.peaks.push(frame));
             for ((state, sum), &x) in self.states.iter_mut().zip(&mut self.sums).zip(frame) {
                 self.sample_peak = self.sample_peak.max(x.abs());
@@ -358,6 +354,7 @@ impl Meter {
             self.filled += 1;
             if self.filled == self.step {
                 self.end_step();
+                stepped(i + 1, self);
             }
         }
     }
@@ -407,13 +404,6 @@ impl Meter {
         if self.played >= SHORT_STEPS {
             self.shorts.add(short);
         }
-        if let Some(history) = (self.history.as_mut()).filter(|h| h.len() < HISTORY_POINTS) {
-            history.push(LoudnessPoint {
-                integrated: self.blocks.integrated(),
-                momentary: level(self.momentary),
-                short: level(self.short),
-            });
-        }
     }
 
     fn peak_db(peak: f32) -> Option<f64> {
@@ -462,10 +452,30 @@ pub struct BusReading {
     pub reading: Reading,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HistoryView {
+    pub bus: BusId,
+    pub integrated: bool,
+    pub momentary: bool,
+    pub short: bool,
+}
+
+impl Default for HistoryView {
+    fn default() -> Self {
+        Self {
+            bus: Bus::first().id,
+            integrated: true,
+            momentary: true,
+            short: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct BusReadings {
     pub running: bool,
     pub buses: Vec<BusReading>,
+    pub curves: LoudnessCurves,
 }
 
 impl Default for BusReadings {
@@ -473,6 +483,7 @@ impl Default for BusReadings {
         Self {
             running: true,
             buses: Vec::new(),
+            curves: LoudnessCurves::default(),
         }
     }
 }
@@ -489,6 +500,11 @@ impl BusReadings {
         let found = self.buses.iter().find(|b| b.bus == Some(bus))?;
         found.reading.integrated
     }
+}
+
+pub struct BusSounds {
+    pub at: Option<i64>,
+    pub buses: Vec<Vec<f32>>,
 }
 
 #[derive(Debug)]
@@ -518,7 +534,7 @@ impl BusMeters {
         self.listed = (rate, buses.clone());
     }
 
-    pub fn measure(&mut self, cut: bool, sounds: &[Vec<f32>]) {
+    pub fn measure(&mut self, cut: bool, sounds: &[BusSounds]) -> Vec<NewPoint> {
         let (rate, buses) = self.listed.clone();
         let mut kept = Vec::with_capacity(buses.len());
         for b in buses.iter() {
@@ -535,9 +551,23 @@ impl BusMeters {
         if cut {
             self.cut();
         }
-        for ((_, m), samples) in self.measured.iter_mut().zip(sounds) {
-            m.push(samples);
+        let mut points = Vec::new();
+        for sound in sounds {
+            for ((bus, m), samples) in self.measured.iter_mut().zip(&sound.buses) {
+                let place = sound.at.zip(*bus);
+                m.push(samples, |frames, m| {
+                    if let Some((from, bus)) = place
+                        && let Some(point) = m.point()
+                    {
+                        let end = (from + frames as i64) as f64 / f64::from(m.rate);
+                        let steps = (end * f64::from(STEPS_PER_SECOND)).round() as usize;
+                        let at = steps.saturating_sub(1);
+                        points.push(NewPoint { bus, at, point });
+                    }
+                });
+            }
         }
+        points
     }
 
     pub fn gather(&mut self, on: bool) {
@@ -550,9 +580,9 @@ impl BusMeters {
         }
     }
 
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, running: bool) {
         self.measured.clear();
-        self.gathers = false;
+        self.gathers = running;
     }
 
     fn cut(&mut self) {

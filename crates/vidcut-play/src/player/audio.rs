@@ -11,7 +11,7 @@ use super::{AudioSnap, Mode, Shared};
 use vidcut_media::error::Result;
 use vidcut_media::sound::{DECLICK_MS, loudness_weights};
 use vidcut_plan::render::{RenderPlan, Sound};
-use vidcut_project::loudness::MeteredBus;
+use vidcut_project::loudness::{BusSounds, MeteredBus};
 use vidcut_project::playback::StripMeter;
 use vidcut_render::audio::{AudioMix, Metered};
 use vidcut_render::stretch::Stretch;
@@ -32,7 +32,7 @@ struct Piece {
     mark: Option<(f64, f64)>,
     lanes: Vec<f32>,
     strips: Vec<StripMeter>,
-    buses: Vec<Vec<f32>>,
+    buses: Vec<BusSounds>,
 }
 
 struct Run {
@@ -50,7 +50,7 @@ struct Run {
     taken: std::time::Instant,
     queued: bool,
     metered: VecDeque<(f64, f64, Vec<f32>, Vec<StripMeter>)>,
-    sounds: VecDeque<(f64, Vec<Vec<f32>>)>,
+    sounds: VecDeque<(f64, BusSounds)>,
 }
 
 impl Run {
@@ -197,15 +197,20 @@ impl Producer {
         self.listed = false;
     }
 
+    fn bus_list(&self) -> BusList {
+        BusList {
+            rate: self.plan.rate(),
+            buses: self.metered.clone(),
+            timeline: (self.plan.played.timeline.as_ref()).and_then(|t| t.sheet().timeline()),
+        }
+    }
+
     fn list_buses(&mut self) {
         self.listed = true;
         if let Some(metering) = &self.metering
             && !self.sound.plan.buses.is_empty()
         {
-            metering.list(BusList {
-                rate: self.plan.rate(),
-                buses: self.metered.clone(),
-            });
+            metering.list(self.bus_list());
         }
     }
 
@@ -465,6 +470,7 @@ impl Producer {
     fn produce(&mut self) -> Result<bool> {
         let ring = self.shared.ring.clone();
         let rate = self.plan.rate();
+        let list = self.bus_list();
         let Some(run) = self.run.as_mut() else {
             return Ok(self.waiting.offer(&ring, rate));
         };
@@ -552,10 +558,7 @@ impl Producer {
                     start: at,
                     end: at + (piece.samples.len() / channels) as u64,
                 }),
-                list: BusList {
-                    rate: self.plan.rate(),
-                    buses: self.metered.clone(),
-                },
+                list,
                 cut: self.fresh,
                 sounds: std::mem::take(&mut piece.buses),
             });
@@ -612,6 +615,7 @@ impl Producer {
                 })
                 .collect()
         };
+        let on_timeline = self.plan.played.timeline.is_some();
         let mut parts = Vec::new();
         let mut wrapped = false;
         if run.speed > 0.0 {
@@ -636,11 +640,16 @@ impl Producer {
                 .min(end(run.cursor, run.fed) - run.cursor);
             if n > 0 {
                 let mut at = run.fed as f64;
+                let mut from = run.cursor;
                 for m in read(&mut self.mix, n as usize) {
                     let frames = (m.samples.len() / channels) as f64;
-                    let buses = heard_buses(m.tracks, &m.samples);
+                    let buses = BusSounds {
+                        at: on_timeline.then_some(from),
+                        buses: heard_buses(m.tracks, &m.samples),
+                    };
                     parts.push((at, m.samples, m.lanes, m.strips, buses));
                     at += frames;
+                    from += frames as i64;
                 }
                 run.cursor += n;
                 run.fed += n;
@@ -673,7 +682,10 @@ impl Producer {
                         reverse(sound, b.weights.len());
                     }
                     end -= (m.samples.len() / channels) as f64;
-                    let buses = heard_buses(m.tracks, &m.samples);
+                    let buses = BusSounds {
+                        at: None,
+                        buses: heard_buses(m.tracks, &m.samples),
+                    };
                     parts.push((end, m.samples, m.lanes, m.strips, buses));
                 }
                 parts.reverse();
@@ -697,9 +709,7 @@ impl Producer {
             }
             push_blocks(run, blocks, channels);
             if exhausted && let Some(last) = run.pending.back_mut() {
-                for (_, sounds) in run.sounds.drain(..) {
-                    join(&mut last.buses, sounds);
-                }
+                last.buses.extend(run.sounds.drain(..).map(|(_, s)| s));
             }
         } else if !parts.is_empty() {
             run.pending.extend(parts.into_iter().enumerate().map(
@@ -708,7 +718,7 @@ impl Producer {
                     mark: (wrapped && i == 0).then_some((at, 1.0)),
                     lanes,
                     strips,
-                    buses,
+                    buses: vec![buses],
                 },
             ));
         }
@@ -727,16 +737,6 @@ fn heard_buses(tracks: Vec<Vec<f32>>, samples: &[f32]) -> Vec<Vec<f32>> {
     }
 }
 
-fn join(into: &mut Vec<Vec<f32>>, sounds: Vec<Vec<f32>>) {
-    if into.is_empty() {
-        *into = sounds;
-        return;
-    }
-    for (a, b) in into.iter_mut().zip(sounds) {
-        a.extend(b);
-    }
-}
-
 fn push_blocks(run: &mut Run, blocks: Vec<vidcut_render::stretch::Block>, channels: usize) {
     for b in blocks {
         let frames = b.samples.len() / channels;
@@ -746,10 +746,7 @@ fn push_blocks(run: &mut Run, blocks: Vec<vidcut_render::stretch::Block>, channe
             run.metered.pop_front();
         }
         let ended = run.sounds.iter().take_while(|(end, _)| *end <= to).count();
-        let mut buses = Vec::new();
-        for (_, sounds) in run.sounds.drain(..ended) {
-            join(&mut buses, sounds);
-        }
+        let buses = run.sounds.drain(..ended).map(|(_, s)| s).collect();
         let mut samples = b.samples;
         let cut = run
             .wraps

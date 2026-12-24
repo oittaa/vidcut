@@ -12,8 +12,8 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the rows of the audio tracks are in the middle. The Mixer is at the right of the rows.
   - vidcut: the Media tab is at the left. The Inspector is at the right of the Mixer.
   - vidcut: at the start, the meters and the Mixer show. The Media tab and the Inspector do not show.
-  - The status bar has a switch for each panel: Media, Mixer, Meters and Inspector. The page keeps these switches apart from the other pages.
-  - `gui.show` and `gui.close` with `media`, `mixer`, `meters` and `inspector` show and hide the panels of the page. `gui.state` gives them.
+  - The status bar has a switch for each panel: Media, Mixer, Meters, Loudness and Inspector. The page keeps these switches apart from the other pages.
+  - `gui.show` and `gui.close` with `media`, `mixer`, `meters`, `loudness_history` and `inspector` show and hide the panels of the page. `gui.state` gives them.
   - While the meter panel shows, the Mixer of the page has no loudness meter.
 - **Rows** (pp. 3749–3751):
   - vidcut: each audio track has a row. A1 is at the top. Video tracks have no row.

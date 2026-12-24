@@ -1,14 +1,41 @@
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
-    Envelope, MediaCommand, OneOrMany, PoolMode, Request, Response, TimelineRef,
+    Answer, Envelope, MediaAnswer, MediaCommand, OneOrMany, PoolMode, Request, Response,
+    TimelineRef,
 };
 use vidcut_edit::editor::{compound_context, media_context};
 use vidcut_project::lookup;
+use vidcut_project::loudness::LoudnessPoint;
 use vidcut_project::model::MediaId;
 use vidcut_project::time::{Keyword, TimeSpec};
 
 use crate::live::helpers::folder_notice;
 use crate::live::{Job, Live, LocalPieces, SOURCE, Step};
+
+pub(in crate::live) fn after_answered(live: &mut Live, result: &Result<Response>) {
+    let Ok(Response {
+        result: Answer::Media(MediaAnswer::AnalyzeLoudness(a)),
+        ..
+    }) = result
+    else {
+        return;
+    };
+    let (Some(timeline), Some(p)) = (a.timeline, live.project.project()) else {
+        return;
+    };
+    for bus in &a.buses {
+        let Some(h) = &bus.history else { continue };
+        let from = a.from as f64 / p.fps().as_f64() * f64::from(h.per_second);
+        let points: Vec<LoudnessPoint> = (h.integrated.iter().zip(&h.momentary).zip(&h.short))
+            .map(|((&integrated, &momentary), &short)| LoudnessPoint {
+                integrated,
+                momentary,
+                short,
+            })
+            .collect();
+        (live.playback).write_loudness_curves(timeline, bus.bus, from.round() as usize, &points);
+    }
+}
 
 pub(crate) fn marks_clear_request(
     media: Option<MediaId>,

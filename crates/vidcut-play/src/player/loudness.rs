@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use super::clock::Heard;
 use super::lock;
 use super::ring::Ring;
-use vidcut_project::loudness::{BusMeters, BusReadings, MeteredBus};
+use vidcut_project::loudness::{BusMeters, BusSounds, MeteredBus};
+use vidcut_project::model::TimelineId;
 use vidcut_project::playback::LoudnessMeters;
 use vidcut_system::threads::{self, Work};
 
@@ -33,18 +34,20 @@ impl Place {
 pub(crate) struct BusList {
     pub rate: u32,
     pub buses: Arc<[MeteredBus]>,
+    pub timeline: Option<TimelineId>,
 }
 
 pub(crate) struct Piece {
     pub place: Option<Place>,
     pub list: BusList,
     pub cut: bool,
-    pub sounds: Vec<Vec<f32>>,
+    pub sounds: Vec<BusSounds>,
 }
 
 impl Piece {
     fn samples(&self) -> usize {
-        self.sounds.iter().map(Vec::len).sum()
+        let buses = self.sounds.iter().flat_map(|s| &s.buses);
+        buses.map(Vec::len).sum()
     }
 
     fn begun(&self) -> bool {
@@ -135,17 +138,25 @@ impl Inner {
             waiting.samples -= step.as_ref().map_or(0, Step::samples);
             step
         };
+        let mut points = Vec::new();
         match &step {
             Some(Step::Sound(piece)) => {
                 meters.list(piece.list.rate, &piece.list.buses);
-                meters.measure(piece.cut, &piece.sounds);
+                points = meters.measure(piece.cut, &piece.sounds);
             }
             Some(Step::Buses(list)) => meters.list(list.rate, &list.buses),
             Some(Step::Running(on)) => meters.gather(*on),
             None => {}
         }
         let mut buses = meters.readings();
-        std::mem::swap(&mut lock(&self.readings).buses, &mut buses);
+        let mut readings = lock(&self.readings);
+        std::mem::swap(&mut readings.buses, &mut buses);
+        if let Some(Step::Sound(piece)) = &step
+            && let Some(timeline) = piece.list.timeline
+        {
+            (readings.curves).add(timeline, &piece.list.buses, points);
+        }
+        drop(readings);
         true
     }
 
@@ -200,15 +211,16 @@ impl Metering {
         self.inner.changed.notify_all();
     }
 
-    pub fn reset(&self) {
+    pub fn reset(&self, running: bool) {
         self.inner.forget_begun();
         let mut meters = lock(&self.inner.meters);
         self.inner.forget_begun();
-        meters.reset();
-        *lock(&self.inner.readings) = BusReadings {
-            running: false,
-            buses: meters.readings(),
-        };
+        meters.reset(running);
+        let buses = meters.readings();
+        let mut readings = lock(&self.inner.readings);
+        readings.running = running;
+        readings.buses = buses;
+        readings.curves.clear();
     }
 
     pub(crate) fn start(&self) {

@@ -433,3 +433,24 @@ pub struct VoiceoverRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<std::path::PathBuf>,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct LoudnessSet {
+    #[serde(default)]
+    pub running: Option<bool>,
+    #[serde(default)]
+    pub absolute: Option<bool>,
+    /// The bus of the Loudness History, as `B2`.
+    #[serde(default)]
+    pub history_bus: Option<BusId>,
+    /// Show the curve of the integrated loudness.
+    #[serde(default)]
+    pub integrated: Option<bool>,
+    /// Show the curve of the momentary loudness (400 ms).
+    #[serde(default)]
+    pub momentary: Option<bool>,
+    /// Show the curve of the short-term loudness (3 s).
+    #[serde(default)]
+    pub short: Option<bool>,
+}

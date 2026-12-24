@@ -66,7 +66,7 @@
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.
 - VST and AU plugins.
-- The Loudness History: the curves on the timeline (p. 4058).
+- Look at the Loudness row in the window: the header at its smallest width, and the curves on a zoom, a scroll and a play.
 - The standards of the options menu of the loudness meter.
 - Recording on armed tracks with patched inputs, and ADR.
 - Voiceover: the panel in the window, with the countdown, the input meter and the monitoring.

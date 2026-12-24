@@ -10,6 +10,7 @@ pub(crate) enum Item {
     Transcription,
     Mixer,
     Meters,
+    Loudness,
     Inspector,
     Help,
     Palette,
@@ -26,12 +27,13 @@ pub(crate) const LEFT: [Item; 5] = [
     Item::QuickExport,
 ];
 
-pub(crate) const RIGHT: [Item; 11] = [
+pub(crate) const RIGHT: [Item; 12] = [
     Item::NoPreview,
     Item::Jobs,
     Item::Transcription,
     Item::Mixer,
     Item::Meters,
+    Item::Loudness,
     Item::Inspector,
     Item::Palette,
     Item::Help,
@@ -56,13 +58,14 @@ pub(crate) const SECOND_VIEWERS: [Item; 5] = [
     Item::Library,
 ];
 
-pub(crate) const LEAVING: [Item; 16] = [
+pub(crate) const LEAVING: [Item; 17] = [
     Item::FullScreen,
     Item::Help,
     Item::Palette,
     Item::Layout,
     Item::LayoutLock,
     Item::Inspector,
+    Item::Loudness,
     Item::Meters,
     Item::Mixer,
     Item::Keyframes,

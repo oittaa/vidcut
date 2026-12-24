@@ -20,6 +20,7 @@ pub(crate) mod keyframe;
 pub(crate) mod labels;
 pub(crate) mod look_tiles;
 pub(crate) mod looks;
+pub(crate) mod loudness;
 pub(crate) mod luts;
 pub(crate) mod marks;
 pub(crate) mod mixer;

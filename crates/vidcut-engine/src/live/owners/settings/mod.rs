@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_bridge::{PlayerId, Timer1Origin};
 use vidcut_commands::TimecodeDisplay;
+use vidcut_project::loudness::HistoryView;
 use vidcut_project::luts::LutList;
 use vidcut_settings::preferences::{
     Guides, IndexColumnLayout, Preferences, Scopes, ShuttleAudio, SwitchingClips,
@@ -46,6 +47,7 @@ pub(in crate::live) struct SettingsSnapshot {
     pub(in crate::live) shuttle_ramp: bool,
     pub(in crate::live) shuttle_step: f64,
     pub(in crate::live) loudness_absolute: bool,
+    pub(in crate::live) loudness_history: HistoryView,
     pub(in crate::live) stats: bool,
     pub(in crate::live) timecode_display: TimecodeDisplay,
     pub(in crate::live) timer1_origin: Timer1Origin,
@@ -124,6 +126,7 @@ pub(in crate::live) struct SettingsOwner {
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
     loudness_absolute: bool,
+    loudness_history: HistoryView,
     stats: bool,
     timecode_display: TimecodeDisplay,
     timer1_origin: Timer1Origin,
@@ -188,6 +191,7 @@ impl SettingsOwner {
             show_thumbnails: prefs.color.show_thumbnails,
             disable_thumbnail_refresh: prefs.color.disable_thumbnail_refresh,
             loudness_absolute: false,
+            loudness_history: HistoryView::default(),
             stats: false,
             timecode_display: TimecodeDisplay::Auto,
             timer1_origin: Timer1Origin::default(),
@@ -245,6 +249,7 @@ impl SettingsOwner {
             show_thumbnails: prefs.color.show_thumbnails,
             disable_thumbnail_refresh: prefs.color.disable_thumbnail_refresh,
             loudness_absolute: false,
+            loudness_history: HistoryView::default(),
             stats: false,
             timecode_display: TimecodeDisplay::Auto,
             timer1_origin: Timer1Origin::default(),
@@ -844,6 +849,14 @@ impl SettingsOwner {
         self.loudness_absolute = absolute;
     }
 
+    pub(in crate::live) fn loudness_history(&self) -> HistoryView {
+        self.loudness_history
+    }
+
+    pub(in crate::live) fn set_loudness_history(&mut self, view: HistoryView) {
+        self.loudness_history = view;
+    }
+
     pub(in crate::live) fn loudness_absolute(&self) -> bool {
         self.loudness_absolute
     }
@@ -910,6 +923,7 @@ impl SettingsOwner {
             shuttle_ramp: self.shuttle_ramp,
             shuttle_step: self.shuttle_step,
             loudness_absolute: self.loudness_absolute,
+            loudness_history: self.loudness_history,
             stats: self.stats,
             timecode_display: self.timecode_display,
             timer1_origin: self.timer1_origin,

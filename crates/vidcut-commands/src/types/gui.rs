@@ -361,6 +361,10 @@ pub enum GuiPanel {
     /// The meter panel at the top of the Audio page: a meter for each audio
     /// track and for the mix, and the viewer.
     Meters,
+    /// The Loudness History of the Audio page: a row under the tracks with
+    /// the loudness curves of one bus. `loudness.set` picks the bus and the
+    /// curves.
+    LoudnessHistory,
     /// The Source Viewer of the Edit page, beside the Timeline Viewer.
     /// `gui.close` gives Single Viewer Mode: one viewer, which shows the
     /// source or the timeline, as Q or `viewer.set` picks.

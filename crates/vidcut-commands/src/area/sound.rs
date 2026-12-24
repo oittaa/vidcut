@@ -10,8 +10,8 @@ use crate::area::Area;
 use crate::types::JobKind;
 use crate::types::{
     AutomationClear, AutomationPaste, AutomationRemove, AutomationSet, AutomationTrim, BusSet,
-    SendAdd, SendSet, SpeakersAssign, SpeakersMatch, StripRef, TrackOrBusRef, TrackOrVcaRef,
-    VcaSet, VoiceoverRecord,
+    LoudnessSet, SendAdd, SendSet, SpeakersAssign, SpeakersMatch, StripRef, TrackOrBusRef,
+    TrackOrVcaRef, VcaSet, VoiceoverRecord,
 };
 use vidcut_project::model::MediaId;
 
@@ -369,21 +369,20 @@ pub enum SoundCommand {
     /// highest since the reset. `momentary_max`, `short_max`, `range` (LU)
     /// and `integrated` gather only while `running`. `target` and `scale`
     /// come from the project; LU is a value less `target`. `absolute`: the
-    /// meter shows LUFS, not LU.
+    /// meter shows LUFS, not LU. `history`: the bus and the curves that the
+    /// Loudness History shows.
     #[serde(rename = "loudness.get")]
     LoudnessGet {},
     /// Start (`running: true`) or pause (`running: false`) what the
     /// loudness meter gathers, and show it in LUFS (`absolute: true`) or in
-    /// LU from the target. Not saved. Answers what `loudness.get` does.
+    /// LU from the target. The other fields choose what the Loudness
+    /// History of the Audio page shows (`gui.show` with
+    /// `loudness_history`). Not saved. Answers what `loudness.get` does.
     #[serde(rename = "loudness.set")]
-    LoudnessSet {
-        #[serde(default)]
-        running: Option<bool>,
-        #[serde(default)]
-        absolute: Option<bool>,
-    },
-    /// Clear the loudness meter and stop what it gathers until
-    /// `loudness.set` starts it. Answers what `loudness.get` does.
+    LoudnessSet(LoudnessSet),
+    /// Clear the loudness meter and the Loudness History, and stop what
+    /// they gather until `loudness.set` starts it. Answers what
+    /// `loudness.get` does.
     #[serde(rename = "loudness.reset")]
     LoudnessReset {},
     /// The audio inputs of this computer: each with its id, its name, and
@@ -443,7 +442,7 @@ impl Area for SoundCommand {
             Self::DynamicsPresetsDelete { .. } => "dynamics.presets.delete",
             Self::MixerPreview { .. } => "mixer.preview",
             Self::LoudnessGet {} => "loudness.get",
-            Self::LoudnessSet { .. } => "loudness.set",
+            Self::LoudnessSet(_) => "loudness.set",
             Self::LoudnessReset {} => "loudness.reset",
             Self::VoiceoverDevices {} => "voiceover.devices",
             Self::VoiceoverRecord(_) => "voiceover.record",
@@ -456,7 +455,7 @@ impl Area for SoundCommand {
             self,
             Self::MixerPreview { .. }
                 | Self::LoudnessGet {}
-                | Self::LoudnessSet { .. }
+                | Self::LoudnessSet(_)
                 | Self::LoudnessReset {}
                 | Self::VoiceoverStop {}
         )

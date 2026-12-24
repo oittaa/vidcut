@@ -335,7 +335,8 @@ pub enum MediaCommand {
         /// `history` has the integrated, momentary (400 ms) and short-term
         /// (3 s) loudness in LUFS, `per_second` points a second. The first
         /// point is 1 / `per_second` s after the start of the range. A
-        /// point is null where there is no level. At most 4 hours.
+        /// point is null where there is no level. At most 4 hours. The
+        /// Loudness History of the open window shows them too.
         #[serde(default)]
         history: bool,
     },

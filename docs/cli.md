@@ -145,6 +145,7 @@ The schema describes the parameters, not the results. This list gives the result
 - `analyze loudness`: `target`, and `buses[]` with `bus`, `name`, `format`, `integrated` and `true_peak`.
   - `from_target`: how many LU the integrated loudness is over the target. Below 0, the bus is too quiet.
   - `history`, with `--history`: `per_second`, and the lists `integrated`, `momentary` and `short`.
+  - `timeline`: the timeline that was measured. An open compound clip has none.
 - `apply`: `results`, in order.
 - `edit source-overwrite`: `clip`, `track`, `reference` (the clip that gave the position) and `playhead` (the frame where the GUI puts the playhead).
 - `export start`:

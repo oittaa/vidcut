@@ -1418,6 +1418,7 @@ impl Live {
                 running,
                 buses,
                 absolute: self.settings.loudness_absolute(),
+                history: self.settings.loudness_history(),
                 target,
                 scale,
             })),
