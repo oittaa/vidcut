@@ -5,14 +5,16 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::project_diff::{ClipEdit, ListDiff, MediaDiff, ProjectDiff, SheetDiff, SheetListDiff};
+use vidcut_project::camera_raw::ClipCameraRaw;
 use vidcut_project::model::{
-    Album, AlbumId, Bus, BusOrTrack, Canvas, Clip, ClipFilter, ClipId, Clips, ColorGroup,
-    ColorGroupId, Compound, Cue, CueId, Draft, Grade, KeptCompound, Marker, MarkerId, Marks, Media,
-    MediaId, MediaPool, Memory, MulticamAudio, NextIds, OfflineRef, OpenCompound, Project,
-    RenderJob, RenderJobId, RenderRange, RenderStatus, Settings, SharedNode, Sheet, Speakers,
-    Still, StillId, SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup, SyncGroupId, TapeMarks,
-    Timed, Timeline, TimelineId, Track, TrackId, TrackView, Tracks, Transition, TransitionId,
-    Transitions, Vca,
+    Album, AlbumId, Bus, BusOrTrack, Canvas, Clip, ClipAudio, ClipCache, ClipFilter, ClipId,
+    ClipRetime, ClipSource, Clips, ColorGroup, ColorGroupId, Compound, Cue, CueId, Draft, Effects,
+    Grade, GradeVersions, KeptCompound, Marker, MarkerId, Marks, Media, MediaId, MediaPool, Memory,
+    MulticamAudio, NextIds, OfflineRef, OpenCompound, Picture, Project, RenderJob, RenderJobId,
+    RenderRange, RenderStatus, Settings, SharedNode, Sheet, Speakers, Speed, Still, StillId,
+    SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup, SyncGroupId, Takes, TapeMarks, Timed,
+    Timeline, TimelineId, Track, TrackId, TrackView, Tracks, Transition, TransitionId, Transitions,
+    Vca,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -106,12 +108,64 @@ pub enum CueEdit {
 pub struct ClipChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<Swap<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body: Option<Box<Swap<Clip>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub picture: Option<Swap<Option<Shared<vidcut_project::model::Picture>>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rendered: Option<Swap<bool>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<ClipField>,
+}
+
+macro_rules! clip_fields {
+    ($($kind:ident($field:ident: $swap:ty),)*) => {
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum ClipField {
+            $($kind($swap),)*
+        }
+
+        impl ClipField {
+            fn changed(before: &Clip, after: &Clip) -> Vec<Self> {
+                let Clip { id: _, $($field,)* } = before;
+                let mut out = Vec::new();
+                $(if let Some(swap) = Swap::between($field, &after.$field) {
+                    out.reserve_exact(1);
+                    out.push(Self::$kind(swap.into()));
+                })*
+                out
+            }
+
+            fn apply(&self, clip: &mut Clip, forward: bool) {
+                let Clip { id: _, $($field,)* } = clip;
+                match self {
+                    $(Self::$kind(swap) => *$field = swap.pick(forward).clone(),)*
+                }
+            }
+        }
+    };
+}
+
+clip_fields! {
+    Source(source: Box<Swap<ClipSource>>),
+    Duration(duration: Swap<i64>),
+    SourceIn(source_in: Swap<i64>),
+    Phase(phase: Swap<f64>),
+    Video(video: Swap<bool>),
+    Audio(audio: Box<Swap<Option<ClipAudio>>>),
+    Enabled(enabled: Swap<bool>),
+    Name(name: Swap<Option<String>>),
+    Effects(effects: Box<Swap<Option<Effects>>>),
+    Picture(picture: Swap<Option<Shared<Picture>>>),
+    Speed(speed: Box<Swap<Option<Speed>>>),
+    Retime(retime: Swap<ClipRetime>),
+    Color(color: Swap<Option<String>>),
+    RenderCache(render_cache: Swap<ClipCache>),
+    Link(link: Swap<Option<u32>>),
+    LinkedAt(linked_at: Swap<Option<i64>>),
+    ColorGroup(color_group: Swap<Option<ColorGroupId>>),
+    Versions(versions: Box<Swap<Option<GradeVersions>>>),
+    Takes(takes: Box<Swap<Option<Takes>>>),
+    CameraRaw(camera_raw: Box<Swap<Option<ClipCameraRaw>>>),
+    Rendered(rendered: Swap<bool>),
+    GradeModified(grade_modified: Swap<Option<u64>>),
+    SoundChannels(sound_channels: Swap<Vec<u32>>),
+    Markers(markers: Swap<Vec<Marker>>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1280,43 +1334,11 @@ fn clip_index(view: TrackView<'_>, layer: usize, id: ClipId) -> Option<usize> {
 
 fn clip_change(before: Timed<&Clip>, after: Timed<&Clip>, same_clip: bool) -> Option<ClipChange> {
     let start = Swap::between(&before.start, &after.start);
-    if same_clip {
-        return start.is_some().then(|| ClipChange {
-            start,
-            ..ClipChange::default()
-        });
-    }
-    let same_pic = match (&before.picture, &after.picture) {
-        (None, None) => true,
-        (Some(pa), Some(pb)) => Shared::ptr_eq(pa, pb) || pa == pb,
-        _ => false,
+    let fields = match same_clip {
+        true => Vec::new(),
+        false => ClipField::changed(before.clip, after.clip),
     };
-    let picture = (!same_pic).then(|| Swap {
-        before: before.picture.clone(),
-        after: after.picture.clone(),
-    });
-    let rendered = Swap::between(&before.rendered, &after.rendered);
-    let mut b_body = before.clip.clone();
-    let mut a_body = after.clip.clone();
-    b_body.picture = None;
-    a_body.picture = None;
-    b_body.rendered = false;
-    a_body.rendered = false;
-    let body = (b_body != a_body).then(|| {
-        Box::new(Swap {
-            before: b_body,
-            after: a_body,
-        })
-    });
-    if start.is_none() && body.is_none() && picture.is_none() && rendered.is_none() {
-        return None;
-    }
-    Some(ClipChange {
-        start,
-        body,
-        picture,
-        rendered,
-    })
+    (start.is_some() || !fields.is_empty()).then_some(ClipChange { start, fields })
 }
 
 fn diff_row(
@@ -1905,9 +1927,9 @@ fn apply_row_phase2(
         let moved = row.view().part(places.clone());
         let far = moved
             .placed()
-            .position(|c| c.start.checked_add(by).is_none());
+            .position(|c| c.start.checked_add(by).is_none() || c.end().checked_add(by).is_none());
         if let Some(k) = far {
-            return Err(format!("start of {} goes out of range", moved.at(k).id));
+            return Err(format!("{} goes out of range", moved.at(k).id));
         }
         row.slide(places, by);
     }
@@ -1917,26 +1939,8 @@ fn apply_row_phase2(
         if let Some(s) = &cc.start {
             c.start = *s.pick(forward);
         }
-        if let Some(b) = &cc.body {
-            let pic = if cc.picture.is_none() {
-                c.picture.take()
-            } else {
-                None
-            };
-            let ren = c.rendered;
-            *c = b.pick(forward).clone();
-            if cc.picture.is_none() {
-                c.picture = pic;
-            }
-            if cc.rendered.is_none() {
-                c.rendered = ren;
-            }
-        }
-        if let Some(p) = &cc.picture {
-            c.picture = p.pick(forward).clone();
-        }
-        if let Some(r) = &cc.rendered {
-            c.rendered = *r.pick(forward);
+        for field in &cc.fields {
+            field.apply(&mut c, forward);
         }
     }
     if !forward && let Some((before, _)) = &lc.order {
