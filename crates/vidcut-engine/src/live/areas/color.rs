@@ -57,6 +57,12 @@ pub(in crate::live) fn mask_retrack_work(
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match &envelope.request {
+        Request::Color(ColorCommand::GalleryGet {} | ColorCommand::GalleryAlbumList {})
+            if !live.headless =>
+        {
+            live.refresh_powergrades();
+            live.default_step(envelope, job)
+        }
         Request::Color(ColorCommand::GalleryGrab { .. }) if !live.headless && !envelope.dry_run => {
             match gallery_grab_work(live, &envelope) {
                 Some(work) => {

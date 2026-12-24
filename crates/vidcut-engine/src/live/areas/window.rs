@@ -824,6 +824,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             album_sort_order,
             preview_memory,
         })) => {
+            if !live.headless {
+                live.refresh_powergrades();
+            }
             let change = GuiChange::Gallery {
                 album,
                 albums,

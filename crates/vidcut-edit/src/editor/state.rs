@@ -657,7 +657,8 @@ impl Editor {
             .then(|| PowerGradesDelta::between(&pg_before, &working_pg))
             .flatten();
         let edits = edited.now(&working);
-        let p_diff = vidcut_commands::project_diff::compare_on(edits, sheet_id);
+        let mut p_diff = vidcut_commands::project_diff::compare_on(edits, sheet_id);
+        p_diff.powergrades_changed = pg_pending.is_some();
         validate::check_after_edit(edits, sheet_id, &p_diff, &request.method())?;
         let changes = p_diff.changes.clone();
         if dry_run {
@@ -929,7 +930,8 @@ impl Editor {
             .iter()
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
             .collect();
-        let diff = vidcut_commands::project_diff::compare(&self.project, &project);
+        let mut diff = vidcut_commands::project_diff::compare(&self.project, &project);
+        diff.powergrades_changed = !pg_ops.is_empty();
         let changes = diff.changes.clone();
         let result = Answer::Project(vidcut_commands::ProjectAnswer::HistoryRestore(
             vidcut_commands::HistoryRestoreAnswer {
@@ -1116,7 +1118,8 @@ impl Editor {
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms);
         let project = finished(project.into());
-        let diff = vidcut_commands::project_diff::compare(&self.project, &project);
+        let mut diff = vidcut_commands::project_diff::compare(&self.project, &project);
+        diff.powergrades_changed = !pg_ops.is_empty();
         let changes = diff.changes.clone();
         let (u, _) = self.history_counts();
         let at = if undo {

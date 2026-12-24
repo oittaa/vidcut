@@ -23,8 +23,6 @@ use vidcut_storage::live_file::{LiveFile, Saved, Saving, Written};
 use crate::env::AvEnv;
 use crate::live::{HistoryPreviewWork, Msg};
 
-type PgStamp = u64;
-
 struct HeadlessProject {
     path: Option<PathBuf>,
     loaded: Option<(PathBuf, Editor)>,
@@ -117,7 +115,6 @@ pub(in crate::live) struct ProjectOwner {
     uncolored: Option<Arc<Project>>,
     powergrades: Arc<PowerGrades>,
     powergrades_dir: Arc<Path>,
-    powergrades_stamp: Option<PgStamp>,
     registers: Arc<RegistersSnapshot>,
     headless: Option<HeadlessProject>,
     registers_dir: Option<Arc<Path>>,
@@ -126,10 +123,6 @@ pub(in crate::live) struct ProjectOwner {
 impl ProjectOwner {
     pub(in crate::live) fn new(registers_dir: Option<Arc<Path>>) -> Self {
         let env = AvEnv::with_prefs(Arc::default(), Arc::default());
-        let (powergrades, powergrades_stamp) = match env.load_powergrades_with_rev() {
-            Ok((pg, rev)) => (pg, Some(rev)),
-            Err(_) => (Default::default(), None),
-        };
         let (proj_regs, glob_regs) =
             crate::registers::load_summaries(None, registers_dir.as_deref());
         Self {
@@ -143,9 +136,8 @@ impl ProjectOwner {
             past: Some(Default::default()),
             coloring: None,
             uncolored: None,
-            powergrades: Arc::new(powergrades),
+            powergrades: Arc::new(env.load_powergrades().unwrap_or_default()),
             powergrades_dir: Arc::from(env.powergrades_dir()),
-            powergrades_stamp,
             registers: Arc::new(RegistersSnapshot {
                 project: proj_regs,
                 global: glob_regs,
@@ -169,7 +161,6 @@ impl ProjectOwner {
             uncolored: None,
             powergrades: Arc::default(),
             powergrades_dir: Arc::from(Path::new("")),
-            powergrades_stamp: None,
             registers: Arc::new(RegistersSnapshot {
                 project: Vec::new(),
                 global: Vec::new(),
@@ -469,23 +460,7 @@ impl ProjectOwner {
             return None;
         };
         let path = open.store.path().to_path_buf();
-        let env = AvEnv::for_project(&path, Arc::default(), Arc::default());
-        self.powergrades_dir = Arc::from(env.powergrades_dir());
-        let stamp = vidcut_storage::app_db::AppDb::powergrades_rev();
         let mut errors = Vec::new();
-        let stale = match stamp {
-            Ok(rev) => self.powergrades_stamp != Some(rev),
-            Err(_) => true,
-        };
-        if stale {
-            match env.load_powergrades_with_rev() {
-                Ok((pg, rev)) => {
-                    self.powergrades = Arc::new(pg);
-                    self.powergrades_stamp = Some(rev);
-                }
-                Err(e) => errors.push(e.message),
-            }
-        }
         let project = open.editor.shared_project().clone();
         let shown = self.snap.as_ref().filter(|s| s.path == path);
         let had_snap = shown.is_some();
@@ -689,6 +664,15 @@ impl ProjectOwner {
             .ok()
             .map(|project| Arc::new(HistoryPreview { at, rev, project }));
         true
+    }
+
+    pub(in crate::live) fn refresh_powergrades(&mut self) -> Result<bool> {
+        let next = vidcut_storage::app_db::AppDb::load_powergrades()?;
+        if *self.powergrades != next {
+            self.powergrades = Arc::new(next);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub(in crate::live) fn refresh_registers(&mut self) -> bool {
