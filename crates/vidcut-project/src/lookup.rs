@@ -40,7 +40,7 @@ use std::collections::HashSet;
 use crate::model::SheetId;
 use crate::model::{
     Clip, ClipId, Edge, Marker, MarkerId, Media, MediaId, MediaUpscaler, Project, Sharpness, Timed,
-    TrackClip, TrackKind, TrackSlot, TrackView, Tracks, Upscaler,
+    TrackClip, TrackId, TrackKind, TrackSlot, TrackView, Tracks, Upscaler,
 };
 use crate::pace::{ClipPlay, Fit, TIME_EPS};
 use crate::time::Rational;
@@ -131,6 +131,33 @@ pub fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
     let (prev, next): (Vec<i64>, Vec<Option<i64>>) = beside.unzip();
     let prev = prev.into_iter().max().unwrap_or(0);
     (prev <= f.max(0)).then_some((prev, next.into_iter().flatten().min()?))
+}
+
+pub fn shortest_gap<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    on: &[TrackId],
+    edge: Edge,
+    at: i64,
+) -> Option<(TrackView<'a>, i64)> {
+    let free = |t: TrackView<'_>| {
+        let beside = t.rows().filter_map(|row| match edge {
+            Edge::Head => {
+                let next = row.partition_point(|c| c.end() <= at);
+                row.get(next).map(|c| c.start - at)
+            }
+            Edge::Tail => {
+                let before = row.partition_point(|c| c.start < at);
+                Some(at - before.checked_sub(1).map_or(0, |i| row.at(i).end()))
+            }
+        });
+        beside.min().map(|room| room.max(0))
+    };
+    (on.iter())
+        .filter_map(|&id| p.tracks(sheet_id).by_id(id))
+        .filter(|t| !t.locked)
+        .filter_map(|t| Some((t, free(t)?)))
+        .min_by_key(|(_, room)| *room)
 }
 
 pub fn gaps_on(p: &Project, sheet_id: &SheetId, auto_select: bool) -> Vec<(i64, i64)> {

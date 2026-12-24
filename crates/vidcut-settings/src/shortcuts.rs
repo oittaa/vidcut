@@ -238,7 +238,7 @@ actions! {
     Ducking "ducking",
     ChangeDuration "change_duration",
     ChangeSpeed "change_speed",
-    EditSubtitle "edit_subtitle",
+    OpenSelected "open_selected",
     NextKeyframe "next_keyframe",
     PreviousKeyframe "previous_keyframe",
     AddKeyframe "add_keyframe",
@@ -2069,10 +2069,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     own(
         Clips,
-        Action::EditSubtitle,
+        Action::OpenSelected,
         &["Enter"],
-        "Edit the selected subtitle",
-        Some("Shows its text and position in the Inspector."),
+        "Open the selected clip or subtitle",
+        Some(
+            "A subtitle shows its text and position in the Inspector. On the Edit page, a clip \
+             opens in the Source Viewer.",
+        ),
     ),
     own(
         Clips,

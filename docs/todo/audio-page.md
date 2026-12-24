@@ -4,7 +4,6 @@
 - Convert to Linked Group for a stereo track.
 - Range mode and sample editing.
 - Audio track layers: measure Fit to Fill and Append in the layered mode. (Resolve GUI)
-- Audio page: Place on Top, Replace and Ripple Overwrite are not available there. vidcut still does them from the keys and the Media tab.
 - Audio track layers: measure a paste in each mode, with the layers shown and with the layers hidden, on more timelines. (Resolve GUI)
 - Audio track layers: measure a nudge onto the next clip on the Edit page, on more timelines. (Resolve GUI)
 - Audio track layers: measure Replace, Ripple Overwrite and a ripple delete of a selected clip, with clips above. Also a ripple delete that moves a clip above before the start. (Resolve GUI)

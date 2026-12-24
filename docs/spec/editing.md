@@ -135,7 +135,11 @@
     - A clear of the marks in the GUI changes nothing. `viewer.marks.clear` answers with an error.
   - vidcut: with the Trim tool, a new In or Out sends `viewer.marks.set` with `ripple`. It ripples as a drag of the Trim tool does (§8.6).
   - vidcut: the viewer of a clip at another speed steps by frames of the file. A new In or Out of such a clip is refused ([todo](../todo/edit-page.md)).
-  - vidcut: Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
+  - vidcut: Enter opens the selected clip on the Edit page. A clip that a double-click does not open there stays closed.
+    - With a subtitle selected, Enter edits the subtitle ([subtitles](subtitles.md)). Shift-V deselects the subtitles.
+    - With Linked Selection on, and a picture and its linked sound selected, it opens the picture. With more clips selected, it does nothing.
+    - While a dialog that takes Enter is open, Enter goes to the dialog only.
+    - With the Media Pool in focus, it does nothing.
   - vidcut: Alt and a double-click open a match frame ([§4.4](viewer.md#44-inout-pp-691693-700-882-973974)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
   - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer shows its waveforms ([layout](layout.md)).
@@ -368,6 +372,10 @@
     - The tracks with Sync Lock on move with it, as with each ripple (p. 910).
     - A gap at the timeline start ripples too.
     - In Trim mode, a click on the gap side of an edit selects the edge of the gap, also on the linked sound. `,` and `.` then ripple the gap.
+      - vidcut: the track of the linked sound moves with the gap, also with its Sync Lock off. Its gap must have the edge at the same frame. A drag does the same.
+      - vidcut: the shortest of these gaps is the limit. No clip on these tracks is cut.
+      - vidcut: when `,` or `.` closes one of these gaps, none of their edges is selected anymore. The next press then does not trim a clip.
+      - vidcut: with the Selection tool, `,` and `.` do nothing to the edge of a gap.
     - vidcut: a drag near either edge of a gap ripples it. A gap can shrink to no frames.
   - With the Trim tool, a marquee selects the edit points that join clips, not the clips (p. 1061).
     - An edit between two clips is selected on both sides, as a roll.

@@ -212,7 +212,8 @@ pub(super) fn try_edit(
             at,
             edge,
             by,
-        } => edit_ripple_gap(p, sheet_id, track, at, *edge, by, playhead),
+            with,
+        } => edit_ripple_gap(p, sheet_id, (track, with), at, *edge, by, playhead),
         EditCommand::EditDeleteGaps {} => edit_delete_gaps(p, sheet_id, playhead),
         EditCommand::EditMove(params) => edit_move(p, sheet_id, params, playhead),
         EditCommand::EditNudge {
@@ -1236,7 +1237,7 @@ fn edit_close_gap(
 fn edit_ripple_gap(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &TrackRef,
+    (track, with): (&TrackRef, &[TrackRef]),
     at: &TimeSpec,
     edge: Edge,
     by: &TimeSpec,
@@ -1245,7 +1246,10 @@ fn edit_ripple_gap(
     let at = resolve(p, sheet_id, at, playhead)?;
     let by = length(p, sheet_id, by)?;
     let id = resolve_track_there(p, sheet_id, track)?;
-    ops::ripple_gap(p, sheet_id, id, at, edge, by)?;
+    let with: Vec<TrackId> = (with.iter())
+        .map(|t| resolve_track_there(p, sheet_id, t))
+        .collect::<Result<_>>()?;
+    ops::ripple_gap(p, sheet_id, (id, &with), at, edge, by)?;
     Ok(plain(EditAnswer::EditRippleGap))
 }
 

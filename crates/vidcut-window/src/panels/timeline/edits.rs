@@ -1,13 +1,16 @@
 use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
-use vidcut_commands::{ClipRef, EditCommand, EditTrim, ProjectCommand, Request, TrimEdge};
+use vidcut_commands::{
+    ClipRef, EditCommand, EditTrim, ProjectCommand, Request, TrackRef, TrimEdge,
+};
 use vidcut_project::model::{ClipId, Project, TrackId, TrackKind};
 use vidcut_project::time::TimeSpec;
 
 use crate::bridge;
 use crate::controls::command;
 
+use super::edit_points::{gap_side, linked_gaps};
 use super::{EditSel, Side, audio_edge, audio_edit_at, ripples};
 use vidcut_project::model::Edge;
 
@@ -46,6 +49,7 @@ pub(crate) enum Cut {
     Head(ClipId),
     GapTail(ClipId),
     GapHead(ClipId),
+    Gap(ClipId, Edge),
 }
 
 impl Cut {
@@ -56,6 +60,9 @@ impl Cut {
                 Edge::Tail => Self::Audio(id),
                 Edge::Head => Self::AudioHead(id),
             });
+        }
+        if let Some((id, edge)) = gap_side(p, sheet_id, e) {
+            return Some(Self::Gap(id, edge));
         }
         let out = t.clips.ending(e.at);
         let inc = t.clips.starting(e.at);
@@ -77,12 +84,17 @@ impl Cut {
             | Self::Tail(id)
             | Self::Head(id)
             | Self::GapTail(id)
-            | Self::GapHead(id) => id,
+            | Self::GapHead(id)
+            | Self::Gap(id, _) => id,
         }
     }
 
     pub(super) fn rolls(&self) -> bool {
-        !matches!(self, Self::Tail(_) | Self::Head(_))
+        !matches!(self, Self::Tail(_) | Self::Head(_) | Self::Gap(..))
+    }
+
+    pub(super) fn is_gap(&self) -> bool {
+        matches!(self, Self::Gap(..))
     }
 
     fn by_gap(&self) -> bool {
@@ -101,13 +113,14 @@ impl Cut {
         match self {
             Self::Tail(_) => Some(Edge::Tail),
             Self::Head(_) => Some(Edge::Head),
+            Self::Gap(_, edge) => Some(*edge),
             _ => None,
         }
     }
 
-    pub(super) fn command(&self, by: i64, ripple: Ripple) -> Request {
+    fn command(&self, e: &EditSel, by: i64, ripple: Ripple) -> Request {
         if let Some(c) = self.as_trim(ripple) {
-            return c.command(by, ripple);
+            return c.command(e, by, ripple);
         }
         let clip = ClipRef::Id(self.clip());
         let by = TimeSpec::Frames(by);
@@ -123,6 +136,16 @@ impl Cut {
                 edge: Edge::Head,
                 by,
                 alone: false,
+            },
+            Self::Gap(_, edge) => EditCommand::EditRippleGap {
+                track: TrackRef::Id(e.track),
+                at: TimeSpec::Frames(match edge {
+                    Edge::Head => e.at,
+                    Edge::Tail => e.at - 1,
+                }),
+                edge: *edge,
+                by,
+                with: Vec::new(),
             },
             Self::Audio(_) => EditCommand::EditAudioRoll {
                 clip,
@@ -155,8 +178,8 @@ impl Cut {
         Some(match self {
             Self::Audio(id) => audio_edge(p, sheet_id, *id, Edge::Tail)?,
             Self::AudioHead(id) => audio_edge(p, sheet_id, *id, Edge::Head)?,
-            Self::Head(_) | Self::GapHead(..) => c.start,
-            Self::Roll(_) | Self::Tail(_) | Self::GapTail(..) => c.end(),
+            Self::Head(_) | Self::GapHead(..) | Self::Gap(_, Edge::Tail) => c.start,
+            Self::Roll(_) | Self::Tail(_) | Self::GapTail(..) | Self::Gap(_, Edge::Head) => c.end(),
         })
     }
 
@@ -182,9 +205,11 @@ impl Plan {
         edits: &[EditSel],
         lead: EditSel,
         alone: bool,
+        ripple: Ripple,
     ) -> vidcut_base::Result<Self> {
         let resolved = |e: &EditSel| {
             Cut::of(p, sheet_id, e)
+                .filter(|c| !c.is_gap() || ripple == Ripple::Across)
                 .ok_or_else(|| vidcut_base::Error::not_found("no clip at the edit"))
         };
         let first = resolved(&lead)?;
@@ -197,17 +222,40 @@ impl Plan {
                     "a roll and a trim cannot move together",
                 ));
             }
-            if !alone {
+            if !alone && !c.is_gap() {
                 if tied.contains(&c.clip()) {
                     continue;
                 }
                 tied.extend(p.tied(sheet_id, c.clip()));
             }
             let facing = matches!(
-                (&first, &c),
-                (Cut::Tail(_), Cut::Head(_)) | (Cut::Head(_), Cut::Tail(_))
+                (first.edge(), c.edge()),
+                (Some(Edge::Tail), Some(Edge::Head)) | (Some(Edge::Head), Some(Edge::Tail))
             );
-            cuts.push((*e, c, if facing { -1 } else { 1 }));
+            let sign = if facing { -1 } else { 1 };
+            let mates = match alone {
+                true => Vec::new(),
+                false => linked_gaps(p, sheet_id, e),
+            };
+            cuts.push((*e, c, sign));
+            for mate in mates {
+                if !edits.contains(&mate)
+                    && !cuts.iter().any(|(x, ..)| *x == mate)
+                    && let Some(c) = Cut::of(p, sheet_id, &mate)
+                {
+                    cuts.push((mate, c, sign));
+                }
+            }
+        }
+        let clash = |(e, c, _): &Trim| {
+            c.is_gap()
+                && (cuts.iter())
+                    .any(|(x, o, _)| o.rolls() || x.at == e.at && (!o.is_gap() || x.side != e.side))
+        };
+        if cuts.iter().any(clash) {
+            return Err(vidcut_base::Error::usage(
+                "a gap edge cannot move together with these edits",
+            ));
         }
         cuts.sort_by_key(|(e, ..)| {
             let t = p.tracks(sheet_id).by_id(e.track);
@@ -273,9 +321,11 @@ impl Plan {
         self.cuts
             .iter()
             .flat_map(|(_, c, _)| match c {
-                Cut::Tail(id) | Cut::Head(id) | Cut::GapTail(id) | Cut::GapHead(id) => {
-                    vec![*id]
-                }
+                Cut::Tail(id)
+                | Cut::Head(id)
+                | Cut::GapTail(id)
+                | Cut::GapHead(id)
+                | Cut::Gap(id, _) => vec![*id],
                 Cut::Roll(id) => {
                     let incoming = p.find_clip(sheet_id, *id).and_then(|(ti, ci)| {
                         let clips = p.tracks(sheet_id).at(ti).clips;
@@ -349,13 +399,14 @@ fn commands(trims: &[Trim], ripple: Ripple) -> Vec<Request> {
         Some(groups) => groups
             .iter()
             .map(|g| {
-                let (_, c, by) = g[0];
-                let mut command = c.command(*by, ripple);
-                let with = edges(&g[1..]);
-                if !with.is_empty()
-                    && let Request::Edit(EditCommand::EditTrim(trim)) = &mut command
-                {
-                    trim.with = with;
+                let (e, c, by) = g[0];
+                let mut command = c.command(e, *by, ripple);
+                match &mut command {
+                    Request::Edit(EditCommand::EditTrim(trim)) => trim.with = edges(&g[1..]),
+                    Request::Edit(EditCommand::EditRippleGap { with, .. }) => {
+                        *with = g[1..].iter().map(|t| TrackRef::Id(t.0.track)).collect();
+                    }
+                    _ => {}
                 }
                 command
             })
@@ -363,7 +414,7 @@ fn commands(trims: &[Trim], ripple: Ripple) -> Vec<Request> {
         None => trims
             .iter()
             .filter(|(.., by)| *by != 0)
-            .map(|(_, c, by)| c.command(*by, ripple))
+            .map(|(e, c, by)| c.command(e, *by, ripple))
             .collect(),
     }
 }
@@ -381,12 +432,24 @@ pub(super) fn request(trims: &[Trim], ripple: Ripple) -> Option<Request> {
     }
 }
 
-pub(crate) fn moved(trims: &[Trim], q: &Project, sheet_id: &SheetId) -> Vec<(EditSel, EditSel)> {
+pub(crate) fn moved(
+    trims: &[Trim],
+    q: &Project,
+    sheet_id: &SheetId,
+) -> Vec<(EditSel, Option<EditSel>)> {
+    let after = |(e, c, _): &Trim| EditSel {
+        at: c.at(q, sheet_id).unwrap_or(e.at),
+        ..*e
+    };
+    let closed: HashSet<i64> = (trims.iter())
+        .filter(|t| t.1.is_gap() && gap_side(q, sheet_id, &after(t)).is_none())
+        .map(|(e, ..)| e.at)
+        .collect();
     trims
         .iter()
-        .map(|(e, c, _)| {
-            let at = c.at(q, sheet_id).unwrap_or(e.at);
-            (*e, EditSel { at, ..*e })
+        .map(|t| {
+            let there = !t.1.is_gap() || !closed.contains(&t.0.at);
+            (t.0, there.then(|| after(t)))
         })
         .collect()
 }

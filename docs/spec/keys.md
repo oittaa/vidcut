@@ -184,7 +184,7 @@
 | F4 | Audio page: the Automation button on or off ([§9.4](audio-page.md#94-automation-pp-3896-39733979-39893991-3994)) |
 | Alt+click / Ctrl+Alt+click on an automation line | Add a point / remove the point ([§9.4](audio-page.md#94-automation-pp-3896-39733979-39893991-3994)) |
 | Wheel / Alt+wheel over the picture, with the Transform handles | Zoom / turn it (§8.15) |
-| Enter | Edit the selected subtitle (§8.12) |
+| Enter | Edit the selected subtitle (§8.12); on the Edit page, else open the selected clip in the Source Viewer (§8.1) |
 | N | Snapping on/off |
 | M / Alt+M | Add or edit / delete marker |
 | Alt+B | Create a subclip of the clip in the Source Clip viewer |
