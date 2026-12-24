@@ -9,17 +9,18 @@ use vidcut_commands::{
     AnalyzeBlack, AnalyzeDuckingAnswer, AnalyzeLoudnessAnswer, AnalyzeRangesEntry, AnalyzeScenes,
     AnalyzeScenesEntry, AnalyzeSilence, AnalyzeWords, AnalyzeWordsAnswer, AnalyzeWordsMix,
     AnalyzeWordsTarget, AnalyzedSceneCut, BusLoudnessEntry, ClipRef, DuckShownAnswer,
-    KnownVoiceInfo, MediaAdd, MediaAddFolderAnswer, MediaAnswer, MediaCommand, MediaCompoundAnswer,
-    MediaCompoundRemoveAnswer, MediaDetailsAnswer, MediaGetAnswer, MediaIdAnswer, MediaIdsAnswer,
-    MediaItemAnswer, MediaLeaveOutAnswer, MediaMarksAnswer, MediaMarksSet, MediaProxySummary,
-    MediaSequenceSummary, MediaSet, MediaSubclip, MediaTranscriptsListAnswer,
-    MediaTranscriptsMainAnswer, MediaTranscriptsRemoveAnswer, MediaUser, MediaVideoSummary,
-    MediaWordsSet, MediaWordsSetAnswer, OneOrMany, PoolMode, PoolSet, PoolSort, Request,
-    SidecarAction, StoryboardRender, TimelineRef, TrackNames, TrackRef, VoicesSave,
-    VoicesSaveAnswer,
+    KnownVoiceInfo, LoudnessHistory, MediaAdd, MediaAddFolderAnswer, MediaAnswer, MediaCommand,
+    MediaCompoundAnswer, MediaCompoundRemoveAnswer, MediaDetailsAnswer, MediaGetAnswer,
+    MediaIdAnswer, MediaIdsAnswer, MediaItemAnswer, MediaLeaveOutAnswer, MediaMarksAnswer,
+    MediaMarksSet, MediaProxySummary, MediaSequenceSummary, MediaSet, MediaSubclip,
+    MediaTranscriptsListAnswer, MediaTranscriptsMainAnswer, MediaTranscriptsRemoveAnswer,
+    MediaUser, MediaVideoSummary, MediaWordsSet, MediaWordsSetAnswer, OneOrMany, PoolMode, PoolSet,
+    PoolSort, Request, SidecarAction, StoryboardRender, TimelineRef, TrackNames, TrackRef,
+    VoicesSave, VoicesSaveAnswer,
 };
 use vidcut_project::analysis::{self, BusLoudness, SilenceSettings};
 use vidcut_project::lookup;
+use vidcut_project::loudness::{self, LoudnessPoint};
 use vidcut_project::model::{
     BusOrTrack, Media, MediaId, PoolItemId, Project, SheetId, WordsChange,
 };
@@ -245,8 +246,8 @@ pub(super) fn try_query(
         }
         MediaCommand::AnalyzeScenes(params) => analyze_scenes(p, sheet_id, params, calc, playhead),
         MediaCommand::AnalyzeBlack(params) => analyze_black(p, sheet_id, params, calc, playhead),
-        MediaCommand::AnalyzeLoudness { range } => {
-            analyze_loudness(p, sheet_id, range.as_ref(), calc, playhead)
+        MediaCommand::AnalyzeLoudness { range, history } => {
+            analyze_loudness(p, sheet_id, range.as_ref(), *history, calc, playhead)
         }
         MediaCommand::AnalyzeDucking { track, range, duck } => analyze_ducking(
             p,
@@ -1329,14 +1330,35 @@ fn analyze_black(
     Ok((MediaAnswer::AnalyzeBlack(out), names))
 }
 
+fn loudness_history(points: &[LoudnessPoint]) -> LoudnessHistory {
+    let curve = |of: fn(&LoudnessPoint) -> Option<f64>| {
+        let hundredths = |lufs: f64| (lufs * 100.0).round() / 100.0;
+        points.iter().map(|p| of(p).map(hundredths)).collect()
+    };
+    LoudnessHistory {
+        per_second: loudness::STEPS_PER_SECOND,
+        integrated: curve(|p| p.integrated),
+        momentary: curve(|p| p.momentary),
+        short: curve(|p| p.short),
+    }
+}
+
 fn analyze_loudness(
     p: &Project,
     sheet_id: &SheetId,
     range: Option<&RangeSpec>,
+    history: bool,
     calc: &CalcCtx<'_>,
     playhead: Option<i64>,
 ) -> Ask<(MediaAnswer, TrackNames)> {
     let (a, b) = measured_range(p, sheet_id, playhead, range)?;
+    let points = (b - a) as f64 / p.fps().as_f64() * f64::from(loudness::STEPS_PER_SECOND);
+    if history && points > loudness::HISTORY_POINTS as f64 {
+        return Err(Error::invalid(
+            "a loudness history holds 4 hours at most; give a shorter `range`",
+        )
+        .into());
+    }
     let plan = vidcut_project::measure::PlanSpec::Flatten {
         sheet: *sheet_id,
         from: a,
@@ -1347,7 +1369,12 @@ fn analyze_loudness(
     let tracks = p.tracks(sheet_id);
     let mut names = TrackNames::default();
     let mut buses = Vec::new();
-    for BusLoudness { bus, loudness: l } in calc.loudness(p, &plan)?? {
+    for measured in calc.loudness(p, &plan, history)?? {
+        let BusLoudness {
+            bus,
+            loudness: l,
+            history,
+        } = measured;
         let Some(bus) = bus else { continue };
         let (name, format) = match bus {
             BusOrTrack::Bus(id) => p.bus(id).map(|b| (b.name, b.format)),
@@ -1369,6 +1396,7 @@ fn analyze_loudness(
             short_max: finite(l.short_max),
             true_peak: finite(l.true_peak),
             sample_peak: finite(l.sample_peak),
+            history: history.as_deref().map(loudness_history),
         });
     }
     let answer = AnalyzeLoudnessAnswer {

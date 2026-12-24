@@ -521,11 +521,13 @@ impl Detections {
 }
 
 /// The loudness of one bus of a mix.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BusLoudness {
     /// The bus, or the monitored audio track. None for a mix with no buses.
     pub bus: Option<crate::model::BusOrTrack>,
     pub loudness: Loudness,
+    /// The loudness after each step of the meter, when it was asked for.
+    pub history: Option<Vec<crate::loudness::LoudnessPoint>>,
 }
 
 /// Loudness of a mix (ITU-R BS.1770-4, EBU R128).

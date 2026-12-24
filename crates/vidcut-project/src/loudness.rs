@@ -26,7 +26,9 @@ const RANGE_LOW: f64 = 0.10;
 
 const RANGE_HIGH: f64 = 0.95;
 
-const STEPS_PER_SECOND: f64 = 10.0;
+pub const STEPS_PER_SECOND: u32 = 10;
+
+pub const HISTORY_POINTS: usize = 4 * 3600 * STEPS_PER_SECOND as usize;
 
 const MOMENTARY_STEPS: usize = 4;
 
@@ -50,6 +52,13 @@ pub struct Reading {
     pub range: f64,
     pub integrated: Option<f64>,
     pub true_peak: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoudnessPoint {
+    pub integrated: Option<f64>,
+    pub momentary: Option<f64>,
+    pub short: Option<f64>,
 }
 
 fn of_energy(energy: f64) -> f64 {
@@ -274,6 +283,7 @@ pub struct Meter {
     sample_peak: f32,
     blocks: Bins,
     shorts: Bins,
+    history: Option<Vec<LoudnessPoint>>,
 }
 
 impl Meter {
@@ -290,7 +300,7 @@ impl Meter {
             filters: k_weighting(f64::from(rate)),
             states: vec![[[0.0; 2]; 2]; n],
             peaks: TruePeak::new(rate, n),
-            step: ((f64::from(rate) / STEPS_PER_SECOND).round() as usize).max(1),
+            step: ((f64::from(rate) / f64::from(STEPS_PER_SECOND)).round() as usize).max(1),
             filled: 0,
             sums: vec![0.0; n],
             steps: VecDeque::with_capacity(SHORT_STEPS + 1),
@@ -305,8 +315,20 @@ impl Meter {
             sample_peak: 0.0,
             blocks: Bins::default(),
             shorts: Bins::default(),
+            history: None,
             weights,
         }
+    }
+
+    pub fn with_history(self) -> Self {
+        Self {
+            history: Some(Vec::new()),
+            ..self
+        }
+    }
+
+    pub fn into_history(self) -> Option<Vec<LoudnessPoint>> {
+        self.history
     }
 
     pub fn fit(&mut self, rate: u32, weights: &[f64]) {
@@ -389,6 +411,13 @@ impl Meter {
         }
         if self.played >= SHORT_STEPS {
             self.shorts.add(short);
+        }
+        if let Some(history) = (self.history.as_mut()).filter(|h| h.len() < HISTORY_POINTS) {
+            history.push(LoudnessPoint {
+                integrated: self.blocks.integrated(),
+                momentary: level(self.momentary),
+                short: level(self.short),
+            });
         }
     }
 

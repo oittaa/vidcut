@@ -479,6 +479,16 @@ pub struct BusLoudnessEntry {
     pub short_max: Option<f64>,
     pub true_peak: Option<f64>,
     pub sample_peak: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<LoudnessHistory>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoudnessHistory {
+    pub per_second: u32,
+    pub integrated: Vec<Option<f64>>,
+    pub momentary: Vec<Option<f64>>,
+    pub short: Vec<Option<f64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

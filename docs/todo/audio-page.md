@@ -67,7 +67,7 @@
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.
 - VST and AU plugins.
-- The Loudness History.
+- The Loudness History: the curves on the timeline (p. 4058).
 - The standards of the options menu of the loudness meter.
 - Recording and ADR.
 - The Sound Library.

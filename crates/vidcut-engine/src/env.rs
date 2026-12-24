@@ -1461,6 +1461,7 @@ impl AvEnv {
         &self,
         p: &Project,
         spec: &vidcut_project::measure::PlanSpec,
+        history: bool,
     ) -> Result<Vec<BusLoudness>> {
         let plan = &self.with_audio_sources(|sources| {
             vidcut_plan::render::spec::build_heard(p, spec, sources)
@@ -1473,14 +1474,18 @@ impl AvEnv {
         };
         let key = loud_key(plan);
         if self.heard_only
+            && !history
             && let Some(l) = lock().get(&key)
         {
             return Ok(l.clone());
         }
         let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
-        let l = vidcut_analysis::loudness::buses_loudness(plan, &plugins, &self.caches.render)
+        let caches = &self.caches.render;
+        let l = vidcut_analysis::loudness::buses_loudness(plan, history, &plugins, caches)
             .map_err(av_error)?;
-        lock().insert(key, l.clone());
+        if !history {
+            lock().insert(key, l.clone());
+        }
         Ok(l)
     }
 
@@ -1950,6 +1955,7 @@ pub(crate) enum NeedValue {
     Loudness {
         step: usize,
         spec: vidcut_project::measure::PlanSpec,
+        history: bool,
         res: Result<Vec<BusLoudness>>,
     },
     DuckingGraph {
@@ -2234,8 +2240,13 @@ impl NeedValue {
                     .voice_span_signatures
                     .push((step, media, stream, spec, span, download, res));
             }
-            Self::Loudness { step, spec, res } => {
-                known.loudness.push((step, spec, res));
+            Self::Loudness {
+                step,
+                spec,
+                history,
+                res,
+            } => {
+                known.loudness.push((step, spec, history, res));
             }
             Self::DuckingGraph {
                 step,
@@ -2698,12 +2709,14 @@ pub(crate) fn fetch_need(
             step,
             project,
             spec,
+            history,
         } => {
             let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
-            let res = env.loudness(&project, &spec);
+            let res = env.loudness(&project, &spec, history);
             Ok(NeedValue::Loudness {
                 step,
                 spec: *spec,
+                history,
                 res,
             })
         }

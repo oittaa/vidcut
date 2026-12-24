@@ -1,5 +1,6 @@
 mod audio;
 mod clock;
+mod loudness;
 mod output;
 mod plan;
 mod ring;
@@ -289,6 +290,7 @@ pub(crate) struct Shared {
     heard_epoch: std::sync::atomic::AtomicU64,
     levels: Mutex<std::collections::VecDeque<Level>>,
     loudness: Mutex<Option<LoudnessMeters>>,
+    pub(crate) metering: loudness::Queue,
     pub(crate) subtitles: vidcut_render::subtitles::Subtitles,
     pub(crate) caches: vidcut_render::Caches,
     pub(crate) live_plugins: Option<vidcut_render::audio::LivePlugins>,
@@ -790,6 +792,7 @@ impl Player {
             heard_epoch: std::sync::atomic::AtomicU64::new(0),
             levels: Mutex::new(std::collections::VecDeque::new()),
             loudness: Mutex::new(None),
+            metering: loudness::Queue::default(),
             subtitles: vidcut_render::subtitles::Subtitles::default(),
             caches: config.caches,
             live_plugins: config.live_plugins,
@@ -815,6 +818,12 @@ impl Player {
                 .spawn(move || audio::run(shared))
                 .map_err(Error::Io)?,
         );
+        let s = player.shared.clone();
+        player.threads.push(vidcut_system::threads::spawn(
+            "vidcut-play-loudness",
+            vidcut_system::threads::Work::Interactive,
+            move || loudness::run(&s.metering),
+        )?);
         Ok(player)
     }
 
@@ -1076,6 +1085,7 @@ impl Player {
 
     pub fn measure(&self, meters: Option<LoudnessMeters>) {
         *lock(&self.shared.loudness) = meters;
+        self.shared.change(false, |_, _, _| ());
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -1453,6 +1463,7 @@ impl Drop for Player {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.shared.changed.notify_all();
+        self.shared.metering.close();
         self.shared.store.wake();
         let mut joins = [Duration::ZERO; 2];
         for (i, t) in self.threads.drain(..).enumerate() {

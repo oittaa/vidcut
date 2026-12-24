@@ -714,9 +714,10 @@ impl FakeEnv {
                 step,
                 project,
                 spec,
+                history,
             } => {
                 let res = self.loudness(&project, &spec);
-                known.loudness.push((step, *spec, res));
+                known.loudness.push((step, *spec, history, res));
             }
             Need::DuckingGraph {
                 step,
@@ -1427,7 +1428,11 @@ impl FakeEnv {
             short_max: integrated + 1.0,
         };
         let bus = plan.buses.get(plan.bus).map(|b| b.id);
-        Ok(vec![BusLoudness { bus, loudness }])
+        Ok(vec![BusLoudness {
+            bus,
+            loudness,
+            history: None,
+        }])
     }
 }
 

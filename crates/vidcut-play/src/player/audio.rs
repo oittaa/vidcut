@@ -4,6 +4,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use super::clock::Marker;
+use super::loudness::Heard;
 use super::plan::Plan;
 use super::scrub::{Waiting, snippet};
 use super::{AudioSnap, Mode, Shared};
@@ -104,7 +105,8 @@ struct Producer {
     waiting: Waiting,
     measured: VecDeque<(u64, Vec<Vec<f32>>)>,
     fresh: bool,
-    metered: Vec<MeteredBus>,
+    metered: Arc<[MeteredBus]>,
+    renewed: bool,
 }
 
 pub(crate) fn run(shared: Arc<Shared>) {
@@ -136,7 +138,8 @@ pub(crate) fn run(shared: Arc<Shared>) {
         waiting: Waiting::default(),
         measured: VecDeque::new(),
         fresh: false,
-        metered: Vec::new(),
+        metered: Arc::default(),
+        renewed: false,
         sound,
         shared,
     };
@@ -176,7 +179,7 @@ impl Producer {
         let tracks: Vec<(usize, u16)> = (order.iter())
             .map(|&k| (k, plan.buses[k].format.channels() as u16))
             .collect();
-        self.metered = (order.iter())
+        let mut metered: Vec<MeteredBus> = (order.iter())
             .map(|&k| {
                 let b = &plan.buses[k];
                 MeteredBus {
@@ -185,12 +188,14 @@ impl Producer {
                 }
             })
             .collect();
-        if self.metered.is_empty() {
-            self.metered.push(MeteredBus {
+        self.renewed = !metered.is_empty();
+        if metered.is_empty() {
+            metered.push(MeteredBus {
                 bus: None,
                 weights: loudness_weights(None, plan.channels),
             });
         }
+        self.metered = metered.into();
         self.mix.add_tracks(&tracks);
     }
 
@@ -385,10 +390,10 @@ impl Producer {
     }
 
     fn measure(&mut self) {
-        if self.measured.is_empty() {
+        if self.measured.is_empty() && !self.renewed {
             return;
         }
-        let Some(meter) = self.shared.loudness_meters() else {
+        let Some(meters) = self.shared.loudness_meters() else {
             self.measured.clear();
             return;
         };
@@ -399,16 +404,24 @@ impl Producer {
         let heard = (self.measured.iter())
             .take_while(|(end, _)| *end <= upto)
             .count();
-        if heard == 0 {
-            return;
-        }
-        let mut m = super::lock(&meter);
-        m.fit(self.plan.rate(), &self.metered);
-        if std::mem::take(&mut self.fresh) {
-            m.cut();
-        }
-        for (_, sounds) in self.measured.drain(..heard) {
-            m.push(&sounds);
+        let renewal = (heard == 0 && self.renewed).then(Vec::new);
+        let sounds = self.measured.drain(..heard).map(|(_, sounds)| sounds);
+        for sounds in renewal.into_iter().chain(sounds) {
+            let empty = sounds.is_empty();
+            let cut = self.fresh && !empty;
+            let taken = self.shared.metering.offer(Heard {
+                meters: meters.clone(),
+                rate: self.plan.rate(),
+                buses: self.metered.clone(),
+                cut,
+                sounds,
+            });
+            if taken {
+                self.renewed = false;
+                self.fresh &= !cut;
+            } else {
+                self.fresh |= !empty;
+            }
         }
     }
 
@@ -652,7 +665,7 @@ impl Producer {
                 let mut end = (run.fed + run.cursor - lo + 1) as f64;
                 for mut m in read(&mut self.mix, n) {
                     reverse(&mut m.samples, channels);
-                    for (sound, b) in m.tracks.iter_mut().zip(&self.metered) {
+                    for (sound, b) in m.tracks.iter_mut().zip(self.metered.iter()) {
                         reverse(sound, b.weights.len());
                     }
                     end -= (m.samples.len() / channels) as f64;

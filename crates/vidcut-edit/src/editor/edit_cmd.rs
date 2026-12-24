@@ -2744,7 +2744,7 @@ fn clip_normalize(
             .and_then(|c| c.clip.audio.as_ref())
             .map_or(0.0, |a| a.top_db());
         let loudness = calc
-            .loudness(p, &plan)??
+            .loudness(p, &plan, false)??
             .first()
             .map(|l| l.loudness)
             .ok_or_else(|| Error::internal("a clip alone has no mix"))?;
