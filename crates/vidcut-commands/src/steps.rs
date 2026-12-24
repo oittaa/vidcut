@@ -194,6 +194,13 @@ impl<T: Node> Tree<T> {
         }
     }
 
+    pub fn join(&mut self, step: T) {
+        if let Some(at) = self.done.checked_sub(1) {
+            self.line.split_off(at);
+            self.line.push(step);
+        }
+    }
+
     pub fn back(&mut self, n: usize) {
         self.done -= n.min(self.done);
     }
@@ -299,7 +306,7 @@ pub fn category(kind: &str) -> &'static str {
         | "edit.ripple_delete_silence"
         | "edit.cut"
         | "edit.ripple_delete_words" => "Deletes",
-        "edit.move" | "edit.nudge" | "edit.resync" | "edit.raise" => "Moves",
+        "edit.move" | "edit.nudge" | "edit.change_track" | "edit.resync" | "edit.raise" => "Moves",
         "edit.dissolve" | "edit.remove_transition" | "edit.transition" => "Dissolves",
         k if k.starts_with("markers.") || k.starts_with("marks.") || k.contains(".marks.") => {
             "Markers and marks"

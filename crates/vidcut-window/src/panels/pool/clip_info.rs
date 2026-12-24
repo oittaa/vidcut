@@ -264,6 +264,9 @@ fn sections(
     {
         file.push(("Modified".into(), t.minutes()));
     }
+    if let Some(t) = vidcut_project::when::local_time(m.imported_ms) {
+        file.push(("Imported".into(), t.minutes()));
+    }
     if !m.bin.is_empty() {
         file.push(("Bin".into(), m.bin.clone()));
     }

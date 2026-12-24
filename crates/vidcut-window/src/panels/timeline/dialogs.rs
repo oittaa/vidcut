@@ -39,6 +39,8 @@ pub(crate) struct TimelineKeys {
     pub(crate) trim_right: bool,
     pub(crate) trim_multi_left: bool,
     pub(crate) trim_multi_right: bool,
+    pub(crate) clips_track_up: bool,
+    pub(crate) clips_track_down: bool,
     pub(crate) extend_edit: bool,
     pub(crate) trim_start: bool,
     pub(crate) trim_end: bool,
@@ -240,6 +242,18 @@ impl super::TimelineView {
             }
             if !hit && matches!(env.page, Page::Cut | Page::Edit) {
                 self.nudge_clips(env, nudge, &mut out);
+            }
+        }
+        if env.page == Page::Edit && self.tool != EditTool::Trim {
+            for (on, by) in [(keys.clips_track_up, 1), (keys.clips_track_down, -1)] {
+                let clips = env.snap.selection.clips();
+                if on && !clips.is_empty() {
+                    out.send.push(Request::Edit(EditCommand::EditChangeTrack {
+                        clips: OneOrMany::Many(clips.iter().map(ClipRef::Id).collect()),
+                        by,
+                        alone: false,
+                    }));
+                }
             }
         }
         if env.page == Page::Edit {

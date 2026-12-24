@@ -86,7 +86,8 @@ pub(super) fn find_media<'a>(
         match probed {
             Some(probed) => {
                 let still = still_secs(p, sheet_id, settings)?;
-                let (id, _) = add_media(p, sheet_id, &mut files, (probed, None), still);
+                let (id, _) =
+                    add_media(p, sheet_id, &mut files, (probed, None), still, calc.now_ms);
                 if found.insert(id) {
                     media.push(id);
                 }
@@ -242,7 +243,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     if let Some(r) = scaled {
         for x in &mut t.transitions {
             (x.before, x.after) = (r.frame(x.before), r.frame(x.after));
-            vidcut_project::transitions::scale_curve(&mut x.kind, |f| r.frame(f), ratio);
+            vidcut_project::transitions::scale_keys(&mut x.kind, |f| r.frame(f), ratio);
         }
         t.markers
             .iter_mut()
@@ -423,7 +424,7 @@ impl<'a> Joined<'a> {
                     if removed && !m.removed {
                         let bin = joined.bin_for(p, &m.bin);
                         let x = p.media.get_mut(id).expect("found");
-                        (x.removed, x.bin) = (false, bin);
+                        (x.removed, x.bin, x.imported_ms) = (false, bin, calc.now_ms);
                     }
                     id
                 }
@@ -440,6 +441,7 @@ impl<'a> Joined<'a> {
                     let no = p.media.push(Media {
                         id,
                         path,
+                        imported_ms: calc.now_ms,
                         markers,
                         bin,
                         proxy: None,
@@ -629,7 +631,6 @@ impl<'a> Joined<'a> {
         if let Some(g) = grade.as_mut() {
             self.grade(g);
         }
-        let grade = grade.filter(|g| !g.is_usual(p.frame_size()));
         if let ClipFilter::Grouped { group } = clip_filter {
             clip_filter = match self.group(p, group) {
                 Some(group) => ClipFilter::Grouped { group },

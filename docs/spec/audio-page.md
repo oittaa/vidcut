@@ -81,7 +81,11 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: Remove asks "Remove Selected Bus?" when any selected bus is in use by a track, bus, sidechain or monitor.
 - **The Mixer** (pp. 3930, 3812, 3960):
   - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
-  - vidcut: a bus strip has the name, fader, mute, format, Effects Order, inserts, Dynamics, Bus Outputs and VCA. Its header and menu show and change its color. It has no strip meter yet ([todo](../todo/audio-page.md)).
+  - vidcut: a bus strip has the name, fader, mute, format, Effects Order, inserts, Dynamics, Bus Outputs and VCA. Its header and menu show and change its color.
+  - vidcut: a bus strip has a level meter with a bar for each channel of the bus, at the left of the fader.
+    - It shows the sound after the fader while the timeline plays. A white line holds the highest level for 1.5 s, as on a track strip.
+    - When playback stops, the bars go down to nothing.
+  - vidcut: under the Mute of a bus strip is the integrated loudness of the bus since the last Reset. It has the colors of the loudness meter ([audio.md](audio.md)).
   - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
   - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
   - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track, a bus or a VCA (§9.3). `bus.set` keeps the level of a bus.
@@ -214,9 +218,10 @@ The Audio page follows the Fairlight page of the manual.
   - LCR, LRC, LRCS, LCRS and Quad buses get Mono, Stereo, 5.1, LCR and Quad tracks as follows:
     - A C goes to the C of the bus at 0 dB. A bus without a C gets it at −3 dB on L and on R.
     - Ls and Rs go at 0 dB to L and R of a bus without surrounds, and to Ls and Rs of Quad.
-    - Ls and Rs both go to S of LRCS and LCRS, at 0 dB. vidcut puts them on L and R ([todo](../todo/audio-page.md)).
+    - Ls and Rs both go to S of LRCS and LCRS, at 0 dB.
     - These buses get no LFE. LCR and LRC give the same gains, and LRCS and LCRS give the same gains.
     - With a pan, S holds Ls at the left gain and Rs at the right gain.
+    - vidcut: the surrounds and the sides of a 7.1 track go to L and R, not to S ([todo](../todo/audio-page.md)).
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB.
   - A 5.1 or a 7.1 clip on an Adaptive track fills the track in the order of the clip (§6). The bus takes the channels by the rule of channel k above.
     - A 5.1 bus gets them on L, R, C and LFE.
@@ -248,7 +253,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the toolbar of the timeline on the Audio page has the monitor label. With more buses, it is a menu with a tick at the bus that plays.
   - vidcut: a change of the monitor is one undo step.
   - vidcut: when the bus that plays is removed, Bus 1 plays. An open compound clip plays Bus 1.
-  - vidcut: `analyze.loudness` and the loudness meter measure the bus that plays. An export plays its Output Tracks.
+  - vidcut: the loudness meter shows the bus that plays. Playback and `analyze.loudness` measure each bus, in its own format, in one pass. An export plays its Output Tracks.
   - vidcut: an OTIO file keeps the monitor bus in the metadata of vidcut.
   - A transcription hears the tracks, not a bus.
 - **Export** (pp. 4124–4125):

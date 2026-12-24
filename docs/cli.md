@@ -142,6 +142,8 @@ Other clients: `{"command": "vidcut", "args": ["mcp", "-p", "/abs/talk.vidcut"]}
 
 The schema describes the parameters, not the results. This list gives the result fields that are commonly read.
 
+- `analyze loudness`: `target`, and `buses[]` with `bus`, `name`, `format`, `integrated` and `true_peak`.
+  - `from_target`: how many LU the integrated loudness is over the target. Below 0, the bus is too quiet.
 - `apply`: `results`, in order.
 - `edit source-overwrite`: `clip`, `track`, `reference` (the clip that gave the position) and `playhead` (the frame where the GUI puts the playhead).
 - `export start`:
@@ -256,6 +258,7 @@ The schema describes the parameters, not the results. This list gives the result
   - Exporting while a compound clip is open exports that compound clip under its name.
 - `media list`, `media get`:
   - `missing`: the file is gone.
+  - `imported_ms`: Date Imported, in milliseconds since 1970.
   - `proxy`: `file`, `path` (in the proxy folder of this computer), `width`, `height`, `codec`.
     - `stale`: the proxy was made from another version of the file, or with another `color_space`.
     - `missing`: the file of the proxy is gone.

@@ -6,9 +6,9 @@ use vidcut_project::camera_raw::{
 };
 use vidcut_project::export::Copied;
 use vidcut_project::model::{
-    AlphaMode, ChosenWords, ClipId, ColorSpace, DuckDetect, FieldOrder, FontFile, Hdr,
+    AlphaMode, BusOrTrack, ChosenWords, ClipId, ColorSpace, DuckDetect, FieldOrder, FontFile, Hdr,
     ImageSequence, Marker, Marks, Matte, MediaDetails, MediaId, MediaInfo, MediaUpscale, Subclip,
-    SubtitleFile, SyncGroupId, TimelineId, TrackId,
+    SubtitleFile, SyncGroupId, TimelineId, TrackFormat, TrackId,
 };
 use vidcut_project::transcript::Timing;
 use vidcut_project::voices::{KnownVoice, VoiceMatch};
@@ -158,6 +158,7 @@ pub struct MediaItemAnswer {
     pub marks: Marks,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bin: String,
+    pub imported_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matte: Option<Matte>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -467,13 +468,23 @@ pub struct AnalyzeScenesEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AnalyzeLoudnessAnswer {
+pub struct BusLoudnessEntry {
+    pub bus: BusOrTrack,
+    pub name: String,
+    pub format: TrackFormat,
     pub integrated: Option<f64>,
+    pub from_target: Option<f64>,
     pub range: f64,
     pub momentary_max: Option<f64>,
     pub short_max: Option<f64>,
     pub true_peak: Option<f64>,
     pub sample_peak: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnalyzeLoudnessAnswer {
+    pub target: f64,
+    pub buses: Vec<BusLoudnessEntry>,
     pub from: i64,
     pub to: i64,
     pub from_tc: String,

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use vidcut_base::lru::Lru;
 use vidcut_interop::bundle::CheckedCache;
-use vidcut_project::analysis::Loudness;
+use vidcut_project::analysis::BusLoudness;
 use vidcut_project::auto_color::AutoResult;
 use vidcut_project::export::Copied;
 use vidcut_project::transcript::Speech;
@@ -23,7 +23,7 @@ pub(crate) type VoiceSigs = BTreeMap<u32, Signature>;
 #[derive(Debug, Default)]
 pub struct EngineCaches {
     pub(crate) heard: Mutex<Lru<String, Arc<Speech>, HEARD_KEPT>>,
-    pub(crate) loud: Mutex<Lru<String, Loudness, LOUD_KEPT>>,
+    pub(crate) loud: Mutex<Lru<String, Vec<BusLoudness>, LOUD_KEPT>>,
     pub(crate) balances: Mutex<Lru<(bool, String), AutoResult, BALANCES_KEPT>>,
     pub(crate) picks: Mutex<Lru<PickKey, Vec<[f64; 3]>, PICKS_KEPT>>,
     pub(crate) voice_sigs: Mutex<Lru<String, VoiceSigs, VOICE_SIGS_KEPT>>,

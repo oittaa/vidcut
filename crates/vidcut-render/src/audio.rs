@@ -529,6 +529,7 @@ fn placed(from: u64, to: u64, fold: f64) -> Option<Vec<f32>> {
                 put(i, FRONT, HALF);
             } else if s & surround(from) != 0 {
                 match surround(to) {
+                    0 if to & bc != 0 && sides(from) == 0 => put(i, bc, fold),
                     0 => put(i, pair(FRONT), deep),
                     t => put(i, pair(t), 1.0),
                 }
@@ -2148,6 +2149,7 @@ pub struct Metered {
     pub samples: Vec<f32>,
     pub lanes: Vec<f32>,
     pub strips: Vec<StripMeter>,
+    pub tracks: Vec<Vec<f32>>,
 }
 
 fn trim_of(strip: &Strip) -> f32 {
@@ -2681,8 +2683,7 @@ struct Routed {
     last_in_peak: f32,
     last_out_peak: f32,
     last_meter: DynamicsMeter,
-    last_post_fader: f32,
-    last_post_fader_left: f32,
+    last_post_fader: Vec<f32>,
 }
 
 impl Routed {
@@ -2735,8 +2736,7 @@ impl Routed {
             last_in_peak: 0.0,
             last_out_peak: 0.0,
             last_meter: DynamicsMeter::default(),
-            last_post_fader: 0.0,
-            last_post_fader_left: 0.0,
+            last_post_fader: Vec::new(),
         }
     }
 
@@ -2828,8 +2828,7 @@ impl Routed {
         self.last_in_peak = 0.0;
         self.last_out_peak = 0.0;
         self.last_meter = DynamicsMeter::default();
-        self.last_post_fader = 0.0;
-        self.last_post_fader_left = 0.0;
+        self.last_post_fader.clear();
     }
 }
 
@@ -3204,8 +3203,8 @@ impl AudioMix {
                 let from = self.buses[k].at;
                 self.buses[k].at += n as i64;
                 self.buses[k].apply_level(&mut sum, from);
-                self.buses[k].last_post_fader = peak_all(&sum);
-                self.buses[k].last_post_fader_left = peak_channel(&sum, self.buses[k].channels, 0);
+                self.buses[k].last_post_fader =
+                    (0..bus_ch).map(|c| peak_channel(&sum, bus_ch, c)).collect();
                 for i in 0..self.buses[k].outputs.len() {
                     let t = self.buses[k].outputs[i].0;
                     let into = self.buses[t].channels;
@@ -3669,8 +3668,7 @@ impl AudioMix {
                         output: s.last_out_peak,
                         gr_db: s.last_meter.gr_db,
                         sidechain: s.last_meter.key_peak,
-                        post_fader: s.last_pre_fader,
-                        post_fader_left: s.last_pre_fader,
+                        post_fader: vec![s.last_pre_fader],
                     });
                 }
             }
@@ -3681,8 +3679,7 @@ impl AudioMix {
                     output: b.last_out_peak,
                     gr_db: b.last_meter.gr_db,
                     sidechain: b.last_meter.key_peak,
-                    post_fader: b.last_post_fader,
-                    post_fader_left: b.last_post_fader_left,
+                    post_fader: b.last_post_fader.clone(),
                 });
             }
         }
@@ -3706,6 +3703,7 @@ impl AudioMix {
             samples: self.scratch.tracks[0].clone(),
             lanes: peaks,
             strips,
+            tracks: self.scratch.tracks[1..].to_vec(),
         })
     }
 

@@ -1,7 +1,6 @@
 # Resolve behavior that vidcut does not have
 
 - EDL, AAF and FCPXML import and export (low priority).
-- Date Imported clusters by day.
 - Zoom of the waveform in the Source Clip scroll area.
 - Audio Assistant, Voice Convert, Set Color, Add Marker and Add Transition to All Edits in Timeline Actions.
 - The switch that turns off a group of the Inspector: Dynamic Zoom, Composite, Speed and the audio groups.
@@ -11,7 +10,7 @@
 - Export and import of a subtitle preset as a `.preset` file.
 - KeyKode in the timecode menu of the viewer.
 - Ripple Overwrite of a picture alone keeps the sound of the old clip, cut to the new length. Measure more cases first: 1 case shows it. (Resolve GUI)
-- Keyframes on the Angle and the Border of an Edge Wipe.
+- Measure the Angle and Border rows of an Edge Wipe with keyframes: a change, a new key, Reset and an edge drag. (Resolve GUI)
 - The keyframe tracks inside a corrector track.
 - Project-wide Data Burn-In overlays (timecode and metadata text).
 - The timeline filters for node colors, keywords, people, stereo clips, HDR grades, noise reduction and Smart Filters.
@@ -22,4 +21,3 @@
 - The information overlay of a thumbnail in the Media Pool.
 - Analyze Clips for People, and the Face Refinement effect with Detect Faces in Frame.
 - The timeline badge of a clip with a composition.
-- Shift+click on a clip of another track: the range covers the tracks between the two clips (spec §8.1).

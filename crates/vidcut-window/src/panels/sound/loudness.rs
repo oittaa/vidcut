@@ -112,18 +112,29 @@ fn readout(ui: &mut egui::Ui, name: &str, value: String, color: Color32) {
     ui.end_row();
 }
 
-fn button_text(r: &Reading) -> &'static str {
-    match (r.running, r.momentary_max.is_some()) {
+fn button_text(running: bool, r: &Reading) -> &'static str {
+    match (running, r.momentary_max.is_some()) {
         (true, _) => "Pause",
         (false, true) => "Resume",
         (false, false) => "Start",
     }
 }
 
+pub(super) fn integrated_label(
+    ui: &mut egui::Ui,
+    lufs: Option<f64>,
+    (target, scale, absolute): (f64, LoudnessScale, bool),
+) {
+    let scale = Scale::new(target, scale, absolute);
+    let text = format!("{} {}", scale.text(lufs), scale.unit());
+    let color = integrated_color(scale.lu(lufs));
+    ui.label(RichText::new(text).small().monospace().color(color));
+}
+
 pub(crate) fn loudness_meter(
     ui: &mut egui::Ui,
     height: f32,
-    reading: &Reading,
+    (running, reading): (bool, &Reading),
     (target, scale, absolute): (f64, LoudnessScale, bool),
 ) -> Option<Request> {
     let mut send = None;
@@ -156,7 +167,7 @@ pub(crate) fn loudness_meter(
                 .max_rect(room)
                 .layout(egui::Layout::left_to_right(egui::Align::Max)),
         );
-        if let Some(req) = loudness_buttons(&mut foot, reading) {
+        if let Some(req) = loudness_buttons(&mut foot, running, reading) {
             send = Some(req);
         }
         let foot = foot.min_rect();
@@ -208,12 +219,11 @@ pub(crate) fn loudness_meter(
     send
 }
 
-fn loudness_buttons(ui: &mut egui::Ui, reading: &Reading) -> Option<Request> {
+fn loudness_buttons(ui: &mut egui::Ui, running: bool, reading: &Reading) -> Option<Request> {
     let mut send = None;
-    if ui.button(button_text(reading)).clicked() {
-        let running = !reading.running;
+    if ui.button(button_text(running, reading)).clicked() {
         send = Some(Request::Sound(SoundCommand::LoudnessSet {
-            running: Some(running),
+            running: Some(!running),
             absolute: None,
         }));
     }

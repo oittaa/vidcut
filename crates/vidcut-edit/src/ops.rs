@@ -1927,7 +1927,7 @@ fn take_clips(p: &mut Project, sheet_id: &SheetId, clips: impl Iterator<Item = (
     }
 }
 
-fn fits_track(p: &Project, sheet_id: &SheetId, ti: usize, c: &Clip) -> Result<()> {
+pub(crate) fn fits_track(p: &Project, sheet_id: &SheetId, ti: usize, c: &Clip) -> Result<()> {
     let t = &p.tracks(sheet_id).at(ti);
     if t.kind == TrackKind::Audio && c.video {
         return Err(Error::invalid(format!(
@@ -2284,6 +2284,30 @@ pub fn nudge(
         c.start += by;
         clear_range(p, sheet_id, *ti, c.start, c.end());
         place(p, sheet_id, *ti, c);
+    }
+    Ok(())
+}
+
+pub(crate) fn change_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    by: i32,
+) -> Result<()> {
+    let changes = lookup::tracks::track_changes(p, sheet_id, ids, by, false)?;
+    let mut to = Vec::new();
+    for c in &changes {
+        let ti = tracks::nth(p, sheet_id, c.kind, c.number - 1);
+        to.push(p.tracks(sheet_id).at(ti).id);
+    }
+    let mut moving = Vec::new();
+    for c in &changes {
+        let (ti, ci) = locate(p, sheet_id, c.clip)?;
+        moving.push((ti, p.tracks(sheet_id).at(ti).clips.at(ci).cloned()));
+    }
+    take_clips(p, sheet_id, moving.iter().map(|(ti, c)| (*ti, c.id)));
+    for (track, (_, clip)) in to.into_iter().zip(moving) {
+        linked::put(p, sheet_id, track, clip);
     }
     Ok(())
 }
@@ -4027,6 +4051,7 @@ pub fn create_subclip(
     (a, b): (i64, i64),
     name: &str,
     bin: Option<&str>,
+    now_ms: u64,
 ) -> Result<MediaId> {
     let m = p
         .pooled(media)
@@ -4054,6 +4079,7 @@ pub fn create_subclip(
     let sub = Media {
         id,
         name: name.to_string(),
+        imported_ms: now_ms,
         bin: bin.map_or_else(|| base.bin.clone(), str::to_string),
         marks: Default::default(),
         left_out: Vec::new(),

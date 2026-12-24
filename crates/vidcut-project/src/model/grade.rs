@@ -129,6 +129,13 @@ impl Grade {
         }
     }
 
+    pub fn empty() -> Self {
+        Self {
+            output: Some(GradeLink::picture(0)),
+            ..Self::default()
+        }
+    }
+
     pub fn every_node(&self) -> impl Iterator<Item = &GradeNode> {
         let mut out = Vec::new();
         let mut stack = vec![self];

@@ -31,7 +31,7 @@ use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_system::dirs::windows_absolute;
 
 const APP_ID: i32 = 0x5643_5554;
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -46,7 +46,7 @@ type BlobHashCache = Mutex<Lru<usize, (BlobWeak, String), BLOB_HASHES_KEPT>>;
 const SCHEMA: &str = "\
 PRAGMA page_size = 4096;
 PRAGMA application_id = 1447253332;
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     rev INTEGER NOT NULL,
@@ -268,6 +268,7 @@ impl<'a> MetaRow<'a> {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct MediaRow<'a> {
+    imported_ms: u64,
     info: Cow<'a, MediaInfo>,
     marks: Cow<'a, Marks>,
     sequence: Cow<'a, Option<ImageSequence>>,
@@ -306,6 +307,7 @@ impl<'a> MediaRow<'a> {
             name: _,
             size: _,
             mtime_ns: _,
+            imported_ms,
             info,
             marks,
             bin: _,
@@ -337,6 +339,7 @@ impl<'a> MediaRow<'a> {
             remote_versions,
         } = m;
         Self {
+            imported_ms: *imported_ms,
             info: Cow::Borrowed(info),
             marks: Cow::Borrowed(marks),
             sequence: Cow::Borrowed(sequence),
@@ -1125,7 +1128,7 @@ impl Store {
                         u += step;
                         r -= step;
                     }
-                    Moved::Mark(_) | Moved::Unmark(_) => {}
+                    Moved::Join(_) | Moved::Mark(_) | Moved::Unmark(_) => {}
                 }
             }
         }
@@ -1393,6 +1396,7 @@ fn load_project_from_conn(
                 name,
                 size,
                 mtime_ns,
+                imported_ms: mr.imported_ms,
                 info: mr.info.into_owned(),
                 marks: mr.marks.into_owned(),
                 bin,

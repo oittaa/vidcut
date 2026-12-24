@@ -644,6 +644,8 @@ impl Workspace {
             trim_right: fired.pressed(Action::TrimRight),
             trim_multi_left: fired.pressed(Action::TrimMultiLeft),
             trim_multi_right: fired.pressed(Action::TrimMultiRight),
+            clips_track_up: fired.pressed(Action::ClipsTrackUp),
+            clips_track_down: fired.pressed(Action::ClipsTrackDown),
             extend_edit: fired.pressed(Action::ExtendEdit),
             trim_start: fired.pressed(Action::TrimStart),
             trim_end: fired.pressed(Action::TrimEnd),
@@ -5417,6 +5419,13 @@ impl Workspace {
                 clip_beside(p, sheet_id, &chosen, at, toward, across, linked)
             });
             if let Some(clip) = clip {
+                let vertical = matches!(toward, Toward::Above | Toward::Below);
+                if vertical
+                    && self.desk.page == Page::Edit
+                    && let Some(p) = self.project_shared()
+                {
+                    self.timeline.show_clip(&p, sheet_id, clip);
+                }
                 self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
                     SelectionSet {
                         clips: Some(OneOrMany::One(ClipRef::Id(clip))),

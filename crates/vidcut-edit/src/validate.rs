@@ -368,25 +368,11 @@ fn clip(
 }
 
 fn on_track(p: &Project, sheet_id: &SheetId, (i, c): (usize, &Clip), v: &mut Vec<String>) {
-    let t = p.tracks(sheet_id).at(i);
     v.extend(crate::ops::picture::violation(p, sheet_id, i, c));
-    if c.is_block() {
-        let video = (c.is_generator() && !c.is_offline()) || t.kind == TrackKind::Video;
-        if c.video != video {
-            v.push(format!("{}: a block with no place on {}", c.id, t.place()));
-        }
-        if c.title().is_some() && t.kind != TrackKind::Video {
-            v.push(format!("{}: a title on audio track {}", c.id, t.place()));
-        }
-        if c.is_adjustment() && t.kind != TrackKind::Video {
-            v.push(format!(
-                "{}: an adjustment clip on audio track {}",
-                c.id,
-                t.place()
-            ));
-        }
-    } else if t.kind == TrackKind::Audio && c.video {
-        v.push(format!("{}: video clip on audio track {}", c.id, t.place()));
+    if let Err(e) = crate::ops::fits_track(p, sheet_id, i, c) {
+        v.push(format!("{}: {}", c.id, e.message));
+    } else if c.is_generator() && !c.is_offline() && !c.video {
+        v.push(format!("{}: a generator without its picture", c.id));
     }
 }
 

@@ -119,10 +119,10 @@ fn uint(id: &str, value: usize) -> Value {
     })
 }
 
-fn double(id: &str, value: f64, max: f64) -> Value {
+fn double(id: &str, value: f64, keys: &[Keyframe], max: f64) -> Value {
     json!({
         "Default Parameter Value": 0.0,
-        "Key Frames": {},
+        "Key Frames": keys_otio(keys),
         "Parameter ID": id,
         "Parameter Value": value,
         "Variant Type": "Double",
@@ -152,6 +152,16 @@ fn dip_in(o: &Value) -> Option<[u8; 3]> {
     let values = values(o, DIP, 11)?;
     let color = value(values, "color").and_then(Value::as_str);
     Some(color.and_then(cue_text::rgb).unwrap_or([0, 0, 0]))
+}
+
+fn angle_keys_otio(keys: &[Keyframe]) -> Value {
+    let mut frames = keys_otio(keys);
+    for k in keys {
+        let key = &mut frames[k.frame.to_string()];
+        key["Value"] = json!(k.value.round() as i64);
+        key["Variant Type"] = json!("Int");
+    }
+    frames
 }
 
 fn keys_otio(keys: &[Keyframe]) -> Value {
@@ -185,10 +195,10 @@ fn curve_otio(keys: &[Keyframe], progress: f64) -> Value {
     })
 }
 
-fn curve_in(values: &[Value]) -> Vec<Keyframe> {
+fn keys_in(values: &[Value], id: &str) -> Vec<Keyframe> {
     let Some(frames) = values
         .iter()
-        .find(|p| p["Parameter ID"] == CURVE)
+        .find(|p| p["Parameter ID"] == id)
         .and_then(|p| p["Key Frames"].as_object())
     else {
         return Vec::new();
@@ -240,18 +250,22 @@ fn moving_otio(
         parameters.push(style);
     }
     parameters.extend(way);
-    parameters.extend(band_otio(motion.border, motion.feather, motion.color));
+    parameters.extend(band_otio(
+        (motion.border, &[]),
+        motion.feather,
+        motion.color,
+    ));
     if motion.motion_blur != 0.0 {
-        parameters.push(double("motion blur", motion.motion_blur, 1.0));
+        parameters.push(double("motion blur", motion.motion_blur, &[], 1.0));
     }
     parameters.extend(course_otio(&motion.course, frames));
     custom(name, type_of, parameters)
 }
 
-fn band_otio(border: f64, feather: bool, c: [u8; 3]) -> Vec<Value> {
+fn band_otio((border, keys): (f64, &[Keyframe]), feather: bool, c: [u8; 3]) -> Vec<Value> {
     let mut parameters = Vec::new();
-    if border != 0.0 {
-        parameters.push(double("border", border, MAX_BORDER));
+    if border != 0.0 || !keys.is_empty() {
+        parameters.push(double("border", border, keys, MAX_BORDER));
     }
     if feather {
         parameters.push(json!({
@@ -296,7 +310,7 @@ fn course_in(values: &[Value]) -> Option<Course> {
     Some(Course {
         ease,
         curve: match ease {
-            MotionEase::Custom => curve_in(values),
+            MotionEase::Custom => keys_in(values, CURVE),
             _ => Vec::new(),
         },
         progress: value(values, CURVE).and_then(Value::as_f64).unwrap_or(0.0),
@@ -381,10 +395,10 @@ fn moving_in(o: &Value) -> Option<PictureTransition> {
 
 fn wipe_otio(wipe: &EdgeWipe, frames: i64) -> Value {
     let mut parameters = Vec::new();
-    if wipe.angle != 0 {
+    if wipe.angle != 0 || !wipe.angle_keys.is_empty() {
         parameters.push(json!({
             "Default Parameter Value": 0,
-            "Key Frames": {},
+            "Key Frames": angle_keys_otio(&wipe.angle_keys),
             "Parameter ID": "angle",
             "Parameter Value": wipe.angle,
             "Variant Type": "Int",
@@ -392,7 +406,11 @@ fn wipe_otio(wipe: &EdgeWipe, frames: i64) -> Value {
             "minValue": -f64::from(MAX_ANGLE),
         }));
     }
-    parameters.extend(band_otio(wipe.border, wipe.feather, wipe.color));
+    parameters.extend(band_otio(
+        (wipe.border, &wipe.border_keys),
+        wipe.feather,
+        wipe.color,
+    ));
     parameters.extend(course_otio(&wipe.course, frames));
     custom(EDGE_WIPE, 13, parameters)
 }
@@ -409,13 +427,20 @@ fn wipe_in(o: &Value) -> Option<EdgeWipe> {
         None => 0,
         Some(v) => i32::try_from(v.as_i64()?).ok()?,
     };
-    if angle.abs() > MAX_ANGLE {
+    let mut angle_keys = keys_in(values, "angle");
+    for k in &mut angle_keys {
+        k.value = k.value.trunc();
+    }
+    let turns = |v: f64| v.abs() > f64::from(MAX_ANGLE);
+    if angle.abs() > MAX_ANGLE || angle_keys.iter().any(|k| turns(k.value)) {
         return None;
     }
     let (border, feather, color) = band_in(values);
     Some(EdgeWipe {
         angle,
+        angle_keys,
         border,
+        border_keys: keys_in(values, "border"),
         feather,
         color,
         course: course_in(values)?,
@@ -615,18 +640,29 @@ fn otio_for(kind: &TransitionKind, name: &str, frames: i64) -> Value {
     }
 }
 
-fn apply_course(v: &mut Value, kind: &TransitionKind, frames: i64) {
+fn apply_keys(v: &mut Value, kind: &TransitionKind, frames: i64) {
     let TransitionKind::Picture(pic) = kind else {
         return;
     };
     let Some(course) = pic.course() else {
         return;
     };
-    let Some(p) = v
+    let Some(parameters) = v
         .pointer_mut(&format!("/metadata/{EDITOR}/Effects/Parameters"))
         .and_then(Value::as_array_mut)
-        .and_then(|ps| ps.iter_mut().find(|p| p["Parameter ID"] == CURVE))
     else {
+        return;
+    };
+    if let PictureTransition::Wipe { wipe } = pic {
+        for p in parameters.iter_mut() {
+            if p["Parameter ID"] == "angle" && !wipe.angle_keys.is_empty() {
+                p["Key Frames"] = angle_keys_otio(&wipe.angle_keys);
+            } else if p["Parameter ID"] == "border" && !wipe.border_keys.is_empty() {
+                p["Key Frames"] = keys_otio(&wipe.border_keys);
+            }
+        }
+    }
+    let Some(p) = parameters.iter_mut().find(|p| p["Parameter ID"] == CURVE) else {
         return;
     };
     if course.ease == MotionEase::Custom {
@@ -634,7 +670,7 @@ fn apply_course(v: &mut Value, kind: &TransitionKind, frames: i64) {
     } else if let Some(obj) = p["Key Frames"].as_object()
         && !obj.is_empty()
     {
-        let keys = curve_in(std::slice::from_ref(p));
+        let keys = keys_in(std::slice::from_ref(p), CURVE);
         if let Some(last) = keys.last().map(|k| k.frame)
             && last > 0
             && last != frames
@@ -658,7 +694,7 @@ fn written(t: &Transition, rate: f64) -> Value {
     let frames = *before + *after;
     let mut v = match kept_otio.as_ref().and_then(super::open_kept) {
         Some(mut v) => {
-            apply_course(&mut v, kind, frames);
+            apply_keys(&mut v, kind, frames);
             v
         }
         None => otio_for(kind, name, frames),

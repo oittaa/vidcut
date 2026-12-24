@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_base::error::{Error, Result};
 use vidcut_project::generators::{Axis, Pattern};
-use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     AlphaMode, Chart, Clip, ClipCache, ClipId, ClipScaling, ColorSpace, CompositeMode, Generator,
     Grade, Gradient, Keyframe, MatteTiming, Media, MediaFile, Picture, PictureTransition, Project,
     PushPreset, Retime, SlidePreset, SmoothMode, Timed, Title, TransitionId, Upscale,
 };
+use vidcut_project::model::{MAX_BORDER, MediaId};
 use vidcut_project::motion::FollowedPath;
 use vidcut_project::nesting::Run;
 use vidcut_project::time::Rational;
@@ -835,6 +835,14 @@ pub struct Move {
     /// shorter side of the frame, for a wipe as a part of its width.
     #[serde(default, skip_serializing_if = "vidcut_project::model::is_zero_f64")]
     pub border: f64,
+    /// The keyframes of the angle of a wipe, at frames from the start of
+    /// the transition.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub angle_keys: Vec<Keyframe>,
+    /// The keyframes of the border of a wipe, at frames from the start of
+    /// the transition.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub border_keys: Vec<Keyframe>,
     /// The band fades one picture into the other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub feather: bool,
@@ -850,17 +858,19 @@ pub struct Move {
 impl Move {
     pub(super) fn of(d: &transitions::Playing) -> Option<Self> {
         let (kind, keys) = transitions::course_played(d.transition, d.frames.1 - d.frames.0)?;
+        let (mut angle_keys, mut border_keys) = (Vec::new(), Vec::new());
         let (way, motion) = match kind {
-            PictureTransition::Wipe { wipe } => (
-                Way::Wipe(wipe.angle),
-                vidcut_project::model::Motion {
+            PictureTransition::Wipe { wipe } => {
+                (angle_keys, border_keys) = (wipe.angle_keys, wipe.border_keys);
+                let motion = vidcut_project::model::Motion {
                     border: wipe.border,
                     feather: wipe.feather,
                     color: wipe.color,
                     motion_blur: 0.0,
                     course: wipe.course,
-                },
-            ),
+                };
+                (Way::Wipe(wipe.angle), motion)
+            }
             PictureTransition::Push { preset, motion } => (Way::Push(preset), motion),
             PictureTransition::Slide {
                 preset,
@@ -874,7 +884,9 @@ impl Move {
         };
         Some(Self {
             way,
-            border: motion.border.clamp(0.0, vidcut_project::model::MAX_BORDER),
+            border: motion.border.clamp(0.0, MAX_BORDER),
+            angle_keys,
+            border_keys,
             feather: motion.feather,
             color: motion.color,
             blur: motion.motion_blur.clamp(0.0, 1.0),
@@ -885,11 +897,17 @@ impl Move {
     pub(crate) fn at(&self, ramp: &Ramp, k: i64) -> Moving {
         let f = ramp.frame(k) as f64;
         let p = |f: f64| vidcut_project::keyframes::value_at(&self.keys, f).unwrap_or(0.0);
+        let border = vidcut_project::keyframes::value_at(&self.border_keys, f);
         Moving {
-            way: self.way,
+            way: match self.way {
+                Way::Wipe(angle) => {
+                    Way::Wipe(transitions::angle_played(&self.angle_keys, angle, f))
+                }
+                way => way,
+            },
             progress: p(f),
             step: p(f + 1.0) - p(f),
-            border: self.border,
+            border: border.map_or(self.border, |b| b.clamp(0.0, MAX_BORDER)),
             feather: self.feather,
             color: self.color,
             blur: self.blur,

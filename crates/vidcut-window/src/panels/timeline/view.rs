@@ -5,8 +5,9 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
 use vidcut_commands::{ClipView, ScrollbarMode, TimelineOptions, ViewerBackground, WaveformStyle};
-use vidcut_project::model::{Project, TimelineId, TrackId, TrackKind, TrackView};
+use vidcut_project::model::{ClipId, Project, TimelineId, TrackId, TrackKind, TrackView};
 
+use super::geometry::{NEW_TRACK_STRIP, RowTrack};
 use super::paint::Wave;
 use super::{LEAST_ROW, LOWER_ROWS, LOWER_SUBTITLE, LOWER_SUBTITLE_MINIMIZED, Layout, Rows};
 use crate::controls::number::slider;
@@ -287,6 +288,30 @@ impl TimelineView {
             self.scroll = (self.scroll + (to - at) as f64).max(0.0);
         }
         Some(to)
+    }
+
+    pub(crate) fn show_clip(&mut self, p: &Project, sheet_id: &SheetId, id: ClipId) {
+        let Some(layout) = &self.layout else {
+            return;
+        };
+        let Some((ti, ci)) = p.find_clip(sheet_id, id) else {
+            return;
+        };
+        let track = p.tracks(sheet_id).at(ti);
+        let clip = track.clips.at(ci);
+        let visible = f64::from(layout.lower_ruler.width()) / self.options.ppf;
+        let (start, last) = (clip.start as f64, (clip.end() as f64 - visible).max(0.0));
+        if !self.options.fixed_playhead {
+            self.scroll = self.scroll.clamp(start.min(last), start.max(last));
+        }
+        let rows = &layout.lower;
+        if let Some(row) = (rows.rows.iter()).find(|r| r.track == RowTrack::Track(track.id)) {
+            let (row, area) = (row.rect.rect, rows.area);
+            let down = (area.top() - row.top()).max(0.0);
+            let up = (row.bottom() - area.bottom()).max(0.0);
+            let lift = if down > 0.0 { down } else { -up };
+            self.rows_lift = (self.rows_lift + lift).clamp(0.0, rows.overflow(NEW_TRACK_STRIP));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

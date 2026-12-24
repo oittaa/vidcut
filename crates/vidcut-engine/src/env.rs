@@ -13,7 +13,7 @@ use vidcut_edit::transcripts::Kept;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Measured;
 use vidcut_project::analysis::{
-    AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
+    AudioLevels, BusLoudness, Detections, Listen, Look, PictureStats, Shake, Shaky, SoundEnvelope,
     SoundMatch, Tracked, VoiceActivity, WindowFlow, WindowLook,
 };
 use vidcut_project::auto_color::AutoResult;
@@ -1461,7 +1461,7 @@ impl AvEnv {
         &self,
         p: &Project,
         spec: &vidcut_project::measure::PlanSpec,
-    ) -> Result<Loudness> {
+    ) -> Result<Vec<BusLoudness>> {
         let plan = &self.with_audio_sources(|sources| {
             vidcut_plan::render::spec::build_heard(p, spec, sources)
         })?;
@@ -1475,12 +1475,12 @@ impl AvEnv {
         if self.heard_only
             && let Some(l) = lock().get(&key)
         {
-            return Ok(*l);
+            return Ok(l.clone());
         }
         let plugins = crate::system::audio_plugin_scan_config(&self.prefs);
-        let l = vidcut_analysis::loudness::loudness_cached(plan, &plugins, &self.caches.render)
+        let l = vidcut_analysis::loudness::buses_loudness(plan, &plugins, &self.caches.render)
             .map_err(av_error)?;
-        lock().insert(key, l);
+        lock().insert(key, l.clone());
         Ok(l)
     }
 
@@ -1795,12 +1795,6 @@ impl AvEnv {
         vidcut_storage::app_db::AppDb::load_powergrades()
     }
 
-    pub(crate) fn load_powergrades_with_rev(
-        &self,
-    ) -> Result<(vidcut_project::model::PowerGrades, u64)> {
-        vidcut_storage::app_db::AppDb::load_powergrades_with_rev()
-    }
-
     pub(crate) fn generate_proxy(
         &self,
         media: &Media,
@@ -1956,7 +1950,7 @@ pub(crate) enum NeedValue {
     Loudness {
         step: usize,
         spec: vidcut_project::measure::PlanSpec,
-        res: Result<Loudness>,
+        res: Result<Vec<BusLoudness>>,
     },
     DuckingGraph {
         step: usize,

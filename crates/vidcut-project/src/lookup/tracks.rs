@@ -1,9 +1,84 @@
+use super::{linked, locate, unlocked};
 use crate::model::SheetId;
-use crate::model::{Project, Track, TrackKind, TrackView};
+use crate::model::{ClipId, Project, Track, TrackKind, TrackView};
 use std::borrow::Borrow;
+use std::collections::HashSet;
+use vidcut_base::error::{Error, Result};
 
 pub fn last_of_kind(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> bool {
     p.tracks_of(sheet_id, t.kind).len() < 2
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackChange {
+    pub clip: ClipId,
+    pub kind: TrackKind,
+    pub number: usize,
+}
+
+pub fn track_changes(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    by: i32,
+    alone: bool,
+) -> Result<Vec<TrackChange>> {
+    let parts = match alone {
+        true => linked::Parts {
+            leads: ids.to_vec(),
+            rest: Vec::new(),
+        },
+        false => linked::parts(p, sheet_id, ids),
+    };
+    if parts.leads.is_empty() {
+        return Err(Error::usage("no clips to move"));
+    }
+    let mut going = Vec::new();
+    for clip in parts.leads {
+        going.push((clip, locate(p, sheet_id, clip)?.0, true));
+    }
+    for (clip, _) in parts.rest {
+        if let Ok((ti, _)) = locate(p, sheet_id, clip) {
+            going.push((clip, ti, false));
+        }
+    }
+    let kinds = [TrackKind::Video, TrackKind::Audio].map(|k| (k, p.tracks_of(sheet_id, k)));
+    let most = kinds.iter().map(|(_, rows)| rows.len()).max().unwrap_or(0);
+    let far = by.unsigned_abs() as usize;
+    if far > most {
+        return Err(Error::usage(format!(
+            "`by` is {by}: the clips can go {most} tracks up or down at most"
+        )));
+    }
+    let mut changes = Vec::new();
+    for (kind, rows) in kinds {
+        let row = |ti: usize| rows.binary_search(&ti).ok();
+        let lowest = going.iter().filter_map(|&(_, ti, _)| row(ti)).min();
+        let down = far.min(lowest.unwrap_or(0));
+        if by == 0 || (by < 0 && down == 0) {
+            continue;
+        }
+        for &(clip, ti, lead) in &going {
+            let Some(from) = row(ti) else { continue };
+            let to = if by < 0 { from - down } else { from + far };
+            let open = rows.get(to).map_or(Ok(()), |&ti| unlocked(p, sheet_id, ti));
+            if lead {
+                open?;
+            } else if open.is_err() {
+                continue;
+            }
+            changes.push(TrackChange {
+                clip,
+                kind,
+                number: to + 1,
+            });
+        }
+    }
+    let named: HashSet<&ClipId> = ids.iter().collect();
+    if !changes.iter().any(|c| named.contains(&c.clip)) {
+        changes.clear();
+    }
+    Ok(changes)
 }
 
 pub fn denoise_latency_samples(sample_rate: u32) -> u32 {

@@ -98,6 +98,18 @@ pub(super) fn to_public_json(a: &MediaAnswer, names: &TrackNames) -> Value {
                 })
                 .collect(),
         ),
+        MediaAnswer::AnalyzeLoudness(a) => {
+            let mut v = serde_json::to_value(a).unwrap_or_default();
+            for (out, b) in v["buses"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .zip(&a.buses)
+            {
+                out["bus"] = json!(super::sound::track_or_bus_name(b.bus, names));
+            }
+            v
+        }
         MediaAnswer::AnalyzeDucking(a) => {
             let mut v = serde_json::to_value(a).unwrap_or_default();
             v["track"] = json!(names.track_name(a.track));

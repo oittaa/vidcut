@@ -8,8 +8,8 @@ use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     AnalyzeBlack, AnalyzeDuckingAnswer, AnalyzeLoudnessAnswer, AnalyzeRangesEntry, AnalyzeScenes,
     AnalyzeScenesEntry, AnalyzeSilence, AnalyzeWords, AnalyzeWordsAnswer, AnalyzeWordsMix,
-    AnalyzeWordsTarget, AnalyzedSceneCut, ClipRef, DuckShownAnswer, KnownVoiceInfo, MediaAdd,
-    MediaAddFolderAnswer, MediaAnswer, MediaCommand, MediaCompoundAnswer,
+    AnalyzeWordsTarget, AnalyzedSceneCut, BusLoudnessEntry, ClipRef, DuckShownAnswer,
+    KnownVoiceInfo, MediaAdd, MediaAddFolderAnswer, MediaAnswer, MediaCommand, MediaCompoundAnswer,
     MediaCompoundRemoveAnswer, MediaDetailsAnswer, MediaGetAnswer, MediaIdAnswer, MediaIdsAnswer,
     MediaItemAnswer, MediaLeaveOutAnswer, MediaMarksAnswer, MediaMarksSet, MediaProxySummary,
     MediaSequenceSummary, MediaSet, MediaSubclip, MediaTranscriptsListAnswer,
@@ -18,9 +18,11 @@ use vidcut_commands::{
     SidecarAction, StoryboardRender, TimelineRef, TrackNames, TrackRef, VoicesSave,
     VoicesSaveAnswer,
 };
-use vidcut_project::analysis::{self, SilenceSettings};
+use vidcut_project::analysis::{self, BusLoudness, SilenceSettings};
 use vidcut_project::lookup;
-use vidcut_project::model::{Media, MediaId, PoolItemId, Project, SheetId, WordsChange};
+use vidcut_project::model::{
+    BusOrTrack, Media, MediaId, PoolItemId, Project, SheetId, WordsChange,
+};
 use vidcut_project::speech::{Detect, SpeechParams, SpokenWord};
 use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec, format_timecode};
 use vidcut_project::transcript;
@@ -83,7 +85,7 @@ pub(super) fn try_edit(
             );
         }
         MediaCommand::MediaRename { media, name } => media_rename(p, *media, name),
-        MediaCommand::MediaSubclip(params) => media_subclip(p, sheet_id, params),
+        MediaCommand::MediaSubclip(params) => media_subclip(p, sheet_id, params, calc.now_ms),
         MediaCommand::MediaSubclipSet {
             media,
             range,
@@ -245,7 +247,6 @@ pub(super) fn try_query(
         MediaCommand::AnalyzeBlack(params) => analyze_black(p, sheet_id, params, calc, playhead),
         MediaCommand::AnalyzeLoudness { range } => {
             analyze_loudness(p, sheet_id, range.as_ref(), calc, playhead)
-                .map(|a| (a, TrackNames::default()))
         }
         MediaCommand::AnalyzeDucking { track, range, duck } => analyze_ducking(
             p,
@@ -342,6 +343,7 @@ pub(super) fn media_item(
         missing: !calc.is_present(m)?,
         marks: m.marks.clone(),
         bin: m.bin.clone(),
+        imported_ms: m.imported_ms,
         matte: m.matte.clone(),
         color: m.color.clone(),
         flags: m.flags.clone(),
@@ -403,7 +405,14 @@ fn media_add(
             .into());
         }
         let still = still_secs(p, sheet_id, settings)?;
-        let (id, subclips) = add_media(p, sheet_id, &mut files, (probed, matte.as_ref()), still);
+        let (id, subclips) = add_media(
+            p,
+            sheet_id,
+            &mut files,
+            (probed, matte.as_ref()),
+            still,
+            calc.now_ms,
+        );
         for id in std::iter::once(id).chain(subclips) {
             if named.insert(id) {
                 ids.push(id);
@@ -544,6 +553,7 @@ fn media_subclip(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &MediaSubclip,
+    now_ms: u64,
 ) -> Result<MediaAnswer> {
     let MediaSubclip {
         media,
@@ -565,7 +575,7 @@ fn media_subclip(
             m.marks.mark_out.unwrap_or(c.end),
         ),
     };
-    let id = ops::create_subclip(p, *media, span, name, bin.as_deref())?;
+    let id = ops::create_subclip(p, *media, span, name, bin.as_deref(), now_ms)?;
     if *full_extents {
         ops::use_full_extents(p, sheet_id, id)?;
     }
@@ -1325,7 +1335,7 @@ fn analyze_loudness(
     range: Option<&RangeSpec>,
     calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Ask<MediaAnswer> {
+) -> Ask<(MediaAnswer, TrackNames)> {
     let (a, b) = measured_range(p, sheet_id, playhead, range)?;
     let plan = vidcut_project::measure::PlanSpec::Flatten {
         sheet: *sheet_id,
@@ -1333,19 +1343,43 @@ fn analyze_loudness(
         to: b,
         hear_ducking: true,
     };
-    let l = calc.loudness(p, &plan)??;
-    Ok(MediaAnswer::AnalyzeLoudness(AnalyzeLoudnessAnswer {
-        integrated: finite(l.integrated),
-        range: l.range,
-        momentary_max: finite(l.momentary_max),
-        short_max: finite(l.short_max),
-        true_peak: finite(l.true_peak),
-        sample_peak: finite(l.sample_peak),
+    let target = p.settings.target_loudness;
+    let tracks = p.tracks(sheet_id);
+    let mut names = TrackNames::default();
+    let mut buses = Vec::new();
+    for BusLoudness { bus, loudness: l } in calc.loudness(p, &plan)?? {
+        let Some(bus) = bus else { continue };
+        let (name, format) = match bus {
+            BusOrTrack::Bus(id) => p.bus(id).map(|b| (b.name, b.format)),
+            BusOrTrack::Track(id) => tracks.by_id(id).map(|t| {
+                names.tracks.insert(id, t.place());
+                (t.name.clone().unwrap_or_else(|| t.place()), t.format)
+            }),
+        }
+        .ok_or_else(|| Error::not_found(format!("no bus {bus}")))?;
+        let integrated = finite(l.integrated);
+        buses.push(BusLoudnessEntry {
+            bus,
+            name,
+            format,
+            integrated,
+            from_target: integrated.map(|i| i - target),
+            range: l.range,
+            momentary_max: finite(l.momentary_max),
+            short_max: finite(l.short_max),
+            true_peak: finite(l.true_peak),
+            sample_peak: finite(l.sample_peak),
+        });
+    }
+    let answer = AnalyzeLoudnessAnswer {
+        target,
+        buses,
         from: a,
         to: b,
         from_tc: p.timecode(a),
         to_tc: p.timecode(b),
-    }))
+    };
+    Ok((MediaAnswer::AnalyzeLoudness(answer), names))
 }
 
 fn analyze_ducking(

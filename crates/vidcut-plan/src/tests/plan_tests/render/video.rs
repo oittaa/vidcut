@@ -736,6 +736,7 @@ fn nested_timeline_grade_emits_flat_and_subtitles_stay_ungraded() {
         "subtitles.add",
         json!({"at": "10f", "duration": "20f", "text": "Inner Sub"}),
     );
+    req(&mut f, "grade.add", json!({"timeline":true,"add":"serial"}));
     req(
         &mut f,
         "grade.set",
@@ -817,6 +818,7 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
     assert_eq!(unmapped_of(&stretch), vec![true, true]);
 
     req(&mut f, "timeline.open", json!({"timeline": vert}));
+    req(&mut f, "grade.add", json!({"timeline":true,"add":"serial"}));
     req(
         &mut f,
         "grade.set",
@@ -919,6 +921,7 @@ fn nested_timeline_grade_transition_handles_render_inner_frames_not_black() {
     let mut f = Fixture::new(&[(10.0, false)]);
     let t1 = f.editor.project().open_id().unwrap();
     f.append("m1", 0, 60);
+    req(&mut f, "grade.add", json!({"timeline":true,"add":"serial"}));
     req(
         &mut f,
         "grade.set",
@@ -1018,6 +1021,7 @@ fn nested_timeline_grade_retimed_tracks_pace_and_inner_follows() {
             ]
         }),
     );
+    req(&mut f, "grade.add", json!({"timeline":true,"add":"serial"}));
     req(
         &mut f,
         "grade.set",

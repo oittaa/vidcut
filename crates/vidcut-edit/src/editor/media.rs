@@ -82,6 +82,7 @@ pub(super) fn add_media(
     files: &mut PoolFiles,
     (probed, matte): (ProbedMedia, Option<&vidcut_project::model::Matte>),
     still: f64,
+    now_ms: u64,
 ) -> (MediaId, Vec<MediaId>) {
     let removed: Vec<(MediaId, bool)> = (p.media.iter())
         .filter(|m| m.removed && m.path == probed.path && m.sequence == probed.sequence)
@@ -90,7 +91,7 @@ pub(super) fn add_media(
         .collect();
     let mut subclips = Vec::new();
     for (id, subclip) in removed {
-        if bring_back(p, sheet_id, id, &probed) && subclip {
+        if bring_back(p, sheet_id, id, &probed, now_ms) && subclip {
             subclips.push(id);
         }
     }
@@ -119,6 +120,7 @@ pub(super) fn add_media(
         name,
         size: probed.size,
         mtime_ns: probed.mtime_ns,
+        imported_ms: now_ms,
         info: probed.info,
         still_secs,
         sequence: probed.sequence,
@@ -142,6 +144,7 @@ pub(super) fn bring_back(
     sheet_id: &SheetId,
     id: MediaId,
     probed: &ProbedMedia,
+    now_ms: u64,
 ) -> bool {
     let Some(old) = p.media(id).cloned() else {
         return false;
@@ -151,6 +154,7 @@ pub(super) fn bring_back(
         return false;
     };
     m.removed = false;
+    m.imported_ms = now_ms;
     m.size = probed.size;
     m.mtime_ns = probed.mtime_ns;
     m.info = probed.info.clone();
@@ -272,7 +276,7 @@ pub(super) fn add_folder(
             }
         };
         let still = still_secs(p, sheet_id, settings)?;
-        let (id, subclips) = add_media(p, sheet_id, files, (probed, None), still);
+        let (id, subclips) = add_media(p, sheet_id, files, (probed, None), still, calc.now_ms);
         let added: Vec<MediaId> = std::iter::once(id).chain(subclips).collect();
         ops::move_media(p, &pool_items(&added), bin)?;
         for id in added {

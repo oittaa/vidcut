@@ -319,10 +319,14 @@ pub enum MediaCommand {
     /// Black stretches in `media`, in `clips`, or in every clip with video.
     #[serde(rename = "analyze.black")]
     AnalyzeBlack(AnalyzeBlack),
-    /// Loudness of the timeline's mix (ITU-R BS.1770-4, EBU R128), as the
-    /// loudness meter measures it: integrated LUFS, range (LU), the highest
-    /// momentary and short-term loudness (LUFS), true peak (dBTP) and sample
-    /// peak (dBFS), over `range` (default: In–Out if set, else everything).
+    /// Loudness of each bus of the timeline (ITU-R BS.1770-4, EBU R128), as
+    /// the loudness meter measures it, over `range` (default: In–Out if set,
+    /// else everything). `buses` gives for each bus the integrated loudness
+    /// (LUFS), its distance from the Target Loudness Level (`from_target`,
+    /// LU, above 0 when too loud), the range (LU), the highest momentary and
+    /// short-term loudness (LUFS), the true peak (dBTP) and the sample peak
+    /// (dBFS). A value is null where the bus has no level. A monitored
+    /// audio track comes after the buses.
     #[serde(rename = "analyze.loudness")]
     AnalyzeLoudness {
         #[serde(default)]

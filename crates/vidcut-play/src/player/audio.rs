@@ -10,6 +10,7 @@ use super::{AudioSnap, Mode, Shared};
 use vidcut_media::error::Result;
 use vidcut_media::sound::{DECLICK_MS, loudness_weights};
 use vidcut_plan::render::{RenderPlan, Sound};
+use vidcut_project::loudness::MeteredBus;
 use vidcut_project::playback::StripMeter;
 use vidcut_render::audio::{AudioMix, Metered};
 use vidcut_render::stretch::Stretch;
@@ -32,6 +33,7 @@ struct Piece {
     mark: Option<(f64, f64)>,
     lanes: Vec<f32>,
     strips: Vec<StripMeter>,
+    buses: Vec<Vec<f32>>,
 }
 
 struct Run {
@@ -49,6 +51,7 @@ struct Run {
     taken: std::time::Instant,
     queued: bool,
     metered: VecDeque<(f64, f64, Vec<f32>, Vec<StripMeter>)>,
+    sounds: VecDeque<(f64, Vec<Vec<f32>>)>,
 }
 
 impl Run {
@@ -99,9 +102,9 @@ struct Producer {
     looping: Option<(i64, i64)>,
     bounds: Option<(i64, i64)>,
     waiting: Waiting,
-    measured: VecDeque<(u64, Vec<f32>)>,
+    measured: VecDeque<(u64, Vec<Vec<f32>>)>,
     fresh: bool,
-    weights: Vec<f64>,
+    metered: Vec<MeteredBus>,
 }
 
 pub(crate) fn run(shared: Arc<Shared>) {
@@ -133,10 +136,11 @@ pub(crate) fn run(shared: Arc<Shared>) {
         waiting: Waiting::default(),
         measured: VecDeque::new(),
         fresh: false,
-        weights: weights(plan),
+        metered: Vec::new(),
         sound,
         shared,
     };
+    p.meter_buses();
     while let Some(snap) = p.shared.audio_snap() {
         p.sync(&snap);
         let wait = if p.waiting.is_some() {
@@ -159,12 +163,37 @@ pub(crate) fn run(shared: Arc<Shared>) {
     }
 }
 
-fn weights(plan: &RenderPlan) -> Vec<f64> {
-    let format = plan.buses.get(plan.bus).map(|b| b.format);
-    loudness_weights(format, plan.channels)
+fn heard_first(plan: &RenderPlan) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..plan.buses.len()).collect();
+    order.sort_by_key(|&k| k != plan.bus);
+    order
 }
 
 impl Producer {
+    fn meter_buses(&mut self) {
+        let plan = &self.sound.plan;
+        let order = heard_first(plan);
+        let tracks: Vec<(usize, u16)> = (order.iter())
+            .map(|&k| (k, plan.buses[k].format.channels() as u16))
+            .collect();
+        self.metered = (order.iter())
+            .map(|&k| {
+                let b = &plan.buses[k];
+                MeteredBus {
+                    bus: Some(b.id),
+                    weights: loudness_weights(Some(b.format), b.format.channels() as u16),
+                }
+            })
+            .collect();
+        if self.metered.is_empty() {
+            self.metered.push(MeteredBus {
+                bus: None,
+                weights: loudness_weights(None, plan.channels),
+            });
+        }
+        self.mix.add_tracks(&tracks);
+    }
+
     fn follow(&mut self, snap: &AudioSnap) {
         if snap.plan_gen == self.plan_gen {
             return;
@@ -203,9 +232,11 @@ impl Producer {
         self.plan_gen = planned.plan_gen;
         self.trims_gen = None;
         if !planned.same {
+            self.measure();
+            self.measured.clear();
             self.mix.replan(&planned.sound.plan, at);
-            self.weights = weights(&planned.sound.plan);
             self.sound = planned.sound;
+            self.meter_buses();
             if self.run.is_some() {
                 self.restart(at);
             }
@@ -347,6 +378,7 @@ impl Producer {
             taken: std::time::Instant::now(),
             queued: false,
             metered: VecDeque::new(),
+            sounds: VecDeque::new(),
         });
         self.restart(from);
         self.fresh = true;
@@ -356,7 +388,7 @@ impl Producer {
         if self.measured.is_empty() {
             return;
         }
-        let Some(meter) = self.shared.loudness_meter() else {
+        let Some(meter) = self.shared.loudness_meters() else {
             self.measured.clear();
             return;
         };
@@ -364,20 +396,19 @@ impl Producer {
         let upto = (self.shared.heard)
             .counter_at(std::time::Instant::now())
             .unwrap_or_else(|| ring.read_position());
-        let channels = self.weights.len().max(1);
         let heard = (self.measured.iter())
-            .take_while(|(at, s)| at + (s.len() / channels) as u64 <= upto)
+            .take_while(|(end, _)| *end <= upto)
             .count();
         if heard == 0 {
             return;
         }
         let mut m = super::lock(&meter);
-        m.fit(self.plan.rate(), &self.weights);
+        m.fit(self.plan.rate(), &self.metered);
         if std::mem::take(&mut self.fresh) {
             m.cut();
         }
-        for (_, samples) in self.measured.drain(..heard) {
-            m.push(&samples);
+        for (_, sounds) in self.measured.drain(..heard) {
+            m.push(&sounds);
         }
     }
 
@@ -405,6 +436,7 @@ impl Producer {
         run.exhausted = false;
         run.pending.clear();
         run.metered.clear();
+        run.sounds.clear();
         run.stretch = (run.speed.abs() != 1.0).then(|| {
             Stretch::for_shuttle_from(
                 0.0,
@@ -480,6 +512,7 @@ impl Producer {
                     mark: None,
                     lanes: piece.lanes.clone(),
                     strips: piece.strips.clone(),
+                    buses: std::mem::take(&mut piece.buses),
                 });
             }
         }
@@ -489,7 +522,6 @@ impl Producer {
                 *m = m.max(s.abs());
             }
         }
-        let heard = (self.shared.loudness_meter().is_some()).then(|| piece.samples.clone());
         if self.muted {
             piece.samples.fill(0.0);
         }
@@ -504,8 +536,10 @@ impl Producer {
         }
         let at = ring.written();
         let pushed = ring.push(&piece.samples) * channels;
-        if let Some(samples) = heard {
-            self.measured.push_back((at, samples));
+        if self.shared.loudness_meters().is_some() && !piece.buses.is_empty() {
+            let end = at + (piece.samples.len() / channels) as u64;
+            let sounds = std::mem::take(&mut piece.buses);
+            self.measured.push_back((end, sounds));
             if self.measured.len() > MEASURED_KEPT {
                 self.measured.pop_front();
             }
@@ -555,6 +589,7 @@ impl Producer {
                             samples: vec![0.0; m * channels],
                             lanes: Vec::new(),
                             strips: Vec::new(),
+                            tracks: Vec::new(),
                         }
                     })
                 })
@@ -586,7 +621,8 @@ impl Producer {
                 let mut at = run.fed as f64;
                 for m in read(&mut self.mix, n as usize) {
                     let frames = (m.samples.len() / channels) as f64;
-                    parts.push((at, m.samples, m.lanes, m.strips));
+                    let buses = heard_buses(m.tracks, &m.samples);
+                    parts.push((at, m.samples, m.lanes, m.strips, buses));
                     at += frames;
                 }
                 run.cursor += n;
@@ -616,8 +652,12 @@ impl Producer {
                 let mut end = (run.fed + run.cursor - lo + 1) as f64;
                 for mut m in read(&mut self.mix, n) {
                     reverse(&mut m.samples, channels);
+                    for (sound, b) in m.tracks.iter_mut().zip(&self.metered) {
+                        reverse(sound, b.weights.len());
+                    }
                     end -= (m.samples.len() / channels) as f64;
-                    parts.push((end, m.samples, m.lanes, m.strips));
+                    let buses = heard_buses(m.tracks, &m.samples);
+                    parts.push((end, m.samples, m.lanes, m.strips, buses));
                 }
                 parts.reverse();
                 run.fed += run.cursor + 1 - lo;
@@ -628,8 +668,9 @@ impl Producer {
         if run.stretch.is_some() {
             let mut blocks = Vec::new();
             if let Some(stretch) = run.stretch.as_mut() {
-                for (at, s, lanes, strips) in parts {
+                for (at, s, lanes, strips, buses) in parts {
                     let frames = (s.len() / channels) as f64;
+                    run.sounds.push_back((at + frames, buses));
                     run.metered.push_back((at, at + frames, lanes, strips));
                     blocks.extend(stretch.push(&s));
                 }
@@ -638,13 +679,19 @@ impl Producer {
                 blocks.extend(stretch.finish());
             }
             push_blocks(run, blocks, channels);
+            if exhausted && let Some(last) = run.pending.back_mut() {
+                for (_, sounds) in run.sounds.drain(..) {
+                    join(&mut last.buses, sounds);
+                }
+            }
         } else if !parts.is_empty() {
             run.pending.extend(parts.into_iter().enumerate().map(
-                |(i, (at, samples, lanes, strips))| Piece {
+                |(i, (at, samples, lanes, strips, buses))| Piece {
                     samples,
                     mark: (wrapped && i == 0).then_some((at, 1.0)),
                     lanes,
                     strips,
+                    buses,
                 },
             ));
         }
@@ -655,6 +702,24 @@ impl Producer {
     }
 }
 
+fn heard_buses(tracks: Vec<Vec<f32>>, samples: &[f32]) -> Vec<Vec<f32>> {
+    if tracks.is_empty() {
+        vec![samples.to_vec()]
+    } else {
+        tracks
+    }
+}
+
+fn join(into: &mut Vec<Vec<f32>>, sounds: Vec<Vec<f32>>) {
+    if into.is_empty() {
+        *into = sounds;
+        return;
+    }
+    for (a, b) in into.iter_mut().zip(sounds) {
+        a.extend(b);
+    }
+}
+
 fn push_blocks(run: &mut Run, blocks: Vec<vidcut_render::stretch::Block>, channels: usize) {
     for b in blocks {
         let frames = b.samples.len() / channels;
@@ -662,6 +727,11 @@ fn push_blocks(run: &mut Run, blocks: Vec<vidcut_render::stretch::Block>, channe
         let (lanes, strips) = peaks_over(&run.metered, b.at, to);
         while run.metered.front().is_some_and(|m| m.1 <= b.at) {
             run.metered.pop_front();
+        }
+        let ended = run.sounds.iter().take_while(|(end, _)| *end <= to).count();
+        let mut buses = Vec::new();
+        for (_, sounds) in run.sounds.drain(..ended) {
+            join(&mut buses, sounds);
         }
         let mut samples = b.samples;
         let cut = run
@@ -677,6 +747,7 @@ fn push_blocks(run: &mut Run, blocks: Vec<vidcut_render::stretch::Block>, channe
                 mark: Some((b.at, b.rate)),
                 lanes: lanes.clone(),
                 strips: strips.clone(),
+                buses: Vec::new(),
             });
             samples = rest;
         }
@@ -686,6 +757,7 @@ fn push_blocks(run: &mut Run, blocks: Vec<vidcut_render::stretch::Block>, channe
             mark: Some((at, b.rate)),
             lanes,
             strips,
+            buses,
         });
     }
 }
