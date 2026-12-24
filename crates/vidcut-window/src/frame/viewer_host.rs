@@ -800,6 +800,31 @@ impl Workspace {
         self.apply_offline_out(out);
     }
 
+    fn keyer_controls(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        (picture, id, n): (Rect, vidcut_project::model::ClipId, usize),
+    ) -> bool {
+        let Some(project) = self.snap.project().cloned() else {
+            return false;
+        };
+        let clip = project.clip(sheet_id, id);
+        let effect = (clip.as_ref())
+            .and_then(|c| c.picture.as_deref())
+            .and_then(|x| x.effects.get(n))
+            .filter(|e| e.on);
+        let Some(vidcut_project::model::EffectKind::Keyer(k)) = effect.map(|e| &e.kind) else {
+            return false;
+        };
+        let (busy, send) = self.inspector.keyer_picks(ui, resp, picture, (id, n, k));
+        if let Some(req) = send {
+            self.send_request(req);
+        }
+        busy
+    }
+
     fn effect_controls(
         &mut self,
         sheet_id: &SheetId,
@@ -836,6 +861,11 @@ impl Workspace {
         };
         if let Some(req) = out.send {
             self.send_request(req);
+        }
+        if let Some((clip, Some(n))) = out.mark
+            && self.keyer_controls(sheet_id, ui, resp, (picture, clip, n))
+        {
+            return true;
         }
         if out.mark.is_some() {
             self.sync_picture_preview(sheet_id);

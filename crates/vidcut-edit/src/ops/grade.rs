@@ -979,6 +979,7 @@ pub fn add(
             "give `effect` with a corrector: only a corrector takes an effect",
         ));
     }
+    effect.map_or(Ok(()), takes_effect)?;
     let frame = p.frame_size();
     let mut made = 0;
     edited(p, sheet_id, of, |g| {
@@ -1780,6 +1781,15 @@ pub fn swap(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, n: u32, with: u32
     })
 }
 
+fn takes_effect(kind: EffectType) -> Result<()> {
+    match kind {
+        EffectType::Keyer => Err(Error::invalid(
+            "a color node takes no Keyer: use its 3D qualifier and the Alpha Output",
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn no_node_effect(n: u32) -> Error {
     Error::not_found(format!("node {n} has no effect"))
 }
@@ -1794,6 +1804,7 @@ pub(crate) fn effect_add(
     edited(p, sheet_id, of, |g| {
         let d = unlocked(g, n)?;
         values(d, n)?;
+        takes_effect(kind)?;
         d.effect = Some(kind.made());
         Ok(())
     })

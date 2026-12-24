@@ -619,6 +619,30 @@ pub struct MotionTrack {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
+pub struct EffectsPick {
+    /// The clip with the Keyer (`c3`, or `V2@15s`).
+    pub clip: ClipRef,
+    /// The place of the Keyer in the effects of the clip, from 0.
+    pub effect: usize,
+    /// The frame that the picker reads. Left out: the playhead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<TimeSpec>,
+    /// One pixel, `[x, y]`, from 0 to 1 across and down the frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<[f64; 2]>,
+    /// A stroke of `[x, y]` points, each from 0 to 1 across and down the
+    /// frame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<[f64; 2]>,
+    /// `pick` makes only these colors clear, `add` makes them clear too, and
+    /// `subtract` keeps them. `add_soft` and `subtract_soft` change the
+    /// softness by 0.05. Left out: `pick`.
+    #[serde(default)]
+    pub op: vidcut_project::model::QualifierPickOp,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct PluginsAdd {
     /// One or more audio clips (`c3`, or `A1@15s`).
     pub clips: OneOrMany<ClipRef>,

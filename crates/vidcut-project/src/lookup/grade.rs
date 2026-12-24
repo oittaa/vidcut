@@ -555,25 +555,30 @@ fn qualifier_checked(q: &Qualifier) -> Result<()> {
     within(q.clean_black, (0.0, 100.0), "qualifier_clean_black")?;
     within(q.clean_white, (0.0, 100.0), "qualifier_clean_white")?;
     within(q.morph_radius, (0.0, 100.0), "qualifier_morph_radius")?;
-    if q.strokes.len() > crate::model::MAX_QUALIFIER_STROKES {
-        return Err(Error::invalid(format!(
-            "qualifier_strokes holds at most {} strokes",
-            crate::model::MAX_QUALIFIER_STROKES
-        )));
-    }
-    for s in &q.strokes {
-        finite(&s.average, "qualifier stroke average")?;
-        for c in &s.samples {
-            finite(c, "qualifier stroke sample")?;
-        }
-        for pt in &s.points {
-            finite(pt, "qualifier stroke point")?;
-        }
-    }
+    strokes_checked(&q.strokes, "qualifier_strokes")?;
     if q.hue_soft > 2.0 * q.hue_width {
         return Err(Error::invalid(
             "qualifier_hue_soft is at most 2 times qualifier_hue_width",
         ));
+    }
+    Ok(())
+}
+
+pub(crate) fn strokes_checked(strokes: &[crate::model::QualifierStroke], what: &str) -> Result<()> {
+    if strokes.len() > crate::model::MAX_QUALIFIER_STROKES {
+        return Err(Error::invalid(format!(
+            "{what} holds at most {} strokes",
+            crate::model::MAX_QUALIFIER_STROKES
+        )));
+    }
+    for s in strokes {
+        finite(&s.average, "stroke average")?;
+        for c in &s.samples {
+            finite(c, "stroke sample")?;
+        }
+        for pt in &s.points {
+            finite(pt, "stroke point")?;
+        }
     }
     Ok(())
 }

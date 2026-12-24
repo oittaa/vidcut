@@ -542,6 +542,54 @@ fn key_morph_disk_into(
     }
 }
 
+pub(super) fn qualified_into(
+    gpu: &Gpu,
+    storage: &mut StoragePool,
+    (from, to): (&Texture, &Texture),
+    (q, (count, strokes)): (&Qualifier, (u32, &[f32])),
+    (out_mode, out): (f64, KeyOutput),
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let [hue, sat, lum] = [q.hue_edges(), q.sat_edges(), q.lum_edges()];
+    let [r, g, b] = QUALIFIER_LUMA;
+    let [cr, cb] = QUALIFIER_CHROMA;
+    let [one, two, three] = q.parts();
+    let mode = match q.mode {
+        QualifierMode::Rgb => [1.0, 0.0, 0.0, 0.0],
+        QualifierMode::ThreeD => [
+            2.0,
+            f64::from(q.space_3d.code()),
+            f64::from(count),
+            flag(q.mode_3d == vidcut_project::model::Qualifier3dMode::Luma),
+        ],
+        QualifierMode::Hsl | QualifierMode::Lum => [0.0; 4],
+    };
+    let owned = (!strokes.is_empty()).then(|| {
+        let cells: Vec<u8> = strokes.iter().flat_map(|v| v.to_le_bytes()).collect();
+        storage.upload(gpu, "vidcut qualifier strokes", &cells)
+    });
+    let buffer = owned.as_ref().unwrap_or(&gpu.blur().empty_strokes);
+    let mut values = Vec::with_capacity(44);
+    values.extend_from_slice(&hue);
+    values.extend_from_slice(&sat);
+    values.extend_from_slice(&lum);
+    values.extend_from_slice(&[flag(one), flag(two), flag(three), flag(q.invert)]);
+    values.extend_from_slice(&[r, g, b, QUALIFIER_LUM_SCALE]);
+    values.extend_from_slice(&[cr, cb, QUALIFIER_SAT_SCALE, QUALIFIER_LUM_MIDDLE]);
+    values.extend_from_slice(&[out_mode, out.gain, out.offset, flag(out.invert)]);
+    for edges in q.rgb_edges() {
+        values.extend_from_slice(&edges);
+    }
+    values.extend_from_slice(&mode);
+    let bytes = float_bytes(&values);
+    let views = Views {
+        cells: Some(buffer),
+        ..Views::same(&from.view)
+    };
+    let step = (&gpu.blur().key_qualify, &bytes[..]);
+    draw_step(gpu, step, views, &to.view, encoder);
+}
+
 pub(super) fn key_qualify_into(
     gpu: &Gpu,
     storage: &mut StoragePool,
@@ -566,53 +614,12 @@ pub(super) fn key_qualify_into(
         (false, true, true, _) => (3.0, KeyOutput::default(), false),
         (false, true, false, _) | (true, ..) => (0.0, KeyOutput::default(), false),
     };
-    let [hue, sat, lum] = [q.hue_edges(), q.sat_edges(), q.lum_edges()];
-    let [r, g, b] = QUALIFIER_LUMA;
-    let [cr, cb] = QUALIFIER_CHROMA;
-    let [one, two, three] = q.parts();
-    let (mode_x, space_3d, stroke_count, luma_only, strokes_data) = match q.mode {
-        QualifierMode::Rgb => (1.0, 0.0, 0.0, 0.0, Vec::new()),
-        QualifierMode::ThreeD => {
-            let (count, data) = q.pack_three_d_strokes();
-            (
-                2.0,
-                f64::from(q.space_3d.code()),
-                f64::from(count),
-                flag(q.mode_3d == vidcut_project::model::Qualifier3dMode::Luma),
-                data,
-            )
-        }
-        QualifierMode::Hsl | QualifierMode::Lum => (0.0, 0.0, 0.0, 0.0, Vec::new()),
+    let (count, strokes) = match q.mode {
+        QualifierMode::ThreeD => q.pack_three_d_strokes(),
+        _ => (0, Vec::new()),
     };
-    let owned = (!strokes_data.is_empty()).then(|| {
-        let cells: Vec<u8> = strokes_data.iter().flat_map(|v| v.to_le_bytes()).collect();
-        storage.upload(gpu, "vidcut qualifier strokes", &cells)
-    });
-    let buffer = owned.as_ref().unwrap_or(&gpu.blur().empty_strokes);
-    let mut values = Vec::with_capacity(44);
-    values.extend_from_slice(&hue);
-    values.extend_from_slice(&sat);
-    values.extend_from_slice(&lum);
-    values.extend_from_slice(&[flag(one), flag(two), flag(three), flag(q.invert)]);
-    values.extend_from_slice(&[r, g, b, QUALIFIER_LUM_SCALE]);
-    values.extend_from_slice(&[cr, cb, QUALIFIER_SAT_SCALE, QUALIFIER_LUM_MIDDLE]);
-    values.extend_from_slice(&[out_mode, out.gain, out.offset, flag(out.invert)]);
-    for edges in q.rgb_edges() {
-        values.extend_from_slice(&edges);
-    }
-    values.extend_from_slice(&[mode_x, space_3d, stroke_count, luma_only]);
-    let bytes = float_bytes(&values);
-    let views = Views {
-        cells: Some(buffer),
-        ..Views::same(&from.view)
-    };
-    draw_step(
-        gpu,
-        (&gpu.blur().key_qualify, &bytes[..]),
-        views,
-        &to.view,
-        encoder,
-    );
+    let key = (q, (count, &strokes[..]));
+    qualified_into(gpu, storage, (from, to), key, (out_mode, out), encoder);
     if has_blur {
         spread_within_into(
             gpu,

@@ -6,8 +6,8 @@ use crate::keyframes::{
 };
 use crate::model::{
     Background, BitmapMask, Blur, ColorSpaceTransform, DaySky, Ease, Effect, EffectKeys,
-    EffectKind, EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask,
-    Merge, MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen,
+    EffectKind, EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyer, Keyframe, Mandelbrot,
+    Mask, Merge, MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen,
     TextPlus, TextStroke, Title, TitleKind, TitleShadow, Tool, Vignette,
 };
 
@@ -246,7 +246,18 @@ fn slot(kind: &mut EffectKind, value: EffectValue) -> Slot<'_> {
         EffectKind::Vignette(v) => vignette_slot(v, value),
         EffectKind::Sharpen(s) => sharpen_slot(s, value),
         EffectKind::ColorSpaceTransform(t) => transform_slot(t, value),
+        EffectKind::Keyer(k) => keyer_slot(k, value),
     }
+}
+
+fn keyer_slot(k: &mut Keyer, value: EffectValue) -> Slot<'_> {
+    let (held, usual) = match value {
+        EffectValue::KeyWidth => (&mut k.key_width, Keyer::WIDTH),
+        EffectValue::Softness => (&mut k.softness, Keyer::SOFTNESS),
+        EffectValue::Despill => (&mut k.despill, Keyer::DESPILL),
+        _ => return None,
+    };
+    Some((held.get_or_insert(usual), Keyer::SHARES))
 }
 
 fn transform_slot(t: &mut ColorSpaceTransform, value: EffectValue) -> Slot<'_> {
@@ -301,7 +312,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 246] = [
+    pub const ALL: [EffectValue; 248] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -382,6 +393,8 @@ impl EffectValue {
         EffectValue::SatRolloffLimit,
         EffectValue::SaturationKnee,
         EffectValue::SaturationMax,
+        EffectValue::KeyWidth,
+        EffectValue::Despill,
         EffectValue::YSize,
         EffectValue::Level,
         EffectValue::SoftEdge,
@@ -632,6 +645,8 @@ impl EffectValue {
             Self::SatRolloffLimit => "sat_rolloff_limit".into(),
             Self::SaturationKnee => "saturation_knee".into(),
             Self::SaturationMax => "saturation_max".into(),
+            Self::KeyWidth => "key_width".into(),
+            Self::Despill => "despill".into(),
             Self::YSize => "y_size".into(),
             Self::Level => "level".into(),
             Self::SoftEdge => "soft_edge".into(),

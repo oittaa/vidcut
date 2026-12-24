@@ -257,6 +257,7 @@ const POSITIONAL: &[(&str, &[&str])] = &[
     ("comp.reset", &["clip", "node"]),
     ("comp.loop", &["clip"]),
     ("effects.set", &["clip", "effect"]),
+    ("effects.pick", &["clip", "effect"]),
     ("effects.key", &["clip", "effect"]),
     ("effects.reset", &["clip", "effect"]),
     ("effects.remove", &["clip", "effect"]),
@@ -405,7 +406,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("edit", "Edit the timeline"),
     (
         "effects",
-        "Effects on clips' pictures, in their order: Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette, Sharpen, Color Space Transform",
+        "Effects on clips' pictures, in their order: Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette, Sharpen, Color Space Transform, Keyer",
     ),
     ("encoders", "Hardware encoders that work here"),
     (
@@ -892,7 +893,7 @@ const EXAMPLES: &[(&str, &str)] = &[
         "vidcut effects add c3 gaussian_blur\n  vidcut effects add V2@10s gaussian_blur\n  \
          vidcut effects add c3 mosaic_blur\n  vidcut effects add c3 vignette\n  \
          vidcut effects add c3 sharpen\n  vidcut effects add c3 glow\n  \
-         vidcut effects add c3 film_grain",
+         vidcut effects add c3 film_grain\n  vidcut effects add c3 keyer",
     ),
     (
         "effects.set",
@@ -910,7 +911,14 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut effects set c3 3 --fine-details 2 --large-details 3 --sharpen-chroma 1.5\n  \
          vidcut effects set c3 0 --strength 0.6 --at 2s\n  \
          vidcut effects set c3 0 --mask '{\"shape\":\"polygon\",\"follow\":{\"clip\":\"c3\",\"node\":\"Tracker1\",\"pattern\":1}}'\n  \
-         vidcut effects set c3 0 --mask null",
+         vidcut effects set c3 0 --mask null\n  \
+         vidcut effects set c3 1 --key-width 0.3 --softness 0.6 --despill 1\n  \
+         vidcut effects set c3 1 --keyer-output alpha_highlight_bw",
+    ),
+    (
+        "effects.pick",
+        "vidcut effects pick c3 0 --place 0.1,0.1\n  \
+         vidcut effects pick c3 0 --places '[[0.1,0.1],[0.2,0.6]]' --op add --at 2s",
     ),
     (
         "comp.add",

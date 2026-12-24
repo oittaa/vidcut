@@ -8,12 +8,13 @@
   - On the Cut page, a double-click on an effect adds it to the selected clip.
   - With several selected clips, only the first selected clip gets it.
   - The Effects panel of the Inspector has the values of the effects.
-  - vidcut: the Effects tab has five groups:
+  - vidcut: the Effects tab has six groups:
     - Blur has Gaussian Blur and Mosaic Blur.
     - Light has Glow.
     - Color has Color Space Transform.
     - Film Emulation has Film Grain and Vignette.
     - Sharpen has Sharpen.
+    - Key has Keyer.
   - vidcut does not have the other effects ([todo](../todo/effects-library.md)).
   - vidcut: a double-click adds the effect to the first selected clip with a picture.
   - vidcut: the right-click menu of an effect has Add to Selected Clips. It adds the effect to each selected clip with a picture.
@@ -91,7 +92,7 @@
   - vidcut: the handle is on the selected effect of the Inspector. On a clip that the Inspector has not shown, it is on the first effect.
   - vidcut: the handle is on the clip of the Inspector, by the rule above.
   - vidcut: the handle is the asterisk above, in points. The Zoom of the clip scales it.
-    - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode. The other effects have none.
+    - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode. A Keyer has the picker below. The other effects have none.
     - The Mosaic Blur handle is on the grid, after Zoom and Position. The Vignette handle is on the shape, which does not follow them.
   - vidcut: a drag on a handle moves the point by the move of the pointer, by the rule above. Shift, Alt and Ctrl do not change it.
     - A press grabs the handle within 7 points across and down from its middle. The Zoom of the clip makes this square larger.
@@ -679,6 +680,40 @@
     - `custom_max_input`, `max_input`, `custom_max_output`, `max_output`, `adaptation`, `sat_rolloff_start` and `sat_rolloff_limit`.
     - `gamut_mapping`, `saturation_knee`, `saturation_max`, `forward_ootf` and `inverse_ootf`.
     - `white_point_adaptation`, `diffuse_white_203` and `hdr_standard_conversion`.
+  - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
+- **3D Keyer** (pp. 3572–3576):
+  - It is an effect for a clip in front of a green or a blue screen. The sampled colors become clear, and the lower tracks show there.
+  - The viewer must show the Open FX Overlay. A drag on the screen in the viewer makes a stroke.
+  - Shift adds a stroke of colors, and Option subtracts one. The list of strokes switches a stroke off or deletes it.
+  - It has the color space and the modes of the 3D qualifier, Invert and Despill.
+  - Matte Finesse cleans, blurs, shrinks and grows the matte. The matte is white where the picture stays.
+  - Output has Alpha Highlight, Alpha Highlight B/W and Final Composite.
+- **Keyer in vidcut:**
+  - It has the picker, Key Width, Softness, Despill, Invert and Output. One effect does what the 3D Keyer does.
+  - In the Inspector, Pick, + and − light the picker of the viewer. Pick turns Effects Overlay on.
+    - A click takes one color. A drag takes the colors along its line. One pick is one undo step.
+    - Pick starts again with one stroke, + adds a color to clear, and − adds a color to keep. Shift does +, and Alt does −.
+    - A Keyer without a stroke has Pick lit. Pick goes off after a stroke. + and − stay lit until a click on them.
+    - The viewer shows the strokes while a button is lit.
+    - A click on a stroke in the Inspector turns it off or on. × deletes it, and Clear deletes them all.
+  - The picker reads the picture that comes into the Keyer, at the playhead.
+  - Without a stroke to clear, the whole picture stays.
+  - The key is the distance of a color to the strokes, on the chroma plane of YUV. The brightness does not count.
+    - The unit is the distance from the stroke to gray. So a dark and a bright screen key alike.
+    - Up to Key Width, the picture is clear. Key Width goes from 0 to 1 and is 0.2.
+    - Softness is the part of the way from there to gray that the soft edge takes. It goes from 0 to 1 and is 0.5.
+    - A color to keep stays whole within a quarter of its distance to the nearest screen color. It has no effect past three quarters.
+  - Despill takes the chroma of the screen out of the whole picture and keeps the luminance. It goes from 0 to 1 and is 1.
+  - Invert clears the subject and keeps the screen with its own color, without Despill.
+  - Output is Final Composite by default. Alpha Highlight shows gray in the clear parts. Alpha Highlight B/W shows the matte.
+  - Values above 1 and below 0 stay in the parts that the Keyer keeps.
+  - The clip grade comes after the Keyer and takes its alpha.
+  - With Use Alpha off, only Despill changes the picture.
+  - Key Width, Softness and Despill take keyframes.
+  - `effects.pick` picks a color with `place` or `places`, and `op` is as in `grade.qualifier.pick`.
+  - `effects.set` takes `strokes`, `key_width`, `softness`, `despill`, `invert` and `keyer_output`.
+  - The Color page refuses a Keyer in a node. A node has the 3D qualifier and the Alpha Output for this.
+  - The Render Cache of the effect keeps the whole picture of the timeline and not the clip alone, since a clip cache has no alpha.
   - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).

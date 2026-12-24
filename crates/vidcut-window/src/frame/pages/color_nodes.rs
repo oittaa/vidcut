@@ -1,5 +1,6 @@
 use crate::bridge;
 use crate::controls::grade_target::{grade_targets, grade_timeline_target};
+use crate::controls::strokes;
 use crate::frame::workspace::Workspace;
 use crate::pages::color_page::graph::{
     connect, field_menu, grade_links, grade_pick, leads, node_menu, tiles, wires,
@@ -14,7 +15,7 @@ use crate::pages::color_page::qualifiers::{
 use crate::pages::color_page::wheels::layer_dots;
 use crate::panels::node_editor;
 use crate::panels::node_editor::{Dropped, Graph, Pick, SHOT_HEIGHT};
-use egui::{Color32, CursorIcon, Rect, Response, Stroke, Ui};
+use egui::{Rect, Response, Ui};
 use egui_phosphor::regular as icon;
 use std::time::Instant;
 use vidcut_commands::{
@@ -27,9 +28,7 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::grade_mattes;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{
-    Grade, GradeNode, Project, QualifierMode, QualifierPickOp, WindowKind,
-};
+use vidcut_project::model::{Grade, GradeNode, Project, QualifierMode, WindowKind};
 use vidcut_project::scopes::{ShotsOf, ShotsWanted};
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::preferences::{ColorPrefsPatch, PreferencesPatch};
@@ -212,105 +211,20 @@ impl Workspace {
             *self.color.pick_drag_mut() = None;
             return false;
         }
-        let painter = ui.painter_at(picture);
-        let to_screen = |pt: [f64; 2]| {
-            egui::pos2(
-                picture.left() + pt[0] as f32 * picture.width(),
-                picture.top() + pt[1] as f32 * picture.height(),
-            )
-        };
         if q.mode == QualifierMode::ThreeD && *self.color.show_3d_paths_mut() {
-            for s in &q.strokes {
-                let base = match s.add {
-                    true => Color32::from_rgb(70, 150, 255),
-                    false => Color32::from_rgb(240, 75, 75),
-                };
-                let color = match s.enabled {
-                    true => base,
-                    false => base.gamma_multiply(0.35),
-                };
-                let pts: Vec<egui::Pos2> = s.points.iter().copied().map(to_screen).collect();
-                if pts.len() >= 2 {
-                    painter.add(egui::Shape::line(pts, Stroke::new(2.0, color)));
-                } else if let Some(&p0) = pts.first() {
-                    painter.circle_filled(p0, 3.0, color);
-                }
-            }
+            strokes::paint_strokes(ui, picture, &q.strokes);
         }
-        let hover = ui.input(|i| i.pointer.hover_pos());
-        if hover.is_some_and(|p| picture.contains(p)) {
-            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
-        }
-        let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
-        let active_op = if alt {
-            QualifierPickOp::Subtract
-        } else if shift {
-            QualifierPickOp::Add
-        } else {
-            *self.color.qualifier_op_mut()
-        };
-        let to_norm = |p: egui::Pos2| {
-            let rel = (p - picture.left_top()) / picture.size();
-            [
-                f64::from(rel.x.clamp(0.0, 1.0)),
-                f64::from(rel.y.clamp(0.0, 1.0)),
-            ]
-        };
-        if resp.drag_started_by(egui::PointerButton::Primary)
-            && let Some(p) = resp.interact_pointer_pos().filter(|p| picture.contains(*p))
-        {
-            *self.color.pick_drag_mut() = Some(vec![to_norm(p)]);
-        }
-        if resp.dragged_by(egui::PointerButton::Primary)
-            && let Some(pts) = self.color.pick_drag_mut().as_mut()
-            && let Some(p) = resp.interact_pointer_pos()
-        {
-            let next = to_norm(p);
-            let far = pts.last().is_none_or(|prev| {
-                let dx = (next[0] - prev[0]) * f64::from(picture.width());
-                let dy = (next[1] - prev[1]) * f64::from(picture.height());
-                dx * dx + dy * dy >= 4.0
-            });
-            if far {
-                pts.push(next);
-            }
-            let live_color = match active_op {
-                QualifierPickOp::Subtract | QualifierPickOp::SubtractSoft => {
-                    Color32::from_rgb(240, 75, 75)
-                }
-                _ => Color32::from_rgb(70, 150, 255),
-            };
-            let screen_pts: Vec<egui::Pos2> = pts.iter().copied().map(to_screen).collect();
-            if screen_pts.len() >= 2 {
-                painter.add(egui::Shape::line(screen_pts, Stroke::new(2.0, live_color)));
-            }
-        }
-        if resp.drag_stopped_by(egui::PointerButton::Primary)
-            && let Some(pts) = self.color.pick_drag_mut().take()
-            && !pts.is_empty()
+        let op = *self.color.qualifier_op_mut();
+        let drag = self.color.pick_drag_mut();
+        if let Some((places, op)) = strokes::stroke_drawn(ui, resp, picture, drag, op)
             && let Some(target) = grade_group_target(&of)
         {
             self.send_request(Request::Color(ColorCommand::GradeQualifierPick(
                 GradeQualifierPick {
                     target,
                     node: Some(n),
-                    places: pts,
-                    op: active_op,
-                    ..Default::default()
-                },
-            )));
-        } else if resp.clicked_by(egui::PointerButton::Primary)
-            && let Some(p) = resp.interact_pointer_pos().filter(|p| picture.contains(*p))
-            && let Some(target) = grade_group_target(&of)
-        {
-            *self.color.pick_drag_mut() = None;
-            let at = to_norm(p);
-            self.send_request(Request::Color(ColorCommand::GradeQualifierPick(
-                GradeQualifierPick {
-                    target,
-                    node: Some(n),
-                    place: Some(at),
-                    op: active_op,
+                    places,
+                    op,
                     ..Default::default()
                 },
             )));

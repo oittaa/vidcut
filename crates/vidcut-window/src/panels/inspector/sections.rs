@@ -1097,6 +1097,12 @@ impl Inspector {
                 self.effect_shut = self.effect_picked == Some(n) && !self.effect_shut;
                 self.effect_picked = Some(n);
             }
+            Act::KeyerPick(n, op) => {
+                self.keyer_pick = chosen.first().and_then(|c| Some((c.id, n, op?)));
+                if self.keyer_pick.is_some() {
+                    out.show_tool = Some(Overlay::Effects);
+                }
+            }
             Act::Tab(tab) => self.tab = tab,
             Act::Tint(effect, from, to) => {
                 if let Some(c) = chosen.first() {

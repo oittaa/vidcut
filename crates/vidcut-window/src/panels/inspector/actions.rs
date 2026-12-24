@@ -3,20 +3,22 @@ use crate::controls::kept::landing;
 use crate::controls::number::Number;
 use crate::controls::picture::picture_change;
 use crate::controls::speed::SpeedDialog;
+use crate::controls::strokes;
 use eframe::egui;
 use eframe::egui::vec2;
 use std::time::Instant;
 use vidcut_commands::{
-    ClipRef, ClipSet, EditCommand, EffectChange, GeneratorSettings, HolderRef, KeyframesAdd,
-    KeyframesPick, KeyframesSet, OneOrMany, PictureChange, PictureCommand, Request, SpeedSet,
+    ClipRef, ClipSet, EditCommand, EffectChange, EffectsPick, GeneratorSettings, HolderRef,
+    KeyframesAdd, KeyframesPick, KeyframesSet, OneOrMany, PictureChange, PictureCommand, Request,
+    SpeedSet,
 };
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, KeyParam, Picture, PictureTool, Project,
-    Retime, Speed, Timed, TrackKind, cleared,
+    Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, KeyParam, Keyer, Picture, PictureTool,
+    Project, QualifierPickOp, Retime, Speed, Timed, TrackKind, cleared,
 };
 use vidcut_project::model::{CueId, SheetId};
 use vidcut_project::time::TimeSpec;
@@ -1444,6 +1446,43 @@ impl crate::panels::inspector::Inspector {
             Some((id, _)) if *id == clip => i.effect_picked,
             _ => (count > 0).then_some(0),
         }
+    }
+
+    pub(super) fn keyer_op(&self, n: usize, k: &Keyer) -> Option<QualifierPickOp> {
+        let clip = self.effects_seen.as_ref().map(|(id, _)| *id);
+        match self.keyer_pick {
+            Some((id, at, op)) if Some(id) == clip && at == n => Some(op),
+            _ => k.strokes.is_empty().then_some(QualifierPickOp::Pick),
+        }
+    }
+
+    pub(crate) fn keyer_picks(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: egui::Rect,
+        (clip, n, k): (ClipId, usize, &Keyer),
+    ) -> (bool, Option<Request>) {
+        let Some(op) = self.keyer_op(n, k) else {
+            self.keyer_drag = None;
+            return (false, None);
+        };
+        strokes::paint_strokes(ui, picture, &k.strokes);
+        let drawn = strokes::stroke_drawn(ui, resp, picture, &mut self.keyer_drag, op);
+        let send = drawn.map(|(places, used)| {
+            if op == QualifierPickOp::Pick {
+                self.keyer_pick = None;
+            }
+            Request::Picture(PictureCommand::EffectsPick(EffectsPick {
+                clip: ClipRef::Id(clip),
+                effect: n,
+                at: None,
+                place: None,
+                places,
+                op: used,
+            }))
+        });
+        (true, send)
     }
 
     pub(super) fn settle_effects(&mut self, chosen: &[Chosen]) {

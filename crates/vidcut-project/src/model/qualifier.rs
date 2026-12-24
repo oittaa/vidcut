@@ -64,7 +64,7 @@ const QUALIFIER_CLEAN_WEIGHT_POWER: f64 = 0.15;
 const QUALIFIER_MORPH_DIVISOR: f64 = 20.0;
 
 pub(crate) const MAX_QUALIFIER_STROKES: usize = 64;
-const MAX_STROKE_SAMPLES: usize = 32;
+pub(super) const MAX_STROKE_SAMPLES: usize = 32;
 const MAX_STROKE_POINTS: usize = 128;
 
 /// What a qualifier reads from the picture.
@@ -639,27 +639,8 @@ impl Qualifier {
                     }
                     QualifierPickOp::Add | QualifierPickOp::Subtract => {}
                 }
-                let samples = downsample_colors(colors, MAX_STROKE_SAMPLES);
-                let mut sum = [0.0; 3];
-                for c in colors {
-                    for k in 0..3 {
-                        sum[k] += c[k];
-                    }
-                }
-                let n = colors.len().max(1) as f64;
-                let average = sum.map(|v| v / n);
-                let pts = downsample_points(&points, MAX_STROKE_POINTS);
-                let stroke = QualifierStroke {
-                    add: op != QualifierPickOp::Subtract,
-                    enabled: true,
-                    points: pts,
-                    samples,
-                    average,
-                };
-                if self.strokes.len() >= MAX_QUALIFIER_STROKES {
-                    self.strokes.remove(0);
-                }
-                self.strokes.push(stroke);
+                let add = op != QualifierPickOp::Subtract;
+                stroke_put(&mut self.strokes, picked_stroke(add, &points, colors));
                 Some(self)
             }
         }
@@ -843,7 +824,7 @@ impl Qualifier {
     }
 }
 
-fn three_d_coords(rgb: [f64; 3], space: Qualifier3dSpace) -> [f64; 3] {
+pub(super) fn three_d_coords(rgb: [f64; 3], space: Qualifier3dSpace) -> [f64; 3] {
     let [r, g, b] = rgb;
     match space {
         Qualifier3dSpace::Yuv => {
@@ -916,6 +897,34 @@ fn rgb_hue_rad(r: f64, g: f64, b: f64, mx: f64, d: f64) -> f64 {
         (r - g) / d + 4.0
     };
     h * (std::f64::consts::PI / 3.0)
+}
+
+pub(super) fn picked_stroke(
+    add: bool,
+    points: &[[f64; 2]],
+    colors: &[[f64; 3]],
+) -> QualifierStroke {
+    let mut sum = [0.0; 3];
+    for c in colors {
+        for k in 0..3 {
+            sum[k] += c[k];
+        }
+    }
+    let n = colors.len().max(1) as f64;
+    QualifierStroke {
+        add,
+        enabled: true,
+        points: downsample_points(points, MAX_STROKE_POINTS),
+        samples: downsample_colors(colors, MAX_STROKE_SAMPLES),
+        average: sum.map(|v| v / n),
+    }
+}
+
+pub(super) fn stroke_put(strokes: &mut Vec<QualifierStroke>, stroke: QualifierStroke) {
+    if strokes.len() >= MAX_QUALIFIER_STROKES {
+        strokes.remove(0);
+    }
+    strokes.push(stroke);
 }
 
 fn downsample_colors(colors: &[[f64; 3]], limit: usize) -> Vec<[f64; 3]> {

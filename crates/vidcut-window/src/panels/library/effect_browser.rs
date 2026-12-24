@@ -19,7 +19,7 @@ use vidcut_project::lookup;
 
 type Card = (&'static str, EffectType);
 
-pub(crate) const GROUPS: [(&str, &[Card]); 5] = [
+pub(crate) const GROUPS: [(&str, &[Card]); 6] = [
     (
         "Blur",
         &[
@@ -40,6 +40,7 @@ pub(crate) const GROUPS: [(&str, &[Card]); 5] = [
         ],
     ),
     ("Sharpen", &[("Sharpen", EffectType::Sharpen)]),
+    ("Key", &[("Keyer", EffectType::Keyer)]),
 ];
 
 const CARD_WIDTH: f32 = 120.0;
@@ -157,6 +158,14 @@ fn paint(painter: &Painter, rect: Rect, kind: EffectType) {
             }
             let edge = Rect::from_x_y_ranges(middle..=middle + line, rect.y_range());
             painter.rect_filled(edge, 0.0, colors.text);
+        }
+        EffectType::Keyer => {
+            let screen = Color32::from_rgb(46, 150, 66);
+            painter.rect_filled(rect, 0.0, screen);
+            let (c, h) = (rect.center_bottom(), rect.height());
+            painter.circle_filled(c - vec2(0.0, h * 0.6), h * 0.17, colors.text);
+            let body = egui::epaint::EllipseShape::filled(c, vec2(h * 0.34, h * 0.36), colors.text);
+            painter.with_clip_rect(rect).add(body);
         }
         EffectType::ColorSpaceTransform => {
             let c = rect.center();

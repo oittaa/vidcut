@@ -23,7 +23,7 @@ use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease,
     EbuLevel, Effect, EffectMask, EffectValue, Generator, Gradient, KeyParam, Keyframe, PathFollow,
-    Picture, PictureTool, Project, Retime, Speed, Timed, cleared,
+    Picture, PictureTool, Project, QualifierPickOp, Retime, Speed, Timed, cleared,
 };
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::looks::LookKind;
@@ -224,6 +224,8 @@ pub(crate) struct Inspector {
     pub(super) tab: Tab,
     pub(super) effect_picked: Option<usize>,
     pub(super) effect_shut: bool,
+    pub(super) keyer_pick: Option<(ClipId, usize, QualifierPickOp)>,
+    pub(super) keyer_drag: Option<Vec<[f64; 2]>>,
     pub(super) effects_seen: Option<(ClipId, Vec<Effect>)>,
     pub(super) marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
     pub(super) watched: Option<(std::sync::Weak<Project>, Picks)>,
@@ -476,6 +478,7 @@ pub(crate) enum Act {
     EffectRemove(usize),
     EffectMove(usize, usize),
     EffectOpen(usize),
+    KeyerPick(usize, Option<QualifierPickOp>),
     Tab(Tab),
     Tint(usize, [u8; 3], [u8; 3]),
     NodeReset,

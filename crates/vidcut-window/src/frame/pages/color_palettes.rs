@@ -1866,6 +1866,7 @@ impl Workspace {
                     for (group_name, cards) in crate::panels::library::effect_browser::GROUPS {
                         let items: Vec<_> = cards
                             .iter()
+                            .filter(|(_, k)| *k != vidcut_project::model::EffectType::Keyer)
                             .filter(|(_, k)| {
                                 !favorites_only
                                     || self.is_favorite_effect(crate::panels::library::effect_key(*k))

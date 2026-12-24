@@ -13,6 +13,7 @@ mod compose;
 mod effects;
 mod grade;
 mod key;
+mod keyer;
 mod letters;
 mod resample;
 #[cfg(test)]
@@ -397,6 +398,7 @@ pub(super) struct Pipes {
     key_alpha: wgpu::RenderPipeline,
     key_qualify: wgpu::RenderPipeline,
     key_despill: wgpu::RenderPipeline,
+    keyer: wgpu::RenderPipeline,
     wipe: wgpu::RenderPipeline,
     mask_key: wgpu::RenderPipeline,
     matte: wgpu::RenderPipeline,
@@ -491,6 +493,7 @@ impl Pipes {
             key_alpha: pipeline(&plain, "fs_key_alpha"),
             key_qualify: pipeline(&read_pipe, "fs_key_qualify"),
             key_despill: pipeline(&plain, "fs_key_despill"),
+            keyer: pipeline(&plain, "fs_keyer"),
             wipe: pipeline(&plain, "fs_wipe"),
             mask_key: pipeline(&read_pipe, "fs_mask_key"),
             matte: pipeline(&plain, "fs_matte"),
@@ -1344,6 +1347,11 @@ pub(super) fn effect_into(
         Work::Grain(grain) => {
             let room = (scratch, &mut worked.spare, &mut worked.tiles, worked.shrink);
             grain_into(gpu, own, room, (grain.as_ref(), effect, on), encoder);
+            return;
+        }
+        Work::Key(clearing) => {
+            let room = (scratch, &mut worked.spare, &mut worked.storage);
+            keyer::keyer_into(gpu, own, room, (clearing.as_ref(), effect, on), encoder);
             return;
         }
         Work::Grade { .. } => return,

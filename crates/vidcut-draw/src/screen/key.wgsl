@@ -851,6 +851,29 @@ fn fs_key_luma(in: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(grade_luma(vec2<i32>(in.position.xy)));
 }
 
+struct KeyerShowing {
+    how: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> keyer_showing: KeyerShowing;
+
+const KEYER_GRAY: f32 = 0.5;
+
+@fragment
+fn fs_keyer(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let how = keyer_showing.how;
+    let c = textureLoad(blur_source, px, 0);
+    let k = clamp(textureLoad(glow_second, px, 0).r, 0.0, 1.0);
+    var made = select(c, c * k, how.z > 0.5);
+    if how.x > 1.5 {
+        made = vec4<f32>(vec3<f32>(k * c.a), c.a);
+    } else if how.x > 0.5 {
+        made = vec4<f32>(mix(vec3<f32>(KEYER_GRAY * c.a), c.rgb, k), c.a);
+    }
+    return mix(textureLoad(blur_start, px, 0), made, how.y);
+}
+
 struct KeyGraying {
     flat: vec4<f32>,
 };

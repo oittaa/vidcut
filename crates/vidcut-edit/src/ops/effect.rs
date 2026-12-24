@@ -3,8 +3,8 @@ use vidcut_commands::{ClipEffectAnswer, EffectChange, EffectKeyAnswer, KindChang
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{
     ClipId, ColorSpaceTransform, Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain,
-    GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, SheetId, TimelineSpace,
-    Vignette,
+    GaussianBlur, Glow, GrainPreset, Keyer, MosaicBlur, Project, QualifierPickOp, Sharpen, SheetId,
+    TimelineSpace, Vignette,
 };
 
 use vidcut_project::lookup::picture::{checked, effect_checked};
@@ -215,6 +215,34 @@ fn sharpen_values(c: &mut KindChange, s: &mut Sharpen) {
     );
 }
 
+fn keyer_values(c: &mut KindChange, k: &mut Keyer) {
+    take_fields!(c => k;
+        given: key_width, softness, despill, keyer_output;
+        taken: strokes, invert
+    );
+}
+
+pub(crate) fn pick(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    (id, n): (ClipId, usize),
+    op: QualifierPickOp,
+    points: &[[f64; 2]],
+    colors: &[[f64; 3]],
+) -> Result<()> {
+    let e = &mut effects_of(p, sheet_id, id, n)?[n];
+    let EffectKind::Keyer(k) = &mut e.kind else {
+        return Err(no_keyer(id, n));
+    };
+    k.picked(op, points, colors);
+    *e = effect_checked(e)?;
+    Ok(())
+}
+
+pub(crate) fn no_keyer(id: ClipId, n: usize) -> Error {
+    Error::invalid(format!("effect {n} of {id} is not a Keyer"))
+}
+
 fn transform_values(c: &mut KindChange, t: &mut ColorSpaceTransform, timeline: TimelineSpace) {
     let old_gammas = (t.input_curve(), t.output_curve());
     let explicit_fwd = c.forward_ootf.is_some();
@@ -269,6 +297,7 @@ pub(super) fn kind_applied(
         EffectKind::Vignette(v) => vignette_values(c, v)?,
         EffectKind::Sharpen(s) => sharpen_values(c, s),
         EffectKind::ColorSpaceTransform(t) => transform_values(c, t, timeline),
+        EffectKind::Keyer(k) => keyer_values(c, k),
     }
     Ok(())
 }
