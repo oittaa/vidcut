@@ -3,10 +3,11 @@ use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT};
 use vidcut_commands::{
     EditCommand, EditDissolve, EditRemoveTransition, EditTransition, Request, TrackRef,
 };
+use vidcut_project::keyframes::value_at;
 use vidcut_project::model::{
-    Align, AudioTransition, FadeGain, MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition,
-    Project, PushPreset, SheetId, SlidePreset, SmoothMode, SmoothProcess, TrackId, TrackKind,
-    Transition,
+    Align, AudioTransition, FadeGain, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase,
+    PictureTransition, Project, PushPreset, SheetId, SlidePreset, SmoothMode, SmoothProcess,
+    TrackId, TrackKind, Transition,
 };
 use vidcut_project::time::{Rational, TimeSpec, format_timecode, parse_media_timecode};
 use vidcut_project::transitions;
@@ -836,9 +837,26 @@ fn motion_rows(
             });
         }
         PictureTransition::Wipe { wipe } => dialog::row(ui, "Angle", |ui| {
-            let r = ui.add(Number::new(&mut wipe.angle).range(-MAX_ANGLE..=MAX_ANGLE));
-            changed |= r.changed();
+            let mut angle = transitions::angle_at(wipe, at);
+            let r = ui.add(Number::new(&mut angle).range(-MAX_ANGLE..=MAX_ANGLE));
+            if r.changed() {
+                transitions::put_angle(wipe, at, angle);
+                changed = true;
+            }
             done |= r.drag_stopped() || r.lost_focus();
+            let set = wipe.angle != 0 || !wipe.angle_keys.is_empty();
+            match key_buttons(ui, &wipe.angle_keys, at, set) {
+                Some(KeyClick::Go(f)) => seek = Some(f),
+                Some(KeyClick::Key) => {
+                    transitions::toggle_angle(wipe, at);
+                    done = true;
+                }
+                Some(KeyClick::Reset) => {
+                    (wipe.angle, wipe.angle_keys) = (0, Vec::new());
+                    done = true;
+                }
+                None => {}
+            }
         }),
         _ => {}
     }
@@ -854,24 +872,49 @@ fn motion_rows(
         });
     }
     let band = match &mut *k {
-        PictureTransition::Wipe { wipe } => Some((&mut wipe.border, &mut wipe.feather, wipe.color)),
+        PictureTransition::Wipe { wipe } => Some((
+            &mut wipe.border,
+            Some(&mut wipe.border_keys),
+            &mut wipe.feather,
+            wipe.color,
+        )),
         other => other
             .motion_mut()
-            .map(|m| (&mut m.border, &mut m.feather, m.color)),
+            .map(|m| (&mut m.border, None, &mut m.feather, m.color)),
     };
-    if let Some((border, feather, now)) = band {
+    if let Some((border, mut keys, feather, now)) = band {
         dialog::row(ui, "Border", |ui| {
-            let mut shown = *border * width;
+            let keyed = keys.as_deref().and_then(|k| value_at(k, at as f64));
+            let mut shown = keyed.unwrap_or(*border) * width;
             let r = ui.add(
                 Number::new(&mut shown)
                     .range(0.0..=MAX_BORDER * width)
                     .max_decimals(1),
             );
             if r.changed() {
-                *border = shown / width;
+                match keys.as_deref_mut() {
+                    Some(keys) => transitions::put_value(keys, border, at, shown / width),
+                    None => *border = shown / width,
+                }
                 changed = true;
             }
             done |= r.drag_stopped() || r.lost_focus();
+            let Some(keys) = keys else {
+                return;
+            };
+            match key_buttons(ui, keys, at, *border != 0.0 || !keys.is_empty()) {
+                Some(KeyClick::Go(f)) => seek = Some(f),
+                Some(KeyClick::Key) => {
+                    transitions::toggle_value(keys, *border, at);
+                    done = true;
+                }
+                Some(KeyClick::Reset) => {
+                    *border = 0.0;
+                    keys.clear();
+                    done = true;
+                }
+                None => {}
+            }
         });
         dialog::row(ui, "Feather", |ui| {
             done |= ui.checkbox(feather, "").changed();
@@ -913,38 +956,54 @@ fn motion_rows(
             changed = true;
         }
         done |= r.drag_stopped() || r.lost_focus();
-        let keys: Vec<i64> = transitions::curve_of(m, frames)
-            .iter()
-            .map(|k| k.frame)
-            .collect();
-        let prev = keys.iter().rev().find(|f| **f < at).copied();
-        let next = keys.iter().find(|f| **f > at).copied();
-        let back = egui::Button::new(CARET_LEFT).frame(false);
-        if ui.add_enabled(prev.is_some(), back).clicked() {
-            seek = prev;
-        }
-        let diamond = key_diamond(keys.contains(&at));
-        if ui.add(diamond).clicked() {
-            transitions::toggle_key(m, frames, at);
-            done = true;
-        }
-        let forward = egui::Button::new(CARET_RIGHT).frame(false);
-        if ui.add_enabled(next.is_some(), forward).clicked() {
-            seek = next;
-        }
         let custom = m.ease == MotionEase::Custom
             && (m.curve != transitions::eased(MotionEase::None, frames) || m.progress != 0.0);
-        let reset = ui.add_visible(
-            custom,
-            egui::Button::new(ARROW_COUNTER_CLOCKWISE).frame(false),
-        );
-        reset.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, custom, "Reset"));
-        if reset.clicked() {
-            transitions::reset_curve(m, frames);
-            done = true;
+        match key_buttons(ui, &transitions::curve_of(m, frames), at, custom) {
+            Some(KeyClick::Go(f)) => seek = Some(f),
+            Some(KeyClick::Key) => {
+                transitions::toggle_key(m, frames, at);
+                done = true;
+            }
+            Some(KeyClick::Reset) => {
+                transitions::reset_curve(m, frames);
+                done = true;
+            }
+            None => {}
         }
     });
     (changed, done, seek)
+}
+
+enum KeyClick {
+    Go(i64),
+    Key,
+    Reset,
+}
+
+fn key_buttons(ui: &mut egui::Ui, keys: &[Keyframe], at: i64, set: bool) -> Option<KeyClick> {
+    let mut click = None;
+    let prev = keys.iter().rev().map(|k| k.frame).find(|f| *f < at);
+    let next = keys.iter().map(|k| k.frame).find(|f| *f > at);
+    let back = egui::Button::new(CARET_LEFT).frame(false);
+    if ui.add_enabled(prev.is_some(), back).clicked() {
+        click = prev.map(KeyClick::Go);
+    }
+    if ui
+        .add(key_diamond(keys.iter().any(|k| k.frame == at)))
+        .clicked()
+    {
+        click = Some(KeyClick::Key);
+    }
+    let forward = egui::Button::new(CARET_RIGHT).frame(false);
+    if ui.add_enabled(next.is_some(), forward).clicked() {
+        click = next.map(KeyClick::Go);
+    }
+    let reset = ui.add_visible(set, egui::Button::new(ARROW_COUNTER_CLOCKWISE).frame(false));
+    reset.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, set, "Reset"));
+    if reset.clicked() {
+        click = Some(KeyClick::Reset);
+    }
+    click
 }
 
 #[cfg(test)]

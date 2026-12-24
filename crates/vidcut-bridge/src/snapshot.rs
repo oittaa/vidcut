@@ -204,7 +204,7 @@ impl PoolView {
                 named_order(a.color.as_deref(), b.color.as_deref()).then(by_start(a, b))
             }),
             PoolSort::OnlineStatus => media.sort_by_key(|m| m.fresh_proxy().is_some()),
-            PoolSort::Added => {}
+            PoolSort::Added => media.sort_by_key(|m| m.imported_ms),
             PoolSort::Name if self.view == PoolMode::Metadata => media.sort_by(|a, b| {
                 first_letter(&a.name)
                     .cmp(&first_letter(&b.name))

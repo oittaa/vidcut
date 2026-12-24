@@ -56,6 +56,17 @@ fn checked(kind: &PictureTransition) -> Result<()> {
             "an angle is from -{MAX_ANGLE} to {MAX_ANGLE}"
         )));
     }
+    if let PictureTransition::Wipe { wipe } = kind {
+        let whole = |v: f64| v.fract() == 0.0 && v.abs() <= f64::from(MAX_ANGLE);
+        keys_checked(
+            &wipe.angle_keys,
+            whole,
+            "an angle",
+            "a whole number of degrees from -360 to 360",
+        )?;
+        let part = |v: f64| (0.0..=MAX_BORDER).contains(&v);
+        keys_checked(&wipe.border_keys, part, "a border", "from 0 to 0.25")?;
+    }
     if let Some(m) = kind.motion()
         && !(0.0..=1.0).contains(&m.motion_blur)
     {
@@ -70,19 +81,33 @@ fn checked(kind: &PictureTransition) -> Result<()> {
     if !m.curve.is_empty() && m.ease != MotionEase::Custom {
         return Err(Error::invalid("a curve goes with the custom ease only"));
     }
-    if m.curve.windows(2).any(|w| w[0].frame >= w[1].frame) {
-        return Err(Error::invalid(
-            "the keys of a curve go in order, no two on one frame",
-        ));
+    keys_checked(
+        &m.curve,
+        |v| (0.0..=1.0).contains(&v),
+        "a curve",
+        "from 0 to 1",
+    )
+}
+
+fn keys_checked(
+    keys: &[Keyframe],
+    fits: impl Fn(f64) -> bool,
+    of: &str,
+    range: &str,
+) -> Result<()> {
+    if keys.windows(2).any(|w| w[0].frame >= w[1].frame) {
+        return Err(Error::invalid(format!(
+            "the keys of {of} go in order, no two on one frame"
+        )));
     }
     let finite = |h: &Handle| h.frames.is_finite() && h.value.is_finite();
-    let fits = |k: &Keyframe| {
-        (0.0..=1.0).contains(&k.value) && k.in_handle.iter().chain(&k.out_handle).all(finite)
-    };
-    if !m.curve.iter().all(fits) {
-        return Err(Error::invalid(
-            "a key of a curve is from 0 to 1, with finite handles",
-        ));
+    let mut handles = keys
+        .iter()
+        .flat_map(|k| k.in_handle.iter().chain(&k.out_handle));
+    if !handles.all(finite) || !keys.iter().all(|k| fits(k.value)) {
+        return Err(Error::invalid(format!(
+            "a key of {of} is {range}, with finite handles"
+        )));
     }
     Ok(())
 }

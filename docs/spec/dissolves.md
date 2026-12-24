@@ -63,6 +63,14 @@
   - Feather fades the incoming picture into the outgoing picture linearly across the band. The band then shows no color.
   - The edge has no smoothing. Each pixel shows one side.
   - At a gap, the missing side shows the tracks below.
+  - Angle and Border take keyframes. The frame of a key counts from the first frame of the transition.
+    - Between two keys, the value follows the straight line or the Bezier curve of their handles. Before the first key and after the last key, it stays.
+    - The Border is not rounded.
+    - The Angle plays in whole degrees: 0.5 is added to the value, and then its fraction is cut toward zero.
+      - Thus 2.5 plays as 3, −1.46 as 0 and −2.5 as −2. A key at a negative angle plays one degree nearer to 0: −42 plays as −41.
+    - A change of the length does not move these keys, and keeps the keys past the new end. Only the keys of the Transition Curve scale.
+    - vidcut: a change of the frame rate of the timeline, or an import at another frame rate, converts these keys as it converts the curve.
+    - A request gives them as `angle_keys` and `border_keys`, in the form of `curve`.
   - A request makes one: `{"type": "wipe", "angle": 30, "border": 0.01, "feather": true}`.
   - A request can change a dissolve into a wipe, and a wipe into a dissolve.
   - An OTIO file holds it as Resolve's Edge Wipe, with its values ([gotchas](../gotchas.md#resolves-otio-files)).
@@ -151,6 +159,8 @@
   - Duration is in frames, with the time beside it. A change keeps the alignment. The length is shortened to the media ([gotchas](../gotchas.md#resolves-edits)).
   - Alignment is Start on Edit, Center on Edit or End on Edit.
   - An Edge Wipe also has Angle, Border, Feather, Color and Ease.
+    - vidcut: the Angle and Border rows have the arrows, the keyframe button and Reset of the Transition Curve row. They act in the same way.
+    - vidcut: Reset sets the value to 0 and removes its keys.
   - A Dip To Color Dissolve also has Color. A change goes to the project when the color picker closes.
   - A Push and a Slide also have Preset, Border, Feather, Color, Motion Blur and Ease. A Slide also has Direction: In or Out.
   - Border shows the band in pixels of the timeline width, as Resolve shows it. A change of Angle, Border or Motion Blur goes to the project when the drag ends.
@@ -171,7 +181,6 @@
 - **Later:**
   - Hover Scrub Preview of a transition, and favorites
   - the other values of each type, such as the Style of a dissolve
-  - keyframes of the Angle and the Border of an Edge Wipe
   - moving a transition to another edit
   - Change Transition Type, Set as Default Transition
   - cutting, copying and pasting transitions

@@ -158,6 +158,7 @@ pub struct MediaItemAnswer {
     pub marks: Marks,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bin: String,
+    pub imported_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matte: Option<Matte>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

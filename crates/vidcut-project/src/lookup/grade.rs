@@ -229,7 +229,7 @@ pub fn stored(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Result<Grade> {
                 return Err(Error::invalid("a compound clip has no timeline grade"));
             }
             let t = p.timeline().ok_or_else(no_timeline)?;
-            Ok((t.grade.clone()).unwrap_or_else(|| Grade::usual(frame)))
+            Ok((t.grade.clone()).unwrap_or_else(Grade::empty))
         }
         GradeOf::Clip(id, layer) => {
             let layer = layer_checked(p, *layer)?;
