@@ -83,6 +83,9 @@ fn cut_sides(c: &mut Clip, head: bool, tail: bool) {
         a.fade_out = a.fade_out.filter(|f| f.frames > 0.0);
     }
     crate::clip_effects::cut(&mut c.effects, head, tail);
+    if let Some(t) = c.title_mut() {
+        t.cut(head, tail);
+    }
 }
 
 pub fn piece(c: Timed<&Clip>, x: i64, y: i64) -> Timed {

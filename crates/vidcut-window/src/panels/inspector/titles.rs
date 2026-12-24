@@ -385,6 +385,8 @@ fn title_of(d: &TitleDialog, stored: &Title) -> Result<Title, String> {
         rotation_keys: stored.rotation_keys.clone(),
         upper: (lines && apart).then_some(upper),
         keys: stored.keys.clone(),
+        animation_in: stored.animation_in.filter(|_| d.kind != TitleKind::Scroll),
+        animation_out: stored.animation_out.filter(|_| d.kind != TitleKind::Scroll),
     };
     bridge::ask().title_checked(&title).map_err(|e| e.message)
 }
@@ -441,6 +443,14 @@ fn changes(clip: ClipId, t: &Title, stored: &Title, at: i64) -> Vec<Request> {
     }
     if t.style != stored.style {
         change.style = Some(t.style.clone());
+        touched = true;
+    }
+    if t.animation_in != stored.animation_in {
+        change.animation_in = Some(t.animation_in);
+        touched = true;
+    }
+    if t.animation_out != stored.animation_out {
+        change.animation_out = Some(t.animation_out);
         touched = true;
     }
     if line_changes(&mut change, t, stored, TitlePart::Lower) {

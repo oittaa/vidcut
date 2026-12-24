@@ -4,7 +4,8 @@ use vidcut_project::keyframes::{PictureValue, plain_channel};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ClipId, ClipSource, EffectKeys, KeyHolder, LowerThirdLine, Picture, Project, Title, TitleAlign,
-    TitleAnchor, TitleKind, TitleStyle, TrackKind, TrackSlot, TrackView, block_clip,
+    TitleAnchor, TitleAnimation, TitleKind, TitleStyle, TrackKind, TrackSlot, TrackView,
+    block_clip,
 };
 use vidcut_settings::looks::TitleLook;
 
@@ -123,6 +124,8 @@ pub struct TitleChange {
     pub rotation: Option<f64>,
     pub look: Option<TitleLook>,
     pub line: Option<LowerThirdLine>,
+    pub animation_in: Option<Option<TitleAnimation>>,
+    pub animation_out: Option<Option<TitleAnimation>>,
 }
 
 pub fn changed(old: &Title, change: &TitleChange) -> Title {
@@ -162,6 +165,7 @@ pub fn changed(old: &Title, change: &TitleChange) -> Title {
         t.zoom_y.clear();
         t.zoom_link = None;
         t.rotation_keys.clear();
+        (t.animation_in, t.animation_out) = (None, None);
     } else {
         t.style.size_in_points = false;
     }
@@ -188,6 +192,12 @@ pub fn changed(old: &Title, change: &TitleChange) -> Title {
     }
     if let Some(r) = change.rotation {
         t.rotation = Some(r);
+    }
+    if let Some(a) = change.animation_in {
+        t.animation_in = a;
+    }
+    if let Some(a) = change.animation_out {
+        t.animation_out = a;
     }
     let held: Vec<EffectKeys> = t
         .keys

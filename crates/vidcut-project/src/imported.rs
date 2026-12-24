@@ -335,6 +335,9 @@ fn take_keys(t: &mut Title, read: &Title) {
 pub fn title_with_keys_of(mut t: Title, read: &Title) -> Title {
     take_keys(&mut t, read);
     t.keys.clone_from(&read.keys);
+    if !t.moves() {
+        (t.animation_in, t.animation_out) = (read.animation_in, read.animation_out);
+    }
     if read.upper.is_some() {
         t.part_lines();
         t.swap_lines();

@@ -836,7 +836,8 @@ const EXAMPLES: &[(&str, &str)] = &[
         "titles.set",
         "vidcut titles set c4 --text \"Opening night\"\n  \
          vidcut titles set V2@10s --kind lower_third --align middle\n  \
-         vidcut titles set c4 --position 0.5,0.2",
+         vidcut titles set c4 --position 0.5,0.2\n  \
+         vidcut titles set c4 --animation-in '{\"motion\":\"slide_right\",\"seconds\":0.8}' --animation-out '{\"motion\":\"fade\"}'",
     ),
     (
         "generators.add",
