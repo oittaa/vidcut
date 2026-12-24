@@ -4027,6 +4027,7 @@ pub fn create_subclip(
     (a, b): (i64, i64),
     name: &str,
     bin: Option<&str>,
+    now_ms: u64,
 ) -> Result<MediaId> {
     let m = p
         .pooled(media)
@@ -4054,6 +4055,7 @@ pub fn create_subclip(
     let sub = Media {
         id,
         name: name.to_string(),
+        imported_ms: now_ms,
         bin: bin.map_or_else(|| base.bin.clone(), str::to_string),
         marks: Default::default(),
         left_out: Vec::new(),
