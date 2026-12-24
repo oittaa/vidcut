@@ -135,7 +135,7 @@ fn available_strips(p: &Project, sheet_id: &SheetId) -> Vec<StripRow> {
     rows
 }
 
-fn track_label(t: TrackView<'_>) -> String {
+pub(super) fn track_label(t: TrackView<'_>) -> String {
     match t.name.as_deref().filter(|n| !n.is_empty()) {
         Some(name) => format!("{} {name}", t.place()),
         None => t.place(),

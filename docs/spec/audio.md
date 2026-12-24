@@ -919,7 +919,15 @@
   - It records one channel. Stereo records two channels.
   - Without a chosen track, the recording goes on a new audio track with the name VO (p. 670). vidcut: the next take goes on the same track.
   - vidcut: `voiceover.record` records, `voiceover.stop` stops, and `voiceover.devices` lists the inputs. A `duration` stops the recording by itself.
-  - vidcut: a pause or a move of the playhead also stops the recording. At the end of the timeline, the playback stops and the recording goes on.
+  - Timeline > Record Voiceover opens a window with File Name, Audio Input, Record Track, Countdown, Stereo and Mute Timeline (pp. 1107–1108).
+    - The countdown shows in the Timeline Viewer and makes no sound (p. 1108).
+    - vidcut: it is a large number over the picture, one for each second.
+    - vidcut: the countdown is off, 3 s or 5 s, and 3 s at first. The window shows the number too.
+    - vidcut: when the viewer shows a source, the start of the countdown switches it to the timeline.
+    - Mute Timeline plays the timeline without its sound during the recording.
+    - vidcut: Stop keeps the recording. Discard deletes it. A close of the window keeps it.
+    - vidcut: the window does not show the level of the input and does not play the input.
+  - vidcut: a pause, a new play or a move of the playhead also stops the recording. At the end of the timeline, the playback stops and the recording goes on.
   - vidcut: until the recording ends, the timeline plays at normal speed, without Loop and Fast Review.
   - vidcut: when another timeline or project opens, the recording stops. Nothing goes on a timeline, and the answer names the file that stays.
   - vidcut: a cancel of the job deletes the recording.

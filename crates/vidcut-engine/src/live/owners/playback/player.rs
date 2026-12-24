@@ -56,6 +56,7 @@ pub(crate) struct Player {
     landed: bool,
     auditioning: bool,
     recording: bool,
+    take_muted: bool,
     skips: Option<Vec<(i64, i64)>>,
     looping: (bool, Option<(i64, i64)>),
     bounds: Option<((i64, i64), Wrap)>,
@@ -102,6 +103,7 @@ impl Player {
             landed: false,
             auditioning: false,
             recording: false,
+            take_muted: false,
             skips: None,
             looping: (false, None),
             bounds: None,
@@ -438,7 +440,7 @@ impl Player {
         if engine.set_plan_at(plan, at).is_err() {
             return self.end_audition();
         }
-        self.recording = false;
+        self.end_recording();
         self.apply_loop();
         engine.play(speed);
         self.motion += 1;
@@ -473,7 +475,6 @@ impl Player {
         if id == self.active {
             return None;
         }
-        self.recording = false;
         let left = self.active;
         if let Some(e) = self.shown_engine().cloned() {
             e.pause();
@@ -482,6 +483,7 @@ impl Player {
             c.position = status.position.clamp(0, c.frames.max(0));
             c.decoder = status.decoder;
         }
+        self.end_recording();
         self.active = id;
         if self.is_loaded(id) {
             return self.play_shown(None);
@@ -497,7 +499,7 @@ impl Player {
     pub(crate) fn unload(&mut self, id: PlayerId) {
         if id == PlayerId::Timeline {
             self.auditioning = false;
-            self.recording = false;
+            self.end_recording();
             self.skips = None;
         }
         self.contents[id.index()] = Content::default();
@@ -568,6 +570,7 @@ impl Player {
 
     pub(crate) fn play_with(&mut self, speed: f64, smooth: bool) {
         self.end_audition();
+        let smooth = smooth && !self.recording;
         self.end_recording();
         self.bouncing = self.bounced().map(|_| speed);
         if let Some(e) = self.shown_engine() {
@@ -623,14 +626,18 @@ impl Player {
         self.end_recording();
     }
 
-    pub(crate) fn record_from(&mut self, at: i64) -> Option<engine::PlayClock> {
+    pub(crate) fn record_from(&mut self, at: i64, mute: bool) -> Option<engine::PlayClock> {
         self.pause();
         self.seek(PlayerId::Timeline, at, false);
         if at + 1 >= self.contents[PlayerId::Timeline.index()].frames {
             return None;
         }
-        let clock = self.engine_of(PlayerId::Timeline)?.record_from(at);
+        let muted = self.muted || mute;
+        let engine = self.engine_of(PlayerId::Timeline)?;
+        engine.set_muted(muted);
+        let clock = engine.record_from(at);
         self.recording = true;
+        self.take_muted = mute;
         Some(clock)
     }
 
@@ -649,6 +656,8 @@ impl Player {
 
     fn end_recording(&mut self) {
         if std::mem::take(&mut self.recording) {
+            self.take_muted = false;
+            self.set_muted(self.muted);
             self.apply_loop();
         }
     }
@@ -695,7 +704,7 @@ impl Player {
     pub(crate) fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
         if let Some(e) = &self.engine {
-            e.set_muted(muted);
+            e.set_muted(muted || self.take_muted);
         }
     }
 

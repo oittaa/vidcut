@@ -2256,6 +2256,18 @@ fn steady<K: PartialEq + Copy, T>(
     out
 }
 
+pub(crate) fn paint_count(painter: &egui::Painter, picture: Rect, count: u64) {
+    let size = picture.height() * 0.4;
+    painter.circle_filled(picture.center(), size * 0.7, Color32::from_black_alpha(150));
+    painter.text(
+        picture.center(),
+        Align2::CENTER_CENTER,
+        count.to_string(),
+        FontId::proportional(size),
+        Color32::WHITE,
+    );
+}
+
 pub(crate) fn stats_panel(
     painter: &egui::Painter,
     id: PlayerId,

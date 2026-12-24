@@ -4320,6 +4320,10 @@ impl Workspace {
                 }
                 match self.project_shared() {
                     Some(p) => {
+                        if ui.button("Record Voiceover…").clicked() {
+                            self.sound.open_voiceover(&self.live, ui.ctx());
+                            ui.close();
+                        }
                         ui.menu_button("AI Tools", |ui| self.speech_item(ui));
                         ui.menu_button("Select Clips By Flag Color", |ui| {
                             self.select_by_flag_menu(ui, &p, sheet_id);
@@ -5867,6 +5871,7 @@ impl Workspace {
         self.models_prompt(&ctx);
         self.motion_prompt(&ctx);
         self.ducking_windows(sheet_id, &ctx);
+        self.voiceover_window(sheet_id, &ctx);
         self.track_dynamics_window(sheet_id, &ctx);
         if self.desk.page == Page::Color {
             self.grade_keys_dynamics_window(sheet_id, &ctx);
@@ -7996,6 +8001,19 @@ impl Workspace {
     pub(crate) fn compressor_window(&mut self, ctx: &egui::Context) {
         if let Some(req) = self.sound.compressor_window(ctx) {
             self.send_request(req);
+        }
+    }
+
+    pub(crate) fn voiceover_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let p = self.project_shared();
+        let (request, said) =
+            self.sound
+                .voiceover_window(&self.live, ctx, p.as_deref(), sheet_id, self.snap.viewer);
+        if let Some(request) = request {
+            self.send_request(request);
+        }
+        if let Some(text) = said {
+            self.say(text);
         }
     }
 

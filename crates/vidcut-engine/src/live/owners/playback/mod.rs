@@ -77,6 +77,7 @@ struct Voiceover {
     job: Option<JobId>,
     sheet: SheetId,
     at: i64,
+    mute: bool,
     control: Arc<Control>,
 }
 
@@ -386,7 +387,12 @@ impl PlaybackOwner {
         }
     }
 
-    pub(in crate::live) fn voiceover(&mut self, sheet: SheetId, at: i64) -> Option<Arc<Control>> {
+    pub(in crate::live) fn voiceover(
+        &mut self,
+        sheet: SheetId,
+        at: i64,
+        mute: bool,
+    ) -> Option<Arc<Control>> {
         if self.voiceover.is_some() {
             return None;
         }
@@ -395,6 +401,7 @@ impl PlaybackOwner {
             job: None,
             sheet,
             at,
+            mute,
             control: control.clone(),
         });
         Some(control)
@@ -415,7 +422,7 @@ impl PlaybackOwner {
             return;
         };
         self.review_speed = None;
-        let clock = (self.player.as_mut()).and_then(|player| player.record_from(v.at));
+        let clock = (self.player.as_mut()).and_then(|player| player.record_from(v.at, v.mute));
         v.control.start(match clock {
             Some(clock) => Start::Played(clock),
             None => Start::At(Instant::now()),

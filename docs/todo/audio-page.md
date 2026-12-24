@@ -69,7 +69,8 @@
 - Look at the Loudness row in the window: the header at its smallest width, and the curves on a zoom, a scroll and a play.
 - The standards of the options menu of the loudness meter.
 - Recording on armed tracks with patched inputs, and ADR.
-- Voiceover: the panel in the window, with the countdown, the input meter and the monitoring.
+- Voiceover: record in the Record Voiceover window. Check the countdown number in the Timeline Viewer, Stop, Discard and Mute Timeline, and that the voice is in line with the picture.
+- Voiceover: the level meter and the monitoring of the input, and the button on the Cut page.
 - Voiceover: a script to read, and Voice Isolation of the recording.
 - The Sound Library.
 - Dolby Atmos, Ambisonics and MPEG-H.
