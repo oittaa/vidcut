@@ -279,6 +279,8 @@ pub struct ClipIdAnswer {
 pub struct CopiedClipsAnswer {
     pub clips: Vec<TrackClip>,
     pub fps: Rational,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compounds: Vec<NamedCompound>,
 }
@@ -300,6 +302,8 @@ pub enum CopiedAnswer {
 pub struct CutClipsAnswer {
     pub clips: Vec<TrackClip>,
     pub fps: Rational,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compounds: Vec<NamedCompound>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

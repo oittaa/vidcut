@@ -2161,6 +2161,7 @@ fn edit_copy(
                 CopiedClipsAnswer {
                     clips: copied,
                     fps: src.fps(),
+                    copied_at: at,
                     compounds,
                 },
             )))))
@@ -2176,6 +2177,7 @@ fn edit_copy(
                 CopiedClipsAnswer {
                     clips: copied,
                     fps: src.fps(),
+                    copied_at: at,
                     compounds,
                 },
             )))))
@@ -2219,6 +2221,7 @@ fn edit_copy_ranges(
         CopiedClipsAnswer {
             clips: copied,
             fps: src.fps(),
+            copied_at: at,
             compounds,
         },
     ))))
@@ -2257,6 +2260,7 @@ fn edit_cut(
                 CutClipsAnswer {
                     clips: copied,
                     fps: p.fps(),
+                    copied_at: playhead,
                     compounds,
                     playhead: to.map(|x| x.playhead),
                 },
@@ -2281,6 +2285,7 @@ fn edit_cut(
                 CutClipsAnswer {
                     clips: copied,
                     fps: p.fps(),
+                    copied_at: playhead,
                     compounds,
                     playhead: to,
                 },
@@ -2311,6 +2316,7 @@ fn edit_cut(
                 CutClipsAnswer {
                     clips: copied,
                     fps: p.fps(),
+                    copied_at: playhead,
                     compounds,
                     playhead: to,
                 },
@@ -2349,6 +2355,8 @@ fn edit_paste(
         duration,
         clear_marks,
         fps,
+        copied_at,
+        keep_distance,
         exact_tracks,
     } = params;
     let at = match at {
@@ -2360,9 +2368,14 @@ fn edit_paste(
         p.marks_mut(sheet_id).mark_out = None;
     }
     if let Some(cues) = cues {
-        if clips.is_some() || !compounds.is_empty() || *insert || duration.is_some() {
+        if clips.is_some()
+            || !compounds.is_empty()
+            || *insert
+            || *keep_distance
+            || duration.is_some()
+        {
             return Err(Error::usage(
-                "cues paste alone: without clips, insert or duration",
+                "cues paste alone: without clips, insert, keep_distance or duration",
             ));
         }
         let cues = Copied::sent(cues.clone(), *fps, p);
@@ -2380,6 +2393,10 @@ fn edit_paste(
     let mut clips = match duration {
         Some(d) => ops::cut_to(&clips, length(p, sheet_id, d)?),
         None => clips,
+    };
+    let at = match (*keep_distance && duration.is_none(), copied_at) {
+        (true, Some(from)) => ops::at_distance(p, &clips, at, &Copied::sent(*from, *fps, p)),
+        _ => at,
     };
     if !*exact_tracks && (!*insert || *across) {
         ops::auto_select_tracks(p, sheet_id, &mut clips)?;
