@@ -393,7 +393,8 @@ pub enum SoundCommand {
     /// to the Media Pool, and put it on an audio track from `at`. The new
     /// clip overwrites what is there. The timeline plays from `at` while it
     /// records, and the file starts with the sound of the moment when the
-    /// frame at `at` was heard. Answers when the recording has stopped, by
+    /// frame at `at` was heard. A stop during the `countdown` records
+    /// nothing. Answers when the recording has stopped, by
     /// `voiceover.stop`, by `duration`, or when playback is paused or moved.
     /// `jobs.cancel` throws the recording away. Without the window nothing
     /// plays, and `at` and `duration` are needed.

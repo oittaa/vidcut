@@ -21,7 +21,7 @@ use vidcut_settings::preferences::{EditingPatch, PreferencesPatch, ViewerPrefsPa
 use vidcut_settings::shortcuts::{Action, Panel};
 
 use crate::bridge;
-use crate::bridge::{PlayerId, Snapshot};
+use crate::bridge::{PlayerId, Snapshot, VoiceoverPhase};
 use crate::controls::labels::LeftTab;
 use crate::controls::theme::{self, Deco};
 use crate::frame::shortcuts::Fired;
@@ -8006,9 +8006,13 @@ impl Workspace {
 
     pub(crate) fn voiceover_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let p = self.project_shared();
+        let phase = self.snap.voiceover;
+        if let Some(VoiceoverPhase::Counts { .. }) = phase {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         let (request, said) =
             self.sound
-                .voiceover_window(&self.live, ctx, p.as_deref(), sheet_id, self.snap.viewer);
+                .voiceover_window(&self.live, ctx, p.as_deref(), sheet_id, phase);
         if let Some(request) = request {
             self.send_request(request);
         }

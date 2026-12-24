@@ -4,6 +4,7 @@ use std::hash::Hash;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
 
 use indexmap::IndexSet;
@@ -23,6 +24,23 @@ use vidcut_project::time::{
 };
 
 pub const WAVEFORM_RATE: u32 = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceoverPhase {
+    Opens,
+    Counts { until: Instant },
+    Records,
+}
+
+impl VoiceoverPhase {
+    pub fn count(self, now: Instant) -> Option<u64> {
+        let Self::Counts { until } = self else {
+            return None;
+        };
+        let left = until.saturating_duration_since(now).as_secs_f64();
+        Some((left.ceil() as u64).max(1))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -557,6 +575,7 @@ pub struct Snapshot {
     pub loudness_absolute: bool,
     pub loudness_history: vidcut_project::loudness::HistoryView,
     pub looping: bool,
+    pub voiceover: Option<VoiceoverPhase>,
     pub fast_review: bool,
     pub video_only: bool,
     pub audio_only: bool,
@@ -634,8 +653,7 @@ impl Snapshot {
                 automation_clipboard, node_clipboard, grade_clipboard, window_clipboard,
                 proxy_dir, still_dir, powergrades_dir, audio_scrubbing, playback_post_roll,
                 shuttle_audio, shuttle_ramp, shuttle_step, loudness_absolute, loudness_history,
-                loudness_changes,
-                looping,
+                loudness_changes, looping, voiceover,
                 fast_review, video_only, audio_only, edit_only_rev, source_controls,
                 source_controls_rev, stats, timecode_display, timer1_origin, guides, scopes,
                 luts_read, show_upscale, decompose_on_edit, create_tracks_on_edit,
