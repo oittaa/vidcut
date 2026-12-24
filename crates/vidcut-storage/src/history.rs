@@ -24,6 +24,7 @@ const KIND_UNDO: i64 = 1;
 const KIND_REDO: i64 = 2;
 const KIND_MARK: i64 = 3;
 const KIND_UNMARK: i64 = 4;
+const KIND_JOIN: i64 = 5;
 
 pub(crate) fn due(meta: &HistoryMeta) -> bool {
     meta.steps > HISTORY_CAP
@@ -205,9 +206,15 @@ impl HistoryDb {
                 .map_err(|e| Error::internal(e.to_string()))?;
             for m in moved {
                 match m {
-                    Moved::Step(e) => {
+                    Moved::Step(e) | Moved::Join(e) => {
                         let mut e = e.clone();
-                        t.undo += 1;
+                        let kind = match m {
+                            Moved::Join(_) => KIND_JOIN,
+                            _ => {
+                                t.undo += 1;
+                                KIND_STEP
+                            }
+                        };
                         t.redo = 0;
                         t.steps += 1;
                         let id = e.step.id.unwrap_or(t.next);
@@ -221,7 +228,7 @@ impl HistoryDb {
                         let (change_blob, delta_len) = encode_delta(&rel_change, &e.powergrades)?;
                         let bytes = step_raw.len() + delta_len;
                         stmt.execute(params![
-                            KIND_STEP,
+                            kind,
                             t.undo as i64,
                             e.step.id.map(|id| id as i64),
                             &e.step.label,
@@ -410,7 +417,7 @@ impl HistoryDb {
             let seq: i64 = conn
                 .query_row(
                     "SELECT seq FROM history_events \
-                     WHERE kind = 0 AND at_pos = ?1 AND seq < ?2 \
+                     WHERE kind IN (0, 5) AND at_pos = ?1 AND seq < ?2 \
                      ORDER BY seq DESC LIMIT 1",
                     params![pos, before_seq],
                     |r| r.get(0),
@@ -434,7 +441,7 @@ impl HistoryDb {
             let mut since: i64 = conn
                 .query_row(
                     "SELECT seq FROM history_events \
-                     WHERE kind = 0 AND at_pos = ?1 \
+                     WHERE kind IN (0, 5) AND at_pos = ?1 \
                      ORDER BY seq DESC LIMIT 1",
                     params![first_pos],
                     |r| r.get(0),
@@ -454,7 +461,7 @@ impl HistoryDb {
                 let seq: i64 = conn
                     .query_row(
                         "SELECT seq FROM history_events \
-                         WHERE kind = 0 AND at_pos = ?1 AND seq > ?2 \
+                         WHERE kind IN (0, 5) AND at_pos = ?1 AND seq > ?2 \
                          ORDER BY seq DESC LIMIT 1",
                         params![pos as i64, since],
                         |r| r.get(0),
@@ -509,12 +516,15 @@ impl HistoryDb {
                 let step_id: Option<u64> = r.get(2).map_err(|e| db_err(&self.path, e))?;
                 let step_meta: Option<Vec<u8>> = r.get(3).map_err(|e| db_err(&self.path, e))?;
                 match kind {
-                    KIND_STEP => {
+                    KIND_STEP | KIND_JOIN => {
                         let at = place(at_pos)?;
                         let raw = step_meta
                             .ok_or_else(|| Error::internal("missing step metadata in history"))?;
                         let step: Step = rmp_serde::from_slice(&raw).map_err(mp_dec_err)?;
-                        steps.place_at(at, step.into());
+                        match kind {
+                            KIND_JOIN => steps.join(step.into()),
+                            _ => steps.place_at(at, step.into()),
+                        }
                     }
                     KIND_UNDO => steps.back(place(at_pos)?),
                     KIND_REDO => steps.forward(place(at_pos)?),
@@ -567,6 +577,10 @@ impl HistoryDb {
                 KIND_STEP => {
                     let (entry, _) = parse_entry(step_meta, change_delta)?;
                     tree.place_at(place(at_pos)?, entry.into());
+                }
+                KIND_JOIN => {
+                    let (entry, _) = parse_entry(step_meta, change_delta)?;
+                    tree.join(entry.into());
                 }
                 KIND_UNDO => tree.back(place(at_pos)?),
                 KIND_REDO => tree.forward(place(at_pos)?),
@@ -717,7 +731,7 @@ impl HistoryDb {
             let (mut pos, mut redo) = (meta.undo, meta.redo);
             for (kind, at_pos, _, _, _, _) in &more {
                 match *kind {
-                    KIND_STEP => {
+                    KIND_STEP | KIND_JOIN => {
                         let at = place(*at_pos)?;
                         if at <= gone {
                             return Ok(());
@@ -759,7 +773,7 @@ impl HistoryDb {
                     .map_err(|e| db_err(&self.path, e))?;
                 for (kind, at_pos, step_id, label, step_meta, change_delta) in more {
                     let at_pos = match kind {
-                        KIND_STEP => {
+                        KIND_STEP | KIND_JOIN => {
                             written.steps += 1;
                             at_pos.map(|p| p.saturating_sub(gone))
                         }

@@ -6,8 +6,8 @@ use vidcut_commands::history::WriteSlice;
 use vidcut_commands::project_diff::{ProjectDiff, ground_changed};
 use vidcut_commands::steps::{Mark, Step, Steps};
 use vidcut_commands::{
-    Answer, Changes, Envelope, ExportCommand, ProjectCommand, Request, Response, SoundCommand,
-    SubtitlesCommand, TimelineCommand, TrackNames,
+    Answer, Changes, ColorCommand, Envelope, ExportCommand, GradeSet, ProjectCommand, Request,
+    Response, SoundCommand, SubtitlesCommand, TimelineCommand, TrackNames,
 };
 use vidcut_project::edited::EditedClips;
 use vidcut_project::model::{PowerGradesDelta, Project};
@@ -166,7 +166,7 @@ impl Editor {
                     let n = (*n as usize).min(r);
                     (u, r) = (u + n, r - n);
                 }
-                Moved::Mark(_) | Moved::Unmark(_) => {}
+                Moved::Join(_) | Moved::Mark(_) | Moved::Unmark(_) => {}
             }
         }
         (u, r)
@@ -186,7 +186,7 @@ impl Editor {
             match m {
                 Moved::Undo(n) => back += *n as usize,
                 Moved::Redo(n) => forward += *n as usize,
-                Moved::Step(_) | Moved::Mark(_) | Moved::Unmark(_) => {}
+                Moved::Step(_) | Moved::Join(_) | Moved::Mark(_) | Moved::Unmark(_) => {}
             }
         }
         let (mut undo, mut redo) = db.top(back, forward, Some(&self.entry_cache))?;
@@ -197,6 +197,10 @@ impl Editor {
                 Moved::Step(e) => {
                     undo.push(e.clone());
                     redo.clear();
+                }
+                Moved::Join(e) => {
+                    undo.pop();
+                    undo.push(e.clone());
                 }
                 Moved::Undo(n) => shift(*n, &mut undo, &mut redo),
                 Moved::Redo(n) => shift(*n, &mut redo, &mut undo),
@@ -306,6 +310,82 @@ impl Editor {
             let over = over(self.history.undo.len());
             self.history.undo.drain(..over);
         }
+    }
+
+    fn joined(
+        &mut self,
+        step: &Step,
+        after: &Project,
+        pg: Option<&PowerGradesDelta>,
+    ) -> Result<Option<Entry>> {
+        let Some(Request::Color(ColorCommand::GradeSet(now))) = step.request.as_ref().map(|c| &c.0)
+        else {
+            return Ok(None);
+        };
+        if !now.join || pg.is_some() || self.history_counts().1 > 0 {
+            return Ok(None);
+        }
+        let Some(last) = self.history_view(1)?.0.pop() else {
+            return Ok(None);
+        };
+        let Some(Request::Color(ColorCommand::GradeSet(first))) =
+            last.step.request.as_ref().map(|c| &c.0)
+        else {
+            return Ok(None);
+        };
+        let fits = last.step.by == step.by
+            && last.step.restored.is_none()
+            && last.powergrades.is_none()
+            && now.is_fixed()
+            && (&first.target, first.node, &first.at) == (&now.target, now.node, &now.at)
+            && now.change.gives_only(&first.change)
+            && now.node_change.gives_only(&first.node_change);
+        let named = match last.step.id {
+            Some(id) => self.history_steps()?.named(id).is_some(),
+            None => false,
+        };
+        if !fits || named {
+            return Ok(None);
+        }
+        let mut before = (*self.project).clone();
+        (last.change.apply(&mut before, false))
+            .map_err(|e| Error::internal(format!("the undo history doesn't fit: {e}")))?;
+        let diff = vidcut_commands::project_diff::compare(&before, after);
+        let Some(change) = ProjectChange::from_diff(&before, after, &diff) else {
+            return Ok(None);
+        };
+        let set = |g: &GradeSet| {
+            Request::Color(ColorCommand::GradeSet(GradeSet {
+                join: false,
+                ..g.clone()
+            }))
+        };
+        let both = Request::Project(ProjectCommand::Apply {
+            commands: vec![set(first), set(now)],
+            label: Some(step.label.clone()),
+        });
+        let (clips, spans) = diff.places;
+        Ok(Some(Entry {
+            step: Step {
+                id: last.step.id,
+                clips,
+                spans,
+                request: Some(vidcut_commands::steps::Call(both)),
+                ..step.clone()
+            }
+            .into(),
+            change,
+            powergrades: None,
+        }))
+    }
+
+    fn join(&mut self, entry: Entry) {
+        let entry = Shared::new(entry);
+        if self.db.is_none() {
+            self.history.undo.pop();
+            self.history.undo.push(entry.clone());
+        }
+        self.go(Moved::Join(entry));
     }
 
     pub fn apply(
@@ -715,15 +795,19 @@ impl Editor {
                 "the project changed while computing the edit; run it again",
             ));
         }
+        let joined = self.joined(&step, &output.project, output.effects.pg.as_ref())?;
         after_pg(output.effects.pg.as_ref())?;
         let powergrades = output.effects.pg.map(Box::new);
         let from_moved = self.moved.len();
         self.project = output.project;
-        self.push(Entry {
-            step: step.into(),
-            change,
-            powergrades,
-        });
+        match joined {
+            Some(entry) => self.join(entry),
+            None => self.push(Entry {
+                step: step.into(),
+                change,
+                powergrades,
+            }),
+        }
         self.record_write(output.diff, from_moved);
         Ok(output.response)
     }

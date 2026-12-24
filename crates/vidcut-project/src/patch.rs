@@ -34,6 +34,14 @@ macro_rules! patch_struct {
                     pub $efield: $ety,
                 )*)?
             }
+
+            impl $name {
+                $vis fn gives_only(&self, other: &Self) -> bool {
+                    true $(&& (self.$field.is_none() || other.$field.is_some()))*
+                        $($(&& (self.$efield == <$ety>::default()
+                            || other.$efield != <$ety>::default()))*)?
+                }
+            }
         )+
     };
     (default: $($body:tt)+) => {

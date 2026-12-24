@@ -365,8 +365,17 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - Reset at the top of the Curves palette or expanded window resets the shown curve mode. Custom mode resets the Custom curves, handles, Intensity values and Soft Clip. `grade.clear` with the palette `curves` resets all seven curves, handles, Intensity values and Soft Clip.
   - A changed Hue and Sat curve, custom handle or Soft Clip gives the node the Curves badge.
   - The picker comes later ([todo](../todo/color-page.md)).
-  - A click that adds a point and a drag of that point are two undo steps ([todo](../todo/color-page.md)).
+  - A click that adds a point and a drag of that point are one undo step, as in the window. A press elsewhere on the curve, or another edit, between them makes two steps.
+    - The drag sends `grade.set` with `join`.
 
 Requests: `grade.set` with `curves`, `curve_handles`, `curve_intensity`, `soft_clip_low`, `soft_clip_low_soft`, `soft_clip_high`, `soft_clip_high_soft`, `hue_vs_hue`, `hue_vs_sat`, `hue_vs_lum`, `lum_vs_sat`, `sat_vs_sat` and `sat_vs_lum`. `grade.clear` with `palette` `curves`.
+
+`grade.set` with `join` makes its change and the newest undo step one undo step:
+
+- The newest step must be one `grade.set` of the same client with the same target, `node` and `at`. A joined step takes no third change.
+- It must hold all the values that the change gives.
+- It must have no name (Mark This Version) and no undone steps after it.
+- `at` must be given in frames, and the clips by their ids.
+- Else the change is a step of its own.
 
 `gui.page` sets `curve_mode`, `curve`, `curve_splines`, `curve_histogram`, `curve_expanded` and `soft_clip`. `gui.state` gives all six.
