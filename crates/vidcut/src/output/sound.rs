@@ -1,4 +1,5 @@
 use vidcut_commands::{LoudnessAnswer, Response, SoundAnswer, SpeakersMatchAnswer};
+use vidcut_project::model::BusOrTrack;
 
 pub(super) fn print(r: &Response, answer: &SoundAnswer) {
     for w in &r.warnings {
@@ -13,7 +14,7 @@ pub(super) fn print(r: &Response, answer: &SoundAnswer) {
         SoundAnswer::LoudnessGet(a)
         | SoundAnswer::LoudnessSet(a)
         | SoundAnswer::LoudnessReset(a) => {
-            println!("{}", loudness_line(a));
+            loudness(r, a);
         }
         other => println!(
             "{}",
@@ -42,30 +43,34 @@ fn speakers_match(r: &Response, a: &SpeakersMatchAnswer) {
     }
 }
 
-fn loudness_line(a: &LoudnessAnswer) -> String {
+fn loudness(r: &Response, a: &LoudnessAnswer) {
     let unit = if a.absolute { "LUFS" } else { "LU" };
+    let state = if a.running { "running" } else { "paused" };
+    println!("{state} ({unit}, 0 LU = {:.1} LUFS)", a.target);
     let shown = |x: Option<f64>| match x {
         Some(x) if a.absolute => format!("{x:.1}"),
         Some(x) => format!("{:+.1}", x - a.target),
         None => "--".into(),
     };
-    let peak = match a.reading.true_peak {
-        Some(x) => format!("{x:.1} dBTP"),
-        None => "--".into(),
-    };
-    format!(
-        "{} ({unit}, 0 LU = {:.1} LUFS): M {} (max {}), short {} (max {}), range {:.1} LU, integrated {}, true peak {peak}",
-        if a.reading.running {
-            "running"
-        } else {
-            "paused"
-        },
-        a.target,
-        shown(a.reading.momentary),
-        shown(a.reading.momentary_max),
-        shown(a.reading.short),
-        shown(a.reading.short_max),
-        a.reading.range,
-        shown(a.reading.integrated),
-    )
+    for b in &a.buses {
+        let name = match b.bus {
+            Some(BusOrTrack::Bus(id)) => id.to_string(),
+            Some(BusOrTrack::Track(id)) => r.track_names.track_name(id),
+            None => "mix".into(),
+        };
+        let m = &b.reading;
+        let peak = match m.true_peak {
+            Some(x) => format!("{x:.1} dBTP"),
+            None => "--".into(),
+        };
+        println!(
+            "{name}: M {} (max {}), short {} (max {}), range {:.1} LU, integrated {}, true peak {peak}",
+            shown(m.momentary),
+            shown(m.momentary_max),
+            shown(m.short),
+            shown(m.short_max),
+            m.range,
+            shown(m.integrated),
+        );
+    }
 }
