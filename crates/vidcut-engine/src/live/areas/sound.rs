@@ -2,8 +2,10 @@ use vidcut_base::{Error, Result};
 use vidcut_bridge::JobKind;
 use vidcut_commands::{
     Answer, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer, DynamicsPresetsListAnswer,
-    Envelope, Request, Response, SoundAnswer, SoundCommand,
+    Envelope, LoudnessSet, Request, Response, SoundAnswer, SoundCommand,
 };
+
+use vidcut_project::loudness::HistoryView;
 
 use crate::live::owners::jobs::JobWork;
 use crate::live::{Job, Live, LocalPieces, Step};
@@ -146,7 +148,29 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
         Request::Sound(SoundCommand::LoudnessGet {}) => Step::Now(Ok(
             live.loudness_response(vidcut_commands::SoundAnswer::LoudnessGet)
         )),
-        Request::Sound(SoundCommand::LoudnessSet { running, absolute }) => {
+        Request::Sound(SoundCommand::LoudnessSet(LoudnessSet {
+            running,
+            absolute,
+            history_bus,
+            integrated,
+            momentary,
+            short,
+        })) => {
+            if let Some(bus) = history_bus
+                && let Some(p) = live.project.project()
+                && p.bus(bus).is_none()
+            {
+                return Step::Now(Err(Error::not_found(format!(
+                    "the timeline has no bus {bus}"
+                ))));
+            }
+            let view = live.settings.loudness_history();
+            live.settings.set_loudness_history(HistoryView {
+                bus: history_bus.unwrap_or(view.bus),
+                integrated: integrated.unwrap_or(view.integrated),
+                momentary: momentary.unwrap_or(view.momentary),
+                short: short.unwrap_or(view.short),
+            });
             if let Some(on) = running {
                 live.playback.set_loudness_running(on);
             }

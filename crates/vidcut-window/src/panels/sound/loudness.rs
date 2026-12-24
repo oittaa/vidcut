@@ -1,72 +1,16 @@
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
-use vidcut_commands::{Request, SoundCommand};
-use vidcut_project::loudness::{INTEGRATED_TOLERANCE, Reading, SHORT_LIMIT};
+use vidcut_commands::{LoudnessSet, Request, SoundCommand};
+use vidcut_project::loudness::{Reading, SHORT_LIMIT};
 use vidcut_project::model::LoudnessScale;
 
+use crate::controls::loudness::{HIGH, LOW, Scale, WITHIN, integrated_color};
 use crate::controls::theme;
 
 const STEEL: Color32 = Color32::from_rgb(70, 130, 180);
 
-const LOW: Color32 = Color32::from_rgb(90, 150, 230);
-
-const WITHIN: Color32 = Color32::from_rgb(220, 200, 60);
-
-const HIGH: Color32 = Color32::from_rgb(225, 70, 60);
-
 const BAR_W: f32 = 8.0;
 
 const SUM_W: f32 = 14.0;
-
-struct Scale {
-    target: f64,
-    low: f64,
-    high: f64,
-    absolute: bool,
-}
-
-impl Scale {
-    fn new(target: f64, scale: LoudnessScale, absolute: bool) -> Self {
-        let (low, high) = scale.span();
-        Self {
-            target,
-            low,
-            high,
-            absolute,
-        }
-    }
-
-    fn lu(&self, lufs: Option<f64>) -> Option<f64> {
-        lufs.map(|l| l - self.target).filter(|lu| *lu >= self.low)
-    }
-
-    fn place(&self, lufs: Option<f64>) -> f32 {
-        self.lu(lufs).map_or(0.0, |lu| {
-            ((lu - self.low) / (self.high - self.low)).clamp(0.0, 1.0) as f32
-        })
-    }
-
-    fn text(&self, lufs: Option<f64>) -> String {
-        match self.lu(lufs) {
-            None => "--".into(),
-            Some(lu) if self.absolute => format!("{:.1}", lu + self.target),
-            Some(lu) if lu.abs() < 0.05 => "0.0".into(),
-            Some(lu) => format!("{lu:+.1}"),
-        }
-    }
-
-    fn unit(&self) -> &'static str {
-        if self.absolute { "LUFS" } else { "LU" }
-    }
-}
-
-fn integrated_color(lu: Option<f64>) -> Color32 {
-    match lu {
-        None => theme::colors().text,
-        Some(x) if x < -INTEGRATED_TOLERANCE => LOW,
-        Some(x) if x > INTEGRATED_TOLERANCE => HIGH,
-        Some(_) => WITHIN,
-    }
-}
 
 fn short_color(lu: Option<f64>) -> Color32 {
     match lu {
@@ -152,10 +96,10 @@ pub(crate) fn loudness_meter(
             ui.menu_button(egui_phosphor::regular::DOTS_THREE, |ui| {
                 let mut on = absolute;
                 if ui.checkbox(&mut on, "Absolute Scale").changed() {
-                    send = Some(Request::Sound(SoundCommand::LoudnessSet {
-                        running: None,
+                    send = Some(Request::Sound(SoundCommand::LoudnessSet(LoudnessSet {
                         absolute: Some(on),
-                    }));
+                        ..Default::default()
+                    })));
                     ui.close();
                 }
             });
@@ -222,10 +166,10 @@ pub(crate) fn loudness_meter(
 fn loudness_buttons(ui: &mut egui::Ui, running: bool, reading: &Reading) -> Option<Request> {
     let mut send = None;
     if ui.button(button_text(running, reading)).clicked() {
-        send = Some(Request::Sound(SoundCommand::LoudnessSet {
+        send = Some(Request::Sound(SoundCommand::LoudnessSet(LoudnessSet {
             running: Some(!running),
-            absolute: None,
-        }));
+            ..Default::default()
+        })));
     }
     if ui.button("Reset").clicked() {
         send = Some(Request::Sound(SoundCommand::LoudnessReset {}));

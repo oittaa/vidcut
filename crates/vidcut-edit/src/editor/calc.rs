@@ -697,6 +697,7 @@ impl Need {
             | Self::WindowFlow { .. }
             | Self::SubjectTracks { .. }
             | Self::GenerateProxy { dry_run: false, .. }
+            | Self::Loudness { history: true, .. }
             | Self::Voiceover(_) => true,
             Self::VoiceSignatures { download, .. } => *download,
             _ => false,

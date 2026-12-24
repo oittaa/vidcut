@@ -424,7 +424,28 @@
   - vidcut: `loudness.get` lists the buses as they are now, also while the play is stopped.
     - Another timeline or a compound clip that only shows changes no values. A bus loses its values at Reset, and when a play measures a timeline without it.
     - A bus with another format is another bus here.
-  - vidcut does not have the standards of the options menu, Lock Metering to Transport and the curves of the Loudness History on the timeline (pp. 4055–4058).
+  - vidcut does not have the standards of the options menu and Lock Metering to Transport (pp. 4055–4057).
+- **Loudness History** (p. 4058):
+  - It shows the loudness of a bus over the timeline, as three curves. Each curve has a switch in the header.
+    - Integrated is a thick curve. Each part is blue under the tolerance, yellow within it, and red over it.
+    - Momentary is a thin green-blue curve. Short Term is a thin blue curve.
+  - vidcut: it is a row at the bottom of the timeline on the Audio page. The Loudness switch in the status bar shows it. It does not show at first.
+  - vidcut: the menu in the header picks the bus. The first bus is there at first. Resolve has the history only for Main 1.
+  - vidcut: a play at a forward speed draws the curves of all buses while the loudness meter runs. A second play over the same place replaces them.
+  - vidcut: a play that starts inside the timeline draws M only after 0.4 s, and Short only after 3 s. Until then, the row keeps what was there.
+    - The same goes after a jump, such as at the end of a loop, and for Analyze with a range that starts inside the timeline.
+    - A play from the start of the timeline draws both at once, as there is no sound before it.
+  - vidcut: Analyze in the header draws the curves of the timeline without a play. On a timeline longer than 4 hours, it measures the first 4 hours. `analyze.loudness` with `history` also draws them, for its range.
+    - Both are a job in the job list, with a Cancel. The Analyze button is off while such a job runs.
+  - vidcut: the height of the row is the Loudness Scale. A value outside the scale is at its edge.
+  - vidcut: an edit does not change the curves. A new play or Analyze does.
+  - vidcut: the curves are not saved. Reset and another project clear them.
+    - Another timeline that only shows keeps the curves of the timeline before it. When a play or Analyze draws curves for it, the old ones go.
+    - A play with the meter running clears the curves of a bus that the timeline no longer has.
+  - vidcut: a bus keeps the first 4 hours of the timeline.
+  - vidcut: `gui.show` and `gui.close` with `loudness_history` show and hide the row. No undo step comes from the row.
+  - vidcut: `loudness.set` picks the bus (`history_bus`) and the curves (`integrated`, `momentary`, `short`).
+  - vidcut: a compound clip that is open does not show the row, and its play draws no curves.
 - **Target Loudness Level** (pp. 4055, 4060):
   - It is the loudness that the meter shows as 0 LU. A new project has −23 LUFS (p. 4055).
   - vidcut: Project Settings has the field. `project.set` sets `target_loudness`, from −30 to 0 LUFS, the range of the Normalize target (D80).

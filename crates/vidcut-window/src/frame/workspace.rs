@@ -34,7 +34,7 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::beside::{Toward, clip_beside};
 use vidcut_project::lookup::implied::Implied;
 
-const PANELS: [vidcut_commands::GuiPanel; 57] = {
+const PANELS: [vidcut_commands::GuiPanel; 58] = {
     use vidcut_commands::GuiPanel;
     [
         GuiPanel::QuickExport,
@@ -87,6 +87,7 @@ const PANELS: [vidcut_commands::GuiPanel; 57] = {
         GuiPanel::Insert,
         GuiPanel::Plugin,
         GuiPanel::Meters,
+        GuiPanel::LoudnessHistory,
         GuiPanel::SourceViewer,
         GuiPanel::AudioTrack,
         GuiPanel::Offline,
@@ -3190,6 +3191,12 @@ impl Workspace {
                     if self.desk.page != Page::Audio =>
                 {
                     return Err("The meters are on the Audio page".into());
+                }
+                bridge::GuiChange::Show(GuiPanel::LoudnessHistory)
+                | bridge::GuiChange::Close(GuiPanel::LoudnessHistory)
+                    if self.desk.page != Page::Audio =>
+                {
+                    return Err("The Loudness History is on the Audio page".into());
                 }
                 bridge::GuiChange::Show(
                     GuiPanel::SourceViewer | GuiPanel::AudioTrack | GuiPanel::Offline,
@@ -9154,6 +9161,15 @@ impl Workspace {
             self.send_request(req);
         }
         hit
+    }
+
+    pub(crate) fn loudness_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let snap = self.snap.clone();
+        let playhead = self.landed_playhead();
+        let send = (self.timeline).loudness_row(&snap, sheet_id, playhead, ui);
+        for req in send {
+            self.send_request(req);
+        }
     }
 
     pub(crate) fn vca_tracks_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {

@@ -4,6 +4,7 @@ mod batch_fades;
 pub(crate) mod clipboard;
 pub(crate) mod edit_index;
 pub(crate) mod flags;
+pub(crate) mod loudness_row;
 pub(crate) mod multicam;
 mod normalize;
 mod retime;
@@ -229,6 +230,7 @@ pub(crate) struct TimelineView {
     automation: crate::panels::timeline::automation::AutomationView,
     index: crate::panels::timeline::edit_index::IndexView,
     vca_tracks: vca_tracks::VcaTracksUi,
+    loudness_drawn: loudness_row::Drawn,
     title_thumbs: crate::controls::title_thumbs::Thumbs,
 }
 
@@ -237,6 +239,7 @@ impl Default for TimelineView {
         Self {
             title_thumbs: Default::default(),
             vca_tracks: Default::default(),
+            loudness_drawn: Default::default(),
             options: Options::default(),
             epoch: Instant::now(),
             snap_flipped: false,

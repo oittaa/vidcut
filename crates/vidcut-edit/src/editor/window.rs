@@ -636,6 +636,7 @@ fn panel_name(panel: GuiPanel) -> &'static str {
         GuiPanel::Insert => "insert",
         GuiPanel::Plugin => "plugin",
         GuiPanel::Meters => "meters",
+        GuiPanel::LoudnessHistory => "loudness_history",
         GuiPanel::SourceViewer => "source_viewer",
         GuiPanel::EffectsLibrary => "effects_library",
         GuiPanel::EditIndex => "edit_index",

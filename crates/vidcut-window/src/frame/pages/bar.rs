@@ -55,7 +55,9 @@ impl Workspace {
             Item::Media | Item::Inspector => {
                 self.project().is_some() && matches!(self.desk.page, Page::Audio | Page::Edit)
             }
-            Item::Meters => self.project().is_some() && self.desk.page == Page::Audio,
+            Item::Meters | Item::Loudness => {
+                self.project().is_some() && self.desk.page == Page::Audio
+            }
             Item::Library | Item::Index | Item::Keyframes => {
                 self.project().is_some() && self.desk.page == Page::Edit
             }
@@ -94,6 +96,18 @@ impl Workspace {
             }
             Item::Mixer => ui.toggle_value(self.pages.mixer_mut(), "Mixer"),
             Item::Meters => ui.toggle_value(&mut self.pages.audio_mut().meters, "Meters"),
+            Item::Loudness => {
+                let on = self.pages.audio().loudness_history;
+                let r = ui.selectable_label(on, "Loudness");
+                if r.clicked() {
+                    let panel = GuiPanel::LoudnessHistory;
+                    self.send_request(Request::Window(match on {
+                        true => WindowCommand::GuiClose { panel },
+                        false => WindowCommand::GuiShow(GuiShow::new(panel)),
+                    }));
+                }
+                r
+            }
             Item::Inspector if self.desk.page == Page::Edit => {
                 ui.toggle_value(&mut self.pages.edit_mut().inspector, "Inspector")
             }

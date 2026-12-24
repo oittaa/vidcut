@@ -1,6 +1,6 @@
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::analysis::{BusLoudness, Loudness};
-use vidcut_project::loudness::Meter;
+use vidcut_project::loudness::{HISTORY_POINTS, LoudnessPoint, Meter};
 
 use vidcut_media::control::RenderControl;
 use vidcut_media::error::Result;
@@ -22,15 +22,23 @@ pub fn buses_loudness(
             (k, own.map_or(plan.channels, |n| n as u16))
         })
         .collect();
-    let keep = |m: Meter| if history { m.with_history() } else { m };
-    let each = measured(plan, &tracks, DECLICK_MS, None, plugins, caches, keep)?;
-    let mut found: Vec<(usize, Meter)> = tracks.iter().map(|t| t.0).zip(each).collect();
-    found.sort_by_key(|(k, _)| *k);
+    let mut points: Vec<Vec<LoudnessPoint>> = vec![Vec::new(); tracks.len()];
+    let stepped = |k: usize, meter: &Meter| {
+        if history && points[k].len() < HISTORY_POINTS {
+            points[k].extend(meter.point());
+        }
+    };
+    let each = measured(plan, &tracks, DECLICK_MS, None, plugins, caches, stepped)?;
+    let mut found: Vec<(usize, Meter, Vec<LoudnessPoint>)> = (tracks.iter().zip(each))
+        .zip(points)
+        .map(|((t, meter), points)| (t.0, meter, points))
+        .collect();
+    found.sort_by_key(|(k, ..)| *k);
     Ok((found.into_iter())
-        .map(|(k, meter)| BusLoudness {
+        .map(|(k, meter, points)| BusLoudness {
             bus: plan.buses.get(k).map(|b| b.id),
             loudness: meter.loudness(),
-            history: meter.into_history(),
+            history: history.then_some(points),
         })
         .collect())
 }
@@ -48,7 +56,15 @@ pub fn tracks_loudness(
     plugins: &ScanConfig,
     caches: &vidcut_render::Caches,
 ) -> Result<Vec<Loudness>> {
-    let meters = measured(plan, tracks, declick_ms, control, plugins, caches, |m| m)?;
+    let meters = measured(
+        plan,
+        tracks,
+        declick_ms,
+        control,
+        plugins,
+        caches,
+        |_, _| (),
+    )?;
     Ok(meters.iter().map(Meter::loudness).collect())
 }
 
@@ -59,7 +75,7 @@ fn measured(
     control: Option<&RenderControl>,
     plugins: &ScanConfig,
     caches: &vidcut_render::Caches,
-    keep: impl Fn(Meter) -> Meter,
+    mut stepped: impl FnMut(usize, &Meter),
 ) -> Result<Vec<Meter>> {
     go_on(control)?;
     vidcut_media::init();
@@ -83,7 +99,7 @@ fn measured(
     let mut meters: Vec<Meter> = (tracks.iter().zip(&channels))
         .map(|(t, &c)| {
             let format = plan.buses.get(t.0).map(|b| b.format);
-            keep(Meter::new(rate, loudness_weights(format, c)))
+            Meter::new(rate, loudness_weights(format, c))
         })
         .collect();
     let mut done = 0i64;
@@ -91,8 +107,10 @@ fn measured(
         go_on(control)?;
         let n = (total - done).min(4096) as usize;
         let sounds = mix.read_tracks(n)?;
-        for ((meter, sound), &c) in meters.iter_mut().zip(&sounds).zip(&channels) {
-            meter.push(&sound[..(n * usize::from(c)).min(sound.len())]);
+        for (k, ((meter, sound), &c)) in (meters.iter_mut().zip(&sounds).zip(&channels)).enumerate()
+        {
+            let sound = &sound[..(n * usize::from(c)).min(sound.len())];
+            meter.push(sound, |_, meter| stepped(k, meter));
         }
         done += n as i64;
     }

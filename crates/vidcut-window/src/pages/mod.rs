@@ -73,6 +73,7 @@ impl PagesUi {
             GuiPanel::CommandPalette => Some(self.palette.open),
             GuiPanel::Mixer => Some(self.mixer),
             GuiPanel::Meters
+            | GuiPanel::LoudnessHistory
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
             | GuiPanel::Offline
@@ -109,6 +110,7 @@ impl PagesUi {
                 self.edit.key_window = on;
             }
             GuiPanel::Meters
+            | GuiPanel::LoudnessHistory
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
             | GuiPanel::Offline

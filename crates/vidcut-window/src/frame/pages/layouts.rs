@@ -33,6 +33,7 @@ impl Workspace {
             ],
             audio_mixer: self.pages.audio().mixer,
             audio_meters: self.pages.audio().meters,
+            audio_loudness_history: self.pages.audio().loudness_history,
             audio_media: self.pages.audio().media,
             audio_inspector: self.pages.audio().inspector,
             hide_clips: self.export.clips_hidden(),
@@ -67,6 +68,7 @@ impl Workspace {
         self.pages.edit_mut().second.index = preset.edit_second[2];
         self.pages.audio_mut().mixer = preset.audio_mixer;
         self.pages.audio_mut().meters = preset.audio_meters;
+        self.pages.audio_mut().loudness_history = preset.audio_loudness_history;
         self.pages.audio_mut().media = preset.audio_media;
         self.pages.audio_mut().inspector = preset.audio_inspector;
         self.export.hide_clips(preset.hide_clips);

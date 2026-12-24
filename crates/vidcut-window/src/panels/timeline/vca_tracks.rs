@@ -58,21 +58,7 @@ pub(crate) struct VcaOut {
 }
 
 impl crate::panels::timeline::TimelineView {
-    pub(crate) fn vca_tracks_panel(
-        &mut self,
-        sheet_id: &SheetId,
-        ui: &mut egui::Ui,
-        env: &mut VcaEnv<'_>,
-    ) -> VcaOut {
-        let mut out = VcaOut::default();
-        let Some(p) = env.project else {
-            return out;
-        };
-        if !p.compound_path.is_empty() || p.vcas().is_empty() {
-            return out;
-        }
-        let c = theme::colors();
-        let left = ui.max_rect().left();
+    pub(super) fn under_rows(&self, left: f32) -> (f32, Scale, Color32) {
         let (header_w, scale) = match &self.layout {
             Some(layout) => (
                 (layout.lower.area.left() - left).clamp(120.0, 260.0),
@@ -89,12 +75,28 @@ impl crate::panels::timeline::TimelineView {
                 },
             ),
         };
-        let playhead = env.playhead as f64;
-        let playhead_color = if self.dynamic.is_some() {
-            Color32::from_rgb(240, 200, 40)
-        } else {
-            c.playhead
+        let playhead = match self.dynamic.is_some() {
+            true => Color32::from_rgb(240, 200, 40),
+            false => theme::colors().playhead,
         };
+        (header_w, scale, playhead)
+    }
+
+    pub(crate) fn vca_tracks_panel(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        env: &mut VcaEnv<'_>,
+    ) -> VcaOut {
+        let mut out = VcaOut::default();
+        let Some(p) = env.project else {
+            return out;
+        };
+        if !p.compound_path.is_empty() || p.vcas().is_empty() {
+            return out;
+        }
+        let (header_w, scale, playhead_color) = self.under_rows(ui.max_rect().left());
+        let playhead = env.playhead as f64;
         egui::ScrollArea::vertical()
             .id_salt("vca-tracks-scroll")
             .auto_shrink([false, false])

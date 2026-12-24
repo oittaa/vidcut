@@ -11,7 +11,7 @@ use vidcut_commands::{
 use vidcut_project::automation::Param;
 pub(crate) use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::model::{
-    Bus, BusId, BusOrTrack, BusSend, EffectsOrder, LoudnessScale, MediaId, Project, SENDS_MOST,
+    Bus, BusId, BusOrTrack, BusSend, EffectsOrder, MediaId, Project, SENDS_MOST,
     Strip as MixerStrip, StripStage, TrackFormat, TrackId, TrackOrVca, TrackView, Vca, VcaId,
 };
 use vidcut_settings::window::MixerOptions;
@@ -19,6 +19,7 @@ use vidcut_settings::window::MixerOptions;
 use super::bus_assign::toggled_outputs;
 use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_menu_bus_rows};
 use super::vca_assign::can_assign_vca_strip;
+use crate::controls::loudness::loudness_scale;
 use crate::controls::number::{Number, slider};
 use crate::controls::theme;
 use crate::controls::theme::dim;
@@ -174,14 +175,6 @@ fn source_peaks(w: &vidcut_project::waveform::Waveform, a: f64, b: f64) -> Vec<f
     (0..w.channels())
         .map(|ch| w.channel_peak(ch, a, b))
         .collect()
-}
-
-fn loudness_scale(snap: &crate::bridge::Snapshot) -> (f64, LoudnessScale, bool) {
-    let (target, scale) = snap.project().map_or(
-        (vidcut_project::loudness::TARGET, LoudnessScale::Ebu9),
-        |p| (p.settings.target_loudness, p.settings.loudness_scale),
-    );
-    (target, scale, snap.loudness_absolute)
 }
 
 fn loudness_ui(snap: &crate::bridge::Snapshot, ui: &mut egui::Ui, height: f32) -> Option<Request> {

@@ -493,6 +493,8 @@ pub struct LoudnessHistory {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnalyzeLoudnessAnswer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<TimelineId>,
     pub target: f64,
     pub buses: Vec<BusLoudnessEntry>,
     pub from: i64,

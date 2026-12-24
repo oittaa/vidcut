@@ -66,7 +66,8 @@
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.
 - VST and AU plugins.
-- The Loudness History: the curves on the timeline (p. 4058).
+- Look at the Loudness row in the window: the header at its smallest width, and the curves on a zoom, a scroll and a play.
+- A command that waits for a measurement, such as Analyze, acts on the timeline that is open at the end. It has to act on the timeline that was open at the start.
 - The standards of the options menu of the loudness meter.
 - Recording on armed tracks with patched inputs, and ADR.
 - Voiceover: record in the Record Voiceover window. Check the countdown number in the Timeline Viewer, Stop, Discard and Mute Timeline. Check that a word said at zero is in the file, and that the voice is in line with the picture.

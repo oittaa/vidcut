@@ -47,6 +47,20 @@ fn loudness(r: &Response, a: &LoudnessAnswer) {
     let unit = if a.absolute { "LUFS" } else { "LU" };
     let state = if a.running { "running" } else { "paused" };
     println!("{state} ({unit}, 0 LU = {:.1} LUFS)", a.target);
+    let h = &a.history;
+    let curves = [
+        (h.integrated, "Integrated"),
+        (h.momentary, "Momentary"),
+        (h.short, "Short Term"),
+    ];
+    let curves: Vec<&str> = (curves.into_iter())
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+    let curves = match curves.is_empty() {
+        true => "no curve".into(),
+        false => curves.join(", "),
+    };
+    println!("Loudness History: {}, {curves}", h.bus);
     let shown = |x: Option<f64>| match x {
         Some(x) if a.absolute => format!("{x:.1}"),
         Some(x) => format!("{:+.1}", x - a.target),

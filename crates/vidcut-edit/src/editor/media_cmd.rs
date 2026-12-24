@@ -1400,6 +1400,7 @@ fn analyze_loudness(
         });
     }
     let answer = AnalyzeLoudnessAnswer {
+        timeline: sheet_id.timeline(),
         target,
         buses,
         from: a,

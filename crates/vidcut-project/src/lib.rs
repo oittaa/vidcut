@@ -36,6 +36,7 @@ pub mod letters;
 pub mod leveler;
 pub mod lookup;
 pub mod loudness;
+pub mod loudness_curves;
 pub mod luts;
 pub mod masks;
 pub mod measure;

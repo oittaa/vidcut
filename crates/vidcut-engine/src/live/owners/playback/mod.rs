@@ -15,7 +15,11 @@ use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render_cache::Index;
 use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
-use vidcut_project::model::{BusId, ClipId, Grade, Picture, SheetId, Title, TrackId};
+use vidcut_project::loudness::LoudnessPoint;
+use vidcut_project::loudness_curves::CurvePoint;
+use vidcut_project::model::{
+    BusId, BusOrTrack, ClipId, Grade, Picture, SheetId, TimelineId, Title, TrackId,
+};
 use vidcut_project::playback::{LoudnessMeters, SubtitleView};
 use vidcut_project::render_cache::Part;
 use vidcut_settings::preferences::{PlaybackFiles, Preferences, ShuttleAudio};
@@ -25,6 +29,8 @@ use crate::live::timeline::Heard;
 use crate::live::{FreeTitle, Msg, Presented, SOURCE, TIMELINE, WipeKey};
 use crate::system::GpuDecoding;
 use crate::voiceover::{Control, Start};
+
+const POINTS_AT_ONCE: usize = 1024;
 
 pub(in crate::live) struct DropCheck {
     pub(in crate::live) smart: bool,
@@ -41,6 +47,7 @@ pub(in crate::live) struct PlaybackSnapshot {
     pub(in crate::live) audio_scrubbing: bool,
     pub(in crate::live) playback_post_roll: bool,
     pub(in crate::live) loudness: LoudnessMeters,
+    pub(in crate::live) loudness_changes: u64,
     pub(in crate::live) looping: bool,
     pub(in crate::live) voiceover: Option<VoiceoverPhase>,
     pub(in crate::live) fast_review: bool,
@@ -65,6 +72,7 @@ pub(in crate::live) struct PlaybackOwner {
     render: Option<render_cache::Background>,
     drops: drops::Drops,
     voiceover: Option<Voiceover>,
+    loudness_changes: u64,
     voiceover_phase: Option<VoiceoverPhase>,
 }
 
@@ -101,6 +109,7 @@ impl PlaybackOwner {
             render: Some(render_cache::Background::new(prefs, caches)),
             drops: drops::Drops::default(),
             voiceover: None,
+            loudness_changes: 0,
             voiceover_phase: None,
         }
     }
@@ -124,6 +133,7 @@ impl PlaybackOwner {
             render: None,
             drops: drops::Drops::default(),
             voiceover: None,
+            loudness_changes: 0,
             voiceover_phase: None,
         }
     }
@@ -133,6 +143,7 @@ impl PlaybackOwner {
             player.unload(SOURCE);
             player.unload(TIMELINE);
             player.end_audition();
+            player.loudness().reset(true);
         }
         self.skipping = None;
         self.free_title = None;
@@ -566,9 +577,29 @@ impl PlaybackOwner {
         }
     }
 
-    pub(in crate::live) fn reset_loudness(&self) {
+    pub(in crate::live) fn reset_loudness(&mut self) {
+        self.loudness_changes += 1;
         if let Some(player) = &self.player {
-            player.loudness().reset();
+            player.loudness().reset(false);
+        }
+    }
+
+    pub(in crate::live) fn write_loudness_curves(
+        &mut self,
+        timeline: TimelineId,
+        bus: BusOrTrack,
+        from: usize,
+        points: &[LoudnessPoint],
+    ) {
+        self.loudness_changes += 1;
+        let Some(player) = &self.player else { return };
+        for (k, part) in points.chunks(POINTS_AT_ONCE).enumerate() {
+            let readings = player.loudness().meters().lock();
+            let mut readings = readings.unwrap_or_else(|e| e.into_inner());
+            let before = k * POINTS_AT_ONCE;
+            let part = (before + 1..).zip(part);
+            let part = part.map(|(steps, point)| CurvePoint::after(*point, steps, from == 0));
+            (readings.curves).write(timeline, bus, from + before, part);
         }
     }
 
@@ -918,6 +949,7 @@ impl PlaybackOwner {
             playback_post_roll: self.playback_post_roll,
             loudness: (self.player.as_ref())
                 .map_or_else(Default::default, |p| p.loudness().meters().clone()),
+            loudness_changes: self.loudness_changes,
             looping: self.looping,
             voiceover: self.voiceover_phase,
             fast_review: self.fast_review,

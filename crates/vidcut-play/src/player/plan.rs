@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use vidcut_base::lru::Lru;
 use vidcut_plan::render::{Image, Placed, RenderPlan, Run, Sound, VideoPiece, block_of};
-use vidcut_project::model::{ClipId, Grade, Picture, Retime};
+use vidcut_project::model::{ClipId, Grade, Picture, Retime, SheetId};
 use vidcut_project::time::Rational;
 
 use super::lock;
@@ -109,6 +109,7 @@ pub(crate) type Stamps = BTreeMap<PathBuf, String>;
 pub trait Timeline: Send + Sync {
     fn pictures(&self, frame: i64) -> vidcut_base::error::Result<RenderPlan>;
     fn sound(&self) -> Arc<Sound>;
+    fn sheet(&self) -> SheetId;
 }
 
 #[derive(Clone)]

@@ -173,4 +173,8 @@ impl player::Timeline for Shown {
     fn sound(&self) -> Arc<Sound> {
         self.heard.made.get_or_init(|| self.heard.make()).clone()
     }
+
+    fn sheet(&self) -> SheetId {
+        self.heard.sheet
+    }
 }
