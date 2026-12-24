@@ -1927,7 +1927,7 @@ fn take_clips(p: &mut Project, sheet_id: &SheetId, clips: impl Iterator<Item = (
     }
 }
 
-fn fits_track(p: &Project, sheet_id: &SheetId, ti: usize, c: &Clip) -> Result<()> {
+pub(crate) fn fits_track(p: &Project, sheet_id: &SheetId, ti: usize, c: &Clip) -> Result<()> {
     let t = &p.tracks(sheet_id).at(ti);
     if t.kind == TrackKind::Audio && c.video {
         return Err(Error::invalid(format!(
