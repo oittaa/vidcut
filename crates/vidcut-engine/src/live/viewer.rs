@@ -1402,17 +1402,26 @@ impl Live {
         &self,
         which: fn(vidcut_commands::LoudnessAnswer) -> vidcut_commands::SoundAnswer,
     ) -> Response {
-        let reading = self.playback.loudness_reading();
-        let settings = self.project.project().map(|p| &p.settings);
+        let (running, buses) = self.playback.loudness_readings();
+        let project = self.project.project();
+        let settings = project.map(|p| &p.settings);
+        let mut track_names = vidcut_commands::TrackNames::default();
+        for id in buses.iter().filter_map(|b| b.bus?.track()) {
+            if let Some(place) = project.and_then(|p| p.tracks(&self.sheet()).place_of(id)) {
+                track_names.tracks.insert(id, place);
+            }
+        }
         let target = settings.map_or(vidcut_project::loudness::TARGET, |s| s.target_loudness);
         let scale = settings.map(|s| s.loudness_scale).unwrap_or_default();
         Response {
             result: vidcut_commands::Answer::Sound(which(vidcut_commands::LoudnessAnswer {
-                reading,
+                running,
+                buses,
                 absolute: self.settings.loudness_absolute(),
                 target,
                 scale,
             })),
+            track_names,
             ..Response::default()
         }
     }
