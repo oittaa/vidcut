@@ -674,7 +674,7 @@ fn edit_replace_clip(
     ))))
 }
 
-fn edit_overwrite(
+pub(super) fn edit_overwrite(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditOverwrite,

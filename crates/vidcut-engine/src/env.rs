@@ -240,6 +240,7 @@ impl AvEnv {
             audio_plugins,
             proxy_dir: cache::proxies_dir(&prefs.playback_files, self.project_dir.as_deref()),
             stills_dir: cache::stills_dir(&prefs.playback_files, self.project_dir.as_deref()),
+            voiceovers_dir: (self.project_dir.as_deref()).map(|dir| dir.join("voiceovers")),
             powergrades_dir: vidcut_storage::app_db::powergrades_dir(),
             dynamics_presets,
         }
@@ -2098,6 +2099,10 @@ pub(crate) enum NeedValue {
         dry_run: bool,
         res: Result<GeneratedProxy>,
     },
+    Voiceover {
+        step: usize,
+        res: Result<vidcut_edit::editor::RecordedVoiceover>,
+    },
 }
 
 impl NeedValue {
@@ -2134,6 +2139,14 @@ impl NeedValue {
             Self::SubjectMasks { res, .. } => err_msg(res),
             Self::SubjectTracks { res, .. } => err_msg(res),
             Self::GeneratedProxy { res, .. } => err_msg(res),
+            Self::Voiceover { res, .. } => err_msg(res),
+        }
+    }
+
+    pub(crate) fn kept(&self, e: Error) -> Error {
+        match self {
+            Self::Voiceover { res: Ok(r), .. } => r.kept(e),
+            _ => e,
         }
     }
 
@@ -2433,6 +2446,7 @@ impl NeedValue {
                     res,
                 ));
             }
+            Self::Voiceover { step, res } => known.voiceovers.push((step, res)),
         }
     }
 }
@@ -3681,7 +3695,7 @@ pub(crate) fn cache_encoders(
         .collect()
 }
 
-fn av_error(e: vidcut_media::error::Error) -> Error {
+pub(crate) fn av_error(e: vidcut_media::error::Error) -> Error {
     if vidcut_media::cancel::is_cancelled(&e) {
         Error::new(vidcut_base::ErrorCode::Cancelled, "cancelled")
     } else {

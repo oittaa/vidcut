@@ -59,6 +59,7 @@ pub(super) fn try_edit(
     request: &Request,
     calc: &CalcCtx<'_>,
     playhead: Option<i64>,
+    dry_run: bool,
 ) -> Option<Ask<(SoundAnswer, TrackNames)>> {
     let settings = calc.settings;
     let Request::Sound(cmd) = request else {
@@ -173,6 +174,9 @@ pub(super) fn try_edit(
         )),
         SoundCommand::VcaAssign { strip, vca } => plain(vca_assign(p, sheet_id, strip, *vca)),
         SoundCommand::VcaSet(params) => plain(vca_set(p, params)),
+        SoundCommand::VoiceoverRecord(params) => {
+            super::voiceover::record(p, sheet_id, params, calc, playhead, dry_run)
+        }
         SoundCommand::SpeakersList {}
         | SoundCommand::BusList {}
         | SoundCommand::VcaList {}
@@ -184,7 +188,9 @@ pub(super) fn try_edit(
         | SoundCommand::MixerPreview { .. }
         | SoundCommand::LoudnessGet {}
         | SoundCommand::LoudnessSet { .. }
-        | SoundCommand::LoudnessReset {} => return None,
+        | SoundCommand::LoudnessReset {}
+        | SoundCommand::VoiceoverDevices {}
+        | SoundCommand::VoiceoverStop {} => return None,
     };
     Some(out)
 }
@@ -224,7 +230,8 @@ pub(super) fn try_query(
         )),
         SoundCommand::DynamicsPresetsList {}
         | SoundCommand::DynamicsPresetsSave { .. }
-        | SoundCommand::DynamicsPresetsDelete { .. } => {
+        | SoundCommand::DynamicsPresetsDelete { .. }
+        | SoundCommand::VoiceoverDevices {} => {
             return Some(Err(Error::internal(format!(
                 "{} is answered by the session, not the editor",
                 request.method()
@@ -259,7 +266,9 @@ pub(super) fn try_query(
         | SoundCommand::MixerPreview { .. }
         | SoundCommand::LoudnessGet {}
         | SoundCommand::LoudnessSet { .. }
-        | SoundCommand::LoudnessReset {} => return None,
+        | SoundCommand::LoudnessReset {}
+        | SoundCommand::VoiceoverRecord(_)
+        | SoundCommand::VoiceoverStop {} => return None,
     };
     Some(out)
 }
@@ -1397,6 +1406,9 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &SoundCommand) ->
         }
         SoundCommand::LoudnessGet {} => "Read the loudness meter".into(),
         SoundCommand::LoudnessReset {} => "Reset the loudness meter".into(),
+        SoundCommand::VoiceoverDevices {} => "List the audio inputs".into(),
+        SoundCommand::VoiceoverRecord(_) => "Record voiceover".into(),
+        SoundCommand::VoiceoverStop {} => "Stop the voiceover".into(),
         SoundCommand::LoudnessSet { running, absolute } => {
             let mut parts = Vec::new();
             match running {

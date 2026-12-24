@@ -113,6 +113,9 @@ pub(crate) fn answer_from_ipc_json(method: &str, value: Value) -> Result<Answer>
             | "loudness.get"
             | "loudness.set"
             | "loudness.reset"
+            | "voiceover.devices"
+            | "voiceover.record"
+            | "voiceover.stop"
     ) {
         return sound::from_ipc_json(method, value).map(Answer::Sound);
     }

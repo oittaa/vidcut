@@ -746,7 +746,7 @@ pub enum DeviceValue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum DevicesValue {
-    Devices(Vec<vidcut_project::playback::OutputDevice>),
+    Devices(Vec<vidcut_project::playback::SoundDevice>),
     Error(String),
 }
 

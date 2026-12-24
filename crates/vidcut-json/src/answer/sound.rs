@@ -67,6 +67,9 @@ pub(super) fn to_ipc_json(a: &SoundAnswer) -> Value {
         SoundAnswer::LoudnessGet(a)
         | SoundAnswer::LoudnessSet(a)
         | SoundAnswer::LoudnessReset(a) => serde_json::to_value(a).unwrap_or_default(),
+        SoundAnswer::VoiceoverDevices(a) => serde_json::to_value(a).unwrap_or_default(),
+        SoundAnswer::VoiceoverRecord(a) => serde_json::to_value(a).unwrap_or_default(),
+        SoundAnswer::VoiceoverStop => Value::Null,
     }
 }
 
@@ -133,6 +136,11 @@ pub(super) fn to_public_json(a: &SoundAnswer, names: &TrackNames) -> Value {
                 })
                 .collect(),
         ),
+        SoundAnswer::VoiceoverRecord(a) => {
+            let mut v = serde_json::to_value(a).unwrap_or_default();
+            v["track"] = json!(names.track_name(a.track));
+            v
+        }
         SoundAnswer::LoudnessGet(a)
         | SoundAnswer::LoudnessSet(a)
         | SoundAnswer::LoudnessReset(a) => {
@@ -232,6 +240,13 @@ pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<SoundAnswer> {
         "loudness.reset" => {
             SoundAnswer::LoudnessReset(serde_json::from_value(value).map_err(json_err)?)
         }
+        "voiceover.devices" => {
+            SoundAnswer::VoiceoverDevices(serde_json::from_value(value).map_err(json_err)?)
+        }
+        "voiceover.record" => {
+            SoundAnswer::VoiceoverRecord(serde_json::from_value(value).map_err(json_err)?)
+        }
+        "voiceover.stop" => SoundAnswer::VoiceoverStop,
         other => {
             return Err(Error::internal(format!("unknown sound answer for {other}")));
         }

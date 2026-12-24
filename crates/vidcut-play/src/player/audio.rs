@@ -446,6 +446,7 @@ impl Producer {
             )
         });
         if run.stretch.is_none() {
+            self.shared.heard.await_start(ring.written());
             self.shared.markers.push(Marker {
                 counter: ring.written(),
                 sample: at,

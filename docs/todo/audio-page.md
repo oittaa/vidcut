@@ -68,7 +68,9 @@
 - VST and AU plugins.
 - The Loudness History: the curves on the timeline (p. 4058).
 - The standards of the options menu of the loudness meter.
-- Recording and ADR.
+- Recording on armed tracks with patched inputs, and ADR.
+- Voiceover: the panel in the window, with the countdown, the input meter and the monitoring.
+- Voiceover: a script to read, and Voice Isolation of the recording.
 - The Sound Library.
 - Dolby Atmos, Ambisonics and MPEG-H.
 - Measure why AC-3 5.1 is one 5.1 Film track in an MP4 file, and a Mono track for each channel in a MOV file.

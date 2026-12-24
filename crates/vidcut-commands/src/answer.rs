@@ -95,7 +95,8 @@ impl Answer {
             Self::Subtitles(s) => s.warning_messages(),
             Self::Timeline(t) => t.warning_messages(),
             Self::Window(w) => w.warning_messages(),
-            Self::Color(_) | Self::Export(_) | Self::Picture(_) | Self::Sound(_) => &[],
+            Self::Sound(s) => s.warning_messages(),
+            Self::Color(_) | Self::Export(_) | Self::Picture(_) => &[],
         }
     }
 

@@ -11,6 +11,8 @@ pub(crate) struct Heard {
     slots: Box<[Slot]>,
     latest: AtomicU64,
     latency: AtomicU64,
+    awaited: AtomicU64,
+    started: Slot,
 }
 
 #[derive(Default)]
@@ -30,6 +32,8 @@ impl Heard {
             slots: (0..SLOTS).map(|_| Slot::default()).collect(),
             latest: AtomicU64::new(0),
             latency: AtomicU64::new(0),
+            awaited: AtomicU64::new(u64::MAX),
+            started: Slot::default(),
         }
     }
 
@@ -40,16 +44,13 @@ impl Heard {
 
     pub(crate) fn record(&self, counter: u64, len: u64, at: Instant) {
         let number = self.latest.load(Ordering::Relaxed) + 1;
-        let slot = &self.slots[number as usize % SLOTS];
-        let seq = slot.seq.load(Ordering::Relaxed);
-        slot.seq.store(seq + 1, Ordering::Relaxed);
-        fence(Ordering::Release);
-        slot.number.store(number, Ordering::Relaxed);
-        slot.counter.store(counter, Ordering::Relaxed);
-        slot.len.store(len, Ordering::Relaxed);
         let nanos = at.saturating_duration_since(self.base).as_nanos() as u64;
-        slot.at.store(nanos, Ordering::Relaxed);
-        slot.seq.store(seq + 2, Ordering::Release);
+        self.slots[number as usize % SLOTS].fill(number, counter, len, nanos);
+        let awaited = self.awaited.load(Ordering::Acquire);
+        if (counter..counter + len).contains(&awaited) {
+            let after = ((awaited - counter) as f64 * 1e9 / self.rate) as u64;
+            self.started.fill(1, awaited, 0, nanos + after);
+        }
         let ahead = at.saturating_duration_since(Instant::now()).as_nanos() as u64;
         self.latency.store(ahead, Ordering::Relaxed);
         self.latest.store(number, Ordering::Release);
@@ -71,22 +72,47 @@ impl Heard {
         None
     }
 
+    pub(crate) fn await_start(&self, counter: u64) {
+        self.awaited.store(counter, Ordering::Release);
+    }
+
+    pub(crate) fn started(&self) -> Option<(u64, Instant)> {
+        let (counter, _, at) = self.started.read(1)?;
+        Some((counter, self.base + std::time::Duration::from_nanos(at)))
+    }
+
     fn read(&self, number: u64) -> Option<(u64, u64, u64)> {
-        let slot = &self.slots[number as usize % SLOTS];
+        self.slots[number as usize % SLOTS].read(number)
+    }
+}
+
+impl Slot {
+    fn fill(&self, number: u64, counter: u64, len: u64, at: u64) {
+        let seq = self.seq.load(Ordering::Relaxed);
+        self.seq.store(seq + 1, Ordering::Relaxed);
+        fence(Ordering::Release);
+        self.number.store(number, Ordering::Relaxed);
+        self.counter.store(counter, Ordering::Relaxed);
+        self.len.store(len, Ordering::Relaxed);
+        self.at.store(at, Ordering::Relaxed);
+        self.seq.store(seq + 2, Ordering::Release);
+    }
+
+    fn read(&self, number: u64) -> Option<(u64, u64, u64)> {
         for _ in 0..8 {
-            let s1 = slot.seq.load(Ordering::Acquire);
+            let s1 = self.seq.load(Ordering::Acquire);
             if s1 % 2 == 1 {
                 std::hint::spin_loop();
                 continue;
             }
-            let n = slot.number.load(Ordering::Relaxed);
+            let n = self.number.load(Ordering::Relaxed);
             let fields = (
-                slot.counter.load(Ordering::Relaxed),
-                slot.len.load(Ordering::Relaxed),
-                slot.at.load(Ordering::Relaxed),
+                self.counter.load(Ordering::Relaxed),
+                self.len.load(Ordering::Relaxed),
+                self.at.load(Ordering::Relaxed),
             );
             fence(Ordering::Acquire);
-            if slot.seq.load(Ordering::Relaxed) == s1 {
+            if self.seq.load(Ordering::Relaxed) == s1 {
                 return (n == number).then_some(fields);
             }
         }
@@ -116,6 +142,15 @@ impl Markers {
         while markers.len() > 256 {
             markers.pop_front();
         }
+    }
+
+    pub(crate) fn of(&self, epoch: u64) -> Vec<Marker> {
+        let markers = self.lock();
+        markers
+            .iter()
+            .filter(|m| m.epoch == epoch)
+            .copied()
+            .collect()
     }
 
     pub(crate) fn sample_at(&self, counter: u64, epoch: u64) -> Option<f64> {

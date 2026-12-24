@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::automation::{CopiedLine, Param};
 use vidcut_project::loudness::BusReading;
 use vidcut_project::model::{
-    BusId, BusOrTrack, BusSend, EffectsOrder, Insert, LoudnessScale, MediaId, Strip, TrackDynamics,
-    TrackFormat, TrackId, TrackOrVca, VcaId,
+    BusId, BusOrTrack, BusSend, ClipId, EffectsOrder, Insert, LoudnessScale, MediaId, Strip,
+    TrackDynamics, TrackFormat, TrackId, TrackOrVca, VcaId,
 };
 use vidcut_project::time::Rational;
 use vidcut_project::voices::VoiceMatch;
@@ -50,6 +50,31 @@ pub enum SoundAnswer {
     LoudnessGet(LoudnessAnswer),
     LoudnessSet(LoudnessAnswer),
     LoudnessReset(LoudnessAnswer),
+    VoiceoverDevices(Vec<vidcut_project::playback::SoundDevice>),
+    VoiceoverRecord(VoiceoverAnswer),
+    VoiceoverStop,
+}
+
+impl SoundAnswer {
+    pub fn warning_messages(&self) -> &[String] {
+        match self {
+            Self::VoiceoverRecord(a) => a.warnings.as_slice(),
+            _ => &[],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceoverAnswer {
+    pub track: TrackId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<ClipId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

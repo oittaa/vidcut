@@ -203,6 +203,7 @@ pub(crate) enum JobUpdate {
         dir: PathBuf,
         step: super::render_work::RenderProgress,
     },
+    Listening,
 }
 
 pub(crate) enum Msg {

@@ -109,6 +109,11 @@ pub(in crate::live) enum JobWork {
         prefs: Arc<vidcut_settings::preferences::Preferences>,
         caches: Arc<crate::caches::EngineCaches>,
     },
+    Voiceover {
+        take: Box<vidcut_edit::editor::VoiceoverTake>,
+        control: Option<Arc<crate::voiceover::Control>>,
+        plays: bool,
+    },
     EditNeed {
         need: Box<vidcut_edit::editor::Need>,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
@@ -396,6 +401,7 @@ impl JobWork {
             | Self::GalleryExport { .. }
             | Self::CacheRender { .. }
             | Self::WriteScreenshot { .. }
+            | Self::Voiceover { .. }
             | Self::RenderCache(_) => "export",
             Self::MaskRetrack { .. } | Self::Masks { .. } | Self::Ducking { .. } => "analysis",
             Self::Need { need, .. } | Self::EditNeed { need, .. } => {
@@ -921,9 +927,11 @@ impl JobsOwner {
         self.jobs.iter().any(JobInfo::unfinished)
     }
 
-    pub(in crate::live) fn cancel_all(&mut self) {
-        for c in self.job_controls.values() {
-            c.cancel();
+    pub(in crate::live) fn cancel_all_but(&mut self, kept: Option<JobId>) {
+        for (id, c) in &self.job_controls {
+            if Some(*id) != kept {
+                c.cancel();
+            }
         }
         self.gates.clear();
         self.layout_gates.clear();

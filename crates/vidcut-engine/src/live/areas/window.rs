@@ -413,11 +413,12 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             live.playback.toggle_fast_review(on);
             let id = PlayerId::of(live.workspace.viewer());
             let snap = live.playback.snap(id);
+            let playing = snap.playing && !live.playback.recording();
             if live.playback.fast_review() {
-                if snap.playing && (snap.speed - 1.0).abs() < 0.001 {
+                if playing && (snap.speed - 1.0).abs() < 0.001 {
                     live.play_reviewed();
                 }
-            } else if live.playback.take_review_speed().is_some() && snap.playing {
+            } else if live.playback.take_review_speed().is_some() && playing {
                 live.play(1.0);
             }
             Step::Now(Ok(live.state_response_as(WindowAnswer::PlayerFastReview)))

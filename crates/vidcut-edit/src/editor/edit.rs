@@ -374,7 +374,7 @@ pub(super) fn edited(
             .map(|(a, n)| (Answer::Export(a), n))
             .map_err(Missing::from);
     }
-    if let Some(res) = super::sound::try_edit(p, sheet_id, request, calc, playhead) {
+    if let Some(res) = super::sound::try_edit(p, sheet_id, request, calc, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Sound(a), n));
     }
     if let Some(res) = super::subtitles::try_edit(p, sheet_id, request, calc, playhead) {

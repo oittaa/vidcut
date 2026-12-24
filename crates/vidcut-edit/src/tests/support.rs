@@ -971,6 +971,7 @@ impl FakeEnv {
                     res,
                 ));
             }
+            Need::Voiceover(_) => return Err(Error::usage("the vidcut program records")),
             Need::Transcribe { .. }
             | Need::TranscribeFiles { .. }
             | Need::HeardSpeech { .. }

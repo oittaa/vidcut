@@ -56,7 +56,7 @@ pub(super) struct PreferencesUi {
     player_memory: String,
     video_memory: String,
     shuttle_step: String,
-    audio_outputs: Option<Result<Vec<vidcut_project::playback::OutputDevice>, String>>,
+    audio_outputs: Option<Result<Vec<vidcut_project::playback::SoundDevice>, String>>,
     listing: Option<Ask>,
     importing: Option<Picked>,
     choosing_folder: Option<(Folder, Picked)>,
