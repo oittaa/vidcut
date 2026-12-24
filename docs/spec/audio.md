@@ -897,7 +897,8 @@
   - Without a chosen track, the recording goes on a new audio track with the name VO (p. 670). vidcut: the next take goes on the same track.
   - vidcut: `voiceover.record` records, `voiceover.stop` stops, and `voiceover.devices` lists the inputs. A `duration` stops the recording by itself.
   - Timeline > Record Voiceover opens a window with File Name, Audio Input, Record Track, Countdown, Stereo and Mute Timeline (pp. 1107–1108).
-    - The countdown shows a large number over the picture of the Timeline Viewer, one for each second, without a sound (p. 1108).
+    - The countdown shows in the Timeline Viewer and makes no sound (p. 1108).
+    - vidcut: it is a large number over the picture, one for each second.
     - vidcut: the countdown is off, 3 s or 5 s, and 3 s at first. The window shows the number too.
     - vidcut: when the viewer shows a source, the start of the countdown switches it to the timeline.
     - Mute Timeline plays the timeline without its sound during the recording.
