@@ -221,6 +221,9 @@ pub(super) fn try_edit(
             attached,
             alone,
         } => edit_nudge(p, sheet_id, clips, by, *attached, *alone, playhead),
+        EditCommand::EditChangeTrack { clips, by, alone } => {
+            edit_change_track(p, sheet_id, clips, *by, *alone, playhead)
+        }
         EditCommand::EditReplace { clip, onto } => edit_replace(p, sheet_id, clip, onto, playhead),
         EditCommand::EditRaise { clip, at, keep_row } => {
             edit_raise(p, sheet_id, clip, at.as_ref(), *keep_row, playhead)
@@ -1303,6 +1306,21 @@ fn edit_nudge(
         ops::nudge(p, sheet_id, &ids, by, attached)
     })?;
     Ok(plain(EditAnswer::EditNudge))
+}
+
+fn edit_change_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clips: &vidcut_commands::OneOrMany<ClipRef>,
+    by: i32,
+    alone: bool,
+    playhead: Option<i64>,
+) -> Result<(EditAnswer, TrackNames)> {
+    let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
+    ops::linked::apart(p, sheet_id, alone, &ids, |p| {
+        ops::change_track(p, sheet_id, &ids, by)
+    })?;
+    Ok(plain(EditAnswer::EditChangeTrack))
 }
 
 fn edit_replace(
@@ -2962,6 +2980,15 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> 
                 "Nudge {} {}",
                 d.clips(sheet_id, &ids),
                 d.by_spec(sheet_id, Some(by), None)
+            )
+        }
+        EditCommand::EditChangeTrack { clips, by, .. } => {
+            let count = by.unsigned_abs();
+            format!(
+                "Move {} {} {count} {}",
+                d.clips(sheet_id, &clips.to_vec()),
+                if *by < 0 { "down" } else { "up" },
+                if count == 1 { "track" } else { "tracks" }
             )
         }
         EditCommand::EditReplace { clip, onto, .. } => format!(

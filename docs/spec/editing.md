@@ -185,6 +185,13 @@
   - A clip dragged past the end of Track 1 goes to the drop point. The gaps stay.
   - vidcut: the drag sends `edit.move` with the `overwrite` mode and `gap`. It has no insert at an edit and no replace.
   - vidcut: only the selected clips and their linked clips move. The other clips and the cues stay, also over the moved clip and over the clip that it covers.
+  - With Shift held, a drag moves the clips only to other tracks. They keep their place in time (p. 943).
+  - Alt+Up moves the selected clips to the next higher track number, picture and sound. Alt+Down moves them to the next lower track number (p. 945).
+    - The clips write over what is there, and leave gaps.
+    - vidcut: the drag and the keys send `edit.change_track`. The keys work with the Selection tool and the Blade tool.
+    - vidcut: a sound clip alone goes by its track number too. Alt+Up moves it from A1 to A2.
+    - vidcut: clips of several tracks move together, each by the same count of tracks. A missing track is added.
+    - vidcut: when a clip would go below Track 1, the clips of its kind go only as far as they all can. When no selected clip can go, nothing moves.
 
 ### 8.3 Copy, cut, paste (p. 723)
 - Ctrl+C copies.
@@ -777,7 +784,7 @@
   - A Track 1 clip moved to another track lifts out. On the Cut page with Ripple On, Track 1 closes up. On the Edit page, the gap stays (§8.2).
   - Clips moved onto Track 1 insert or overwrite (§8.2).
   - Video cannot go onto an audio track.
-  - A selection across tracks moves only along them.
+  - A selection across tracks moves only along them. With Shift on the Edit page, it moves only across them (§8.2).
 - **D32. Dynamic Trim** (pp. 730–732).
   - L or J runs the trim at shuttle speed. Repeat the key for 2× up to 64×.
   - The run continues until the media or a neighbor runs out.

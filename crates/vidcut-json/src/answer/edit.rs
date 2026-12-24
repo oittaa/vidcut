@@ -104,6 +104,7 @@ pub(super) fn to_ipc_json(a: &EditAnswer) -> Value {
         | EditAnswer::EditRippleGap
         | EditAnswer::EditMove
         | EditAnswer::EditNudge
+        | EditAnswer::EditChangeTrack
         | EditAnswer::EditReplace
         | EditAnswer::EditTrim
         | EditAnswer::EditRoll
@@ -267,6 +268,7 @@ pub(super) fn from_ipc_json(method: &str, value: Value) -> Result<EditAnswer> {
         "edit.delete_gaps" => EditAnswer::EditDeleteGaps(parse_playhead(value)?),
         "edit.move" => EditAnswer::EditMove,
         "edit.nudge" => EditAnswer::EditNudge,
+        "edit.change_track" => EditAnswer::EditChangeTrack,
         "edit.replace" => EditAnswer::EditReplace,
         "edit.raise" => EditAnswer::EditRaise(serde_json::from_value(value).map_err(json_err)?),
         "edit.flatten_layers" => {

@@ -589,6 +589,15 @@ impl Drag {
             Gesture::Move {
                 clips,
                 from,
+                start,
+                len,
+                ..
+            } if self.keys.shift && ctx.edit_page => {
+                track_preview(sheet_id, ctx, pos, clips, *from, (*start, *len))
+            }
+            Gesture::Move {
+                clips,
+                from,
                 grab,
                 start,
                 len,
@@ -1292,6 +1301,47 @@ fn move_preview(
         &elsewhere,
         ctx.edit_page,
     )
+}
+
+fn track_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    pos: Pos2,
+    clips: &[ClipId],
+    from: TrackId,
+    (start, len): (i64, i64),
+) -> Preview {
+    let (p, end) = (ctx.project, start + len);
+    let dest = ctx.rows.target(pos.y).filter(|_| ctx.rows.reaches(pos));
+    let from = p.tracks(sheet_id).by_id(from);
+    let Some((dest, from)) = dest.zip(from) else {
+        return Preview::default();
+    };
+    let to = match dest {
+        DropTarget::Track(id) => p.tracks(sheet_id).by_id(id).map(|t| t.number()),
+        DropTarget::New(kind) => Some(p.tracks_of(sheet_id, kind).len() + 1),
+    };
+    let known = clips.iter().all(|&c| ctx.clip(sheet_id, c).is_some());
+    let Some(to) = to.filter(|_| known && dest.kind(p, sheet_id) == Some(from.kind)) else {
+        return Preview::default();
+    };
+    let here = Preview {
+        ghost: Some((start, end)),
+        row: Some(dest.into()),
+        ..Preview::default()
+    };
+    if to == from.number() {
+        return here;
+    }
+    Preview {
+        request: Some(Request::Edit(EditCommand::EditChangeTrack {
+            clips: OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect()),
+            by: to as i32 - from.number() as i32,
+            alone: false,
+        })),
+        target: Target::Overwrite(start, end),
+        ..here
+    }
 }
 
 fn raises(sheet_id: &SheetId, ctx: &Ctx, clip: ClipId) -> bool {

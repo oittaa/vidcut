@@ -286,6 +286,7 @@ const POSITIONAL: &[(&str, &[&str])] = &[
     ("edit.delete_ranges", &["ranges"]),
     ("edit.move", &["clips"]),
     ("edit.nudge", &["clips"]),
+    ("edit.change_track", &["clips"]),
     ("edit.replace", &["clip"]),
     ("edit.raise", &["clip"]),
     ("edit.trim", &["clip"]),
