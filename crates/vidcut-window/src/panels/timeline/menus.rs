@@ -22,6 +22,7 @@ use super::edit_points::{EditSel, Side, gap_at};
 use super::tools::src_tc;
 use super::{ActiveDrag, geometry};
 use vidcut_project::lookup;
+use vidcut_project::lookup::beside::clips_between;
 
 pub(crate) struct MenusEnv<'a> {
     pub(crate) project: Option<&'a Project>,
@@ -264,13 +265,9 @@ impl super::TimelineView {
             }
         } else if mods.shift
             && let Some(&last) = sel.last()
-            && let Some((ti, _)) = p.find_clip(sheet_id, id)
-            && let Some(t) = p.tracks(sheet_id).get(ti)
+            && let Some(between) = clips_between(p, sheet_id, last, id, env.page == Page::Cut)
         {
-            if let (Some(a), Some(b)) = (t.index_of(last), t.index_of(id)) {
-                let between = t.clips.part(a.min(b)..a.max(b) + 1);
-                sel = between.iter().map(|c| c.id).collect();
-            }
+            sel = between;
         } else if !sel.contains(&id) {
             sel = vec![id];
         }

@@ -327,7 +327,8 @@ fn cluster(sort: PoolSort, m: &Media) -> Option<String> {
             }
             .to_string(),
         ),
-        PoolSort::Added | PoolSort::Duration => None,
+        PoolSort::Added => vidcut_project::when::local_time(m.imported_ms).map(|t| t.day()),
+        PoolSort::Duration => None,
     }
 }
 

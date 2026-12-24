@@ -83,7 +83,7 @@ pub(super) fn try_edit(
             );
         }
         MediaCommand::MediaRename { media, name } => media_rename(p, *media, name),
-        MediaCommand::MediaSubclip(params) => media_subclip(p, sheet_id, params),
+        MediaCommand::MediaSubclip(params) => media_subclip(p, sheet_id, params, calc.now_ms),
         MediaCommand::MediaSubclipSet {
             media,
             range,
@@ -342,6 +342,7 @@ pub(super) fn media_item(
         missing: !calc.is_present(m)?,
         marks: m.marks.clone(),
         bin: m.bin.clone(),
+        imported_ms: m.imported_ms,
         matte: m.matte.clone(),
         color: m.color.clone(),
         flags: m.flags.clone(),
@@ -403,7 +404,14 @@ fn media_add(
             .into());
         }
         let still = still_secs(p, sheet_id, settings)?;
-        let (id, subclips) = add_media(p, sheet_id, &mut files, (probed, matte.as_ref()), still);
+        let (id, subclips) = add_media(
+            p,
+            sheet_id,
+            &mut files,
+            (probed, matte.as_ref()),
+            still,
+            calc.now_ms,
+        );
         for id in std::iter::once(id).chain(subclips) {
             if named.insert(id) {
                 ids.push(id);
@@ -544,6 +552,7 @@ fn media_subclip(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &MediaSubclip,
+    now_ms: u64,
 ) -> Result<MediaAnswer> {
     let MediaSubclip {
         media,
@@ -565,7 +574,7 @@ fn media_subclip(
             m.marks.mark_out.unwrap_or(c.end),
         ),
     };
-    let id = ops::create_subclip(p, *media, span, name, bin.as_deref())?;
+    let id = ops::create_subclip(p, *media, span, name, bin.as_deref(), now_ms)?;
     if *full_extents {
         ops::use_full_extents(p, sheet_id, id)?;
     }

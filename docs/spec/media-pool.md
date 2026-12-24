@@ -70,7 +70,8 @@
     - Sorted by Clip Color, the clusters are the color names (p. 662). The order is by color and then by timecode.
     - Sorted by Online Status, the clusters are Original and Proxy (p. 662). A clip is in Proxy when it has a proxy that fits its file.
     - A clip with no value for the sort has no heading. In ascending order, these clips come first.
-    - Sorted by Date Imported or Duration, there are no clusters. vidcut keeps no date of import ([todo](../todo/gaps.md)).
+    - Sorted by Date Imported, the clusters are the days when the clips were added to the pool (pp. 392, 662). The order is by the time they were added.
+    - vidcut: sorted by Duration, there are no clusters.
     - Descending reverses the whole order (p. 663).
     - `pool.set` with `view` `metadata` opens this view.
   - A sound file shows its waveform.
@@ -81,6 +82,11 @@
   - Sort Media By has Clip Name, Date Imported, Date Modified, Timecode (D59), Camera, Date Time, Bin, Scene Shot, Clip Color and Online Status. Each is ascending or descending.
   - vidcut also sorts by Duration.
   - This order is also the Source Tape order.
+  - Date Imported is the time when a clip was added to the pool.
+    - vidcut: a subclip has the time when it was made. A removed clip that comes back has the time when it came back.
+    - vidcut: a clip that an imported timeline or project adds to the pool has the time of that import.
+    - vidcut: a relink or a change of the metadata keeps the time.
+    - vidcut: Clip Info shows it as Imported. `media.get` and `media.list` give it as `imported_ms`, in Unix milliseconds.
   - The search field filters live, through the open bin and the bins inside it.
 - **Timelines** (pp. 678, 838–841):
   - A project holds many timelines. The pool shows each one in its bin, with its length. The open one is highlighted.
