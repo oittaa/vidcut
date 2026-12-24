@@ -713,9 +713,9 @@ pub enum EditCommand {
     #[serde(rename = "speed.clear")]
     SpeedClear { clips: OneOrMany<ClipRef> },
     /// Copy clips (Ctrl+C): returns them with their tracks as `clips`,
-    /// their compound definitions as `compounds` when needed, and the
-    /// timeline's frame rate as `fps`, ready for `edit.paste`. The GUI
-    /// also keeps them on its clipboard.
+    /// their compound definitions as `compounds` when needed, the
+    /// timeline's frame rate as `fps` and the playhead as `copied_at`,
+    /// ready for `edit.paste`. The GUI also keeps them on its clipboard.
     /// With `range` instead of `clips`: the parts of the clips on the
     /// unlocked tracks in that range (Copy in the Transcription window).
     /// With `auto_select`, only unlocked tracks whose Auto Select is on.

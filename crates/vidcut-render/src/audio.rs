@@ -24,8 +24,8 @@ use vidcut_ai::isolate::Isolator;
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg::{self, codec, ffi, format, frame, media};
 use vidcut_media::sound::{
-    DECLICK_MS, MONO_TO_STEREO, Reads, Resampler, channel_layout, discard_others, downmix, mask_of,
-    speakers, track_mask,
+    DECLICK_MS, MONO_TO_STEREO, Reads, Resampler, bits, channel_layout, discard_others, downmix,
+    mask_of, speakers, track_mask,
 };
 use vidcut_plugins::{CatalogCache, HostedPlugin, ScanConfig};
 
@@ -418,13 +418,6 @@ fn files_of(piece: &AudioPiece) -> Vec<MediaId> {
     let pieces = (inner.into_iter().flatten()).flat_map(|m| m.audio.iter().flatten());
     own.into_iter()
         .chain(pieces.filter_map(|p| Some(p.file()?.media)))
-        .collect()
-}
-
-fn bits(mask: u64) -> Vec<u64> {
-    (0..64)
-        .map(|b| 1u64 << b)
-        .filter(|bit| mask & bit != 0)
         .collect()
 }
 

@@ -562,6 +562,7 @@ fn effect_shown(e: &Effect) -> EffectShown {
             despill: k.despills(),
             invert: k.invert,
             keyer_output: k.shows(),
+            finesse: k.finesse(),
         }),
     };
     EffectShown {

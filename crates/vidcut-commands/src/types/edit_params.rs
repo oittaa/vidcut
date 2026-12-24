@@ -837,6 +837,17 @@ pub struct EditPaste {
     /// frames are counted again by time. Default: this timeline's rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fps: Option<Rational>,
+    /// The playhead at the copy, as `edit.copy` gives it: a frame of the
+    /// timeline that the clips were copied from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_at: Option<i64>,
+    /// Keep the distance of the clips from `copied_at` (Paste on the Audio
+    /// page): a clip that started 10 frames before it starts 10 frames
+    /// before `at`. No clip starts before frame 0: the clips then move
+    /// later as one group. Without it, without `copied_at`, or with
+    /// `duration` (a paste into a range), the first clip starts at `at`.
+    #[serde(default)]
+    pub keep_distance: bool,
     /// Keep each clip on the track named in `clips` instead of moving it to
     /// an Auto Select track.
     #[serde(default)]

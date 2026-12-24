@@ -914,6 +914,7 @@ struct Typeset<'a> {
     bare: bool,
     drop: f32,
     float: bool,
+    shown: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1504,7 +1505,7 @@ fn text_lines(
     system: &mut FontSystem,
     variations: &Variations,
     run: &LayoutRun<'_>,
-    (lift, freed): (&[f32], &[f32]),
+    (lift, freed, drawn): (&[f32], &[f32], &[bool]),
     (scale, origin, nudge, ceiling): (f32, f32, f32, f32),
     ink: Color,
 ) -> Vec<TextLine> {
@@ -1514,11 +1515,13 @@ fn text_lines(
     let end = |x: f32| block_left + Title::line_end(f64::from(x - origin), f64::from(scale)) as f32;
     for span in run.decorations {
         let glyphs = &run.glyphs[span.glyph_range.clone()];
-        let (x0, x1) = glyphs.iter().fold((f32::MAX, f32::MIN), |(a, b), g| {
+        let shown = glyphs.iter().zip(&drawn[span.glyph_range.clone()]);
+        let mut shown = shown.filter(|(_, drawn)| **drawn).map(|(g, _)| g);
+        let (x0, x1) = shown.clone().fold((f32::MAX, f32::MIN), |(a, b), g| {
             (a.min(g.x), b.max(g.x + g.w))
         });
-        let end_space = glyphs
-            .last()
+        let end_space = shown
+            .next_back()
             .filter(|g| g.end == run.text.len())
             .map_or(0.0, |g| line_freed * g.font_size);
         let x1 = x1 - end_space;
@@ -1633,21 +1636,26 @@ fn letter(g: &LayoutGlyph, (x, y): (f32, f32), f: &mut Fonts) -> Option<Traced> 
     })
 }
 
+fn seen<'a>(
+    run: &LayoutRun<'a>,
+    lift: &'a [f32],
+    drawn: &'a [bool],
+) -> impl Iterator<Item = (&'a LayoutGlyph, f32)> {
+    (run.glyphs.iter().zip(lift).zip(drawn))
+        .filter(|(_, drawn)| **drawn)
+        .map(|((g, up), _)| (g, *up))
+}
+
 fn letters(
     canvas: &mut Canvas,
     runs: &[LayoutRun<'_>],
-    lifts: &[Vec<f32>],
+    (lifts, drawn): (&[Vec<f32>], &[Vec<bool>]),
     nudge: [f32; 2],
     white: Color,
     f: &mut Fonts,
 ) {
-    for (run, lift) in runs.iter().zip(lifts) {
-        for (g, up) in run
-            .glyphs
-            .iter()
-            .zip(lift)
-            .filter(|(g, _)| g.metadata & HIDDEN == 0)
-        {
+    for ((run, lift), drawn) in runs.iter().zip(lifts).zip(drawn) {
+        for (g, up) in seen(run, lift, drawn) {
             let ink = g.color_opt.unwrap_or(white);
             let colored = !f.variations.contains_key(&g.font_id)
                 && f.cache
@@ -1672,19 +1680,14 @@ fn letters(
 
 fn traces(
     runs: &[LayoutRun<'_>],
-    lifts: &[Vec<f32>],
+    (lifts, drawn): (&[Vec<f32>], &[Vec<bool>]),
     exact: Option<[f32; 2]>,
     lines: Option<&[Vec<TextLine>]>,
     f: &mut Fonts,
 ) -> Option<Vec<Traced>> {
     let mut bars = Bars(Vec::new());
     for (i, (run, lift)) in runs.iter().zip(lifts).enumerate() {
-        for (g, up) in run
-            .glyphs
-            .iter()
-            .zip(lift)
-            .filter(|(g, _)| g.metadata & HIDDEN == 0)
-        {
+        for (g, up) in seen(run, lift, &drawn[i]) {
             if let Some(nudge) = exact {
                 bars.0
                     .push(letter(g, (nudge[0], run.line_y + nudge[1] + up), f)?);
@@ -2621,13 +2624,31 @@ fn layout_runs<'a>(
     out
 }
 
-fn letters_of(buffer: &Buffer, runs: &[LayoutRun<'_>], empty: f32) -> Vec<Letter> {
+fn line_starts(buffer: &Buffer) -> (Vec<usize>, usize) {
     let mut starts = Vec::with_capacity(buffer.lines.len());
     let mut n = 0;
     for line in &buffer.lines {
         starts.push(n);
         n += line.text().chars().count() + line.ending().as_str().chars().count();
     }
+    (starts, n)
+}
+
+fn drawn_letters(buffer: &Buffer, runs: &[LayoutRun<'_>], shown: Option<usize>) -> Vec<Vec<bool>> {
+    let (starts, n) = line_starts(buffer);
+    runs.iter()
+        .map(|run| {
+            let first = starts.get(run.line_i).copied().unwrap_or(n);
+            let at = |g: &LayoutGlyph| first + run.text[..g.start].chars().count();
+            (run.glyphs.iter())
+                .map(|g| g.metadata & HIDDEN == 0 && shown.is_none_or(|n| at(g) < n))
+                .collect()
+        })
+        .collect()
+}
+
+fn letters_of(buffer: &Buffer, runs: &[LayoutRun<'_>], empty: f32) -> Vec<Letter> {
+    let (starts, n) = line_starts(buffer);
     let mut out: Vec<Letter> = Vec::new();
     for run in runs {
         let first = starts.get(run.line_i).copied().unwrap_or(n);
@@ -2831,6 +2852,7 @@ fn lay_out(fonts: &FontSet, look: &Typeset) -> Option<Laid> {
         .iter()
         .map(|r| shifts(&mut f.system, &f.variations, r, seat))
         .collect();
+    let drawn = drawn_letters(&buffer, &runs, look.shown);
     let lines: f32 = runs.iter().map(|r| r.line_height).sum();
     let first = runs.first().map_or(0.0, |r| r.line_y.floor()) - middle;
     let rise = runs.iter().map(|r| r.line_top).fold(0.0, f32::min);
@@ -2937,12 +2959,13 @@ fn lay_out(fonts: &FontSet, look: &Typeset) -> Option<Laid> {
         let place = (look.rules.scale(), origin, nudge, rise);
         runs.iter()
             .zip(&lifts)
-            .map(|(run, lift)| {
+            .zip(&drawn)
+            .map(|((run, lift), drawn)| {
                 text_lines(
                     &mut f.system,
                     &f.variations,
                     run,
-                    (lift, &freed),
+                    (lift, &freed, drawn),
                     place,
                     white,
                 )
@@ -2950,19 +2973,14 @@ fn lay_out(fonts: &FontSet, look: &Typeset) -> Option<Laid> {
             .collect()
     });
     if let Some(at) = exact.filter(|_| !look.bare) {
-        letters(&mut canvas, &runs, &lifts, at, white, f);
+        letters(&mut canvas, &runs, (&lifts, &drawn), at, white, f);
     }
     let mut painter = Painter {
         canvas: &mut canvas,
         fonts: &mut *f,
     };
     for (i, (run, lift)) in runs.iter().zip(&lifts).enumerate().filter(|_| !look.bare) {
-        for (g, up) in run
-            .glyphs
-            .iter()
-            .zip(lift)
-            .filter(|(g, _)| exact.is_none() && g.metadata & HIDDEN == 0)
-        {
+        for (g, up) in seen(run, lift, &drawn[i]).filter(|_| exact.is_none()) {
             painter.glyph(
                 g.physical((0., run.line_y + up), 1.0),
                 g.color_opt.unwrap_or(white),
@@ -2971,7 +2989,8 @@ fn lay_out(fonts: &FontSet, look: &Typeset) -> Option<Laid> {
         let own = drawn_lines.as_ref().map(|all| all[i].as_slice());
         decorate(&mut painter, run, white, own);
     }
-    let traced = stroke.and_then(|_| traces(&runs, &lifts, exact, drawn_lines.as_deref(), f));
+    let traced =
+        stroke.and_then(|_| traces(&runs, (&lifts, &drawn), exact, drawn_lines.as_deref(), f));
     drop(held);
     let canvas = canvas.pixels;
     let alpha: Vec<f32> = canvas.iter().map(|p| p[3]).collect();
@@ -3153,6 +3172,7 @@ fn block(
         bare: false,
         drop: 0.0,
         float: true,
+        shown: None,
     };
     let line = Line {
         pieces: pieces.to_vec(),
@@ -3298,7 +3318,7 @@ pub(crate) fn draw(
 }
 
 pub fn title(fonts: &FontSet, t: &Title, width: u32, height: u32, timeline: u32) -> Vec<Sprite> {
-    let blocks = title_blocks(fonts, t, width, height, timeline);
+    let blocks = title_blocks(fonts, t, (width, height), timeline, None);
     let parts = t.blocks();
     let kept = blocks
         .into_iter()
@@ -3311,16 +3331,16 @@ pub fn title(fonts: &FontSet, t: &Title, width: u32, height: u32, timeline: u32)
 pub fn title_blocks(
     fonts: &FontSet,
     t: &Title,
-    width: u32,
-    height: u32,
+    size: (u32, u32),
     timeline: u32,
+    shown: Option<usize>,
 ) -> Vec<Option<Sprite>> {
     if t.text.trim().is_empty() {
         return Vec::new();
     }
     t.blocks()
         .iter()
-        .map(|b| title_block(fonts, t, b, width, height, timeline))
+        .map(|b| title_block(fonts, t, b, size, timeline, shown))
         .collect()
 }
 
@@ -3426,15 +3446,15 @@ fn title_block(
     fonts: &FontSet,
     t: &Title,
     block: &TitleBlock,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
     timeline: u32,
+    shown: Option<usize>,
 ) -> Option<Sprite> {
     let (w, h) = (f64::from(width), f64::from(height));
     if block.part == TitlePart::Shape {
         return shaped_box(t, block, (w, h), h / f64::from(timeline.max(1)));
     }
-    let (sprite, _) = upright_block(fonts, t, block, (width, height), timeline)?;
+    let (sprite, _) = upright_block(fonts, t, block, (width, height), timeline, shown)?;
     let stretch = block.stretch();
     if block.turn == 0.0 && stretch == 1.0 {
         return Some(sprite);
@@ -3453,6 +3473,16 @@ fn title_block(
     ))
 }
 
+fn first_letter(t: &Title, part: TitlePart) -> usize {
+    match part {
+        TitlePart::Lower => {
+            let plain = vidcut_project::rich::plain(&t.text);
+            (plain.rfind('\n')).map_or(0, |i| plain[..=i].chars().count())
+        }
+        _ => 0,
+    }
+}
+
 pub fn title_letters(
     fonts: &FontSet,
     t: &Title,
@@ -3463,18 +3493,13 @@ pub fn title_letters(
     if t.text.trim().is_empty() {
         return Vec::new();
     }
-    let plain = vidcut_project::rich::plain(&t.text);
-    let last = plain.rfind('\n').map_or(0, |i| plain[..=i].chars().count());
     let (w, h) = (f64::from(width), f64::from(height));
     t.blocks()
         .iter()
+        .filter(|b| !matches!(b.part, TitlePart::Shape | TitlePart::Backing))
         .filter_map(|b| {
-            let first = match b.part {
-                TitlePart::Whole | TitlePart::Upper => 0,
-                TitlePart::Lower => last,
-                TitlePart::Shape | TitlePart::Backing => return None,
-            };
-            let (s, letters) = upright_block(fonts, t, b, (width, height), timeline)?;
+            let first = first_letter(t, b.part);
+            let (s, letters) = upright_block(fonts, t, b, (width, height), timeline, None)?;
             Some(Letters {
                 part: b.part,
                 letters: letters
@@ -3502,6 +3527,7 @@ fn upright_block(
     block: &TitleBlock,
     (width, height): (u32, u32),
     timeline: u32,
+    shown: Option<usize>,
 ) -> Option<(Sprite, Vec<Letter>)> {
     let (w, h) = (f64::from(width), f64::from(height));
     let zoom = block.zoom[1];
@@ -3560,6 +3586,7 @@ fn upright_block(
         bare,
         drop: (h * Title::UPPER_DROP) as f32,
         float: true,
+        shown: shown.map(|n| n.saturating_sub(first_letter(t, block.part))),
     };
     let Laid {
         sprite: Some(sprite),

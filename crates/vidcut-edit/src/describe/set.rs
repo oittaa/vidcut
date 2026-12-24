@@ -11,7 +11,7 @@ use vidcut_project::model::{
     EffectsOrder, Insert, MarkerId, Marks, Media, MediaId, MediaUpscaler, MonitorLut, OutputColors,
     Picture, Place, Project, ProjectRetime, ProjectUpscaler, RenderCache, ResizeFilter, Scaling,
     Sharpness, SheetId, SubtitleOutline, SubtitleStyle, TimelineColors, Title, TitleAlign,
-    TitleAnchor, TitleKind, TitleShadow, TitleStyle, TrackFormat, TrackView, VcaId,
+    TitleAnchor, TitleAnimation, TitleKind, TitleShadow, TitleStyle, TrackFormat, TrackView, VcaId,
 };
 use vidcut_project::sound_sets::{DuckSet, TrackDynamicsSet};
 use vidcut_project::time::{DurationSpec, Rational, TimeSpec};
@@ -836,6 +836,13 @@ pub(crate) fn title_set(
     });
     s.put_usual("Rotation", p.rotation, Some(0.0), degrees, |t| t.rotation);
     s.told_str("Look", p.look.as_deref(), quote_text);
+    let animation = |a: Option<TitleAnimation>| {
+        a.map_or("None".into(), |a| {
+            format!("{} {} s", word(a.motion.id()), number(a.seconds))
+        })
+    };
+    s.put_val("In", p.animation_in, animation, |t| Some(t.animation_in));
+    s.put_val("Out", p.animation_out, animation, |t| Some(t.animation_out));
     s.f.text()
 }
 

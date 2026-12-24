@@ -10,12 +10,12 @@ use vidcut_project::model::{
     FitCharacters, GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType,
     GrainComposite, GrainPreset, ImageColorSpace, ImageDepth, ImageEdges, ImageSampling,
     ImageSource, InterpolationSpace, JoinStyle, KeyerOutput, MandelbrotGradient, MappingLevel,
-    MappingType, MaskChannel, MergeEdges, MergeOperator, NoiseColoring, NumberConnect, PaintMode,
-    PathCenter, PatternChannel, PivotType, PlasmaOperation, ProcessMode, QualifierStroke,
-    ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode,
-    Stabilizing, SubPixel, TabStop, TextLayout, TextModifier, TrackerMerge, TrackerOperation,
-    TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode,
-    VignetteShape, WindowMethod, ZoomBox,
+    MappingType, MaskChannel, MergeEdges, MergeOperator, MorphMode, NoiseColoring, NumberConnect,
+    PaintMode, PathCenter, PatternChannel, PivotType, PlasmaOperation, ProcessMode,
+    QualifierStroke, ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization,
+    StabilizeMode, Stabilizing, SubPixel, TabStop, TextLayout, TextModifier, TrackerMerge,
+    TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
+    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_project::patch::given;
 use vidcut_project::time::TimeSpec;
@@ -1205,6 +1205,25 @@ vidcut_project::patch_struct! {
         despill: f64,
         /// What a Keyer shows.
         keyer_output: KeyerOutput,
+        /// How much a Keyer blurs its matte, from 0 to 2000.
+        blur_radius: f64,
+        /// How much a Keyer clears specks in the clear part of its
+        /// matte, from 0 to 100.
+        clean_black: f64,
+        /// How much a Keyer fills holes in the kept part of its matte, from 0
+        /// to 100.
+        clean_white: f64,
+        /// A Keyer's matte below this is clear, from 0 to 100.
+        black_clip: f64,
+        /// A Keyer's matte above this is kept, from 0 to 100.
+        white_clip: f64,
+        /// Moves the soft edge of a Keyer's matte in, below 0, or out, above 0,
+        /// from -100 to 100.
+        in_out_ratio: f64,
+        /// What `morph_radius` does to a Keyer's matte.
+        morph_mode: MorphMode,
+        /// How far a Keyer moves the edge of its matte, from 0 to 100.
+        morph_radius: f64,
     }
 
     /// A change to a `PathFollow`: each value given replaces its own.

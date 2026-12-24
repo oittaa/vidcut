@@ -296,6 +296,85 @@ pub struct Title {
     /// when no value has keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<EffectKeys>,
+    /// How it comes in, from the first frame of its clip. A scroll has none.
+    /// A clip too short for both animations shortens them by the same ratio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_in: Option<TitleAnimation>,
+    /// How it goes out, up to the last frame of its clip. A scroll has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_out: Option<TitleAnimation>,
+}
+
+/// An animation at the start or at the end of a title.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TitleAnimation {
+    pub motion: TitleMotion,
+    /// How long it lasts, in seconds from 0.01 to 60. Usual: 0.5.
+    #[serde(default = "TitleAnimation::usual_seconds")]
+    pub seconds: f64,
+}
+
+/// How a title moves in or out. The slides are named by the way in which it
+/// moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleMotion {
+    /// Its opacity goes up from 0, or down to 0.
+    Fade,
+    /// To the left: in from the right edge of the picture, out past the left
+    /// edge.
+    SlideLeft,
+    /// To the right: in from the left edge, out past the right edge.
+    SlideRight,
+    /// Up: in from the bottom edge, out past the top edge.
+    SlideUp,
+    /// Down: in from the top edge, out past the bottom edge.
+    SlideDown,
+    /// It grows from nothing about its middle, or shrinks to nothing.
+    Zoom,
+    /// Its words show one after the other. Out, the last word goes first.
+    Words,
+    /// Its letters show one after the other. Out, the last letter goes first.
+    Letters,
+}
+
+impl TitleMotion {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Fade => "fade",
+            Self::SlideLeft => "slide_left",
+            Self::SlideRight => "slide_right",
+            Self::SlideUp => "slide_up",
+            Self::SlideDown => "slide_down",
+            Self::Zoom => "zoom",
+            Self::Words => "words",
+            Self::Letters => "letters",
+        }
+    }
+}
+
+impl TitleAnimation {
+    pub const SECONDS: (f64, f64) = (0.01, 60.0);
+
+    fn usual_seconds() -> f64 {
+        0.5
+    }
+}
+
+/// A moment of an animation. `share` goes evenly from 0, where the title is
+/// gone, to 1, where it is whole.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TitleMoment {
+    pub motion: TitleMotion,
+    pub leaving: bool,
+    pub share: f64,
+}
+
+impl TitleMoment {
+    pub fn eased(&self) -> f64 {
+        self.share * self.share * (3.0 - 2.0 * self.share)
+    }
 }
 
 /// One line of a lower third: `upper` or `lower`.
@@ -765,6 +844,58 @@ impl Title {
 
     pub fn moves(&self) -> bool {
         self.kind == TitleKind::Scroll
+    }
+
+    pub fn is_animated(&self) -> bool {
+        self.animation_in.is_some() || self.animation_out.is_some()
+    }
+
+    pub fn changes(&self) -> bool {
+        self.is_keyed() || self.moves() || self.is_animated()
+    }
+
+    pub fn moment(&self, at: f64, last: f64, second: f64) -> Option<TitleMoment> {
+        let length = |a: Option<TitleAnimation>| a.map_or(0.0, |a| a.seconds * second);
+        let (into, out) = (length(self.animation_in), length(self.animation_out));
+        let fit = if into + out > last {
+            last / (into + out)
+        } else {
+            1.0
+        };
+        let near = |a: Option<TitleAnimation>, frames: f64, length: f64, leaving: bool| {
+            a.filter(|_| frames < length).map(|a| TitleMoment {
+                motion: a.motion,
+                leaving,
+                share: (frames / length).max(0.0),
+            })
+        };
+        near(self.animation_in, at, into * fit, false)
+            .or_else(|| near(self.animation_out, last - at, out * fit, true))
+    }
+
+    pub fn letters_shown(&self, moment: Option<TitleMoment>) -> Option<usize> {
+        let moment = moment?;
+        let text: Vec<char> = crate::rich::plain(&self.text).chars().collect();
+        let inked = |i: usize| text.get(i).is_some_and(|c| !c.is_whitespace());
+        let ends: Vec<usize> = (0..text.len())
+            .filter(|&i| match moment.motion {
+                TitleMotion::Letters => inked(i),
+                TitleMotion::Words => inked(i) && !inked(i + 1),
+                _ => false,
+            })
+            .map(|i| i + 1)
+            .collect();
+        let shown = (moment.share * ends.len() as f64 + 1e-9) as usize;
+        (shown < ends.len()).then(|| shown.checked_sub(1).map_or(0, |i| ends[i]))
+    }
+
+    pub fn cut(&mut self, head: bool, tail: bool) {
+        if head {
+            self.animation_in = None;
+        }
+        if tail {
+            self.animation_out = None;
+        }
     }
 
     pub fn text_fraction(&self, timeline_height: u32) -> f64 {

@@ -15,3 +15,4 @@
 - Measure whether a drag of an edge of a Point box sets Select Time on a frame of its path after a track. (Resolve GUI)
 - Follow FX Tracker does not change the picture.
 - Motion paths in OpenTimelineIO files.
+- Cut a tracked clip and a title that follows it at the same frame. By the code, the title part after the cut still follows the clip part before it. Not run.

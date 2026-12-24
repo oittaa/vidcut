@@ -9,7 +9,7 @@ use vidcut_project::transitions;
 
 use super::expand::{
     EVERY_FRAME, Edge, Inner, Nest, Nesting, Shown, Within, flat_pieces, graded_nested, mode_at,
-    nest_in, nested_flat_pieces, outer_at, placed_of, sides_at, visible, whole, widened,
+    nest_in, nested_flat_pieces, outer_at, placed_of, run_of, sides_at, visible, whole, widened,
     without_mode,
 };
 use super::follow::attach_follows;
@@ -17,7 +17,7 @@ use super::video::{
     Generated, Over, Placed, Ramp, ShownTitle, Smooth, VideoPiece, clip_file, image_of, mattes_of,
     origin_of, push_video, raw_for,
 };
-use vidcut_project::pace::{Pace, per_frame, retime_of, split_source_pos};
+use vidcut_project::pace::{Pace, TIME_EPS, per_frame, retime_of, split_source_pos};
 
 enum Layer {
     Picture(VideoPiece, Option<Ramp>),
@@ -299,12 +299,13 @@ impl VideoPlan<'_> {
         let s = &self.p.flat_settings();
         let fills = self.fills(&c);
         if let Some(title) = c.title() {
-            let keyed = title.is_keyed() || title.moves();
-            let run = nest.and_then(|n| n.run).filter(|r| r.held).unwrap_or(Run {
-                at: x - c.start,
-                of: c.duration,
-                held: false,
-            });
+            let changes = title.changes();
+            let run = run_of(c, nest.and_then(|n| n.run)).after(x);
+            let pace = c.pace();
+            let speed = (0..c.duration)
+                .map(|k| pace.rate(k).abs())
+                .find(|v| *v > TIME_EPS)
+                .unwrap_or(1.0);
             let still = Run {
                 at: 0,
                 of: 0,
@@ -313,8 +314,13 @@ impl VideoPlan<'_> {
             let shown = ShownTitle {
                 title: title.clone(),
                 height: self.height(nest),
-                run: if keyed { run } else { still },
-                source_in: if keyed { c.source_in } else { 0 },
+                run: if changes { run } else { still },
+                source_in: if changes {
+                    c.source_in + x - c.start - run.at
+                } else {
+                    0
+                },
+                second: if changes { s.fps.as_f64() / speed } else { 0.0 },
             };
             let mut placed = placed_of(c, nest, fills, crossed, x);
             self.finish_placed(sheet_id, c, &mut placed, (x, y));

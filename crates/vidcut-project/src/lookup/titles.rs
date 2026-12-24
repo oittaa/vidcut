@@ -4,8 +4,8 @@ use crate::lookup::subtitles::{
     checked_background, checked_color, checked_font, checked_outline, checked_size,
 };
 use crate::model::{
-    EffectKeys, Keyframe, Picture, PositionHandles, Project, SubtitleBackground, Title, TitleCase,
-    TitleKind, TitleShadow, TitleShape, TitleStyle,
+    EffectKeys, Keyframe, Picture, PositionHandles, Project, SubtitleBackground, Title,
+    TitleAnimation, TitleCase, TitleKind, TitleShadow, TitleShape, TitleStyle,
 };
 use vidcut_base::error::{Error, Result};
 
@@ -27,6 +27,8 @@ const SCROLL_SPACED: &str = "a scroll has no line spacing, tracking or case";
 const POSITION_HANDLED: &str =
     "a title's position keyframes take `ease`, not `in` or `out`: their handles are points";
 const SCROLL_HANDLES: &str = "a scroll's position keyframes have no handles";
+const SCROLL_ANIMATED: &str = "a scroll has no animations";
+const ANIMATION_LENGTH: &str = "a title's animation lasts from 0.01 to 60 seconds";
 const LOOSE_HANDLES: &str = "a title's position handles need finite numbers and their keyframe";
 
 const DEFAULT_SECS: f64 = 5.0;
@@ -193,6 +195,19 @@ pub fn checked(t: &Title) -> Result<Title> {
         None => None,
     };
     checked_keys(t)?;
+    if t.kind == TitleKind::Scroll && t.is_animated() {
+        return Err(Error::invalid(SCROLL_ANIMATED));
+    }
+    let lasts = |a: TitleAnimation| {
+        (TitleAnimation::SECONDS.0..=TitleAnimation::SECONDS.1).contains(&a.seconds)
+    };
+    if ![t.animation_in, t.animation_out]
+        .into_iter()
+        .flatten()
+        .all(lasts)
+    {
+        return Err(Error::invalid(ANIMATION_LENGTH));
+    }
     let upper = match &t.upper {
         Some(_) if t.kind != TitleKind::LowerThird => {
             return Err(Error::invalid("only a lower third has lines apart"));
@@ -260,6 +275,8 @@ pub fn checked(t: &Title) -> Result<Title> {
         rotation_keys: t.rotation_keys.clone(),
         upper,
         keys: checked_style_keys(t)?,
+        animation_in: t.animation_in,
+        animation_out: t.animation_out,
     })
 }
 
