@@ -124,7 +124,8 @@ pub struct GradeNodeAdd {
     pub target: GradeTarget,
     pub add: GradeAdd,
     /// The node it goes beside: for `serial`, `before`, `parallel`,
-    /// `layer`, `outside`, `splitter_combiner` and `matte`.
+    /// `layer`, `outside`, `splitter_combiner` and `matte`. A `serial` in a
+    /// grade with no node takes no `node`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<u32>,
     /// Its place in the node editor, for `corrector`, `key_mixer`,

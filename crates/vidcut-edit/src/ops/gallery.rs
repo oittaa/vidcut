@@ -460,7 +460,7 @@ pub fn load_memory(
                     "the timeline grade goes to the open timeline: leave out `clips`",
                 ));
             }
-            let g = grab.map(|g| g.timeline_grade.unwrap_or_else(|| Grade::usual(size)));
+            let g = grab.map(|g| g.timeline_grade.unwrap_or_else(Grade::empty));
             if keyed(g.raw()) {
                 return Err(refused(&name, "timeline grade", "Load Memory"));
             }
@@ -763,9 +763,8 @@ fn to_timeline(
             "the timeline grade goes to the open timeline: leave out `clips`",
         ));
     }
-    let size = p.frame_size();
     let picked = grab.map(|g| {
-        let grade = g.timeline_grade.unwrap_or_else(|| Grade::usual(size));
+        let grade = g.timeline_grade.unwrap_or_else(Grade::empty);
         (StillSource::frame(g.frame), at_keys(grade, keys, g.frame))
     });
     let (source, mut g) = picked.onto(p, None).into_owned();
@@ -810,7 +809,7 @@ pub fn append(
         let graph = still.grab.clone().map(|g| match of {
             GradeOf::Clip(_, layer) => g.clip_layer(*layer, size),
             GradeOf::Group(..) => frozen(p, g.clip_layer(1, size), g.source.at),
-            GradeOf::Timeline => g.timeline_grade.unwrap_or_else(|| Grade::usual(size)),
+            GradeOf::Timeline => g.timeline_grade.unwrap_or_else(Grade::empty),
         });
         let graph = graph
             .onto(p, grade::shown_file(p, sheet_id, of))

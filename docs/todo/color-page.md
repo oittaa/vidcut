@@ -13,4 +13,3 @@
 - Find why two Custom curves of the keyframe cases differ from Resolve by up to 0.04.
 - A click that adds a curve point and a drag of that point as one undo step, as in Resolve.
 - A drag of a pool clip into the Node Editor makes a matte node of it.
-- A new timeline grade with no node, as Resolve has. vidcut starts it with one corrector.
