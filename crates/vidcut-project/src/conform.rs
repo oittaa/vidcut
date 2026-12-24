@@ -197,7 +197,7 @@ pub fn marked(at: &mut i64, duration: &mut i64, r: Rates) {
 
 fn transition(x: &mut Transition, r: Rates) {
     (x.before, x.after) = (r.frame(x.before), r.frame(x.after));
-    crate::transitions::scale_curve(&mut x.kind, |f| r.frame(f), r.scale());
+    crate::transitions::scale_keys(&mut x.kind, |f| r.frame(f), r.scale());
 }
 
 pub(crate) fn speed(s: &mut Speed, was_start: i64, start: i64, r: Rates) {

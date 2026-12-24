@@ -88,29 +88,59 @@ fn customized(m: &mut Course, frames: i64) {
     }
 }
 
+pub fn put_value(keys: &mut Vec<Keyframe>, fixed: &mut f64, frame: i64, value: f64) {
+    if keys.is_empty() {
+        *fixed = value;
+    } else {
+        let i = crate::keyframes::split(keys, frame);
+        keys[i].value = value;
+    }
+}
+
+pub fn toggle_value(keys: &mut Vec<Keyframe>, fixed: f64, frame: i64) {
+    if let Some(i) = keys.iter().position(|k| k.frame == frame) {
+        keys.remove(i);
+    } else if keys.is_empty() {
+        keys.push(Keyframe {
+            frame,
+            value: fixed,
+            ..Keyframe::default()
+        });
+    } else {
+        crate::keyframes::split(keys, frame);
+    }
+}
+
 pub fn put_progress(m: &mut Course, frames: i64, frame: i64, value: f64) {
     customized(m, frames);
-    if m.curve.is_empty() {
-        m.progress = value;
-    } else {
-        let i = crate::keyframes::split(&mut m.curve, frame);
-        m.curve[i].value = value;
-    }
+    put_value(&mut m.curve, &mut m.progress, frame, value);
 }
 
 pub fn toggle_key(m: &mut Course, frames: i64, frame: i64) {
     customized(m, frames);
-    if let Some(i) = m.curve.iter().position(|k| k.frame == frame) {
-        m.curve.remove(i);
-    } else if m.curve.is_empty() {
-        m.curve.push(Keyframe {
-            frame,
-            value: m.progress,
-            ..Keyframe::default()
-        });
-    } else {
-        crate::keyframes::split(&mut m.curve, frame);
+    toggle_value(&mut m.curve, m.progress, frame);
+}
+
+pub fn angle_at(wipe: &EdgeWipe, frame: i64) -> i32 {
+    crate::keyframes::value_at(&wipe.angle_keys, frame as f64)
+        .map_or(wipe.angle, |v| v.round() as i32)
+}
+
+pub fn put_angle(wipe: &mut EdgeWipe, frame: i64, angle: i32) {
+    let mut fixed = f64::from(wipe.angle);
+    put_value(&mut wipe.angle_keys, &mut fixed, frame, f64::from(angle));
+    wipe.angle = fixed as i32;
+}
+
+pub fn toggle_angle(wipe: &mut EdgeWipe, frame: i64) {
+    toggle_value(&mut wipe.angle_keys, f64::from(wipe.angle), frame);
+    for k in &mut wipe.angle_keys {
+        k.value = k.value.round();
     }
+}
+
+pub fn angle_played(keys: &[Keyframe], fixed: i32, frame: f64) -> i32 {
+    crate::keyframes::value_at(keys, frame).map_or(fixed, |v| (v + 0.5) as i32)
 }
 
 pub fn reset_curve(m: &mut Course, frames: i64) {
@@ -128,11 +158,19 @@ pub fn set_ease(m: &mut Course, frames: i64, ease: MotionEase) {
     m.ease = ease;
 }
 
-pub fn scale_curve(kind: &mut TransitionKind, frame: impl Fn(i64) -> i64, ratio: f64) {
-    if let TransitionKind::Picture(pic) = kind
-        && let Some(course) = pic.course_mut()
-    {
-        course.curve = crate::keyframes::scaled(&course.curve, frame, ratio);
+pub fn scale_keys(kind: &mut TransitionKind, frame: impl Fn(i64) -> i64, ratio: f64) {
+    let TransitionKind::Picture(pic) = kind else {
+        return;
+    };
+    let scaled = |keys: &mut Vec<Keyframe>| {
+        *keys = crate::keyframes::scaled(keys, &frame, ratio);
+    };
+    if let PictureTransition::Wipe { wipe } = pic {
+        scaled(&mut wipe.angle_keys);
+        scaled(&mut wipe.border_keys);
+    }
+    if let Some(course) = pic.course_mut() {
+        scaled(&mut course.curve);
     }
 }
 

@@ -11,7 +11,7 @@
 - Export and import of a subtitle preset as a `.preset` file.
 - KeyKode in the timecode menu of the viewer.
 - Ripple Overwrite of a picture alone keeps the sound of the old clip, cut to the new length. Measure more cases first: 1 case shows it. (Resolve GUI)
-- Keyframes on the Angle and the Border of an Edge Wipe.
+- Measure the Angle and Border rows of an Edge Wipe with keyframes: a change, a new key, Reset and an edge drag. (Resolve GUI)
 - The keyframe tracks inside a corrector track.
 - Project-wide Data Burn-In overlays (timecode and metadata text).
 - The timeline filters for node colors, keywords, people, stereo clips, HDR grades, noise reduction and Smart Filters.
