@@ -224,6 +224,7 @@
   - Fade, the slides and Zoom start and end slowly, along the curve of Ease In and Out. Words and letters come at an even pace.
   - The two lines of a lower third move as one title. Its words and letters start on the upper line.
   - Hidden words and letters keep their room. The background does not wait for them: it shows whole from the first frame to the last.
+  - With the pointer on a card of the Titles tab, the viewer shows the title whole, without its animations.
   - An animation works together with the keyframes of the title and of its clip.
   - A blade cut leaves the start animation on the first part and the end animation on the second part. A join of the two parts puts both on the whole clip again.
   - A switch to Scroll drops both. A `look` puts its own two in their place, or none.
