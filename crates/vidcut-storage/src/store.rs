@@ -268,6 +268,7 @@ impl<'a> MetaRow<'a> {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct MediaRow<'a> {
+    imported_ms: u64,
     info: Cow<'a, MediaInfo>,
     marks: Cow<'a, Marks>,
     sequence: Cow<'a, Option<ImageSequence>>,
@@ -306,6 +307,7 @@ impl<'a> MediaRow<'a> {
             name: _,
             size: _,
             mtime_ns: _,
+            imported_ms,
             info,
             marks,
             bin: _,
@@ -337,6 +339,7 @@ impl<'a> MediaRow<'a> {
             remote_versions,
         } = m;
         Self {
+            imported_ms: *imported_ms,
             info: Cow::Borrowed(info),
             marks: Cow::Borrowed(marks),
             sequence: Cow::Borrowed(sequence),
@@ -1393,6 +1396,7 @@ fn load_project_from_conn(
                 name,
                 size,
                 mtime_ns,
+                imported_ms: mr.imported_ms,
                 info: mr.info.into_owned(),
                 marks: mr.marks.into_owned(),
                 bin,

@@ -116,7 +116,7 @@ pub(super) fn record(
     };
     let probed = calc.probe(&r.path, None)?.map_err(kept)?;
     let mut files = PoolFiles::of(p);
-    let (media, _) = add_media(p, sheet_id, &mut files, (probed, None), 0.0);
+    let (media, _) = add_media(p, sheet_id, &mut files, (probed, None), 0.0, calc.now_ms);
     let mut placed = EditOverwrite {
         at: Some(TimeSpec::Frames(at)),
         use_marks: false,

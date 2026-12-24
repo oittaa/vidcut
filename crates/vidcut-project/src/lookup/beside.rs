@@ -82,6 +82,30 @@ pub fn clip_at_playhead(p: &Project, sheet_id: &SheetId, at: i64) -> Option<Clip
     })
 }
 
+pub fn clips_between(
+    p: &Project,
+    sheet_id: &SheetId,
+    from: ClipId,
+    to: ClipId,
+    overlapping: bool,
+) -> Option<Vec<ClipId>> {
+    let tracks = p.tracks(sheet_id);
+    let ends = [p.find_clip(sheet_id, from)?, p.find_clip(sheet_id, to)?];
+    let clips = ends.map(|(ti, ci)| tracks.at(ti).clips.at(ci));
+    let start = clips.iter().map(|c| c.start).min()?;
+    let end = clips.iter().map(|c| c.end()).max()?;
+    let rows = rows(p, sheet_id);
+    let [a, b] = ends.map(|(ti, _)| rows.iter().position(|&r| r == ti));
+    let (a, b) = (a?, b?);
+    let between = rows[a.min(b)..=a.max(b)]
+        .iter()
+        .flat_map(|&r| tracks.at(r).clips.within(start, end))
+        .filter(|c| overlapping || c.start >= start)
+        .map(|c| c.id)
+        .filter(|&id| id != from);
+    Some(between.chain([from]).collect())
+}
+
 pub fn clip_beside(
     p: &Project,
     sheet_id: &SheetId,

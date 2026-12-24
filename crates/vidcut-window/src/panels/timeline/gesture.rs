@@ -3029,6 +3029,7 @@ mod tests {
             name: id.to_string(),
             size: 0,
             mtime_ns: 0,
+            imported_ms: 0,
             info: MediaInfo {
                 format: "mov".into(),
                 duration: frames as f64 / 25.0,
