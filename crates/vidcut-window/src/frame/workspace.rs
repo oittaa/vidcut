@@ -7999,9 +7999,9 @@ impl Workspace {
 
     pub(crate) fn voiceover_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let p = self.project_shared();
-        let (request, said) = self
-            .sound
-            .voiceover_window(&self.live, ctx, p.as_deref(), sheet_id);
+        let (request, said) =
+            self.sound
+                .voiceover_window(&self.live, ctx, p.as_deref(), sheet_id, self.snap.viewer);
         if let Some(request) = request {
             self.send_request(request);
         }

@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vidcut_commands::{
-    Answer, Request, Response, SoundAnswer, SoundCommand, TrackRef, VoiceoverRecord,
+    Answer, Request, Response, SoundAnswer, SoundCommand, TrackRef, ViewerMode, ViewerSet,
+    VoiceoverRecord, WindowCommand,
 };
 use vidcut_project::Project;
 use vidcut_project::model::{SheetId, TrackId, TrackKind};
@@ -176,6 +177,14 @@ impl VoiceoverUi {
         ));
     }
 
+    fn count(&self) -> Option<u64> {
+        let Take::Counts(end) = self.take else {
+            return None;
+        };
+        let left = end.saturating_duration_since(Instant::now());
+        (!left.is_zero()).then(|| left.as_secs_f64().ceil() as u64)
+    }
+
     fn ended(&mut self) -> Option<String> {
         let Take::Records(ask) = &self.take else {
             return None;
@@ -199,6 +208,7 @@ impl VoiceoverUi {
         ctx: &egui::Context,
         p: Option<&Project>,
         sheet_id: &SheetId,
+        viewer: ViewerMode,
     ) -> (Option<Request>, Option<String>) {
         if let Some(result) = self.listing.as_ref().and_then(Ask::take) {
             self.listing = None;
@@ -219,18 +229,16 @@ impl VoiceoverUi {
             });
             match &self.take {
                 Take::Ready => {}
-                Take::Counts(end) => {
-                    let left = end.saturating_duration_since(Instant::now());
-                    ui.vertical_centered(|ui| {
-                        ui.heading(left.as_secs_f64().ceil().to_string());
-                    });
-                    if left.is_zero() {
-                        let ask = Ask::send_request(live, ctx, self.choice.command());
-                        self.take = Take::Records(ask);
-                    } else {
+                Take::Counts(_) => match self.count() {
+                    Some(count) => {
+                        ui.vertical_centered(|ui| ui.heading(count.to_string()));
                         ctx.request_repaint_after(Duration::from_millis(50));
                     }
-                }
+                    None => {
+                        let ask = Ask::send_request(live, ctx, self.choice.command());
+                        self.take = Take::Records(ask);
+                    }
+                },
                 Take::Records(_) => {
                     ui.horizontal(|ui| {
                         ui.spinner();
@@ -248,6 +256,12 @@ impl VoiceoverUi {
                         self.error = None;
                         let wait = Duration::from_secs(self.choice.countdown);
                         self.take = Take::Counts(Instant::now() + wait);
+                        if viewer != ViewerMode::Timeline {
+                            request = Some(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                                mode: Some(ViewerMode::Timeline),
+                                ..ViewerSet::default()
+                            })));
+                        }
                         ctx.request_repaint();
                     }
                     close = ui.button("Close").clicked();
@@ -292,7 +306,12 @@ impl super::SoundUi {
         ctx: &egui::Context,
         p: Option<&Project>,
         sheet_id: &SheetId,
+        viewer: ViewerMode,
     ) -> (Option<Request>, Option<String>) {
-        self.voiceover.show(live, ctx, p, sheet_id)
+        self.voiceover.show(live, ctx, p, sheet_id, viewer)
+    }
+
+    pub(crate) fn voiceover_count(&self) -> Option<u64> {
+        self.voiceover.count()
     }
 }
