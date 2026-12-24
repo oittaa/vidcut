@@ -108,6 +108,7 @@ pub(super) fn linked_gaps(p: &Project, sheet_id: &SheetId, e: &EditSel) -> Vec<E
         .filter_map(|id| track_of_clip(p, sheet_id, id))
         .map(|track| EditSel { track, ..*e })
         .filter(|x| x.track != e.track && gap_side(p, sheet_id, x).is_some())
+        .filter(|x| (p.tracks(sheet_id).by_id(x.track)).is_some_and(|t| !t.locked))
         .collect()
 }
 

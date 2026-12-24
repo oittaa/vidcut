@@ -296,7 +296,7 @@ pub enum EditCommand {
         edge: Edge,
         by: TimeSpec,
         /// More tracks that move in the same ripple, also with Sync Lock
-        /// off.
+        /// off. The shortest gap of `track` and these tracks is the limit.
         #[serde(default)]
         with: Vec<TrackRef>,
     },

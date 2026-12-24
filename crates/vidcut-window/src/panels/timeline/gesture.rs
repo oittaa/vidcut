@@ -33,7 +33,7 @@ use super::{EditSel, Side};
 use crate::bridge;
 use vidcut_project::lookup::implied::{Implied, retimed};
 use vidcut_project::lookup::speed::paced;
-use vidcut_project::lookup::{filmstrip, move_room};
+use vidcut_project::lookup::{filmstrip, move_room, shortest_gap};
 use vidcut_project::model::Edge;
 use vidcut_project::{lookup, model};
 
@@ -2794,25 +2794,27 @@ fn gap_preview(
     if ctx.project.tracks(sheet_id).by_id(track).is_none() {
         return Preview::default();
     }
-    let (target, snapped) = ctx.snapped(sheet_id, target);
-    let by = match edge {
-        Edge::Head => (target - a).min(b - a),
-        Edge::Tail => (target - b).max(a - b),
-    };
-    let len = match edge {
-        Edge::Head => b - a - by,
-        Edge::Tail => b - a + by,
-    };
     let (at, side) = match edge {
         Edge::Head => (a, Side::In),
         Edge::Tail => (b, Side::Out),
     };
-    let with = match ctx.alone {
+    let with: Vec<TrackId> = match ctx.alone {
         true => Vec::new(),
         false => linked_gaps(ctx.project, sheet_id, &EditSel { at, side, track })
             .iter()
-            .map(|e| TrackRef::Id(e.track))
+            .map(|e| e.track)
             .collect(),
+    };
+    let room = shortest_gap(ctx.project, sheet_id, &with, edge, at)
+        .map_or(b - a, |(_, room)| room.min(b - a));
+    let (target, snapped) = ctx.snapped(sheet_id, target);
+    let by = match edge {
+        Edge::Head => (target - a).min(room),
+        Edge::Tail => (target - b).max(-room),
+    };
+    let len = match edge {
+        Edge::Head => b - a - by,
+        Edge::Tail => b - a + by,
     };
     Preview {
         request: (by != 0).then_some(Request::Edit(EditCommand::EditRippleGap {
@@ -2820,7 +2822,7 @@ fn gap_preview(
             at: TimeSpec::Frames(a),
             edge,
             by: TimeSpec::Frames(by),
-            with,
+            with: with.into_iter().map(TrackRef::Id).collect(),
         })),
         ghost: Some((a, a + len)),
         snapped,

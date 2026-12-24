@@ -437,13 +437,19 @@ pub(crate) fn moved(
     q: &Project,
     sheet_id: &SheetId,
 ) -> Vec<(EditSel, Option<EditSel>)> {
+    let after = |(e, c, _): &Trim| EditSel {
+        at: c.at(q, sheet_id).unwrap_or(e.at),
+        ..*e
+    };
+    let closed: HashSet<i64> = (trims.iter())
+        .filter(|t| t.1.is_gap() && gap_side(q, sheet_id, &after(t)).is_none())
+        .map(|(e, ..)| e.at)
+        .collect();
     trims
         .iter()
-        .map(|(e, c, _)| {
-            let at = c.at(q, sheet_id).unwrap_or(e.at);
-            let now = EditSel { at, ..*e };
-            let there = !c.is_gap() || gap_side(q, sheet_id, &now).is_some();
-            (*e, there.then_some(now))
+        .map(|t| {
+            let there = !t.1.is_gap() || !closed.contains(&t.0.at);
+            (t.0, there.then(|| after(t)))
         })
         .collect()
 }
