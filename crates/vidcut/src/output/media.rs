@@ -5,7 +5,8 @@ use vidcut_commands::{
     ProxyGenerateAnswer, ProxyRemoveAnswer, Response, StoryboardRenderAnswer, VoicesListAnswer,
     VoicesRemoveAnswer, VoicesRenameAnswer, VoicesSaveAnswer,
 };
-use vidcut_project::model::{ClipId, MediaId, TrackId};
+use vidcut_project::loudness::INTEGRATED_TOLERANCE;
+use vidcut_project::model::{BusOrTrack, ClipId, MediaId, TrackId};
 
 use super::export::print_copies;
 
@@ -39,7 +40,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &MediaAnswer) {
             analyze_ranges(entries, r);
         }
         MediaAnswer::AnalyzeScenes(entries) => analyze_scenes(entries, r),
-        MediaAnswer::AnalyzeLoudness(a) => analyze_loudness(a),
+        MediaAnswer::AnalyzeLoudness(a) => analyze_loudness(a, r),
         MediaAnswer::AnalyzeDucking(a) => analyze_ducking(a, r),
         MediaAnswer::StoryboardRender(a) => storyboard_render(a),
         MediaAnswer::ProxyGenerate(a) => proxy_generate(r, a),
@@ -196,22 +197,38 @@ fn analyze_scenes(entries: &[AnalyzeScenesEntry], r: &Response) {
     }
 }
 
-fn analyze_loudness(a: &AnalyzeLoudnessAnswer) {
+fn analyze_loudness(a: &AnalyzeLoudnessAnswer, r: &Response) {
     let db = |x: Option<f64>, unit: &str| match x {
         Some(x) => format!("{x:.1} {unit}"),
         None => "silent".into(),
     };
-    println!(
-        "{} integrated, range {:.1} LU, momentary max {}, short max {}, true peak {}, sample peak {} ({} -> {})",
-        db(a.integrated, "LUFS"),
-        a.range,
-        db(a.momentary_max, "LUFS"),
-        db(a.short_max, "LUFS"),
-        db(a.true_peak, "dBTP"),
-        db(a.sample_peak, "dBFS"),
-        a.from_tc,
-        a.to_tc
-    );
+    println!("target {:.1} LUFS ({} -> {})", a.target, a.from_tc, a.to_tc);
+    for b in &a.buses {
+        let place = match b.bus {
+            BusOrTrack::Bus(id) => id.to_string(),
+            BusOrTrack::Track(id) => r.track_names.track_name(id),
+        };
+        if b.sample_peak.is_none() {
+            println!("{place} {}: silent", b.name);
+            continue;
+        }
+        let verdict = match b.from_target {
+            None => String::new(),
+            Some(x) if x > INTEGRATED_TOLERANCE => format!(", {x:.1} LU too loud"),
+            Some(x) if x < -INTEGRATED_TOLERANCE => format!(", {:.1} LU too quiet", -x),
+            Some(_) => ", on target".into(),
+        };
+        println!(
+            "{place} {}: {} integrated{verdict}, range {:.1} LU, momentary max {}, short max {}, true peak {}, sample peak {}",
+            b.name,
+            db(b.integrated, "LUFS"),
+            b.range,
+            db(b.momentary_max, "LUFS"),
+            db(b.short_max, "LUFS"),
+            db(b.true_peak, "dBTP"),
+            db(b.sample_peak, "dBFS"),
+        );
+    }
 }
 
 fn analyze_ducking(a: &AnalyzeDuckingAnswer, r: &Response) {

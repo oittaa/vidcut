@@ -79,7 +79,7 @@ impl Workspace {
         if page.grade_nodes().last().copied() != last || page.grade_nodes_mut().len() < 2 {
             *page.grade_loose_mut() = false;
         }
-        if page.grade_nodes_mut().is_empty() && before > 0 {
+        if page.grade_nodes_mut().is_empty() && (before > 0 || !g.nodes.is_empty()) {
             page.pick_grade(last_corrector(g, |_| true).into_iter().collect(), false);
         }
         self.keep_ripple_base(sheet_id, of, g);
@@ -670,6 +670,7 @@ impl Workspace {
         let target_node = match (add, node) {
             (GradeAdd::Append, _) => None,
             (_, Some(n)) => Some(n),
+            (GradeAdd::Serial, None) if g.nodes.is_empty() => None,
             (_, None) => return,
         };
         self.select_added(g, add, node);

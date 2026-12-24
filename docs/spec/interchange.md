@@ -73,7 +73,7 @@
     - The edit that makes a compound clip gives its picture and its sound one link group.
     - An import keeps the link groups of the file. In a file with no link groups, a sound clip links to the picture clip of the same media at the same place.
       - The picture and the sound of a compound clip need the same sequence, start, length, source start and speed.
-    - A request that names one part acts on each part: `edit.delete`, `edit.cut`, `edit.copy`, `edit.move`, `edit.replace`, `edit.trim`, `edit.roll`, `edit.slip`, `edit.slide`, `edit.split`, `edit.join`, `edit.change_duration` and `edit.change_speed`.
+    - A request that names one part acts on each part: `edit.delete`, `edit.cut`, `edit.copy`, `edit.move`, `edit.change_track`, `edit.replace`, `edit.trim`, `edit.roll`, `edit.slip`, `edit.slide`, `edit.split`, `edit.join`, `edit.change_duration` and `edit.change_speed`.
     - The part on V1 leads. The rules of V1 apply to it. The other parts move and change by the same amount.
     - An insert into such a clip on V1 splits each part at that frame.
     - A move to another track moves each part by the same count of tracks of its own kind.

@@ -159,10 +159,20 @@ pub struct EdgeWipe {
     /// 30 from the bottom-left.
     #[serde(default, skip_serializing_if = "is_zero_angle")]
     pub angle: i32,
+    /// The keyframes of the angle, in whole degrees, at frames from the
+    /// start of the transition, in order and no two on one frame. With
+    /// keyframes, `angle` does not play.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub angle_keys: Vec<Keyframe>,
     /// A band of `color` centered on the edge, as a part of the timeline
     /// width, from 0 to 0.25.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub border: f64,
+    /// The keyframes of the border, at frames from the start of the
+    /// transition, in order and no two on one frame. With keyframes,
+    /// `border` does not play.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub border_keys: Vec<Keyframe>,
     /// The band fades the incoming picture into the outgoing picture and
     /// shows no color.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -178,7 +188,9 @@ pub struct EdgeWipe {
 impl EdgeWipe {
     pub const PLAIN: EdgeWipe = EdgeWipe {
         angle: 0,
+        angle_keys: Vec::new(),
         border: 0.0,
+        border_keys: Vec::new(),
         feather: false,
         color: WHITE,
         course: Course::PLAIN,

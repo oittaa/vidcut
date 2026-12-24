@@ -621,7 +621,9 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
   - Resolve leaves out each value at its default: an angle of 0, no border and no feather.
   - `color` (`Color`, default `#ffffff`) and `ease` (`UInt`, 0 to 4) match Push, measured in Resolve Studio 21.2.
   - Without `Transition Type`, or with the name alone, Resolve makes a cross dissolve. It also does so for a transition with metadata it does not know.
-  - Resolve refuses the whole timeline when an `Int` has a decimal point, for example `90.0`.
+  - Resolve refuses the whole timeline when an `Int` has a decimal point, for example `90.0`. This is also true of the `Value` of an `Int` key.
+  - It also refuses the timeline when `minValue` or `maxValue` of the angle has no decimal point, for example `360`.
+  - The keys of `angle` are `{"Value": 5, "Variant Type": "Int"}`. The keys of `border` are `{"Value": 0.2, "Variant Type": "Double"}`.
   - Measured with renders of 24-frame wipes at 0, 90, 180 and −90 degrees, and with an export of Resolve Studio 21.2.
 - **The edge of an Edge Wipe is a straight line at its angle.**
   - With y down, the edge moves toward (sin a, −cos a), with a the angle. The incoming picture shows behind the edge.

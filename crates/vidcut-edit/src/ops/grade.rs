@@ -79,7 +79,7 @@ pub fn store(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, grade: &Grade) -
             if grade.is_matted() {
                 return Err(Error::invalid("the timeline grade has no matte node"));
             }
-            let grade = (!grade.is_usual(frame)).then_some(grade.clone());
+            let grade = (!grade.nodes.is_empty()).then_some(grade.clone());
             p.timeline_mut().ok_or_else(no_timeline)?.grade = grade;
         }
         GradeOf::Clip(id, layer) => {
@@ -1014,8 +1014,9 @@ fn grown(
         ))),
         false => Ok(from),
     };
+    let first = kind == GradeAdd::Serial && n.is_none() && g.nodes.is_empty();
     let made = match kind {
-        GradeAdd::Serial => {
+        GradeAdd::Serial if !first => {
             let (from, [x, y]) = around(g)?;
             let from = single(g, from)?;
             shifted(g, x + 1.0);
@@ -1040,7 +1041,7 @@ fn grown(
             let (from, _) = around(g)?;
             beside(g, from.node, kind, frame)?
         }
-        GradeAdd::Append => {
+        GradeAdd::Serial | GradeAdd::Append => {
             let at = match g.output.and_then(|o| g.node(o.node)) {
                 Some(d) => free_from(g, [d.place[0] + 1.0, d.place[1]]),
                 None => {

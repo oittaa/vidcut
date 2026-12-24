@@ -258,6 +258,7 @@
   - `grade.add` with `effect` adds a corrector with that effect. A second `grade.effect.add` replaces the effect of the node.
   - The effect runs first inside the node, before Primaries, Curves, Soft Clip and Despill. The node key blends the combined node result once against the node input.
   - A node effect uses the node key and accepts no separate effect mask.
+  - A Color Space Transform on a node gives the values of the effect on the clip.
   - The Effects palette of the Color page shows Library and Settings views. Remove Effect in the menu of a corrector removes its effect.
   - `grade.clear` with `palette: "effects"` resets the effect of the node. A full node reset removes the effect.
   - Copy, paste, swap, shared nodes, node thumbnails, curve histograms and OpenTimelineIO keep the effect and its keyframes.

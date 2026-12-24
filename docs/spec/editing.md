@@ -16,7 +16,7 @@
   - Each page keeps its own clip selection. A clip selected on the Cut page is not selected on the Edit page, and the reverse.
     - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them.
   - vidcut: on each page, Ctrl+click adds the clip to the selection, and takes a selected clip out.
-  - vidcut: Shift+click does the same. The other pages use the rule of the Edit page.
+  - vidcut: Shift+click selects the same range as Resolve. The other pages use the rule of the Edit page.
     - The clip that the range starts from stays the start. A later Shift+click makes the range longer or shorter from there.
     - The tracks go in the order of the screen: the video tracks from the top, and then the audio tracks from A1.
   - A plain click on one clip of a selection of several keeps all of the selection, on both pages.
@@ -73,7 +73,9 @@
       - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
       - With a video clip and an audio clip selected, Ctrl+Up and Ctrl+Down start from the video clip, and then from the audio clip.
       - With Linked Selection on, Ctrl+Down starts from the audio clip, and then from the video clip. The Cut page starts from the video clip only.
-      - The timeline does not scroll to the new clip ([todo](../todo/edit-page.md)).
+      - On the Edit page, Ctrl+Up and Ctrl+Down scroll the timeline until the track of the new clip is in view.
+        - They also scroll left or right until all of the clip is in view. A clip longer than the view then fills the view.
+        - With the fixed playhead, the timeline scrolls only up and down.
       - With Linked Selection on, the linked clips of the selection count as selected.
   - Timeline > Selection Follows Playhead selects the top clip under the playhead on the Edit page (pp. 825, 906, 1110).
     - It skips locked tracks and tracks with Auto Select off.
@@ -187,6 +189,13 @@
   - A clip dragged past the end of Track 1 goes to the drop point. The gaps stay.
   - vidcut: the drag sends `edit.move` with the `overwrite` mode and `gap`. It has no insert at an edit and no replace.
   - vidcut: only the selected clips and their linked clips move. The other clips and the cues stay, also over the moved clip and over the clip that it covers.
+  - With Shift held, a drag moves the clips only to other tracks. They keep their place in time (p. 943).
+  - Alt+Up moves the selected clips to the next higher track number, picture and sound. Alt+Down moves them to the next lower track number (p. 945).
+    - The clips write over what is there, and leave gaps.
+    - vidcut: the drag and the keys send `edit.change_track`. The keys work with the Selection tool and the Blade tool.
+    - vidcut: a sound clip alone goes by its track number too. Alt+Up moves it from A1 to A2.
+    - vidcut: clips of several tracks move together, each by the same count of tracks. A missing track is added.
+    - vidcut: when a clip would go below Track 1, the clips of its kind go only as far as they all can. When no selected clip can go, nothing moves.
 
 ### 8.3 Copy, cut, paste (p. 723)
 - Ctrl+C copies.
@@ -779,7 +788,7 @@
   - A Track 1 clip moved to another track lifts out. On the Cut page with Ripple On, Track 1 closes up. On the Edit page, the gap stays (§8.2).
   - Clips moved onto Track 1 insert or overwrite (§8.2).
   - Video cannot go onto an audio track.
-  - A selection across tracks moves only along them.
+  - A selection across tracks moves only along them. With Shift on the Edit page, it moves only across them (§8.2).
 - **D32. Dynamic Trim** (pp. 730–732).
   - L or J runs the trim at shuttle speed. Repeat the key for 2× up to 64×.
   - The run continues until the media or a neighbor runs out.
@@ -981,6 +990,7 @@
   - A drag on the ends of a dissolve trims at the scale of the filmstrips.
 - **D55. Undo steps** (§8.10; pp. 651–652).
   - Every request that changes the project is one step, an `apply` batch too.
+    - Only `grade.set` with `join` can go into the step before it ([§8.34](color-correction.md#834-curves-palette-pp-31893208)).
   - Undo and redo are not steps.
   - Views are not steps: zoom, enlarged tracks, the selection.
   - Original is the oldest state that the history keeps (§8.10).

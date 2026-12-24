@@ -10,7 +10,7 @@ use vidcut_base::error::{Error, Result};
 use vidcut_commands::Response;
 use vidcut_commands::steps::Step;
 use vidcut_project::analysis::{
-    Detections, Follow, Listen, Look, Loudness, PictureStats, Shake, Shaky, SilenceSettings,
+    BusLoudness, Detections, Follow, Listen, Look, PictureStats, Shake, Shaky, SilenceSettings,
     SoundEnvelope, SoundMatch, SpeechSettings, Tracked, WindowFlow, WindowLook,
 };
 use vidcut_project::auto_color::AutoResult;
@@ -956,7 +956,7 @@ pub struct KnownValues {
     pub known_voices: Option<Result<VoiceLibrary>>,
     pub saved_voices: Vec<KnownSavedVoice>,
     pub voice_span_signatures: Vec<KnownSpanSignature>,
-    pub loudness: Vec<(usize, PlanSpec, Result<Loudness>)>,
+    pub loudness: Vec<(usize, PlanSpec, Result<Vec<BusLoudness>>)>,
     pub ducking_graphs: Vec<KnownDuckingGraph>,
     pub measured_ducking: Vec<(usize, SheetId, TrackId, Duck, bool, Result<()>)>,
     pub silent_parts: Vec<KnownSilentParts>,
@@ -1719,7 +1719,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn loudness(&self, p: &Project, spec: &PlanSpec) -> Ask<Result<Loudness>> {
+    pub fn loudness(&self, p: &Project, spec: &PlanSpec) -> Ask<Result<Vec<BusLoudness>>> {
         if let Some((_, _, r)) = self
             .known
             .loudness

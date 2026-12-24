@@ -159,6 +159,7 @@ pub struct Labels {
 #[serde(rename_all = "lowercase")]
 pub enum Moved {
     Step(Shared<Entry>),
+    Join(Shared<Entry>),
     Undo(u32),
     Redo(u32),
     Mark(Mark),
@@ -169,6 +170,7 @@ impl Moved {
     pub fn follow<T: Node>(&self, tree: &mut Tree<T>, of: impl Fn(&Shared<Entry>) -> T) {
         match self {
             Self::Step(e) => tree.place(of(e)),
+            Self::Join(e) => tree.join(of(e)),
             Self::Undo(n) => tree.back(*n as usize),
             Self::Redo(n) => tree.forward(*n as usize),
             Self::Mark(m) => tree.mark(m.clone()),

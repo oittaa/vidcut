@@ -27,10 +27,29 @@ pub struct GradeSet {
     /// The time whose keyframe changes. Left out: the playhead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<TimeSpec>,
+    /// Make this change and the newest undo step one undo step. That step
+    /// must be one `grade.set` of the same client with the same target,
+    /// `node` and `at`, and it must hold all the values that this change
+    /// gives. `at` must be given in frames, and the clips by their ids.
+    /// Else this change is a step of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub join: bool,
     #[serde(flatten)]
     pub node_change: Box<GradeNodeChange>,
     #[serde(flatten)]
     pub change: Box<GradeChange>,
+}
+
+impl GradeSet {
+    pub fn is_fixed(&self) -> bool {
+        let by_id = |c: &ClipRef| matches!(c, ClipRef::Id(_));
+        let target = match &self.target.clips {
+            Some(OneOrMany::One(c)) => by_id(c),
+            Some(OneOrMany::Many(all)) => all.iter().all(by_id),
+            None => self.target.timeline,
+        };
+        target && matches!(self.at, Some(TimeSpec::Frames(_)))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -124,7 +143,8 @@ pub struct GradeNodeAdd {
     pub target: GradeTarget,
     pub add: GradeAdd,
     /// The node it goes beside: for `serial`, `before`, `parallel`,
-    /// `layer`, `outside`, `splitter_combiner` and `matte`.
+    /// `layer`, `outside`, `splitter_combiner` and `matte`. A `serial` in a
+    /// grade with no node takes no `node`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<u32>,
     /// Its place in the node editor, for `corrector`, `key_mixer`,

@@ -87,6 +87,7 @@ fn soft_clip_shown(edit: SoftClipEdit) -> usize {
 #[derive(Debug, Default)]
 pub(crate) struct CurvesOut {
     pub(crate) curves: Option<(CustomCurves, CustomCurveHandles)>,
+    pub(crate) join: bool,
     pub(crate) intensity: Option<[f64; 4]>,
     pub(crate) soft_clip: Option<SoftClip>,
     pub(crate) edit: Option<CurveEdit>,
@@ -136,7 +137,7 @@ pub(crate) fn custom(ui: &mut Ui, state: CustomState<'_>) -> CurvesOut {
     let mut values = state.intensity;
     let mut soft_clip = state.soft_clip;
     ui.horizontal_top(|ui| {
-        if let Some((c, h)) = editor(
+        if let Some((c, h, join)) = editor(
             ui,
             (state.curves, state.handles),
             edit,
@@ -146,6 +147,7 @@ pub(crate) fn custom(ui: &mut Ui, state: CustomState<'_>) -> CurvesOut {
             now = c;
             handles = h;
             out.curves = Some((now.clone(), handles.clone()));
+            out.join = join;
         }
         ui.add_space(12.0);
         ui.vertical(|ui| {
@@ -416,6 +418,40 @@ enum DragPart {
     HandleOut(usize),
 }
 
+type Added<T> = (usize, T);
+
+fn drop_added_on_press_elsewhere<T: Clone + Send + Sync + 'static>(
+    ui: &Ui,
+    id: egui::Id,
+    point: impl Fn(Pos2) -> Option<usize>,
+) {
+    let pressed = ui.input(|i| match i.pointer.primary_pressed() {
+        true => i.pointer.interact_pos(),
+        false => None,
+    });
+    let Some(q) = pressed else {
+        return;
+    };
+    let added = ui.data(|d| d.get_temp::<Added<T>>(id));
+    if added.is_some_and(|(k, _)| point(q) != Some(k)) {
+        ui.data_mut(|d| d.remove::<Added<T>>(id));
+    }
+}
+
+fn takes_added<T: Clone + PartialEq + Send + Sync + 'static>(
+    ui: &Ui,
+    id: egui::Id,
+    k: Option<usize>,
+    now: &T,
+) -> bool {
+    let added = ui.data_mut(|d| {
+        let added = d.get_temp::<Added<T>>(id);
+        d.remove::<Added<T>>(id);
+        added
+    });
+    added.is_some_and(|(at, then)| Some(at) == k && then == *now)
+}
+
 fn line(f: &Frame, points: &[[f64; 2]], handles: &[[[f64; 2]; 2]]) -> Vec<Pos2> {
     let chain = curves::chain_with_handles(points, handles);
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
@@ -497,7 +533,7 @@ fn editor(
     edit: CurveEdit,
     splines: bool,
     (histogram, bins): (CurveHistogram, Option<&CurveHistogramBins>),
-) -> Option<(CustomCurves, CustomCurveHandles)> {
+) -> Option<(CustomCurves, CustomCurveHandles, bool)> {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(EDITOR), Sense::click_and_drag());
     let f = Frame { rect };
     let painter = ui.painter_at(rect);
@@ -584,6 +620,9 @@ fn editor(
     let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
     let mut changed = false;
     let mut pick = None;
+    let mut added = false;
+    let added_id = id.with("added");
+    drop_added_on_press_elsewhere::<(CurveEdit, CustomCurves)>(ui, added_id, |q| near(&points, q));
     let origin = ui.input(|i| i.pointer.press_origin());
     if resp.drag_started_by(PointerButton::Primary)
         && let Some(q) = origin.or(pointer)
@@ -601,14 +640,17 @@ fn editor(
             })
         });
         changed |= points.len() != all[at].len();
-        ui.data_mut(|d| d.insert_temp(id, part));
         if let Some(DragPart::Anchor(k)) = part {
             pick = Some(k);
         }
+        let join = takes_added(ui, added_id, pick, &(edit, all.clone()));
+        ui.data_mut(|d| d.insert_temp(id, part.map(|p| (p, join))));
     }
-    let held = ui.data(|d| d.get_temp::<Option<DragPart>>(id)).flatten();
+    let held = ui
+        .data(|d| d.get_temp::<Option<(DragPart, bool)>>(id))
+        .flatten();
     if resp.dragged_by(PointerButton::Primary)
-        && let (Some(part), Some(q)) = (held, pointer)
+        && let (Some((part, _)), Some(q)) = (held, pointer)
     {
         match part {
             DragPart::Anchor(k) if k < points.len() => {
@@ -632,7 +674,7 @@ fn editor(
         }
     }
     if resp.drag_stopped_by(PointerButton::Primary) {
-        ui.data_mut(|d| d.remove::<Option<DragPart>>(id));
+        ui.data_mut(|d| d.remove::<Option<(DragPart, bool)>>(id));
     }
     if resp.clicked()
         && let Some(q) = pointer
@@ -648,7 +690,8 @@ fn editor(
                 p[1] = curves::at_with_handles(&points, &handles, p[0]);
             }
             pick = curves::added_with_handles(&mut points, &mut handles, p, shift);
-            changed |= pick.is_some();
+            added = pick.is_some();
+            changed |= added;
         }
     }
     if resp.secondary_clicked()
@@ -675,7 +718,10 @@ fn editor(
             out_handles[at] = handles;
         }
     }
-    Some((out_curves, out_handles))
+    if added && let Some(k) = pick {
+        ui.data_mut(|d| d.insert_temp(added_id, (k, (edit, out_curves.clone()))));
+    }
+    Some((out_curves, out_handles, held.is_some_and(|(_, join)| join)))
 }
 
 const WIDE: f32 = 480.0;
@@ -936,7 +982,7 @@ fn hsl_editor(
     all: &[[f64; 2]],
     picked: &mut Option<usize>,
     (histogram, bins): (CurveHistogram, Option<&CurveHistogramBins>),
-) -> Option<Vec<[f64; 2]>> {
+) -> Option<(Vec<[f64; 2]>, bool)> {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDE, TALL), Sense::click_and_drag());
     let (low, high) = c.range();
     let f = Plot { rect, low, high };
@@ -978,28 +1024,38 @@ fn hsl_editor(
     let near =
         |points: &[[f64; 2]], q: Pos2| points.iter().position(|p| f.screen(*p).distance(q) <= GRAB);
     let id = resp.id.with("held");
+    let added_id = resp.id.with(("added", c.field()));
+    drop_added_on_press_elsewhere::<Vec<[f64; 2]>>(ui, added_id, |q| near(&points, q));
     let origin = ui.input(|i| i.pointer.press_origin());
     if resp.drag_started_by(PointerButton::Primary)
         && let Some(q) = origin.or(pointer)
     {
         let k = near(&points, q).or_else(|| inserted(c, &mut points, f.point(q)));
-        ui.data_mut(|d| d.insert_temp(id, k));
+        let join = takes_added(ui, added_id, k, &all.to_vec());
+        ui.data_mut(|d| d.insert_temp(id, k.map(|k| (k, join))));
         *picked = k.or(*picked);
     }
-    let held = ui.data(|d| d.get_temp::<Option<usize>>(id)).flatten();
+    let held = ui
+        .data(|d| d.get_temp::<Option<(usize, bool)>>(id))
+        .flatten();
     if resp.dragged_by(PointerButton::Primary)
-        && let (Some(k), Some(q)) = (held, pointer)
+        && let (Some((k, _)), Some(q)) = (held, pointer)
         && k < points.len()
     {
         placed(c, &mut points, k, f.point(q));
     }
     if resp.drag_stopped_by(PointerButton::Primary) {
-        ui.data_mut(|d| d.remove::<Option<usize>>(id));
+        ui.data_mut(|d| d.remove::<Option<(usize, bool)>>(id));
     }
     if resp.clicked()
         && let Some(q) = pointer
     {
         *picked = near(&points, q).or_else(|| inserted(c, &mut points, f.point(q)));
+        if points != all
+            && let Some(k) = *picked
+        {
+            ui.data_mut(|d| d.insert_temp(added_id, (k, points.clone())));
+        }
     }
     if resp.secondary_clicked()
         && let Some(k) = pointer.and_then(|q| near(&points, q))
@@ -1008,7 +1064,7 @@ fn hsl_editor(
         points.remove(k);
         *picked = None;
     }
-    (points != all).then_some(points)
+    (points != all).then(|| (points, held.is_some_and(|(_, join)| join)))
 }
 
 fn patched(c: HslCurve, now: &[[f64; 2]], x: f64) -> (Vec<[f64; 2]>, Option<usize>) {
@@ -1033,12 +1089,15 @@ pub(crate) fn hsl(
     all: &[[f64; 2]],
     histogram: CurveHistogram,
     bins: Option<&CurveHistogramBins>,
-) -> Option<Vec<[f64; 2]>> {
+) -> Option<(Vec<[f64; 2]>, bool)> {
     let id = ui.scope_id().with(("hsl_picked", c.field()));
     let mut picked = ui
         .data(|d| d.get_temp::<usize>(id))
         .filter(|k| *k < all.len());
-    let mut points = hsl_editor(ui, c, all, &mut picked, (histogram, bins));
+    let (mut points, join) = match hsl_editor(ui, c, all, &mut picked, (histogram, bins)) {
+        Some((points, join)) => (Some(points), join),
+        None => (None, false),
+    };
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let now = points.clone().unwrap_or_else(|| all.to_vec());
@@ -1117,7 +1176,7 @@ pub(crate) fn hsl(
         }
         None => d.remove::<usize>(id),
     });
-    points.filter(|p| p != all)
+    points.filter(|p| p != all).map(|p| (p, join))
 }
 
 fn patch(ui: &mut Ui, fill: Color32) -> Response {

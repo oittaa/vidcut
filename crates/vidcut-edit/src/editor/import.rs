@@ -243,7 +243,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     if let Some(r) = scaled {
         for x in &mut t.transitions {
             (x.before, x.after) = (r.frame(x.before), r.frame(x.after));
-            vidcut_project::transitions::scale_curve(&mut x.kind, |f| r.frame(f), ratio);
+            vidcut_project::transitions::scale_keys(&mut x.kind, |f| r.frame(f), ratio);
         }
         t.markers
             .iter_mut()
@@ -631,7 +631,6 @@ impl<'a> Joined<'a> {
         if let Some(g) = grade.as_mut() {
             self.grade(g);
         }
-        let grade = grade.filter(|g| !g.is_usual(p.frame_size()));
         if let ClipFilter::Grouped { group } = clip_filter {
             clip_filter = match self.group(p, group) {
                 Some(group) => ClipFilter::Grouped { group },

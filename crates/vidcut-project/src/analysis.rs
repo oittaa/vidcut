@@ -520,6 +520,14 @@ impl Detections {
     }
 }
 
+/// The loudness of one bus of a mix.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BusLoudness {
+    /// The bus, or the monitored audio track. None for a mix with no buses.
+    pub bus: Option<crate::model::BusOrTrack>,
+    pub loudness: Loudness,
+}
+
 /// Loudness of a mix (ITU-R BS.1770-4, EBU R128).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Loudness {

@@ -78,7 +78,8 @@ fn memory_to_still_copies_into_powergrade_and_undoes() {
 fn grade_apply_exact_restores_timeline_and_validates_args() {
     let mut f = Fixture::new(&[(4.0, false)]);
     f.append("m1", 0, 50);
-    let orig = vidcut_project::model::Grade::usual(f.editor.project().frame_size());
+    let orig = vidcut_project::model::Grade::empty();
+    f.ok(json!({ "method": "grade.add", "params": { "timeline": true, "add": "serial" } }));
     f.ok(json!({ "method": "grade.set", "params": { "timeline": true, "contrast": 1.6 } }));
     f.ok(json!({
         "method": "grade.apply",
@@ -129,6 +130,7 @@ fn timeline_mode_apply_loads_body_one_and_clears_when_empty() {
     let a = f.append("m1", 0, 50);
     f.ok(json!({ "method": "grade.set", "params": { "clips": a, "saturation": 70.0 } }));
     f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f" } }));
+    f.ok(json!({ "method": "grade.add", "params": { "timeline": true, "add": "serial" } }));
     f.ok(json!({ "method": "grade.set", "params": { "timeline": true, "contrast": 1.5 } }));
     f.ok(json!({
         "method": "gallery.grab",
@@ -151,6 +153,7 @@ fn timeline_mode_apply_loads_body_one_and_clears_when_empty() {
 fn timeline_mode_apply_supports_keyed_timeline_grade() {
     let mut f = Fixture::new(&[(6.0, false)]);
     f.append("m1", 0, 100);
+    f.ok(json!({ "method": "grade.add", "params": { "timeline": true, "add": "serial" } }));
     f.ok(json!({
         "method": "grade.keys.add",
         "params": { "timeline": true, "at": "10f", "kind": "dynamic" }
@@ -397,6 +400,7 @@ fn gallery_append_compound_wraps_still_and_stacked_flattens_or_bypasses() {
 fn gallery_append_timeline_grade_with_keyframes_succeeds() {
     let mut f = Fixture::new(&[(6.0, false)]);
     f.append("m1", 0, 50);
+    f.ok(json!({ "method": "grade.add", "params": { "timeline": true, "add": "serial" } }));
     f.ok(json!({
         "method": "grade.keys.add",
         "params": { "timeline": true, "at": "15f", "kind": "dynamic" }
@@ -592,6 +596,7 @@ fn clip_filter_finds_matte_and_tracked_nodes_inside_compound() {
 fn timeline_apply_folds_and_shifts_unkeyed_window_moves() {
     let mut f = Fixture::new(&[(6.0, false)]);
     f.append("m1", 0, 60);
+    f.ok(json!({ "method": "grade.add", "params": { "timeline": true, "add": "serial" } }));
     f.ok(json!({
         "method": "grade.window.set",
         "params": { "timeline": true, "node": 1, "window": 0, "on": true }

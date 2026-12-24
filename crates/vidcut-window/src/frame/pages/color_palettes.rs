@@ -228,7 +228,7 @@ impl Workspace {
                     return None;
                 }
                 let t = p.timeline()?;
-                let stored = (t.grade.clone()).unwrap_or_else(|| Grade::usual(p.frame_size()));
+                let stored = (t.grade.clone()).unwrap_or_else(Grade::empty);
                 Some((GradeOf::Timeline, t.name.clone(), stored))
             }
         }
@@ -302,6 +302,7 @@ impl Workspace {
             frame: self.grade_frame(sheet_id, of),
             at: self.snap.timeline.position,
             grade,
+            join: false,
             sent: None,
         });
     }
@@ -567,6 +568,7 @@ impl Workspace {
         let (palette, mode) = (*self.color.palette_mut(), *self.color.primaries_mut());
         let (mut palette_picked, mut mode_picked) = (None, None);
         let mut changes: Vec<Change> = Vec::new();
+        let mut join = false;
         let mut reset = false;
         let mut auto = false;
         let mut mask_menu = None;
@@ -711,7 +713,7 @@ impl Workspace {
             }
             GradePalette::Curves => {
                 self.request_curve_histogram(sheet_id, &of, &stored, n);
-                self.curves_body(ui, &g, false, &mut reset, &mut changes);
+                join = self.curves_body(ui, &g, false, &mut reset, &mut changes);
                 None
             }
             GradePalette::Effects => {
@@ -773,6 +775,7 @@ impl Workspace {
                 frame,
                 at,
                 grade: next,
+                join,
                 sent: None,
             });
         }
@@ -854,6 +857,7 @@ impl Workspace {
                         target,
                         node: Some(n),
                         at: Some(TimeSpec::Frames(at)),
+                        join: self.color.graded().as_ref().is_some_and(|h| h.join),
                         node_change: Box::new(node_change),
                         change: Box::new(change),
                     })));
@@ -904,7 +908,7 @@ impl Workspace {
         expanded: bool,
         reset: &mut bool,
         changes: &mut Vec<Change>,
-    ) {
+    ) -> bool {
         let shown = *self.color.curve_mode_mut();
         let hist = *self.color.curve_histogram_mut();
         let modes_out = grade_curves::modes(ui, shown, expanded, hist);
@@ -912,16 +916,18 @@ impl Workspace {
         let mut soft_clip_edit = None;
         let mut curve_splines = None;
         let mut curve_histogram = modes_out.histogram;
+        let mut join = false;
         ui.add_space(4.0);
         match shown.hsl() {
             Some(c) => {
-                if let Some(points) =
+                if let Some((points, joins)) =
                     grade_curves::hsl(ui, c, g.hsl(c), hist, self.color.curve_hist_mut().as_ref())
                 {
                     changes.push(Change {
                         field: c.field(),
                         value: ChangeValue::Points(points),
                     });
+                    join = joins;
                 }
             }
             None => {
@@ -939,6 +945,7 @@ impl Workspace {
                         bins: self.color.curve_hist_mut().as_ref(),
                     },
                 );
+                join = out.join;
                 if let Some((c, h)) = out.curves {
                     changes.push(Change {
                         field: "curves",
@@ -983,6 +990,7 @@ impl Workspace {
             view.soft_clip = soft_clip_edit;
             self.send_request(Request::Window(WindowCommand::GuiPage(view)));
         }
+        join
     }
 
     pub(crate) fn expanded_curves_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
@@ -1021,7 +1029,7 @@ impl Workspace {
                 });
                 ui.add_space(4.0);
                 let mut changes = Vec::new();
-                self.curves_body(ui, &g, true, &mut reset, &mut changes);
+                let join = self.curves_body(ui, &g, true, &mut reset, &mut changes);
                 let locked = grade.node(n).is_some_and(|d| d.locked);
                 if locked {
                     changes.clear();
@@ -1038,6 +1046,7 @@ impl Workspace {
                         frame,
                         at,
                         grade: next,
+                        join,
                         sent: None,
                     });
                 }
@@ -1059,6 +1068,7 @@ impl Workspace {
                             target: grade_targets(&of),
                             node: Some(n),
                             at: Some(TimeSpec::Frames(at)),
+                            join: self.color.graded().as_ref().is_some_and(|h| h.join),
                             change: Box::new(change),
                             ..Default::default()
                         })));
@@ -1140,6 +1150,7 @@ impl Workspace {
                 frame,
                 at,
                 grade: next,
+                join: false,
                 sent: None,
             });
         }
@@ -1363,6 +1374,7 @@ impl Workspace {
                 frame,
                 at,
                 grade: next,
+                join: false,
                 sent: None,
             });
         }
@@ -1569,6 +1581,7 @@ impl Workspace {
                     frame,
                     at,
                     grade: next,
+                    join: false,
                     sent: None,
                 });
             }
@@ -1770,14 +1783,14 @@ impl Workspace {
                 g.is_some_and(|g| correctors(g).next().is_some())
             }
             NodesItem::Key(Action::AppendNode) => g.is_some(),
+            NodesItem::Key(Action::AddNodeBefore) => current.is_some_and(|d| !d.takes_keys()),
             NodesItem::Key(
                 Action::AddSerialNode
-                | Action::AddNodeBefore
                 | Action::AddCircleNode
                 | Action::AddLinearNode
                 | Action::AddPolygonNode
                 | Action::AddCurveNode,
-            ) => current.is_some_and(|d| !d.takes_keys()),
+            ) => current.is_some_and(|d| !d.takes_keys()) || g.is_some_and(|g| g.nodes.is_empty()),
             NodesItem::Key(Action::AddParallelNode | Action::AddLayerNode) => corrector.is_some(),
             NodesItem::Act(NodeAct::Add(_)) => corrector.is_some(),
             NodesItem::Key(Action::SwitchAllNodes) => g.is_some_and(|g| !g.nodes.is_empty()),

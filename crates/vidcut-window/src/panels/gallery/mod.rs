@@ -469,9 +469,7 @@ impl Gallery {
                 let (clip, grade) = match level {
                     GradeLevel::Timeline => (
                         None,
-                        p.timeline_grade()
-                            .cloned()
-                            .unwrap_or_else(|| Grade::usual(size)),
+                        p.timeline_grade().cloned().unwrap_or_else(Grade::empty),
                     ),
                     _ => {
                         let clip = color_clip?;

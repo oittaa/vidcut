@@ -255,6 +255,7 @@ pub(crate) struct Graded {
     pub(crate) frame: i64,
     pub(crate) at: i64,
     pub(crate) grade: Grade,
+    pub(crate) join: bool,
     pub(crate) sent: Option<Instant>,
 }
 
@@ -652,7 +653,11 @@ pub(crate) fn differences(from: &Corrector, to: &Corrector) -> GradeChange {
     put!(low_range, &from.low_range, low_range);
     put!(high_range, &from.high_range, high_range);
     put!(curves, &from.curves, curves);
-    put!(curve_handles, &from.curve_handles, curve_handles);
+    if from.curve_handles != *curve_handles
+        || (from.curves != *curves && curve_handles.iter().any(|h| !h.is_empty()))
+    {
+        out.curve_handles = Some(curve_handles.clone());
+    }
     put!(curve_intensity, &from.curve_intensity, curve_intensity);
     put!(soft_clip_low, &from.soft_clip.low, &soft_clip.low);
     put!(

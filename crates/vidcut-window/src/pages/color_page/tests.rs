@@ -351,6 +351,7 @@ mod suite {
             frame: 0,
             at: 0,
             grade: edited,
+            join: false,
             sent: None,
         };
         assert!(!graded_is_stale(&held, &of, &stored, Some(1), 5, t0));
