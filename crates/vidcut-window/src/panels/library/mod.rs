@@ -48,6 +48,7 @@ pub(crate) fn effect_key(kind: EffectType) -> &'static str {
         EffectType::Vignette => "effect:vignette",
         EffectType::Sharpen => "effect:sharpen",
         EffectType::ColorSpaceTransform => "effect:color_space_transform",
+        EffectType::Keyer => "effect:keyer",
     }
 }
 

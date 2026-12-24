@@ -11,14 +11,15 @@ use crate::model::{
     FollowerDelayType, FollowerModifier, FollowerOrder, FollowerRange, GaussianBlur, Glow,
     GlowAlpha, GlowFraming, GlowOutput, GradientKey, GradientRepeat, GradientStop, GradientType,
     GrainComposite, ImageColorSpace, ImageDepth, ImageEdges, ImageFormat, ImageSampling,
-    ImageSource, InterpolationSpace, Mandelbrot, MandelbrotGradient, MappingLevel, MappingType,
-    Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
-    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PivotType, Plasma,
-    PlasmaCircle, PlasmaOperation, PointOutput, ProcessMode, Project, ReferenceTime, RotationOrder,
-    ShadingElement, ShadingMapping, Sharpen, SheetId, SortBy, Stabilization, Stabilizing, SubPixel,
-    TabStop, TextLayout, TextModifier, TextPlus, TextScrambleModifier, TextTimerMode,
-    TextTimerModifier, TextTransform, TimeCodeModifier, Tool, TrackKind, Tracker, TrackerMerge,
-    TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod,
+    ImageSource, InterpolationSpace, Keyer, KeyerOutput, Mandelbrot, MandelbrotGradient,
+    MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur,
+    Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
+    PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, ProcessMode, Project,
+    ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, Sharpen, SheetId, SortBy,
+    Stabilization, Stabilizing, SubPixel, TabStop, TextLayout, TextModifier, TextPlus,
+    TextScrambleModifier, TextTimerMode, TextTimerModifier, TextTransform, TimeCodeModifier, Tool,
+    TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape,
+    WindowMethod,
 };
 use crate::shared::Shared;
 use vidcut_base::error::{Error, Result};
@@ -672,6 +673,30 @@ fn kind_checked(kind: &EffectKind) -> Result<EffectKind> {
         EffectKind::ColorSpaceTransform(t) => {
             EffectKind::ColorSpaceTransform(transform_checked(t)?)
         }
+        EffectKind::Keyer(k) => EffectKind::Keyer(Box::new(keyer_checked(k)?)),
+    })
+}
+
+fn keyer_checked(k: &Keyer) -> Result<Keyer> {
+    crate::lookup::grade::strokes_checked(&k.strokes, "strokes")?;
+    within(
+        k.key_width,
+        Keyer::SHARES,
+        "a Keyer's key width is from 0 to 1",
+    )?;
+    within(
+        k.softness,
+        Keyer::SHARES,
+        "a Keyer's softness is from 0 to 1",
+    )?;
+    within(k.despill, Keyer::SHARES, "a Keyer's despill is from 0 to 1")?;
+    Ok(Keyer {
+        strokes: k.strokes.clone(),
+        key_width: k.key_width.filter(|v| *v != Keyer::WIDTH),
+        softness: k.softness.filter(|v| *v != Keyer::SOFTNESS),
+        despill: k.despill.filter(|v| *v != Keyer::DESPILL),
+        invert: k.invert,
+        keyer_output: k.keyer_output.filter(|v| *v != KeyerOutput::default()),
     })
 }
 

@@ -4,6 +4,7 @@ use std::f64::consts::PI;
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::Loudness;
+use crate::model::BusOrTrack;
 
 pub const LOUDNESS: std::ops::RangeInclusive<f64> = -30.0..=0.0;
 
@@ -41,7 +42,6 @@ const LANES: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
-    pub running: bool,
     pub momentary: Option<f64>,
     pub channels: Vec<Option<f64>>,
     pub momentary_max: Option<f64>,
@@ -311,23 +311,8 @@ impl Meter {
 
     pub fn fit(&mut self, rate: u32, weights: &[f64]) {
         if self.rate != rate.max(1) || self.weights != weights {
-            let running = self.running;
             *self = Self::new(rate, weights.to_vec());
-            self.running = running;
         }
-    }
-
-    pub fn start(&mut self) {
-        self.running = true;
-    }
-
-    pub fn pause(&mut self) {
-        self.running = false;
-    }
-
-    pub fn reset(&mut self) {
-        *self = Self::new(self.rate, std::mem::take(&mut self.weights));
-        self.running = false;
     }
 
     pub fn cut(&mut self) {
@@ -413,7 +398,6 @@ impl Meter {
 
     pub fn reading(&self) -> Reading {
         Reading {
-            running: self.running,
             momentary: level(self.momentary),
             channels: (self.channels.iter().zip(&self.weights))
                 .filter(|(_, g)| **g > 0.0)
@@ -438,5 +422,99 @@ impl Meter {
             momentary_max: level(self.momentary_max).unwrap_or(none),
             short_max: level(self.short_max).unwrap_or(none),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeteredBus {
+    pub bus: Option<BusOrTrack>,
+    pub weights: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BusReading {
+    pub bus: Option<BusOrTrack>,
+    #[serde(flatten)]
+    pub reading: Reading,
+}
+
+#[derive(Debug, Clone)]
+pub struct BusMeters {
+    running: bool,
+    buses: Vec<(Option<BusOrTrack>, Meter)>,
+}
+
+impl Default for BusMeters {
+    fn default() -> Self {
+        Self {
+            running: true,
+            buses: Vec::new(),
+        }
+    }
+}
+
+impl BusMeters {
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    pub fn fit(&mut self, rate: u32, buses: &[MeteredBus]) {
+        let mut old = std::mem::take(&mut self.buses);
+        for b in buses {
+            let mut meter = match old.iter().position(|(id, _)| *id == b.bus) {
+                Some(i) => old.swap_remove(i).1,
+                None => Meter::new(rate, b.weights.clone()),
+            };
+            meter.fit(rate, &b.weights);
+            meter.running = self.running;
+            self.buses.push((b.bus, meter));
+        }
+    }
+
+    pub fn set_running(&mut self, on: bool) {
+        self.running = on;
+        for (_, m) in &mut self.buses {
+            m.running = on;
+        }
+    }
+
+    pub fn reset(&mut self) {
+        for (_, m) in &mut self.buses {
+            *m = Meter::new(m.rate, std::mem::take(&mut m.weights));
+        }
+        self.set_running(false);
+    }
+
+    pub fn cut(&mut self) {
+        for (_, m) in &mut self.buses {
+            m.cut();
+        }
+    }
+
+    pub fn push(&mut self, sounds: &[Vec<f32>]) {
+        for ((_, m), samples) in self.buses.iter_mut().zip(sounds) {
+            m.push(samples);
+        }
+    }
+
+    pub fn heard(&self) -> Reading {
+        self.buses.first().map_or_else(
+            || Meter::new(48_000, vec![1.0, 1.0]).reading(),
+            |(_, m)| m.reading(),
+        )
+    }
+
+    pub fn integrated(&self, bus: BusOrTrack) -> Option<f64> {
+        let (_, m) = self.buses.iter().find(|(id, _)| *id == Some(bus))?;
+        m.blocks.integrated()
+    }
+
+    pub fn readings(&self) -> Vec<BusReading> {
+        (self.buses.iter())
+            .map(|(bus, m)| BusReading {
+                bus: *bus,
+                reading: m.reading(),
+            })
+            .collect()
     }
 }

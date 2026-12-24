@@ -3,7 +3,7 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::model::{
     AutoColor, ClipId, ColorSpaceTransform, Copied, CopiedNode, Corrector, Effect, EffectKind,
-    EffectMask, FilmGrain, GaussianBlur, Glow, GradeWindow, KeyInput, KeyOutput, MosaicBlur,
+    EffectMask, FilmGrain, GaussianBlur, Glow, GradeWindow, KeyInput, KeyOutput, Keyer, MosaicBlur,
     Picture, Project, Qualifier, QualifierStroke, Sharpen, SheetId, SoftClip, Vignette,
     WindowShape, custom_handles_empty,
 };
@@ -541,6 +541,15 @@ fn ripple_sharpen(b: &Sharpen, n: &Sharpen, t: &mut Sharpen) {
     field!(b, n, t, sharpen_chroma);
 }
 
+fn ripple_keyer(b: &Keyer, n: &Keyer, t: &mut Keyer) {
+    ripple_vec_with(&b.strokes, &n.strokes, &mut t.strokes, ripple_stroke);
+    field!(b, n, t, key_width);
+    field!(b, n, t, softness);
+    field!(b, n, t, despill);
+    field!(b, n, t, invert);
+    field!(b, n, t, keyer_output);
+}
+
 fn ripple_cst(b: &ColorSpaceTransform, n: &ColorSpaceTransform, t: &mut ColorSpaceTransform) {
     field!(b, n, t, input_color_space);
     field!(b, n, t, input_gamma);
@@ -595,6 +604,9 @@ fn ripple_effect_kind(b: &EffectKind, n: &EffectKind, t: &mut EffectKind) {
             EffectKind::ColorSpaceTransform(nv),
             EffectKind::ColorSpaceTransform(tv),
         ) => ripple_cst(bv, nv, tv),
+        (EffectKind::Keyer(bv), EffectKind::Keyer(nv), EffectKind::Keyer(tv)) => {
+            ripple_keyer(bv, nv, tv)
+        }
         _ => {}
     }
 }

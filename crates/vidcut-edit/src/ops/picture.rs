@@ -1,7 +1,7 @@
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     ColorSpaceTransformShown, DynamicZoomSet, DynamicZoomShown, EffectShown, EffectShownValues,
-    FilmGrainShown, GaussianBlurShown, GlowShown, InputSizingShown, LensAnalyzedClip,
+    FilmGrainShown, GaussianBlurShown, GlowShown, InputSizingShown, KeyerShown, LensAnalyzedClip,
     MosaicBlurShown, PictureCropAnswer, PictureGetAnswer, PictureStabilizeAnswer, ReframedClip,
     SharpenShown, StabilizationMotion, StabilizationSet, StabilizationShown, VignetteShown,
 };
@@ -555,6 +555,14 @@ fn effect_shown(e: &Effect) -> EffectShown {
                 hdr_standard_conversion: t.standard_conversion(),
             }))
         }
+        EffectKind::Keyer(k) => EffectShownValues::Keyer(KeyerShown {
+            strokes: k.strokes.clone(),
+            key_width: k.width(),
+            softness: k.soft(),
+            despill: k.despills(),
+            invert: k.invert,
+            keyer_output: k.shows(),
+        }),
     };
     EffectShown {
         kind: e.kind(),

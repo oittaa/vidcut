@@ -2603,6 +2603,7 @@ impl Tool {
                 EffectType::Vignette => "Vignette",
                 EffectType::Sharpen => "Sharpen",
                 EffectType::ColorSpaceTransform => "ColorSpaceTransform",
+                EffectType::Keyer => "Keyer",
             },
             Tool::Ellipse(_) => "Ellipse",
             Tool::Rectangle(_) => "Rectangle",
@@ -2872,6 +2873,7 @@ impl EffectType {
             EffectKind::Vignette(_) => EffectType::Vignette,
             EffectKind::Sharpen(_) => EffectType::Sharpen,
             EffectKind::ColorSpaceTransform(_) => EffectType::ColorSpaceTransform,
+            EffectKind::Keyer(_) => EffectType::Keyer,
         }
     }
 }

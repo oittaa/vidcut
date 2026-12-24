@@ -493,46 +493,13 @@ pub(crate) fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qual
         );
     });
     if !q.strokes.is_empty() {
-        let mut next = q.strokes.clone();
-        let mut changed = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Strokes");
-            let mut remove = None;
-            for (i, s) in next.iter_mut().enumerate() {
-                let sign = match s.add {
-                    true => "+",
-                    false => "-",
-                };
-                let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-                let swatch =
-                    Color32::from_rgb(byte(s.average[0]), byte(s.average[1]), byte(s.average[2]));
-                let fill = match s.enabled {
-                    true => swatch,
-                    false => swatch.gamma_multiply(0.35),
-                };
-                let btn = egui::Button::new(format!("{sign} {}", i + 1)).fill(fill);
-                if ui.add(btn).clicked() {
-                    s.enabled = !s.enabled;
-                    changed = true;
-                }
-                if ui
-                    .small_button("×")
-                    .on_hover_text("Remove Stroke")
-                    .clicked()
-                {
-                    remove = Some(i);
-                }
-            }
-            if let Some(i) = remove {
-                next.remove(i);
-                changed = true;
-            }
-            if ui.small_button("Clear").clicked() {
-                next.clear();
-                changed = true;
-            }
-        });
-        if changed {
+        let next = ui
+            .horizontal_wrapped(|ui| {
+                ui.label("Strokes");
+                crate::controls::strokes::stroke_list(ui, &q.strokes)
+            })
+            .inner;
+        if let Some(next) = next {
             changes.push(Change {
                 field: "qualifier_strokes",
                 value: ChangeValue::Strokes(next),

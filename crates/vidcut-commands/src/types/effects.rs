@@ -9,13 +9,13 @@ use vidcut_project::model::{
     Connect, CurvePoint, DynamicZoom, Ease, EffectMaskShape, FillMethod, FilterMethod, FindValues,
     FitCharacters, GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType,
     GrainComposite, GrainPreset, ImageColorSpace, ImageDepth, ImageEdges, ImageSampling,
-    ImageSource, InterpolationSpace, JoinStyle, MandelbrotGradient, MappingLevel, MappingType,
-    MaskChannel, MergeEdges, MergeOperator, NoiseColoring, NumberConnect, PaintMode, PathCenter,
-    PatternChannel, PivotType, PlasmaOperation, ProcessMode, ReferenceTime, RotationOrder,
-    ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel, TabStop,
-    TextLayout, TextModifier, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode, VignetteShape,
-    WindowMethod, ZoomBox,
+    ImageSource, InterpolationSpace, JoinStyle, KeyerOutput, MandelbrotGradient, MappingLevel,
+    MappingType, MaskChannel, MergeEdges, MergeOperator, NoiseColoring, NumberConnect, PaintMode,
+    PathCenter, PatternChannel, PivotType, PlasmaOperation, ProcessMode, QualifierStroke,
+    ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode,
+    Stabilizing, SubPixel, TabStop, TextLayout, TextModifier, TrackerMerge, TrackerOperation,
+    TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_project::patch::given;
 use vidcut_project::time::TimeSpec;
@@ -1044,7 +1044,8 @@ vidcut_project::patch_struct! {
         /// 0 to 1.
         opacity: f64,
         /// A Glow on the picture's negative, which gives the negative of the
-        /// result. On a mask node, the mask is the part outside its shape.
+        /// result. On a mask node, the mask is the part outside its shape. A
+        /// Keyer keeps the picked colors and clears the rest.
         invert: bool,
         /// Takes a Glow away where the picture shines, from 0 to 5.
         recovery: f64,
@@ -1078,7 +1079,7 @@ vidcut_project::patch_struct! {
         /// from 0 to 1.
         symmetry: f64,
         /// How soft a Film Grain is, or how soft the edge of a Vignette's shape
-        /// is, from 0 to 1.
+        /// or of a Keyer's matte is, from 0 to 1.
         softness: f64,
         /// Blurs the picture under a Film Grain, from 0 to 2.
         detail_loss: f64,
@@ -1194,6 +1195,16 @@ vidcut_project::patch_struct! {
         /// Whether a Color Space Transform uses the standard HDR conversion.
         /// Off, an OOTF of an HLG gamma is the HLG OOTF.
         hdr_standard_conversion: bool,
+        /// The colors that a Keyer picked in the viewer. `effects.pick` adds
+        /// one.
+        strokes: Vec<QualifierStroke>,
+        /// How far from the picked colors a Keyer's picture is fully clear,
+        /// from 0 to 1. At 1 it is clear up to gray.
+        key_width: f64,
+        /// How much of the screen's color cast a Keyer takes out, from 0 to 1.
+        despill: f64,
+        /// What a Keyer shows.
+        keyer_output: KeyerOutput,
     }
 
     /// A change to a `PathFollow`: each value given replaces its own.

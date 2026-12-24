@@ -3,20 +3,22 @@ use crate::controls::kept::landing;
 use crate::controls::number::Number;
 use crate::controls::picture::picture_change;
 use crate::controls::speed::SpeedDialog;
+use crate::controls::strokes;
 use eframe::egui;
 use eframe::egui::vec2;
 use std::time::Instant;
 use vidcut_commands::{
-    ClipRef, ClipSet, EditCommand, EffectChange, GeneratorSettings, HolderRef, KeyframesAdd,
-    KeyframesPick, KeyframesSet, OneOrMany, PictureChange, PictureCommand, Request, SpeedSet,
+    ClipRef, ClipSet, EditCommand, EffectChange, EffectsPick, GeneratorSettings, HolderRef,
+    KeyframesAdd, KeyframesPick, KeyframesSet, OneOrMany, PictureChange, PictureCommand, Request,
+    SpeedSet,
 };
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, KeyParam, Picture, PictureTool, Project,
-    Retime, Speed, Timed, TrackKind, cleared,
+    Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, KeyParam, Keyer, Picture, PictureTool,
+    Project, QualifierPickOp, Retime, Speed, Timed, TrackKind, cleared,
 };
 use vidcut_project::model::{CueId, SheetId};
 use vidcut_project::time::TimeSpec;
@@ -1424,6 +1426,19 @@ impl crate::panels::inspector::Inspector {
     }
 }
 
+fn effect_moved(was: &[Effect], now: &[Effect], (k, n): (usize, usize)) -> Option<usize> {
+    let e = was.get(n)?;
+    match now.len().cmp(&was.len()) {
+        std::cmp::Ordering::Greater if n >= k => Some(n + now.len() - was.len()),
+        std::cmp::Ordering::Less if n == k => None,
+        std::cmp::Ordering::Less if n > k => Some(n - 1),
+        std::cmp::Ordering::Equal if *e != now[n] && shuffled(was, now) => {
+            now.iter().position(|x| x == e)
+        }
+        _ => Some(n),
+    }
+}
+
 impl crate::panels::inspector::Inspector {
     pub(super) fn settle_tabs(&mut self, chosen: &[Chosen], sounds: &[Sound]) {
         self.settle_effects(chosen);
@@ -1446,12 +1461,54 @@ impl crate::panels::inspector::Inspector {
         }
     }
 
+    pub(super) fn keyer_op(
+        &self,
+        (clip, n): (Option<ClipId>, usize),
+        k: &Keyer,
+    ) -> Option<QualifierPickOp> {
+        match self.keyer_pick {
+            Some((id, at, op)) if Some(id) == clip && at == n => Some(op),
+            _ => k.strokes.is_empty().then_some(QualifierPickOp::Pick),
+        }
+    }
+
+    pub(crate) fn keyer_picks(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        picture: egui::Rect,
+        (clip, n, k): (ClipId, usize, &Keyer),
+    ) -> (bool, Option<Request>) {
+        let Some(op) = self.keyer_op((Some(clip), n), k) else {
+            self.keyer_drag = None;
+            return (false, None);
+        };
+        strokes::paint_strokes(ui, picture, &k.strokes);
+        let drawn = strokes::stroke_drawn(ui, resp, picture, &mut self.keyer_drag, op);
+        let send = drawn.map(|(places, used)| {
+            if op == QualifierPickOp::Pick {
+                self.keyer_pick = None;
+            }
+            Request::Picture(PictureCommand::EffectsPick(EffectsPick {
+                clip: ClipRef::Id(clip),
+                effect: n,
+                at: None,
+                place: None,
+                places,
+                op: used,
+            }))
+        });
+        (true, send)
+    }
+
     pub(super) fn settle_effects(&mut self, chosen: &[Chosen]) {
         let seen = self.effects_seen.take();
         let [c] = chosen else {
             self.effect_picked = None;
+            self.keyer_pick = None;
             return;
         };
+        self.keyer_pick.take_if(|(id, ..)| *id != c.id);
         let now = &c.stored.effects;
         let first = (!now.is_empty()).then_some(0);
         let was = match seen {
@@ -1468,6 +1525,8 @@ impl crate::panels::inspector::Inspector {
             self.effects_seen = Some((c.id, was));
             return;
         };
+        self.keyer_pick = (self.keyer_pick)
+            .and_then(|(id, n, op)| Some((id, effect_moved(&was, now, (k, n))?, op)));
         let picked = self.effect_picked.filter(|&p| p < was.len());
         match now.len().cmp(&was.len()) {
             std::cmp::Ordering::Greater => {
@@ -1475,20 +1534,13 @@ impl crate::panels::inspector::Inspector {
                 self.effect_picked = Some(k);
                 self.effect_shut = false;
             }
-            std::cmp::Ordering::Less => match picked {
-                Some(p) if p == k => {
-                    self.effect_picked = first;
-                    self.effect_shut = false;
-                }
-                Some(p) if p > k => self.effect_picked = Some(p - 1),
-                _ => {}
-            },
-            std::cmp::Ordering::Equal => {
-                if let Some(p) = picked
-                    && was[p] != now[p]
-                    && shuffled(&was, now)
-                {
-                    self.effect_picked = now.iter().position(|e| *e == was[p]);
+            std::cmp::Ordering::Less if picked == Some(k) => {
+                self.effect_picked = first;
+                self.effect_shut = false;
+            }
+            _ => {
+                if let Some(p) = picked {
+                    self.effect_picked = effect_moved(&was, now, (k, p));
                 }
             }
         }

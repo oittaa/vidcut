@@ -133,6 +133,20 @@ pub(super) fn to_public_json(a: &SoundAnswer, names: &TrackNames) -> Value {
                 })
                 .collect(),
         ),
+        SoundAnswer::LoudnessGet(a)
+        | SoundAnswer::LoudnessSet(a)
+        | SoundAnswer::LoudnessReset(a) => {
+            let mut v = serde_json::to_value(a).unwrap_or_default();
+            for (out, b) in v["buses"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .zip(&a.buses)
+            {
+                out["bus"] = json!(b.bus.map(|id| track_or_bus_name(id, names)));
+            }
+            v
+        }
         other => to_ipc_json(other),
     }
 }

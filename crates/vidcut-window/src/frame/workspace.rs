@@ -6233,7 +6233,12 @@ impl Workspace {
         use crate::panels::library::{LibraryAction, LibraryDrag};
         for act in actions {
             match act {
-                LibraryAction::Send(req) => self.send_request(*req),
+                LibraryAction::Send(req) => {
+                    if let Some(tool) = crate::controls::picture::Overlay::needed_by(&req) {
+                        self.viewer.show_tool(tool);
+                    }
+                    self.send_request(*req);
+                }
                 LibraryAction::SendAsking(req) => self.send_asking_request(sheet_id, *req),
                 LibraryAction::ToggleFavorite(key) => self.toggle_favorite_effect(&key),
                 LibraryAction::AddTitle(template) => self.add_title_template(ctx, &template),
@@ -11900,6 +11905,7 @@ impl Workspace {
             jobs: &self.snap.jobs,
             timeline_colors: self.timeline_colors(),
             zoom_tool: self.viewer.zoom_tool(),
+            effects_overlay: self.effects_overlay_clip(sheet_id),
             plugin_groups: &plugin_groups,
             selected_tracks: self.sound.selected_tracks(),
             picked_track: None,
@@ -11913,6 +11919,13 @@ impl Workspace {
             self.show_panel(sheet_id, vidcut_commands::GuiPanel::Inspector, ctx);
         }
         Ok(())
+    }
+
+    fn effects_overlay_clip(&self, sheet_id: &SheetId) -> Option<ClipId> {
+        let at = self.snap.player(PlayerId::Timeline).position;
+        let selected = self.snap.selection.clips();
+        self.viewer
+            .effects_overlay_clip(self.snap.project()?, sheet_id, selected.iter(), at)
     }
 
     pub(crate) fn inspector_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
@@ -11935,6 +11948,7 @@ impl Workspace {
                 jobs: &self.snap.jobs,
                 timeline_colors,
                 zoom_tool,
+                effects_overlay: self.effects_overlay_clip(sheet_id),
                 plugin_groups: &[],
                 selected_tracks: self.sound.selected_tracks(),
                 picked_track,
@@ -12016,6 +12030,7 @@ impl Workspace {
                     jobs: &self.snap.jobs,
                     timeline_colors,
                     zoom_tool,
+                    effects_overlay: self.effects_overlay_clip(sheet_id),
                     plugin_groups: &plugin_groups,
                     selected_tracks: &[],
                     picked_track: None,
