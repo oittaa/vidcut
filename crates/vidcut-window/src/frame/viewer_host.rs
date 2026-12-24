@@ -85,7 +85,8 @@ impl Workspace {
         let picture = self.viewer_content(sheet_id, ui, idle);
         if self.snap.viewer == ViewerMode::Timeline
             && let Some(picture) = picture
-            && let Some(count) = self.sound.voiceover_count()
+            && let Some(count) =
+                (self.snap.voiceover).and_then(|v| v.count(std::time::Instant::now()))
         {
             paint_count(&ui.painter_at(picture), picture, count);
         }

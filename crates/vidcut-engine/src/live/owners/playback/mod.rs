@@ -10,7 +10,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use vidcut_base::Result;
-use vidcut_bridge::{Capture, JobId, PlayerId, PlayerSnap};
+use vidcut_bridge::{Capture, JobId, PlayerId, PlayerSnap, VoiceoverPhase};
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render_cache::Index;
 use vidcut_project::Project;
@@ -42,6 +42,7 @@ pub(in crate::live) struct PlaybackSnapshot {
     pub(in crate::live) playback_post_roll: bool,
     pub(in crate::live) loudness: LoudnessMeters,
     pub(in crate::live) looping: bool,
+    pub(in crate::live) voiceover: Option<VoiceoverPhase>,
     pub(in crate::live) fast_review: bool,
     pub(in crate::live) preview_error: Option<String>,
 }
@@ -64,6 +65,7 @@ pub(in crate::live) struct PlaybackOwner {
     render: Option<render_cache::Background>,
     drops: drops::Drops,
     voiceover: Option<Voiceover>,
+    voiceover_phase: Option<VoiceoverPhase>,
 }
 
 struct Voiceover {
@@ -99,6 +101,7 @@ impl PlaybackOwner {
             render: Some(render_cache::Background::new(prefs, caches)),
             drops: drops::Drops::default(),
             voiceover: None,
+            voiceover_phase: None,
         }
     }
 
@@ -121,6 +124,7 @@ impl PlaybackOwner {
             render: None,
             drops: drops::Drops::default(),
             voiceover: None,
+            voiceover_phase: None,
         }
     }
 
@@ -407,6 +411,20 @@ impl PlaybackOwner {
         (self.voiceover.as_ref()).is_some_and(|v| v.job == Some(id) && v.control.waits())
     }
 
+    pub(in crate::live) fn sync_voiceover(&mut self) -> (bool, bool) {
+        let phase = self.voiceover.as_ref().map(|v| v.control.phase());
+        let changed = phase != self.voiceover_phase;
+        self.voiceover_phase = phase;
+        let waits = phase.is_some_and(|p| p != VoiceoverPhase::Records);
+        (waits, changed)
+    }
+
+    pub(in crate::live) fn ready_voiceover(&mut self) {
+        if let (Some(v), Some(player)) = (&self.voiceover, &mut self.player) {
+            player.pause_at(v.at);
+        }
+    }
+
     pub(in crate::live) fn start_voiceover(&mut self) {
         let Some(v) = &self.voiceover else {
             return;
@@ -441,7 +459,7 @@ impl PlaybackOwner {
         if let Some(v) = self.voiceover.take_if(|v| v.job == Some(id))
             && let Some(player) = &mut self.player
         {
-            player.recorded(v.at);
+            player.pause_at(v.at);
         }
     }
 
@@ -902,6 +920,7 @@ impl PlaybackOwner {
             loudness: (self.player.as_ref())
                 .map_or_else(Default::default, |p| p.loudness().clone()),
             looping: self.looping,
+            voiceover: self.voiceover_phase,
             fast_review: self.fast_review,
             preview_error: self.preview_error.clone(),
         }

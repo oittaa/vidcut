@@ -15,7 +15,7 @@ use super::{CreatedProject, JobOutcome, JobWork, WindowWork};
 use crate::env::{AvEnv, Handed};
 use crate::live::helpers::{cancelled, job_notes, need_part};
 use crate::live::{FailedJob, JobUpdate, LocalPieces, Msg, WipeRequest};
-use crate::voiceover::Start;
+use crate::voiceover::{Cue, Start};
 
 pub(in crate::live) fn drop_sync_sound(sound: Box<dyn vidcut_bridge::SyncSound>) {
     let _ =
@@ -291,17 +291,18 @@ fn run_work(
             plays,
         } => {
             let _guard = vidcut_media::cancel::Guard::set(cancel);
-            let listens = |at| match (plays, &control) {
-                (false, Some(control)) => control.start(Start::At(at)),
-                _ => {
+            let cue = |cue| {
+                if plays {
                     let _ = tx.send(Msg::JobUpdate {
                         id,
-                        update: Box::new(JobUpdate::Listening),
+                        update: Box::new(JobUpdate::Voiceover(cue)),
                     });
+                } else if let (Cue::Starts(at), Some(control)) = (cue, &control) {
+                    control.start(Start::At(at));
                 }
             };
             JobOutcome::Need(pieces.record("export", || {
-                let res = crate::voiceover::record(&take, control.as_deref(), &listens);
+                let res = crate::voiceover::record(&take, control.as_deref(), &cue);
                 Ok(crate::env::NeedValue::Voiceover {
                     step: take.step,
                     res,

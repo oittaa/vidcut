@@ -484,13 +484,16 @@ impl Live {
                         self.dirty = true;
                     }
                 }
-                JobUpdate::Listening => {
+                JobUpdate::Voiceover(cue) => {
                     if self.playback.voiceover_waits(id) {
                         self.set_viewer(vidcut_commands::ViewerMode::Timeline);
                         if self.playback.timeline_due() {
                             self.refresh_timeline(None);
                         }
-                        self.playback.start_voiceover();
+                        match cue {
+                            crate::voiceover::Cue::Heard => self.playback.ready_voiceover(),
+                            crate::voiceover::Cue::Starts(_) => self.playback.start_voiceover(),
+                        }
                     }
                 }
                 JobUpdate::RenderCache { dir, step } => {
@@ -589,6 +592,13 @@ impl Live {
             self.dirty = true;
             soonest(now + d.max(Duration::from_millis(2)));
         } else if playing {
+            soonest(now + Duration::from_millis(10));
+        }
+        let (waits, phase_changed) = self.playback.sync_voiceover();
+        if phase_changed {
+            self.dirty = true;
+        }
+        if waits {
             soonest(now + Duration::from_millis(10));
         }
         let audio = self.playback.audio_notice();
@@ -768,6 +778,7 @@ impl Live {
             loudness: playback.loudness,
             loudness_absolute: settings.loudness_absolute,
             looping: playback.looping,
+            voiceover: playback.voiceover,
             fast_review: playback.fast_review,
             video_only: workspace.video_only,
             audio_only: workspace.audio_only,
