@@ -214,9 +214,10 @@ The Audio page follows the Fairlight page of the manual.
   - LCR, LRC, LRCS, LCRS and Quad buses get Mono, Stereo, 5.1, LCR and Quad tracks as follows:
     - A C goes to the C of the bus at 0 dB. A bus without a C gets it at −3 dB on L and on R.
     - Ls and Rs go at 0 dB to L and R of a bus without surrounds, and to Ls and Rs of Quad.
-    - Ls and Rs both go to S of LRCS and LCRS, at 0 dB. vidcut puts them on L and R ([todo](../todo/audio-page.md)).
+    - Ls and Rs both go to S of LRCS and LCRS, at 0 dB.
     - These buses get no LFE. LCR and LRC give the same gains, and LRCS and LCRS give the same gains.
     - With a pan, S holds Ls at the left gain and Rs at the right gain.
+    - vidcut: the surrounds and the sides of a 7.1 track go to L and R, not to S ([todo](../todo/audio-page.md)).
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB.
   - A 5.1 or a 7.1 clip on an Adaptive track fills the track in the order of the clip (§6). The bus takes the channels by the rule of channel k above.
     - A 5.1 bus gets them on L, R, C and LFE.
