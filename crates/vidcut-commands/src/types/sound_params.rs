@@ -8,7 +8,7 @@ use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 use crate::OneOrMany;
 use crate::defaults::yes;
-use crate::types::{TrackOrBusRef, TrackOrVcaRef};
+use crate::types::{TrackOrBusRef, TrackOrVcaRef, TrackRef};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
@@ -400,4 +400,36 @@ impl VcaSet {
             automation_armed: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct VoiceoverRecord {
+    /// The audio track (`A2`). The next new track is made. Left out: the
+    /// unlocked audio track with the name VO, else a new track with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<TrackRef>,
+    /// Where the recording starts. Left out, the playhead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<TimeSpec>,
+    /// The id of the input (`voiceover.devices`). Left out, the system's
+    /// default input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// The length after which the recording stops by itself. Left out, it
+    /// runs until it is stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<TimeSpec>,
+    /// Record the first two channels of the input, not only the first one.
+    /// An input with one channel gives one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stereo: bool,
+    /// The name of the file, without its ending. Left out, `Voiceover`. A
+    /// name that is taken gets a number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The folder of the file. Left out, `voiceovers` in the project's
+    /// folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<std::path::PathBuf>,
 }

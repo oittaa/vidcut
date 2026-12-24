@@ -109,6 +109,11 @@ pub(in crate::live) enum JobWork {
         prefs: Arc<vidcut_settings::preferences::Preferences>,
         caches: Arc<crate::caches::EngineCaches>,
     },
+    Voiceover {
+        take: Box<vidcut_edit::editor::VoiceoverTake>,
+        control: Option<Arc<crate::voiceover::Control>>,
+        plays: bool,
+    },
     EditNeed {
         need: Box<vidcut_edit::editor::Need>,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
@@ -396,6 +401,7 @@ impl JobWork {
             | Self::GalleryExport { .. }
             | Self::CacheRender { .. }
             | Self::WriteScreenshot { .. }
+            | Self::Voiceover { .. }
             | Self::RenderCache(_) => "export",
             Self::MaskRetrack { .. } | Self::Masks { .. } | Self::Ducking { .. } => "analysis",
             Self::Need { need, .. } | Self::EditNeed { need, .. } => {

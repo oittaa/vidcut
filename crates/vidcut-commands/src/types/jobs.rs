@@ -122,6 +122,7 @@ pub enum JobKind {
     Stabilize,
     Lens,
     Reframe,
+    Voiceover,
     Analyze,
     Measure,
     EditNeed,
@@ -175,6 +176,11 @@ impl JobKind {
                 queue: JobQueue::Main {
                     export_priority: false,
                 },
+                listed: true,
+                cancellable: true,
+            },
+            Self::Voiceover => JobRules {
+                queue: JobQueue::Immediate,
                 listed: true,
                 cancellable: true,
             },
@@ -245,6 +251,7 @@ impl JobKind {
             Self::Stabilize => "stabilize",
             Self::Lens => "lens",
             Self::Reframe => "reframe",
+            Self::Voiceover => "voiceover",
             Self::Analyze => "analyze",
             Self::Measure => "measure",
             Self::EditNeed => "edit_need",

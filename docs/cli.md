@@ -187,6 +187,8 @@ The schema describes the parameters, not the results. This list gives the result
     - `fps`, only while the job encodes.
 - `proxy generate`: `proxies[]`: `media`, `path`, `made_with` (how it was decoded and encoded), `copies`.
 - `titles add`: `clip` and `track` (where the title went).
+- `voiceover devices`: a list of `id`, `name` and `default`.
+- `voiceover record`: `track`, `clip`, `media`, `path` (the file) and `warnings` (as when the input was disconnected). `--dry-run` gives only the `track`.
 - `generators add`: `clip` and `track` (where the generator went).
 - `looks list`:
   - `looks[]`:

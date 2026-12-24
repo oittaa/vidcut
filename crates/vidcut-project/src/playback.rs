@@ -63,7 +63,7 @@ impl StripMeter {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct OutputDevice {
+pub struct SoundDevice {
     pub id: String,
     pub name: String,
     pub default: bool,

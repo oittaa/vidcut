@@ -884,6 +884,18 @@
     - While it measures, the window shows Measuring. Cancel stops the measurement, and nothing changes.
     - A short message tells how many clips stopped at the volume limit or at the peak limit.
   - The defaults, the range and the measured part of a clip are in D80.
+- **Voiceover** (pp. 670–672, 1107–1108):
+  - It records an audio input onto an audio track, from the playhead. The timeline plays during the recording.
+  - After the recording, the playhead goes back to the start of it.
+  - A new take overwrites the old take on the timeline. The old take stays in the Media Pool.
+  - It records one channel. Stereo records two channels.
+  - Without a chosen track, the recording goes on a new audio track with the name VO (p. 670). vidcut: the next take goes on the same track.
+  - vidcut: `voiceover.record` records, `voiceover.stop` stops, and `voiceover.devices` lists the inputs. A `duration` stops the recording by itself.
+  - vidcut: a pause or a move of the playhead also stops the recording. At the end of the timeline, the playback stops and the recording goes on.
+  - vidcut: a cancel of the job deletes the recording.
+  - vidcut: the file is a WAV file with 32-bit float samples, at the rate of the input. It goes to `voiceovers` in the project's folder.
+  - vidcut: the file starts with the sound that the input took when the first frame was heard. The delay that the input and the output report is thus removed.
+  - vidcut: one undo step removes the clip, the media item and a track made for them. The file stays.
 
 ## Decisions
 

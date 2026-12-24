@@ -33,8 +33,8 @@ A part can use only the parts in its last column. "Data" is the data model, and 
 | AI | `vidcut-ai` | It runs and downloads AI models, and uses speech services | system, data, media, speech library |
 | Drawing | `vidcut-draw` | It draws layers, titles and grades on the graphics card | system, data, plan, media |
 | Renderer | `vidcut-render` | The completed picture and sound of a moment, thumbnails and scopes | system, data, plan, media, audio plugins, AI, drawing |
-| Player | `vidcut-play` | It plays the picture and sound of the renderer at the correct time | system, data, plan, media, renderer |
-| Export | `vidcut-export` | It makes videos, sound, stills, proxies and rendered video | system, data, plan, media, renderer |
+| Player | `vidcut-play` | It plays the picture and sound of the renderer at the correct time, and hears an audio input | system, data, plan, media, renderer |
+| Export | `vidcut-export` | It makes videos, sound, stills, proxies and rendered video, and the file of a voice-over | system, data, plan, media, renderer |
 | Analysis | `vidcut-analysis` | Masks, tracking, stabilization, loudness, waveforms, transcripts and voices | system, data, plan, media, AI, renderer |
 | Bridge | `vidcut-bridge` | All that the window sees of the engine | data, settings, commands |
 | Engine | `vidcut-engine` | The app in operation: it runs commands and jobs, and connects the parts | system, data, settings, commands, plan, editor, interop, storage, media, audio plugins, AI, renderer, player, export, analysis, bridge |

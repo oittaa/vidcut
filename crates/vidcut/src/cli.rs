@@ -138,6 +138,7 @@ const POSITIONAL: &[(&str, &[&str])] = &[
     ("speakers.set", &["person"]),
     ("speakers.join", &["person"]),
     ("speakers.match", &["media"]),
+    ("voiceover.record", &["track"]),
     ("voices.rename", &["voice", "name"]),
     ("voices.remove", &["voice"]),
     ("subtitles.import", &["path"]),
@@ -581,6 +582,10 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "speakers",
         "Who speaks: names, colors, voice matching, joined speakers, words reassigned, reset",
+    ),
+    (
+        "voiceover",
+        "Record a voice-over from an audio input onto the timeline",
     ),
     (
         "voices",

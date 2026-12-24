@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use vidcut_project::playback::OutputDevice;
+use vidcut_project::playback::SoundDevice;
 
 use super::clock::Heard;
 use super::ring::Ring;
@@ -67,17 +67,25 @@ pub enum PlaysOn {
     Missing(String),
 }
 
-pub fn output_devices() -> Result<Vec<OutputDevice>> {
-    use cpal::traits::{DeviceTrait, HostTrait};
+pub fn output_devices() -> Result<Vec<SoundDevice>> {
+    use cpal::traits::HostTrait;
     let host = cpal::default_host();
-    let default = host.default_output_device().and_then(|d| d.id().ok());
     let devices = host
         .output_devices()
         .map_err(|e| Error::Invalid(format!("listing audio devices: {e}")))?;
+    Ok(listed(devices, host.default_output_device()))
+}
+
+pub(super) fn listed(
+    devices: impl Iterator<Item = cpal::Device>,
+    default: Option<cpal::Device>,
+) -> Vec<SoundDevice> {
+    use cpal::traits::DeviceTrait;
+    let default = default.and_then(|d| d.id().ok());
     let (mut listed, mut details) = (Vec::new(), Vec::new());
     for d in devices {
         let Ok(id) = d.id() else { continue };
-        listed.push(OutputDevice {
+        listed.push(SoundDevice {
             default: default.as_ref() == Some(&id),
             id: id.to_string(),
             name: d.to_string(),
@@ -89,12 +97,12 @@ pub fn output_devices() -> Result<Vec<OutputDevice>> {
         );
     }
     without_numbered_cards(&mut listed, &mut details);
-    one_for_each_output(&mut listed, &mut details);
+    one_for_each_device(&mut listed, &mut details);
     distinct_names(&mut listed, &details);
-    Ok(listed)
+    listed
 }
 
-fn one_for_each_output(devices: &mut Vec<OutputDevice>, details: &mut Vec<Option<String>>) {
+fn one_for_each_device(devices: &mut Vec<SoundDevice>, details: &mut Vec<Option<String>>) {
     fn plugin(id: &str) -> Option<&str> {
         id.strip_prefix("alsa:")
             .map(|rest| rest.split(':').next().unwrap_or(rest))
@@ -130,7 +138,7 @@ fn one_for_each_output(devices: &mut Vec<OutputDevice>, details: &mut Vec<Option
     details.retain(|_| *kept.next().expect("one for each"));
 }
 
-fn without_numbered_cards(devices: &mut Vec<OutputDevice>, details: &mut Vec<Option<String>>) {
+fn without_numbered_cards(devices: &mut Vec<SoundDevice>, details: &mut Vec<Option<String>>) {
     let numbered = |id: &str| {
         id.split("CARD=")
             .nth(1)
@@ -154,10 +162,9 @@ fn without_numbered_cards(devices: &mut Vec<OutputDevice>, details: &mut Vec<Opt
     details.retain(|_| *kept.next().expect("one for each"));
 }
 
-fn distinct_names(devices: &mut [OutputDevice], details: &[Option<String>]) {
-    let repeats = |devices: &[OutputDevice], name: &str| {
-        devices.iter().filter(|d| d.name == name).count() > 1
-    };
+fn distinct_names(devices: &mut [SoundDevice], details: &[Option<String>]) {
+    let repeats =
+        |devices: &[SoundDevice], name: &str| devices.iter().filter(|d| d.name == name).count() > 1;
     let repeated: Vec<bool> = devices.iter().map(|d| repeats(devices, &d.name)).collect();
     for ((d, detail), repeated) in devices.iter_mut().zip(details).zip(repeated) {
         if let Some(detail) = detail.as_deref().filter(|_| repeated) {
@@ -732,7 +739,7 @@ mod tests {
 
     #[test]
     fn one_entry_is_listed_for_each_output() {
-        let device = |id: &str| OutputDevice {
+        let device = |id: &str| SoundDevice {
             id: id.into(),
             name: id.into(),
             default: false,
@@ -753,9 +760,9 @@ mod tests {
             "alsa:plughw:CARD=Raw,DEV=0",
             "wasapi:a",
         ];
-        let mut devices: Vec<OutputDevice> = ids.iter().map(|id| device(id)).collect();
+        let mut devices: Vec<SoundDevice> = ids.iter().map(|id| device(id)).collect();
         let mut details = vec![None; ids.len()];
-        one_for_each_output(&mut devices, &mut details);
+        one_for_each_device(&mut devices, &mut details);
         let kept: Vec<&str> = devices.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(
             kept,
@@ -773,7 +780,7 @@ mod tests {
 
     #[test]
     fn a_card_listed_by_its_number_goes_where_its_named_twin_is() {
-        let device = |id: &str, name: &str| OutputDevice {
+        let device = |id: &str, name: &str| SoundDevice {
             id: id.into(),
             name: name.into(),
             default: false,
@@ -796,7 +803,7 @@ mod tests {
 
     #[test]
     fn repeated_device_names_are_told_apart() {
-        let device = |id: &str, name: &str| OutputDevice {
+        let device = |id: &str, name: &str| SoundDevice {
             id: id.into(),
             name: name.into(),
             default: false,

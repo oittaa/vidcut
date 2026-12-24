@@ -1,5 +1,6 @@
 mod audio;
 mod clock;
+mod input;
 mod output;
 mod plan;
 mod ring;
@@ -17,6 +18,7 @@ use vidcut_project::playback::{Levels, LoudnessMeter, StripMeter, SubtitleView};
 
 use vidcut_plan::render::{RenderPlan, Sound};
 
+pub use input::{Block, Heard as FromInput, Input, input_devices};
 pub(crate) use output::AudioSource;
 pub use output::{
     AudioOutput, CpalOutput, ManualOutput, PacedOutput, PlaysOn, output_device, output_devices,
@@ -715,6 +717,36 @@ impl Shared {
     }
 }
 
+pub struct PlayClock {
+    shared: Arc<Shared>,
+    epoch: u64,
+    from: i64,
+}
+
+impl PlayClock {
+    pub fn began(&self) -> Option<Instant> {
+        let rate = f64::from(self.shared.format.0);
+        let markers = self.shared.markers.of(self.epoch);
+        markers.iter().filter(|m| m.speed == 1.0).find_map(|m| {
+            let heard = self.shared.heard.instant_of(m.counter)?;
+            let played = (m.sample - self.from).max(0) as f64 / rate;
+            heard.checked_sub(Duration::from_secs_f64(played))
+        })
+    }
+
+    pub fn left(&self) -> bool {
+        let mut ctl = self.shared.control();
+        self.shared.position(&mut ctl, Instant::now());
+        if ctl.closed || ctl.epoch != self.epoch {
+            return true;
+        }
+        match ctl.mode {
+            Mode::Playing { .. } => false,
+            Mode::Paused { at } => at < ctl.plan.last(),
+        }
+    }
+}
+
 pub struct Player {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
@@ -1038,6 +1070,20 @@ impl Player {
             ctl.motion = 0.0;
             ctl.followed = false;
         });
+    }
+
+    pub fn record_from(&self, frame: i64) -> PlayClock {
+        self.set_loop(None);
+        self.set_bounds(None);
+        self.pause();
+        self.seek_quietly(frame);
+        self.play(1.0);
+        let ctl = self.shared.control();
+        PlayClock {
+            shared: self.shared.clone(),
+            epoch: ctl.epoch,
+            from: ctl.plan.sample(frame),
+        }
     }
 
     fn preview<T>(&self, set: impl FnOnce(&mut Previews) -> T) {

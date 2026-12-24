@@ -89,7 +89,7 @@ pub(in crate::live) fn need_part(need: &vidcut_edit::editor::Need) -> &'static s
         | Need::KnownVoices
         | Need::SaveKnownVoice { .. }
         | Need::PowerGrades => "storage",
-        Need::GenerateProxy { .. } => "export",
+        Need::GenerateProxy { .. } | Need::Voiceover(_) => "export",
     }
 }
 
@@ -356,7 +356,7 @@ pub(crate) fn render_cache(
     owners::playback::render_cache::render_all(project, prefs, upscale, cancel, dry_run)
 }
 
-pub(super) fn cancelled() -> Error {
+pub(crate) fn cancelled() -> Error {
     Error::new(vidcut_base::ErrorCode::Cancelled, "cancelled")
 }
 

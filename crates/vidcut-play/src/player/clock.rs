@@ -71,6 +71,18 @@ impl Heard {
         None
     }
 
+    pub(crate) fn instant_of(&self, counter: u64) -> Option<Instant> {
+        let latest = self.latest.load(Ordering::Acquire);
+        let oldest = latest.saturating_sub(SLOTS as u64 - 2).max(1);
+        (oldest..=latest)
+            .filter_map(|number| self.read(number))
+            .find(|(from, len, _)| (*from..from + len).contains(&counter))
+            .map(|(from, _, at)| {
+                let after = ((counter - from) as f64 * 1e9 / self.rate) as u64;
+                self.base + std::time::Duration::from_nanos(at + after)
+            })
+    }
+
     fn read(&self, number: u64) -> Option<(u64, u64, u64)> {
         let slot = &self.slots[number as usize % SLOTS];
         for _ in 0..8 {
@@ -116,6 +128,15 @@ impl Markers {
         while markers.len() > 256 {
             markers.pop_front();
         }
+    }
+
+    pub(crate) fn of(&self, epoch: u64) -> Vec<Marker> {
+        let markers = self.lock();
+        markers
+            .iter()
+            .filter(|m| m.epoch == epoch)
+            .copied()
+            .collect()
     }
 
     pub(crate) fn sample_at(&self, counter: u64, epoch: u64) -> Option<f64> {

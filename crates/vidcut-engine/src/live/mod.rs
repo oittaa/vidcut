@@ -3,7 +3,7 @@ mod dispatch;
 pub(crate) mod draw;
 mod export;
 mod handle;
-mod helpers;
+pub(crate) mod helpers;
 mod owners;
 mod playback;
 mod render_work;
@@ -287,6 +287,7 @@ impl Live {
     }
 
     pub(super) fn shutdown(&mut self) {
+        self.playback.stop_voiceover();
         if let Some(id) = self.playback.render_stop() {
             self.jobs.cancel_unlisted(id);
         }
@@ -477,6 +478,13 @@ impl Live {
                     if self.jobs.record_note(id, note) {
                         self.dirty = true;
                     }
+                }
+                JobUpdate::Listening => {
+                    self.set_viewer(vidcut_commands::ViewerMode::Timeline);
+                    if self.playback.timeline_due() {
+                        self.refresh_timeline(None);
+                    }
+                    self.playback.voiceover_listens();
                 }
                 JobUpdate::RenderCache { dir, step } => {
                     let recount = self.playback.render_progress(id, &dir, step);
@@ -798,6 +806,7 @@ impl Live {
     }
 
     pub(super) fn close_project(&mut self) {
+        self.playback.stop_voiceover();
         let saved = self.project.close();
         self.saved(saved);
     }

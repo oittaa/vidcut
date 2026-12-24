@@ -33,6 +33,7 @@ use vidcut_project::voices::{KnownVoice, Library as VoiceLibrary, Signature, Voi
 
 use super::ProjectChange;
 use super::masks::TrackNeed;
+use super::voiceover::{RecordedVoiceover, VoiceoverTake};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProbedMedia {
@@ -148,6 +149,7 @@ pub enum NeedKey {
         bool,
     ),
     GenerateProxy(usize, MediaId),
+    Voiceover(usize),
     Other,
 }
 
@@ -439,6 +441,7 @@ pub enum Need {
         dir: PathBuf,
         dry_run: bool,
     },
+    Voiceover(VoiceoverTake),
 }
 
 impl Need {
@@ -636,6 +639,7 @@ impl Need {
                 *dry_run,
             ),
             Self::GenerateProxy { step, media, .. } => NeedKey::GenerateProxy(*step, media.id),
+            Self::Voiceover(take) => NeedKey::Voiceover(take.step),
             _ => NeedKey::Other,
         }
     }
@@ -671,6 +675,7 @@ impl Need {
                 | Self::SubjectMasks { .. }
                 | Self::SubjectTracks { .. }
                 | Self::GenerateProxy { dry_run: false, .. }
+                | Self::Voiceover(_)
         )
     }
 
@@ -685,7 +690,8 @@ impl Need {
             | Self::LensDistortion { .. }
             | Self::WindowFlow { .. }
             | Self::SubjectTracks { .. }
-            | Self::GenerateProxy { dry_run: false, .. } => true,
+            | Self::GenerateProxy { dry_run: false, .. }
+            | Self::Voiceover(_) => true,
             Self::VoiceSignatures { download, .. } => *download,
             _ => false,
         }
@@ -976,9 +982,17 @@ pub struct KnownValues {
     pub is_dir: HashMap<PathBuf, bool>,
     pub powergrades: Option<Result<PowerGrades>>,
     pub generated_proxies: Vec<KnownGeneratedProxy>,
+    pub voiceovers: Vec<(usize, Result<RecordedVoiceover>)>,
 }
 
 impl KnownValues {
+    pub fn voiceover(&self, step: usize) -> Option<&Result<RecordedVoiceover>> {
+        self.voiceovers
+            .iter()
+            .find(|(of, _)| *of == step)
+            .map(|(_, r)| r)
+    }
+
     pub fn transcript(
         &self,
         step: usize,
@@ -2241,6 +2255,10 @@ impl CalcCtx<'_> {
             dir: dir.to_path_buf(),
             dry_run,
         })))
+    }
+
+    pub fn voiceover<T>(&self, take: VoiceoverTake) -> Ask<T> {
+        Err(Missing::Need(Box::new(Need::Voiceover(take))))
     }
 
     pub fn remove_proxy(&mut self, dir: &Path, file: &str) {

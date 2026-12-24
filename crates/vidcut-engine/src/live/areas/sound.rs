@@ -163,6 +163,15 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 live.loudness_response(vidcut_commands::SoundAnswer::LoudnessReset)
             ))
         }
+        Request::Sound(SoundCommand::VoiceoverStop {}) => {
+            Step::Now(match live.playback.stop_voiceover() {
+                true => Ok(Response {
+                    result: Answer::Sound(SoundAnswer::VoiceoverStop),
+                    ..Response::default()
+                }),
+                false => Err(Error::invalid("no voice-over is being recorded")),
+            })
+        }
         request => live.default_step(
             Envelope {
                 request,
@@ -289,6 +298,14 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
                         path,
                     },
                 )),
+                ..Response::default()
+            }
+        }
+        Request::Sound(SoundCommand::VoiceoverDevices {}) => {
+            let devices =
+                vidcut_play::player::input_devices().map_err(|e| Error::media(e.to_string()))?;
+            Response {
+                result: Answer::Sound(SoundAnswer::VoiceoverDevices(devices)),
                 ..Response::default()
             }
         }

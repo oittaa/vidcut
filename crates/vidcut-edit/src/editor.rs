@@ -18,6 +18,7 @@ mod speech;
 mod state;
 pub(crate) mod subtitles;
 pub(crate) mod timeline;
+mod voiceover;
 pub(crate) mod window;
 
 #[doc(hidden)]
@@ -55,11 +56,13 @@ pub use speech::sound_plan;
 pub use state::Editor;
 #[doc(hidden)]
 pub use vidcut_commands::history::Labels;
+#[doc(hidden)]
 pub use vidcut_commands::history::{
     Added, Chain, Entries, Entry, EntryCache, HISTORY_ENTRIES_BYTES, History, HistoryMeta,
     HistoryStore, Moved, ProjectChange,
 };
 pub(crate) use vidcut_commands::history::{climb, climb_with_pg, over, same_content, shift};
+pub use voiceover::{RecordedVoiceover, VoiceoverTake};
 
 #[cfg(test)]
 mod tests;
