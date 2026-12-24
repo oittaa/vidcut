@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
@@ -6,8 +8,8 @@ use vidcut_project::conform::Retimed;
 use vidcut_project::lookup;
 use vidcut_project::lookup::timelines::find;
 use vidcut_project::model::{
-    BusOrTrack, ClipId, CompoundTarget, Marks, Played, Project, RenderRange, Settings, TimelineId,
-    TimelineRef, TimelineSettings, Track, TrackKind,
+    BusOrTrack, ClipId, CompoundTarget, Grade, Marks, Played, Project, RenderRange, Settings,
+    Sheet, TimelineId, TimelineRef, TimelineSettings, Track, TrackKind,
 };
 use vidcut_project::time::Rational;
 
@@ -359,8 +361,29 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
     if let Some(m) = t.monitor.as_mut() {
         remap(m);
     }
-    let mut clips = std::collections::HashMap::new();
-    let mut tracks = std::mem::take(&mut t.sheet.tracks).into_vec();
+    let clips = fresh_sheet_ids(p, &mut t.sheet, t.grade.as_mut());
+    if let vidcut_project::model::ClipFilter::Selected { clips: picked } = &mut t.clip_filter {
+        for id in picked {
+            if let Some(&new) = clips.get(id) {
+                *id = new;
+            }
+        }
+    }
+    for s in t.subtitles.iter_mut() {
+        s.id = p.alloc_subtitle_track_id();
+        for q in &mut s.cues {
+            q.id = p.alloc_cue_id();
+        }
+    }
+}
+
+pub(crate) fn fresh_sheet_ids(
+    p: &mut Project,
+    sheet: &mut Sheet,
+    grade: Option<&mut Grade>,
+) -> HashMap<ClipId, ClipId> {
+    let mut clips = HashMap::new();
+    let mut tracks = std::mem::take(&mut sheet.tracks).into_vec();
     for c in tracks.iter_mut().flat_map(Track::every_clip_mut) {
         let id = p.alloc_clip_id();
         clips.insert(std::mem::replace(&mut c.id, id), id);
@@ -369,16 +392,13 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
             m.id = p.alloc_marker_id();
         }
     }
-    t.sheet.tracks = tracks.into();
+    sheet.tracks = tracks.into();
     let renamed = |id: &mut ClipId| {
         if let Some(&new) = clips.get(id) {
             *id = new;
         }
     };
-    if let vidcut_project::model::ClipFilter::Selected { clips: picked } = &mut t.clip_filter {
-        picked.iter_mut().for_each(renamed);
-    }
-    for track in t.sheet.tracks.heads_mut() {
+    for track in sheet.tracks.heads_mut() {
         track.transitions.change(|list| {
             for x in list {
                 x.id = p.alloc_transition_id();
@@ -386,16 +406,11 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
             }
         });
     }
-    super::motion::remap_follows_in_tracks(&mut t.sheet.tracks, t.grade.as_mut(), &clips);
-    for m in &mut t.sheet.markers {
+    super::motion::remap_follows_in_tracks(&mut sheet.tracks, grade, &clips);
+    for m in &mut sheet.markers {
         m.id = p.alloc_marker_id();
     }
-    for s in t.subtitles.iter_mut() {
-        s.id = p.alloc_subtitle_track_id();
-        for q in &mut s.cues {
-            q.id = p.alloc_cue_id();
-        }
-    }
+    clips
 }
 
 pub fn delete(p: &mut Project, timelines: &[TimelineRef]) -> Result<Vec<TimelineId>> {

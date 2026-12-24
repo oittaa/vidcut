@@ -193,9 +193,9 @@ pub(crate) fn pool_range(
     let mut copy = p.clone();
     let nested = nest_range(&mut copy, sheet_id, span, name, bin, start_tc)?;
     let mut made = copy.compounds.pop().expect("a nest keeps a copy");
-    p.next_id.track = copy.next_id.track;
-    let id = p.alloc_compound_id();
-    made.id = id;
+    let id = made.id;
+    p.next_id = copy.next_id;
+    super::timelines::fresh_sheet_ids(p, &mut made.sheet, None);
     p.compounds.push(made);
     Ok((id, nested.warnings))
 }
@@ -1095,6 +1095,7 @@ pub(crate) fn restore_copied(
         }
         let new_id = p.alloc_compound_id();
         let mut copy = k.clone().read(|| p.alloc_track_id())?;
+        super::timelines::fresh_sheet_ids(p, &mut copy.sheet, None);
         copy.id = new_id;
         copy.removed = true;
         copy.bin.clear();
