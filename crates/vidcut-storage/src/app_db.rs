@@ -18,12 +18,12 @@ use vidcut_settings::window::{MixerOptions, PoolOptions, SavedFolders, WindowPla
 
 pub(crate) const FILE_NAME: &str = "app.db";
 const APP_ID: i32 = 0x5643_4150;
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 1;
 const RECENT_LIMIT: usize = 10;
 
 const SCHEMA: &str = "\
 PRAGMA application_id = 1447248208;
-PRAGMA user_version = 2;
+PRAGMA user_version = 1;
 CREATE TABLE registers (
     slot INTEGER PRIMARY KEY CHECK (slot BETWEEN 1 AND 5),
     body BLOB NOT NULL
