@@ -19,10 +19,13 @@ use vidcut_project::sound_sets::SoundFadeSet;
 use vidcut_project::time::TimeSpec;
 
 use super::edit_points::{
-    WHEEL_ZOOM_POINTS, ZOOM, audio_edge, blade_at, gap_grab, hit_edit, repaint_in,
+    WHEEL_ZOOM_POINTS, ZOOM, audio_edge, blade_at, gap_grab, gap_side, hit_edit, hit_gap,
+    linked_gaps, repaint_in,
 };
 use super::widgets::{mark_grab, on_badge};
-use super::{ActiveDrag, Layout, SectionSpeed, drag_moved_with, edits, geometry, track_of_clip};
+use super::{
+    ActiveDrag, EditSel, Layout, SectionSpeed, drag_moved_with, edits, geometry, track_of_clip,
+};
 use vidcut_project::lookup;
 use vidcut_project::model::Edge;
 
@@ -703,12 +706,15 @@ impl crate::panels::timeline::TimelineView {
         if edits.len() < 2 {
             return None;
         }
-        let Some(lead) = edits.iter().find(|e| e.same(&hit)).copied() else {
+        let lead =
+            (edits.iter().copied()).find(|e| e.same(&hit) && gap_side(p, sheet_id, e).is_none());
+        let Some(lead) = lead else {
             self.set_edit(None);
             return None;
         };
         let alone = !self.linked_selection(env.page);
-        let plan = edits::Plan::new(p, sheet_id, &edits, lead, alone);
+        let ripple = self.trim_ripple_on(env.page);
+        let plan = edits::Plan::new(p, sheet_id, &edits, lead, alone, ripple);
         let clips = plan.map_or_else(|_| Vec::new(), |x| x.clips(p, sheet_id));
         let each = command && (env.page == Page::Edit).then_some(self.tool) == Some(EditTool::Trim);
         Some(Gesture::Edits {
@@ -717,6 +723,43 @@ impl crate::panels::timeline::TimelineView {
             clips,
             each,
         })
+    }
+
+    fn click_edit(
+        &mut self,
+        env: &DragEnv<'_>,
+        p: &Project,
+        sheet_id: &SheetId,
+        e: EditSel,
+        mods: egui::Modifiers,
+        out: &mut DragOut,
+    ) {
+        if !env.snap.selection.clips().is_empty() || !env.snap.selection.ranges.is_empty() {
+            out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    clips: Some(OneOrMany::Many(Vec::new())),
+                    ranges: Some(Vec::new()),
+                    ..SelectionSet::default()
+                },
+            )));
+        }
+        let held = self.selected_edits().contains(&e);
+        if mods.command {
+            self.toggle_edit(e);
+        } else if mods.shift || !held {
+            self.set_edit(Some(e));
+        }
+        if !self.linked_selection(env.page) {
+            return;
+        }
+        let mates = linked_gaps(p, sheet_id, &e);
+        if self.edit == Some(e) {
+            let held = self.selected_edits();
+            let new = mates.into_iter().filter(|m| !held.contains(m));
+            self.edits.extend(new);
+        } else if mods.command {
+            self.edits.retain(|x| !mates.contains(x));
+        }
     }
 
     pub(crate) fn run_empty_pane_drag(
@@ -1526,7 +1569,14 @@ impl crate::panels::timeline::TimelineView {
                 }
                 return out;
             }
+            let open = matches!(what, Hit::Empty | Hit::AudioEdit { .. });
+            let gap = (self.edit_tool_on(env.page) == Some(EditTool::Trim) && !upper && open)
+                .then(|| hit_gap(p, sheet_id, rows, &scale, pos))
+                .flatten();
             match what {
+                _ if let Some(e) = gap => {
+                    self.click_edit(env, p, sheet_id, e, mods, &mut out);
+                }
                 Hit::Clip(id) | Hit::Slip(id) => {
                     let mout = self.click_clip(
                         &self.menus_env_from(env, slots.multicam_env),
@@ -1539,25 +1589,7 @@ impl crate::panels::timeline::TimelineView {
                 }
                 Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } => {
                     if let Some(e) = hit_edit(p, sheet_id, &what) {
-                        if !env.snap.selection.clips().is_empty()
-                            || !env.snap.selection.ranges.is_empty()
-                        {
-                            out.send_one(Request::Timeline(TimelineCommand::SelectionSet(
-                                SelectionSet {
-                                    clips: Some(OneOrMany::Many(Vec::new())),
-                                    ranges: Some(Vec::new()),
-                                    ..SelectionSet::default()
-                                },
-                            )));
-                        }
-                        let held = self.selected_edits();
-                        let kept =
-                            !mods.shift && held.iter().any(|x| x.same(&e) && x.side == e.side);
-                        if mods.command {
-                            self.toggle_edit(e);
-                        } else if !kept {
-                            self.set_edit(Some(e));
-                        }
+                        self.click_edit(env, p, sheet_id, e, mods, &mut out);
                     }
                 }
                 Hit::Empty => {

@@ -2426,7 +2426,8 @@ impl Workspace {
                 let at = edits::moved(&d.preview.trims, &q, &q.open_sheet())
                     .into_iter()
                     .find(|(was, _)| was == lead)
-                    .map_or(lead.at, |(_, now)| now.at);
+                    .and_then(|(_, now)| now)
+                    .map_or(lead.at, |now| now.at);
                 let picture = q
                     .tracks(&q.open_sheet())
                     .by_id(lead.track)

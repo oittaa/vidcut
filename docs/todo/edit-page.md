@@ -31,7 +31,6 @@
 - A Ctrl-drag of a timeline clip onto a clip stacked under or over it replaces that clip and copies its grade (pp. 985–986).
 - The Video Only and Audio Only overlays at the bottom of the Source Viewer picture, to drag from (p. 893).
 - Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline. (Resolve GUI)
-- In Trim mode, a click on the gap side of an edit selects the gap edge for `,` and `.`.
 - Measure the playhead after a gap ripple. It moved with the edge in one try. (Resolve GUI)
 - Measure Ripple End to Playhead on a track with Sync Lock on and Auto Select off. (Resolve GUI)
 - Measure Ripple Start to Playhead on a track with Auto Select on and Sync Lock off. (Resolve GUI)
