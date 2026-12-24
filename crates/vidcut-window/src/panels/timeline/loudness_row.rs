@@ -6,7 +6,7 @@ use vidcut_commands::{JobKind, LoudnessSet, MediaCommand, Request, SoundCommand}
 use vidcut_project::loudness::{HistoryView, STEPS_PER_SECOND};
 use vidcut_project::loudness_curves::{BusCurves, CurveSpan, Reach};
 use vidcut_project::model::{Bus, BusId, Project, SheetId, TimelineId};
-use vidcut_project::time::RangeSpec;
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
 use crate::bridge::Snapshot;
 use crate::controls::loudness::{Scale as Loudness, integrated_color, loudness_scale};
@@ -282,7 +282,10 @@ fn header_ui(
         let button = egui::Button::new(RichText::new("Analyze").small());
         if ui.add_enabled(end > 0 && !busy, button).clicked() {
             send.push(Request::Media(MediaCommand::AnalyzeLoudness {
-                range: RangeSpec::parse(&format!("0f..{end}f")).ok(),
+                range: Some(RangeSpec {
+                    start: TimeSpec::Frames(0),
+                    end: RangeEnd::At(TimeSpec::Frames(end)),
+                }),
                 history: true,
             }));
         }

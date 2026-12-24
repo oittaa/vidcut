@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -54,6 +55,21 @@ pub struct Reading {
     pub range: f64,
     pub integrated: Option<f64>,
     pub true_peak: Option<f64>,
+}
+
+impl Reading {
+    fn empty(weights: &[f64]) -> Self {
+        Self {
+            momentary: None,
+            channels: vec![None; weights.iter().filter(|g| **g > 0.0).count()],
+            momentary_max: None,
+            short: None,
+            short_max: None,
+            range: 0.0,
+            integrated: None,
+            true_peak: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -201,7 +217,11 @@ impl TruePeak {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Bins(BTreeMap<i32, (u64, f64)>);
+struct Bins {
+    levels: BTreeMap<i32, (u64, f64)>,
+    integrated: OnceCell<Option<f64>>,
+    range: OnceCell<f64>,
+}
 
 impl Bins {
     fn add(&mut self, energy: f64) {
@@ -210,13 +230,15 @@ impl Bins {
             return;
         }
         let key = (lufs.min(HIGHEST) * BINS_PER_LU).round() as i32;
-        let bin = self.0.entry(key).or_insert((0, 0.0));
+        let bin = self.levels.entry(key).or_insert((0, 0.0));
         bin.0 += 1;
         bin.1 += energy;
+        self.integrated.take();
+        self.range.take();
     }
 
     fn above(&self, gate: f64) -> impl Iterator<Item = (i32, u64, f64)> + '_ {
-        self.0
+        self.levels
             .iter()
             .filter(move |&(&k, _)| f64::from(k) / BINS_PER_LU > gate)
             .map(|(&k, &(n, e))| (k, n, e))
@@ -235,11 +257,19 @@ impl Bins {
     }
 
     fn integrated(&self) -> Option<f64> {
+        *self.integrated.get_or_init(|| self.find_integrated())
+    }
+
+    fn range(&self) -> f64 {
+        *self.range.get_or_init(|| self.find_range())
+    }
+
+    fn find_integrated(&self) -> Option<f64> {
         let (gate, _) = self.gated(RELATIVE_GATE)?;
         self.mean(gate)
     }
 
-    fn range(&self) -> f64 {
+    fn find_range(&self) -> f64 {
         let Some((gate, _)) = self.gated(RANGE_GATE) else {
             return 0.0;
         };
@@ -490,10 +520,9 @@ impl Default for BusReadings {
 
 impl BusReadings {
     pub fn heard(&self) -> Reading {
-        self.buses.first().map_or_else(
-            || Meter::new(48_000, vec![1.0, 1.0]).reading(),
-            |b| b.reading.clone(),
-        )
+        self.buses
+            .first()
+            .map_or_else(|| Reading::empty(&[1.0, 1.0]), |b| b.reading.clone())
     }
 
     pub fn integrated(&self, bus: BusOrTrack) -> Option<f64> {
@@ -598,7 +627,7 @@ impl BusMeters {
                 bus: b.bus,
                 reading: match self.place(*rate, b) {
                     Some(i) => self.measured[i].1.reading(),
-                    None => Meter::new(*rate, b.weights.clone()).reading(),
+                    None => Reading::empty(&b.weights),
                 },
             })
             .collect()
