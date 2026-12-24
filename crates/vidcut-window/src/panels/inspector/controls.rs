@@ -225,6 +225,7 @@ pub(crate) struct Inspector {
     pub(super) effect_picked: Option<usize>,
     pub(super) effect_shut: bool,
     pub(super) keyer_pick: Option<(ClipId, usize, QualifierPickOp)>,
+    pub(super) effects_overlay: Option<ClipId>,
     pub(super) keyer_drag: Option<Vec<[f64; 2]>>,
     pub(super) effects_seen: Option<(ClipId, Vec<Effect>)>,
     pub(super) marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,

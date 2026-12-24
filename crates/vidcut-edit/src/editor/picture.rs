@@ -12,8 +12,8 @@ use vidcut_commands::{
 use vidcut_project::composition::NodeInput;
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipId, Copied, Ease, EffectType, KeyHolder, PathSample, PictureTool, Project, SheetId,
-    Title, ToolType, TrackId, TrackKind,
+    Clip, ClipId, Copied, Ease, EffectType, KeyHolder, Keyer, PathSample, PictureTool, Project,
+    QualifierPickOp, SheetId, Title, ToolType, TrackId, TrackKind,
 };
 use vidcut_project::sound_sets::AudioPluginSet;
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
@@ -1078,16 +1078,30 @@ fn effects_pick(
     calc: &CalcCtx<'_>,
     playhead: Option<i64>,
 ) -> Ask<(PictureAnswer, TrackNames)> {
-    let points = picked_points(params.place, &params.places)?;
     let id = resolve_clip(p, sheet_id, &params.clip, playhead)?;
     let at = match &params.at {
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
-    let plan = super::looks::keyer_plan(p, sheet_id, (id, params.effect), at)?;
-    let colors = calc.picked_colors(p, &plan, &points)??;
     let on = (id, params.effect);
-    ops::effect::pick(p, sheet_id, on, params.op, &points, &colors)?;
+    let softer = match params.op {
+        QualifierPickOp::AddSoft => Some(Keyer::SOFTNESS_STEP),
+        QualifierPickOp::SubtractSoft => Some(-Keyer::SOFTNESS_STEP),
+        QualifierPickOp::Pick | QualifierPickOp::Add | QualifierPickOp::Subtract => None,
+    };
+    if let Some(by) = softer {
+        let timeline = calc.timeline_colors(p, sheet_id)?;
+        ops::effect::soften(p, sheet_id, on, by, at, timeline)?;
+        return Ok(plain(PictureAnswer::EffectsPick));
+    }
+    let points = picked_points(params.place, &params.places)?;
+    let plan = super::looks::keyer_plan(p, sheet_id, on, at)?;
+    let colors = calc.picked_colors(p, &plan, &points)??;
+    let how = (
+        params.op == QualifierPickOp::Pick,
+        params.op != QualifierPickOp::Subtract,
+    );
+    ops::effect::pick(p, sheet_id, on, how, &points, &colors)?;
     Ok(plain(PictureAnswer::EffectsPick))
 }
 

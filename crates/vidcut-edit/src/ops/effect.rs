@@ -3,8 +3,8 @@ use vidcut_commands::{ClipEffectAnswer, EffectChange, EffectKeyAnswer, KindChang
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{
     ClipId, ColorSpaceTransform, Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain,
-    GaussianBlur, Glow, GrainPreset, Keyer, MosaicBlur, Project, QualifierPickOp, Sharpen, SheetId,
-    TimelineSpace, Vignette,
+    GaussianBlur, Glow, GrainPreset, Keyer, MosaicBlur, Project, Sharpen, SheetId, TimelineSpace,
+    Vignette,
 };
 
 use vidcut_project::lookup::picture::{checked, effect_checked};
@@ -226,7 +226,7 @@ pub(crate) fn pick(
     p: &mut Project,
     sheet_id: &SheetId,
     (id, n): (ClipId, usize),
-    op: QualifierPickOp,
+    (again, add): (bool, bool),
     points: &[[f64; 2]],
     colors: &[[f64; 3]],
 ) -> Result<()> {
@@ -234,9 +234,34 @@ pub(crate) fn pick(
     let EffectKind::Keyer(k) = &mut e.kind else {
         return Err(no_keyer(id, n));
     };
-    k.picked(op, points, colors);
+    if again {
+        k.strokes.clear();
+    }
+    k.picked(add, points, colors);
     *e = effect_checked(e)?;
     Ok(())
+}
+
+pub(crate) fn soften(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    (id, n): (ClipId, usize),
+    by: f64,
+    at: Option<i64>,
+    timeline: TimelineSpace,
+) -> Result<()> {
+    let frame = at.map(|t| source_frame(p, sheet_id, id, t)).transpose()?;
+    let e = &mut effects_of(p, sheet_id, id, n)?[n];
+    if !matches!(e.kind, EffectKind::Keyer(_)) {
+        return Err(no_keyer(id, n));
+    }
+    let [now, _] = match frame {
+        Some(f) => e.point_at(EffectValue::Softness, f as f64),
+        None => e.point(EffectValue::Softness),
+    };
+    let mut change = EffectChange::default();
+    change.values.softness = Some((now + by).clamp(0.0, 1.0));
+    apply_change(e, id, &change, frame, timeline)
 }
 
 pub(crate) fn no_keyer(id: ClipId, n: usize) -> Error {

@@ -884,7 +884,10 @@ fn keyer_main(
     acts: &mut Vec<Act>,
 ) {
     label(ui, "Screen Color", !k.strokes.is_empty());
-    let picking = i.keyer_op(n, k);
+    let clip = i.effects_seen.as_ref().map(|(id, _)| *id);
+    let picking = i
+        .keyer_op((clip, n), k)
+        .filter(|_| clip.is_some() && clip == i.effects_overlay);
     ui.horizontal(|ui| {
         for (op, text) in [
             (QualifierPickOp::Pick, "Pick"),

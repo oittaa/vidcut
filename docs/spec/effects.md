@@ -690,10 +690,12 @@
   - Output has Alpha Highlight, Alpha Highlight B/W and Final Composite.
 - **Keyer in vidcut:**
   - It has the picker, Key Width, Softness, Despill, Invert and Output. One effect does what the 3D Keyer does.
-  - In the Inspector, Pick, + and − light the picker of the viewer. Pick turns Effects Overlay on.
+  - In the Inspector, Pick, + and − light the picker of the viewer. A click on one turns Effects Overlay on.
+    - In the window, a Keyer added to a clip turns Effects Overlay on too. When the Inspector shows this clip, the next click in the viewer picks the screen.
+    - The buttons are lit only while Effects Overlay is on and acts on the clip of the Inspector. Else the viewer picks nothing for this Keyer and shows no strokes of it.
     - A click takes one color. A drag takes the colors along its line. One pick is one undo step.
     - Pick starts again with one stroke, + adds a color to clear, and − adds a color to keep. Shift does +, and Alt does −.
-    - A Keyer without a stroke has Pick lit. Pick goes off after a stroke. + and − stay lit until a click on them.
+    - A Keyer without a stroke has Pick lit. Pick goes off after a stroke. + and − stay lit until a click on them, or until another clip is selected.
     - The viewer shows the strokes while a button is lit.
     - A click on a stroke in the Inspector turns it off or on. × deletes it, and Clear deletes them all.
   - The picker reads the picture that comes into the Keyer, at the playhead.
@@ -711,8 +713,9 @@
   - With Use Alpha off, only Despill changes the picture.
   - Key Width, Softness and Despill take keyframes.
   - `effects.pick` picks a color with `place` or `places`, and `op` is as in `grade.qualifier.pick`.
+    - `add_soft` and `subtract_soft` change Softness by 0.05 and need no place. When Softness has keyframes, they set a keyframe at `at`.
   - `effects.set` takes `strokes`, `key_width`, `softness`, `despill`, `invert` and `keyer_output`.
-  - The Color page refuses a Keyer in a node. A node has the 3D qualifier and the Alpha Output for this.
+  - A color node takes no Keyer, also from a still, a pasted grade or a project file. A node has the 3D qualifier and the Alpha Output for this.
   - The Render Cache of the effect keeps the whole picture of the timeline and not the clip alone, since a clip cache has no alpha.
   - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):

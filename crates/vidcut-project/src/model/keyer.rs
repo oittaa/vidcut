@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::qualifier::{MAX_STROKE_SAMPLES, picked_stroke, stroke_put, three_d_coords};
-use super::{Qualifier3dSpace, QualifierPickOp, QualifierStroke};
+use super::{Qualifier3dSpace, QualifierStroke};
 
 /// A green-screen keyer. The colors of the strokes with `add` become clear,
 /// and the lower tracks show there. The distance of a color to them is on the
@@ -71,7 +71,7 @@ impl Keyer {
     pub(crate) const SOFTNESS: f64 = 0.5;
     pub(crate) const DESPILL: f64 = 1.0;
     pub(crate) const SHARES: (f64, f64) = (0.0, 1.0);
-    const SOFTNESS_STEP: f64 = 0.05;
+    pub const SOFTNESS_STEP: f64 = 0.05;
     const LEAST_CHROMA: f64 = 0.05;
     const LEAST_SOFT: f64 = 1e-3;
     const ANY_LUMA: f32 = 1e6;
@@ -104,23 +104,7 @@ impl Keyer {
         })
     }
 
-    pub fn picked(&mut self, op: QualifierPickOp, points: &[[f64; 2]], colors: &[[f64; 3]]) {
-        let add = match op {
-            QualifierPickOp::AddSoft | QualifierPickOp::SubtractSoft => {
-                let step = match op {
-                    QualifierPickOp::AddSoft => Self::SOFTNESS_STEP,
-                    _ => -Self::SOFTNESS_STEP,
-                };
-                self.softness = Some((self.soft() + step).clamp(0.0, 1.0));
-                return;
-            }
-            QualifierPickOp::Pick => {
-                self.strokes.clear();
-                true
-            }
-            QualifierPickOp::Add => true,
-            QualifierPickOp::Subtract => false,
-        };
+    pub fn picked(&mut self, add: bool, points: &[[f64; 2]], colors: &[[f64; 3]]) {
         stroke_put(&mut self.strokes, picked_stroke(add, points, colors));
     }
 
