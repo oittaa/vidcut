@@ -979,6 +979,7 @@
   - A drag on the ends of a dissolve trims at the scale of the filmstrips.
 - **D55. Undo steps** (§8.10; pp. 651–652).
   - Every request that changes the project is one step, an `apply` batch too.
+    - Only `grade.set` with `join` can go into the step before it ([§8.34](color-correction.md#834-curves-palette-pp-31893208)).
   - Undo and redo are not steps.
   - Views are not steps: zoom, enlarged tracks, the selection.
   - Original is the oldest state that the history keeps (§8.10).

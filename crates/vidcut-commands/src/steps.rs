@@ -194,6 +194,13 @@ impl<T: Node> Tree<T> {
         }
     }
 
+    pub fn join(&mut self, step: T) {
+        if let Some(at) = self.done.checked_sub(1) {
+            self.line.split_off(at);
+            self.line.push(step);
+        }
+    }
+
     pub fn back(&mut self, n: usize) {
         self.done -= n.min(self.done);
     }

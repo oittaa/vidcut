@@ -1125,7 +1125,7 @@ impl Store {
                         u += step;
                         r -= step;
                     }
-                    Moved::Mark(_) | Moved::Unmark(_) => {}
+                    Moved::Join(_) | Moved::Mark(_) | Moved::Unmark(_) => {}
                 }
             }
         }

@@ -27,6 +27,12 @@ pub struct GradeSet {
     /// The time whose keyframe changes. Left out: the playhead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<TimeSpec>,
+    /// Make this change and the newest undo step one undo step. That step
+    /// must be a `grade.set` of the same client with the same target, `node`
+    /// and `at`, and it must hold all the values that this change gives.
+    /// Else this change is a step of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub join: bool,
     #[serde(flatten)]
     pub node_change: Box<GradeNodeChange>,
     #[serde(flatten)]
