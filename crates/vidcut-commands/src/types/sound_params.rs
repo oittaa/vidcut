@@ -424,6 +424,10 @@ pub struct VoiceoverRecord {
     /// An input with one channel gives one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stereo: bool,
+    /// The seconds to count down before the recording starts. The input is
+    /// already open then. Left out, there is no countdown.
+    #[serde(default)]
+    pub countdown: u8,
     /// Play the timeline without its sound during the recording.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mute_timeline: bool,

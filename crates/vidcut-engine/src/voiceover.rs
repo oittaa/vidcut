@@ -2,6 +2,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use vidcut_base::{Error, Result};
+use vidcut_bridge::VoiceoverPhase;
 use vidcut_edit::editor::{RecordedVoiceover, VoiceoverTake};
 use vidcut_export::sound_file::SoundFile;
 use vidcut_play::player::{Block, FromInput, Input, PlayClock};
@@ -20,9 +21,16 @@ pub(crate) enum Start {
     Played(PlayClock),
 }
 
+pub(crate) enum Cue {
+    Heard,
+    Starts(Instant),
+}
+
 #[derive(Default)]
 struct State {
+    counts: Option<Instant>,
     start: Option<Start>,
+    began: Option<Instant>,
     stop: Option<Instant>,
 }
 
@@ -47,11 +55,25 @@ impl Control {
         state.start.is_none() && state.stop.is_none()
     }
 
-    fn began(&self) -> Option<Instant> {
-        match self.state().start.as_ref()? {
-            Start::At(at) => Some(*at),
-            Start::Played(clock) => clock.began(),
+    pub(crate) fn phase(&self) -> VoiceoverPhase {
+        if self.began().is_some() {
+            return VoiceoverPhase::Records;
         }
+        (self.state().counts).map_or(VoiceoverPhase::Opens, |until| VoiceoverPhase::Counts {
+            until,
+        })
+    }
+
+    fn began(&self) -> Option<Instant> {
+        let mut state = self.state();
+        if state.began.is_none() {
+            state.began = match state.start.as_ref()? {
+                Start::At(at) => Some(*at),
+                Start::Played(clock) => clock.began(),
+            };
+        }
+        let reached = state.stop.unwrap_or_else(Instant::now);
+        state.began.filter(|at| *at <= reached)
     }
 
     fn stopped(&self) -> Option<Instant> {
@@ -151,7 +173,7 @@ impl Take {
 pub(crate) fn record(
     asked: &VoiceoverTake,
     control: Option<&Control>,
-    listens: &dyn Fn(Instant),
+    cue: &dyn Fn(Cue),
 ) -> Result<RecordedVoiceover> {
     let Some(control) = control else {
         return Err(Error::conflict("a voice-over is already being recorded"));
@@ -159,7 +181,8 @@ pub(crate) fn record(
     let input = Input::open(asked.device.clone(), asked.stereo).map_err(av_error)?;
     let rate = f64::from(input.rate);
     let opened = Instant::now();
-    let mut listening: Option<Instant> = None;
+    let mut due: Option<Instant> = None;
+    let mut started = false;
     let mut waiting: Vec<Block> = Vec::new();
     let mut take: Option<Take> = None;
     let mut lost = None;
@@ -173,16 +196,27 @@ pub(crate) fn record(
         let stop = control.stopped();
         match input.next(POLL) {
             Some(FromInput::Block(block)) => {
-                if listening.is_none() {
-                    listening = Some(Instant::now());
-                    listens(block.at);
+                let due = *due.get_or_insert_with(|| {
+                    let due = block.at + asked.countdown;
+                    if !asked.countdown.is_zero() {
+                        control.state().counts = Some(due);
+                    }
+                    cue(Cue::Heard);
+                    due
+                });
+                let frames = block.samples.len() / usize::from(input.channels);
+                if block.at + Duration::from_secs_f64(frames as f64 / rate) > due {
+                    waiting.push(block);
                 }
-                waiting.push(block);
             }
             Some(FromInput::Lost(why)) => lost = Some(why),
             None => {}
         }
-        if listening.is_none() && opened.elapsed() > SILENT {
+        if let Some(due) = due.filter(|due| !started && *due <= Instant::now()) {
+            started = true;
+            cue(Cue::Starts(due));
+        }
+        if due.is_none() && opened.elapsed() > SILENT {
             return Err(Error::media("the audio input gave nothing within 5 s"));
         }
         if take.is_none()
@@ -204,7 +238,7 @@ pub(crate) fn record(
             if stop.is_some() {
                 return Err(Error::invalid("stopped before the recording started"));
             }
-            if listening.is_some_and(|at| at.elapsed() > STARTS_WITHIN) {
+            if due.is_some_and(|at| at.elapsed() > STARTS_WITHIN) {
                 return Err(Error::media(
                     "the timeline didn't start to play within 10 s, so nothing was recorded",
                 ));

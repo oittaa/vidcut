@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
@@ -22,6 +23,7 @@ pub struct VoiceoverTake {
     pub at: i64,
     pub device: Option<String>,
     pub stereo: bool,
+    pub countdown: Duration,
     pub mute_timeline: bool,
     pub secs: Option<f64>,
     pub name: String,
@@ -86,6 +88,7 @@ pub(super) fn record(
         at,
         device: params.device.clone(),
         stereo: params.stereo,
+        countdown: Duration::from_secs(params.countdown.into()),
         mute_timeline: params.mute_timeline,
         secs,
         name,

@@ -641,7 +641,7 @@ impl Player {
         Some(clock)
     }
 
-    pub(crate) fn recorded(&mut self, at: i64) {
+    pub(crate) fn pause_at(&mut self, at: i64) {
         self.pause();
         self.seek(PlayerId::Timeline, at, false);
     }
