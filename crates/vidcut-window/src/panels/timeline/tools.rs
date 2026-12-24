@@ -585,7 +585,7 @@ pub(crate) fn dynamic_preview(
             let lead = *all
                 .last()
                 .ok_or_else(|| vidcut_base::Error::not_found("no edit"))?;
-            let trims = super::edits::Plan::new(p, sheet_id, all, lead, alone)?.each(by);
+            let trims = super::edits::Plan::new(p, sheet_id, all, lead, alone, ripple)?.each(by);
             super::edits::apply_all(p, &trims, alone, ripple)?;
             Ok(trims
                 .iter()

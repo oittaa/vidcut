@@ -901,7 +901,7 @@
     - Mute Timeline plays the timeline without its sound during the recording.
     - vidcut: Stop keeps the recording. Discard deletes it. A close of the window keeps it.
     - vidcut: the window does not show the level of the input and does not play the input.
-  - vidcut: a pause or a move of the playhead also stops the recording. At the end of the timeline, the playback stops and the recording goes on.
+  - vidcut: a pause, a new play or a move of the playhead also stops the recording. At the end of the timeline, the playback stops and the recording goes on.
   - vidcut: until the recording ends, the timeline plays at normal speed, without Loop and Fast Review.
   - vidcut: when another timeline or project opens, the recording stops. Nothing goes on a timeline, and the answer names the file that stays.
   - vidcut: a cancel of the job deletes the recording.

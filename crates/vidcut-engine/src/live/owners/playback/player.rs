@@ -570,6 +570,7 @@ impl Player {
 
     pub(crate) fn play_with(&mut self, speed: f64, smooth: bool) {
         self.end_audition();
+        let smooth = smooth && !self.recording;
         self.end_recording();
         self.bouncing = self.bounced().map(|_| speed);
         if let Some(e) = self.shown_engine() {

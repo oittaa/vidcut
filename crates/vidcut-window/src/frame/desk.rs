@@ -14,7 +14,7 @@ pub(crate) struct Desk {
     pub(crate) folders: crate::controls::folders::Folders,
     pub(crate) tiles: Option<Box<dyn crate::bridge::Strips>>,
     pub(crate) page: vidcut_commands::Page,
-    pub(crate) asked: bool,
+    pub(crate) entered: bool,
     pub(crate) jobs_window: crate::frame::window::Tool,
     pub(crate) key_window: crate::frame::window::Tool,
     pub(crate) sync_clips_window: crate::frame::window::Tool,
@@ -26,7 +26,7 @@ pub(crate) struct Desk {
 impl Desk {
     pub(crate) fn new(tiles: Box<dyn crate::bridge::Strips>) -> Self {
         Self {
-            asked: false,
+            entered: false,
             display: Default::default(),
             main_window: Default::default(),
             left: Default::default(),

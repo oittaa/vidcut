@@ -86,7 +86,7 @@ use vidcut_project::lookup::{
     audio_moved, audio_roll_room, check_clip_color, check_duration, check_marker_color,
     check_pasted, check_trimmed, clean_keywords, edit_pair, first_start, gap_at, least_move,
     locate, main_index, mark_clip_span, mark_clip_span_on, media_of, merged, nearest_edit,
-    new_marker, sound_clips, track_colors, unlocked,
+    new_marker, shortest_gap, sound_clips, track_colors, unlocked,
 };
 use vidcut_project::model::{
     AlphaMode, Clip, ClipAudio, ClipId, ClipSource, ColorSpace, Edge, Generator, MarkPart, Marker,
@@ -3006,7 +3006,7 @@ fn unlinked<T>(
 pub fn ripple_gap(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: TrackId,
+    (track, with): (TrackId, &[TrackId]),
     at: i64,
     edge: Edge,
     by: i64,
@@ -3026,10 +3026,17 @@ pub fn ripple_gap(
     };
     let a = a.unwrap_or(0);
     let grow = if edge == Edge::Head { -by } else { by };
-    if b - a + grow < 0 {
-        return Err(Error::invalid(format!("the gap is {} frames long", b - a)));
+    let from = if edge == Edge::Head { a } else { b };
+    let (place, room) = shortest_gap(p, sheet_id, with, edge, from)
+        .map(|(t, room)| (t.place(), room))
+        .filter(|(_, room)| *room < b - a)
+        .unwrap_or((place, b - a));
+    if room + grow < 0 {
+        return Err(Error::invalid(format!(
+            "the gap on {place} is {room} frames long"
+        )));
     }
-    let joins = |t: TrackView<'_>| t.id == home || t.sync_lock;
+    let joins = |t: TrackView<'_>| t.id == home || with.contains(&t.id) || t.sync_lock;
     match (grow < 0, edge) {
         _ if grow == 0 => {}
         (true, Edge::Head) => {

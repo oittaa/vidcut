@@ -116,7 +116,7 @@ fn level(
 impl crate::panels::timeline::TimelineView {
     pub(crate) fn normalize_window(
         &mut self,
-        asking: bool,
+        entered: bool,
         live: &crate::bridge::Bridge,
         ctx: &egui::Context,
     ) -> Option<String> {
@@ -192,8 +192,8 @@ impl crate::panels::timeline::TimelineView {
                 dialog::warn(ui, e.clone());
             }
             dialog::footer(ui, |ui| {
-                let go = dialog::main_button(ui, "Normalize", !measuring)
-                    || (!measuring && !asking && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                let go =
+                    dialog::main_button(ui, "Normalize", !measuring) || (!measuring && entered);
                 if go {
                     d.error = None;
                     d.asked = Some(Ask::send_request(live, ctx, d.command()));

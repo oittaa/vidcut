@@ -118,6 +118,7 @@ impl Take {
     fn broken(self, e: vidcut_media::error::Error) -> Error {
         let path = self.file.path().display().to_string();
         let kept = match self.file.rescue() {
+            Ok(0) => "nothing was recorded until then, and the file is empty".into(),
             Ok(_) => "what was recorded until then is in it".into(),
             Err(e) => format!("the file can't be read, as its header wasn't written: {e}"),
         };
