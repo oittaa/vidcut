@@ -1260,8 +1260,8 @@ impl RowMut<'_> {
         }
     }
 
-    pub fn slide(&mut self, at: usize, by: i64) {
-        (self.order.clips).change(at..at + 1, |c| c.slide(by));
+    pub fn slide(&mut self, places: Range<usize>, by: i64) {
+        self.order.clips.change(places, |c| c.slide(by));
     }
 
     pub fn shift_from(&mut self, start: i64, by: i64) {

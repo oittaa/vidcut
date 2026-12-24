@@ -163,7 +163,7 @@ fn land(
         match start {
             Some(start) => {
                 let mut row = p.tracks_mut(sheet_id).clips_mut(ti);
-                row.slide(ci, start - row.view().at(ci).start);
+                row.slide(ci..ci + 1, start - row.view().at(ci).start);
                 if start < 0 {
                     row.edit(ci).move_head(-start);
                 }
