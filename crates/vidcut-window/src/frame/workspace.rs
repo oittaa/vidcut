@@ -22,6 +22,7 @@ use vidcut_settings::shortcuts::{Action, Panel};
 
 use crate::bridge;
 use crate::bridge::{PlayerId, Snapshot};
+use crate::controls::edit_source::page_edits;
 use crate::controls::labels::LeftTab;
 use crate::controls::theme::{self, Deco};
 use crate::frame::shortcuts::Fired;
@@ -5131,13 +5132,11 @@ impl Workspace {
         }
 
         let edit_page = self.desk.page == Page::Edit;
-        if edit_page && fired.pressed(Action::FitToFill) {
-            self.edit_function(sheet_id, "edit.fit_to_fill");
-        }
-        if edit_page && fired.pressed(Action::ReplaceClip) {
+        if fired.pressed(Action::ReplaceClip) && page_edits(self.desk.page, Action::ReplaceClip) {
             self.replace_clip(sheet_id);
         }
         for (action, method) in [
+            (Action::FitToFill, "edit.fit_to_fill"),
             (
                 Action::SmartInsert,
                 match edit_page {
@@ -5150,7 +5149,7 @@ impl Workspace {
             (Action::PlaceOnTop, "edit.place_on_top"),
             (Action::Append, "edit.append"),
         ] {
-            if fired.pressed(action) {
+            if fired.pressed(action) && page_edits(self.desk.page, action) {
                 self.edit_function(sheet_id, method);
             }
         }
@@ -9696,23 +9695,31 @@ impl Workspace {
                 .min((spare / (2.0 * EDIT_ICONS)).max(0.0));
             self.edit_only_toggles(ui, EDIT_ICON);
             let buttons = [
-                (SMART_INSERT, "Smart Insert", "edit.smart_insert"),
-                (APPEND, "Append", "edit.append"),
                 (
+                    Action::SmartInsert,
+                    SMART_INSERT,
+                    "Smart Insert",
+                    "edit.smart_insert",
+                ),
+                (Action::Append, APPEND, "Append", "edit.append"),
+                (
+                    Action::RippleOverwrite,
                     RIPPLE_OVERWRITE,
                     "Ripple Overwrite",
                     "edit.ripple_overwrite",
                 ),
             ];
-            for (glyph, name, method) in buttons {
-                if edit_icon_btn(ui, glyph, name, EDIT_ICON) {
+            for (action, glyph, name, method) in buttons {
+                if page_edits(self.desk.page, action) && edit_icon_btn(ui, glyph, name, EDIT_ICON) {
                     self.edit_function(sheet_id, method);
                 }
             }
             if edit_icon_btn(ui, CLOSE_UP, "Close Up", EDIT_ICON) {
                 self.close_up(sheet_id);
             }
-            if edit_icon_btn(ui, PLACE_ON_TOP, "Place On Top", EDIT_ICON) {
+            if page_edits(self.desk.page, Action::PlaceOnTop)
+                && edit_icon_btn(ui, PLACE_ON_TOP, "Place On Top", EDIT_ICON)
+            {
                 self.edit_function(sheet_id, "edit.place_on_top");
             }
             if edit_icon_btn(ui, SOURCE_OVERWRITE, "Source Overwrite", EDIT_ICON) {

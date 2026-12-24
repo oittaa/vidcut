@@ -16,10 +16,12 @@ use vidcut_commands::{
 use vidcut_project::model::{ClipId, MediaId, Project};
 use vidcut_project::speech::SpokenWord;
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
+use vidcut_settings::shortcuts::Action;
 
 use super::fillers::{FillerEditor, Lists, Scope};
 use crate::bridge::PlayerId;
 use crate::controls::ask::Ask;
+use crate::controls::edit_source::page_edits;
 use crate::controls::subclip::NewSubclip;
 use crate::controls::theme;
 use crate::controls::theme::dim;
@@ -1471,12 +1473,12 @@ impl super::TextUi {
                             acts.push(Act::Undelete);
                         }
                         ui.separator();
-                        for (label, method) in [
-                            ("Place on Top", "edit.place_on_top"),
-                            ("Insert", "edit.insert"),
-                            ("Append", "edit.append"),
+                        for (label, action, method) in [
+                            ("Place on Top", Action::PlaceOnTop, "edit.place_on_top"),
+                            ("Insert", Action::SmartInsert, "edit.insert"),
+                            ("Append", Action::Append, "edit.append"),
                         ] {
-                            if button(ui, label) {
+                            if page_edits(env.page, action) && button(ui, label) {
                                 acts.push(Act::Edit(method));
                             }
                         }

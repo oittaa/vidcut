@@ -1,6 +1,7 @@
 use crate::bridge;
 use crate::controls::ask::Ask;
 use crate::controls::dialog::escape_cancels;
+use crate::controls::edit_source::page_edits;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use crate::frame::workspace::Workspace;
@@ -69,7 +70,7 @@ impl Workspace {
             Panel::Effects => self.desk.page == Page::Effects,
             Panel::Keyframes => self.keys_in_view(),
             Panel::Transcription => self.text.opened(GuiPanel::Transcription) == Some(true),
-            Panel::App => true,
+            Panel::App => page_edits(self.desk.page, action),
         }
     }
 

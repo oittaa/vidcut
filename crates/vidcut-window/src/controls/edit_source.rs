@@ -1,6 +1,7 @@
-use vidcut_commands::SourceParams;
+use vidcut_commands::{Page, SourceParams};
 use vidcut_project::model::{MediaId, TimelineId};
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
+use vidcut_settings::shortcuts::Action;
 
 use crate::controls::edit_sel::compound_source;
 
@@ -46,5 +47,13 @@ impl OverlayDrag {
             },
             Self::Compound { compound, nested } => compound_source(compound, nested),
         }
+    }
+}
+
+pub(crate) fn page_edits(page: Page, action: Action) -> bool {
+    match action {
+        Action::FitToFill | Action::ReplaceClip => page == Page::Edit,
+        Action::RippleOverwrite | Action::PlaceOnTop => page != Page::Audio,
+        _ => true,
     }
 }
