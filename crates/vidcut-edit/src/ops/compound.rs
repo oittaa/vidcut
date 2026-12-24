@@ -192,10 +192,9 @@ pub(crate) fn pool_range(
     checked_bin(p, bin)?;
     let mut copy = p.clone();
     let nested = nest_range(&mut copy, sheet_id, span, name, bin, start_tc)?;
-    let mut made = copy.compounds.pop().expect("a nest keeps a copy");
-    p.next_id.track = copy.next_id.track;
-    let id = p.alloc_compound_id();
-    made.id = id;
+    let made = copy.compounds.pop().expect("a nest keeps a copy");
+    let id = made.id;
+    p.next_id = copy.next_id;
     p.compounds.push(made);
     Ok((id, nested.warnings))
 }
