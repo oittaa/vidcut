@@ -609,6 +609,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: in the layered mode, a paste on the Audio page layers.
   - The incoming clip goes on the layer above the highest clip that it overlaps. The covered clips stay whole on their layers.
   - On the Audio page, Place on Top, Replace and Ripple Overwrite are not available.
+    - vidcut: Ripple Overwrite (Shift+F10) and Place on Top (F12) work on the Audio page too, from the keys and the Media tab. Replace (F11) works on the Edit page only.
   - The source edits of the Edit page do not layer. They act as with the mode off.
   - Overwrite (F10), Replace (F11), Ripple Overwrite (Shift+F10) and a drop from the Media Pool do not layer. They act on the bottom layer.
   - Overwrite (F10) and a drop from the Media Pool keep the clips above.
