@@ -833,6 +833,13 @@ impl Live {
         told
     }
 
+    pub(super) fn refresh_powergrades(&mut self) {
+        match self.project.refresh_powergrades() {
+            Ok(changed) => self.dirty |= changed,
+            Err(e) => self.notice(e.message, true),
+        }
+    }
+
     pub(super) fn refresh_registers(&mut self) {
         if self.project.refresh_registers() {
             self.dirty = true;

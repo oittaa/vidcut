@@ -1795,12 +1795,6 @@ impl AvEnv {
         vidcut_storage::app_db::AppDb::load_powergrades()
     }
 
-    pub(crate) fn load_powergrades_with_rev(
-        &self,
-    ) -> Result<(vidcut_project::model::PowerGrades, u64)> {
-        vidcut_storage::app_db::AppDb::load_powergrades_with_rev()
-    }
-
     pub(crate) fn generate_proxy(
         &self,
         media: &Media,
