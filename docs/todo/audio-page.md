@@ -29,7 +29,7 @@
 - Find why one render split channels 5 and 6 of an Adaptive 6 track on Bus 2. (Resolve GUI)
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
-- An Output Track of a bus of three or four channels: the channel order of the bus.
+- Measure an LCR and an LCRS bus in a WAV file: the order of the channels, and the places that the file gives them. (Resolve GUI)
 - Measure more pairs of buses: Stereo to 7.1, and the formats other than Mono, Stereo, 5.1 and 7.1. (Resolve GUI)
 - Measure a 7.1 track into an LRCS and an LCRS bus. (Resolve GUI)
 - Two or more Output Tracks in one WAV stream, one track after the other.
