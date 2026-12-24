@@ -419,6 +419,8 @@ pub struct KeyerShown {
     pub despill: f64,
     pub invert: bool,
     pub keyer_output: vidcut_project::model::KeyerOutput,
+    #[serde(flatten)]
+    pub finesse: vidcut_project::model::KeyerFinesse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

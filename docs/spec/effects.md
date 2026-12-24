@@ -689,7 +689,7 @@
   - Matte Finesse cleans, blurs, shrinks and grows the matte. The matte is white where the picture stays.
   - Output has Alpha Highlight, Alpha Highlight B/W and Final Composite.
 - **Keyer in vidcut:**
-  - It has the picker, Key Width, Softness, Despill, Invert and Output. One effect does what the 3D Keyer does.
+  - It has the picker, Key Width, Softness, Despill, Invert, Output and Matte Finesse. One effect does what the 3D Keyer does.
   - In the Inspector, Pick, + and − light the picker of the viewer. Pick turns Effects Overlay on.
     - A click takes one color. A drag takes the colors along its line. One pick is one undo step.
     - Pick starts again with one stroke, + adds a color to clear, and − adds a color to keep. Shift does +, and Alt does −.
@@ -705,13 +705,18 @@
     - A color to keep stays whole within a quarter of its distance to the nearest screen color. It has no effect past three quarters.
   - Despill takes the chroma of the screen out of the whole picture and keeps the luminance. It goes from 0 to 1 and is 1.
   - Invert clears the subject and keeps the screen with its own color, without Despill.
+  - Matte Finesse works on the matte, after Invert, in this order:
+    - Blur Radius, Clean Black, Clean White and Morph with Morph Radius work as in the [qualifier](color-windows.md).
+    - In/Out Ratio goes from −100 to 100. Below 0 the soft edge moves in, and above 0 it moves out.
+    - Black Clip and White Clip go from 0 to 100, and are 0 and 100. The matte below Black Clip is clear, and above White Clip it is whole.
   - Output is Final Composite by default. Alpha Highlight shows gray in the clear parts. Alpha Highlight B/W shows the matte.
   - Values above 1 and below 0 stay in the parts that the Keyer keeps.
   - The clip grade comes after the Keyer and takes its alpha.
   - With Use Alpha off, only Despill changes the picture.
-  - Key Width, Softness and Despill take keyframes.
+  - Key Width, Softness, Despill and the numbers of Matte Finesse take keyframes.
   - `effects.pick` picks a color with `place` or `places`, and `op` is as in `grade.qualifier.pick`.
   - `effects.set` takes `strokes`, `key_width`, `softness`, `despill`, `invert` and `keyer_output`.
+    - Matte Finesse is `blur_radius`, `clean_black`, `clean_white`, `morph_mode`, `morph_radius`, `in_out_ratio`, `black_clip` and `white_clip`.
   - The Color page refuses a Keyer in a node. A node has the 3D qualifier and the Alpha Output for this.
   - The Render Cache of the effect keeps the whole picture of the timeline and not the clip alone, since a clip cache has no alpha.
   - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.

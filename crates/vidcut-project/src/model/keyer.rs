@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::qualifier::{MAX_STROKE_SAMPLES, picked_stroke, stroke_put, three_d_coords};
-use super::{Qualifier3dSpace, QualifierPickOp, QualifierStroke};
+use super::{MorphMode, QUALIFIER_BLUR_MAX, Qualifier3dSpace, QualifierPickOp, QualifierStroke};
 
 /// A green-screen keyer. The colors of the strokes with `add` become clear,
 /// and the lower tracks show there. The distance of a color to them is on the
@@ -33,6 +33,32 @@ pub struct Keyer {
     /// What the effect shows. Usual: `final_composite`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyer_output: Option<KeyerOutput>,
+    /// Blurs the matte, from 0 to 2000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blur_radius: Option<f64>,
+    /// Clears specks in the clear part of the matte, from 0 to 100. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clean_black: Option<f64>,
+    /// Fills holes in the kept part of the matte, from 0 to 100. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clean_white: Option<f64>,
+    /// The matte below this is clear, from 0 to 100. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub black_clip: Option<f64>,
+    /// The matte above this is kept, from 0 to 100. Usual: 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub white_clip: Option<f64>,
+    /// Moves the soft edge in, below 0, or out, above 0, from -100 to 100.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_out_ratio: Option<f64>,
+    /// What `morph_radius` does to the matte. Usual: `shrink`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub morph_mode: Option<MorphMode>,
+    /// How far `morph_mode` moves the edge of the matte, from 0 to 100.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub morph_radius: Option<f64>,
 }
 
 /// What a keyer shows.
@@ -64,6 +90,19 @@ impl KeyerOutput {
     }
 }
 
+/// The Matte Finesse of a keyer, with every value filled in.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct KeyerFinesse {
+    pub blur_radius: f64,
+    pub clean_black: f64,
+    pub clean_white: f64,
+    pub black_clip: f64,
+    pub white_clip: f64,
+    pub in_out_ratio: f64,
+    pub morph_mode: MorphMode,
+    pub morph_radius: f64,
+}
+
 type Chroma = [f64; 2];
 
 impl Keyer {
@@ -71,6 +110,10 @@ impl Keyer {
     pub(crate) const SOFTNESS: f64 = 0.5;
     pub(crate) const DESPILL: f64 = 1.0;
     pub(crate) const SHARES: (f64, f64) = (0.0, 1.0);
+    pub(crate) const PERCENTS: (f64, f64) = (0.0, 100.0);
+    pub(crate) const RATIOS: (f64, f64) = (-100.0, 100.0);
+    pub(crate) const BLURS: (f64, f64) = (0.0, QUALIFIER_BLUR_MAX);
+    pub(crate) const WHITE_CLIP: f64 = 100.0;
     const SOFTNESS_STEP: f64 = 0.05;
     const LEAST_CHROMA: f64 = 0.05;
     const LEAST_SOFT: f64 = 1e-3;
@@ -91,6 +134,19 @@ impl Keyer {
 
     pub fn shows(&self) -> KeyerOutput {
         self.keyer_output.unwrap_or_default()
+    }
+
+    pub fn finesse(&self) -> KeyerFinesse {
+        KeyerFinesse {
+            blur_radius: self.blur_radius.unwrap_or(0.0),
+            clean_black: self.clean_black.unwrap_or(0.0),
+            clean_white: self.clean_white.unwrap_or(0.0),
+            black_clip: self.black_clip.unwrap_or(0.0),
+            white_clip: self.white_clip.unwrap_or(Self::WHITE_CLIP),
+            in_out_ratio: self.in_out_ratio.unwrap_or(0.0),
+            morph_mode: self.morph_mode.unwrap_or(MorphMode::Shrink),
+            morph_radius: self.morph_radius.unwrap_or(0.0),
+        }
     }
 
     fn screens(&self) -> impl Iterator<Item = &QualifierStroke> {

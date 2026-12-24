@@ -548,6 +548,14 @@ fn ripple_keyer(b: &Keyer, n: &Keyer, t: &mut Keyer) {
     field!(b, n, t, despill);
     field!(b, n, t, invert);
     field!(b, n, t, keyer_output);
+    field!(b, n, t, morph_mode);
+    field!(b, n, t, blur_radius);
+    field!(b, n, t, clean_black);
+    field!(b, n, t, clean_white);
+    field!(b, n, t, black_clip);
+    field!(b, n, t, white_clip);
+    field!(b, n, t, in_out_ratio);
+    field!(b, n, t, morph_radius);
 }
 
 fn ripple_cst(b: &ColorSpaceTransform, n: &ColorSpaceTransform, t: &mut ColorSpaceTransform) {

@@ -3,9 +3,9 @@ use vidcut_project::grade::{
     Qualifying, key_blur_spread,
 };
 use vidcut_project::model::{
-    KeyOutput, MaskFinesse, MaskStroke, MatteTiming, MatteTransform, MediaId, MorphMode,
-    MorphShape, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE, QUALIFIER_LUMA,
-    QUALIFIER_SAT_SCALE, Qualifier, QualifierMode,
+    KeyOutput, KeyerFinesse, MaskFinesse, MaskStroke, MatteTiming, MatteTransform, MediaId,
+    MorphMode, MorphShape, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE,
+    QUALIFIER_LUMA, QUALIFIER_SAT_SCALE, Qualifier, QualifierMode,
 };
 use vidcut_project::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
@@ -590,6 +590,54 @@ pub(super) fn qualified_into(
     draw_step(gpu, step, views, &to.view, encoder);
 }
 
+fn cleaned_into(
+    gpu: &Gpu,
+    on: &Texture,
+    (q, spot): (&Qualifier, &Spot),
+    scratch: &[Texture; 2],
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    if q.clean_black > 0.0 {
+        key_clean_into(gpu, on, (q.clean_black, false, spot), scratch, encoder);
+    }
+    if q.clean_white > 0.0 {
+        key_clean_into(gpu, on, (q.clean_white, true, spot), scratch, encoder);
+    }
+    let radius = Qualifier::morph_radius_px(q.morph_radius, spot.frame[1]);
+    if radius > 0 {
+        key_morph_disk_into(gpu, on, (q.morph_mode, radius, spot), scratch, encoder);
+    }
+}
+
+pub(super) fn matte_refined(
+    gpu: &Gpu,
+    on: &Texture,
+    (f, spot): (&KeyerFinesse, &Spot),
+    scratch: &[Texture; 2],
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let sigma = Qualifier::blur_sigma(f.blur_radius, spot.frame[1]);
+    if sigma > 0.0 {
+        let how = ([sigma; 2], spot);
+        spread_within_into(gpu, on, how, &scratch[0], QUALIFIER_BLUR_MOST, encoder);
+    }
+    let q = Qualifier {
+        clean_black: f.clean_black,
+        clean_white: f.clean_white,
+        morph_mode: f.morph_mode,
+        morph_radius: f.morph_radius,
+        ..Default::default()
+    };
+    cleaned_into(gpu, on, (&q, spot), scratch, encoder);
+    let levels = MaskFinesse {
+        in_out_ratio: f.in_out_ratio,
+        black_clip: f.black_clip,
+        white_clip: f.white_clip,
+        ..Default::default()
+    };
+    finesse_into(gpu, on, (&levels, spot), &scratch[0], encoder);
+}
+
 pub(super) fn key_qualify_into(
     gpu: &Gpu,
     storage: &mut StoragePool,
@@ -637,15 +685,7 @@ pub(super) fn key_qualify_into(
             }
         }
     }
-    if has_clean_black {
-        key_clean_into(gpu, to, (q.clean_black, false, spot), scratch, encoder);
-    }
-    if has_clean_white {
-        key_clean_into(gpu, to, (q.clean_white, true, spot), scratch, encoder);
-    }
-    if has_morph {
-        key_morph_disk_into(gpu, to, (q.morph_mode, morph_px, spot), scratch, encoder);
-    }
+    cleaned_into(gpu, to, (q, spot), scratch, encoder);
     if !output_done
         && let Some(out) = how.output
         && !out.is_usual()
