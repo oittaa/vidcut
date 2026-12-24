@@ -897,6 +897,8 @@
   - Without a chosen track, the recording goes on a new audio track with the name VO (p. 670). vidcut: the next take goes on the same track.
   - vidcut: `voiceover.record` records, `voiceover.stop` stops, and `voiceover.devices` lists the inputs. A `duration` stops the recording by itself.
   - vidcut: a pause or a move of the playhead also stops the recording. At the end of the timeline, the playback stops and the recording goes on.
+  - vidcut: until the recording ends, the timeline plays at normal speed, without Loop and Fast Review.
+  - vidcut: when another timeline or project opens, the recording stops. Nothing goes on a timeline, and the answer names the file that stays.
   - vidcut: a cancel of the job deletes the recording.
   - vidcut: the file is a WAV file with 32-bit float samples, at the rate of the input. It goes to `voiceovers` in the project's folder.
   - vidcut: the file starts with the sound that the input took when the first frame was heard. The delay that the input and the output report is thus removed.

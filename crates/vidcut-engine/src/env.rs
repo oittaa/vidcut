@@ -240,9 +240,7 @@ impl AvEnv {
             audio_plugins,
             proxy_dir: cache::proxies_dir(&prefs.playback_files, self.project_dir.as_deref()),
             stills_dir: cache::stills_dir(&prefs.playback_files, self.project_dir.as_deref()),
-            voiceovers_dir: (self.project_dir.as_deref())
-                .map(|dir| dir.join("voiceovers"))
-                .unwrap_or_default(),
+            voiceovers_dir: (self.project_dir.as_deref()).map(|dir| dir.join("voiceovers")),
             powergrades_dir: vidcut_storage::app_db::powergrades_dir(),
             dynamics_presets,
         }
@@ -2136,6 +2134,13 @@ impl NeedValue {
             Self::SubjectTracks { res, .. } => err_msg(res),
             Self::GeneratedProxy { res, .. } => err_msg(res),
             Self::Voiceover { res, .. } => err_msg(res),
+        }
+    }
+
+    pub(crate) fn kept(&self, e: Error) -> Error {
+        match self {
+            Self::Voiceover { res: Ok(r), .. } => r.kept(e),
+            _ => e,
         }
     }
 

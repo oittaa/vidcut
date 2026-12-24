@@ -25,7 +25,7 @@ pub struct EditSettings {
     pub audio_plugins: PluginCatalog,
     pub proxy_dir: PathBuf,
     pub stills_dir: PathBuf,
-    pub voiceovers_dir: PathBuf,
+    pub voiceovers_dir: Option<PathBuf>,
     pub powergrades_dir: PathBuf,
     pub dynamics_presets: Vec<DynamicsUserPreset>,
 }
@@ -50,7 +50,7 @@ impl Default for EditSettings {
             audio_plugins: PluginCatalog::default(),
             proxy_dir: PathBuf::new(),
             stills_dir: PathBuf::new(),
-            voiceovers_dir: PathBuf::new(),
+            voiceovers_dir: None,
             powergrades_dir: PathBuf::new(),
             dynamics_presets: Vec::new(),
         }

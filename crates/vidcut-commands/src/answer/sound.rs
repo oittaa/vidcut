@@ -67,8 +67,11 @@ impl SoundAnswer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceoverAnswer {
     pub track: TrackId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,

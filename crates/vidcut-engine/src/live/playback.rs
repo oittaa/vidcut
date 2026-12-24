@@ -77,6 +77,7 @@ impl Live {
             self.refresh_powergrades();
         }
         let sheet_id = &self.sheet();
+        self.playback.leave_voiceover(Some(*sheet_id));
         let Some(updated) = self.project.refresh(&change, sheet_id) else {
             self.media_facts.clear_watch();
             self.workspace.clear_playheads();
@@ -375,9 +376,8 @@ impl Live {
         let has_parts = parts.is_some();
         self.playback.set_skipping(parts);
         let skipping = self.playback.player_skipping();
-        let starts = has_parts
-            && self.workspace.viewer() == ViewerMode::Timeline
-            && !self.playback.auditioning();
+        let starts =
+            has_parts && self.workspace.viewer() == ViewerMode::Timeline && !self.playback.held();
         if self.playback.playing() && (skipping || starts) {
             let speed = self.playback.snap(TIMELINE).speed;
             self.play(speed);

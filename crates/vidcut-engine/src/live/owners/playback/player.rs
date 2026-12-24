@@ -55,6 +55,7 @@ pub(crate) struct Player {
     presenting: Option<Presenting>,
     landed: bool,
     auditioning: bool,
+    recording: bool,
     skips: Option<Vec<(i64, i64)>>,
     looping: (bool, Option<(i64, i64)>),
     bounds: Option<((i64, i64), Wrap)>,
@@ -100,6 +101,7 @@ impl Player {
             presenting: None,
             landed: false,
             auditioning: false,
+            recording: false,
             skips: None,
             looping: (false, None),
             bounds: None,
@@ -436,8 +438,8 @@ impl Player {
         if engine.set_plan_at(plan, at).is_err() {
             return self.end_audition();
         }
-        engine.set_loop(None);
-        engine.set_bounds(None);
+        self.recording = false;
+        self.apply_loop();
         engine.play(speed);
         self.motion += 1;
         Some(self.motion)
@@ -445,10 +447,6 @@ impl Player {
 
     pub(crate) fn skipping(&self) -> bool {
         self.skips.is_some()
-    }
-
-    pub(crate) fn auditioning(&self) -> bool {
-        self.auditioning
     }
 
     pub(crate) fn end_audition(&mut self) -> Option<u64> {
@@ -475,6 +473,7 @@ impl Player {
         if id == self.active {
             return None;
         }
+        self.recording = false;
         let left = self.active;
         if let Some(e) = self.shown_engine().cloned() {
             e.pause();
@@ -498,6 +497,7 @@ impl Player {
     pub(crate) fn unload(&mut self, id: PlayerId) {
         if id == PlayerId::Timeline {
             self.auditioning = false;
+            self.recording = false;
             self.skips = None;
         }
         self.contents[id.index()] = Content::default();
@@ -546,6 +546,7 @@ impl Player {
         } else {
             engine.seek_quietly(frame);
         }
+        self.end_recording();
         self.motion += 1;
         Some(self.motion)
     }
@@ -559,6 +560,7 @@ impl Player {
             return self.seek(self.active, to, false).unwrap_or(self.motion);
         };
         engine.step(frames);
+        self.end_recording();
         self.target = engine.status().position;
         self.motion += 1;
         self.motion
@@ -566,6 +568,7 @@ impl Player {
 
     pub(crate) fn play_with(&mut self, speed: f64, smooth: bool) {
         self.end_audition();
+        self.end_recording();
         self.bouncing = self.bounced().map(|_| speed);
         if let Some(e) = self.shown_engine() {
             e.play_at(speed, smooth);
@@ -580,7 +583,7 @@ impl Player {
     }
 
     fn bounced(&self) -> Option<(i64, i64)> {
-        if self.auditioning {
+        if self.held() {
             return None;
         }
         match self.bounds {
@@ -617,6 +620,7 @@ impl Player {
         if let Some(e) = self.shown_engine() {
             e.pause();
         }
+        self.end_recording();
     }
 
     pub(crate) fn record_from(&mut self, at: i64) -> Option<engine::PlayClock> {
@@ -625,21 +629,33 @@ impl Player {
         if at + 1 >= self.contents[PlayerId::Timeline.index()].frames {
             return None;
         }
-        let engine = self.engine_of(PlayerId::Timeline)?;
-        Some(engine.record_from(at))
+        let clock = self.engine_of(PlayerId::Timeline)?.record_from(at);
+        self.recording = true;
+        Some(clock)
     }
 
     pub(crate) fn recorded(&mut self, at: i64) {
         self.pause();
-        self.apply_loop();
         self.seek(PlayerId::Timeline, at, false);
+    }
+
+    pub(crate) fn recording(&self) -> bool {
+        self.recording
+    }
+
+    pub(crate) fn held(&self) -> bool {
+        self.auditioning || self.recording
+    }
+
+    fn end_recording(&mut self) {
+        if std::mem::take(&mut self.recording) {
+            self.apply_loop();
+        }
     }
 
     pub(crate) fn set_loop(&mut self, on: bool, marks: Option<(i64, i64)>) {
         self.looping = (on, marks);
-        if !self.auditioning {
-            self.apply_loop();
-        }
+        self.apply_loop();
     }
 
     pub(crate) fn bounds(&self) -> Option<((i64, i64), Wrap)> {
@@ -650,15 +666,18 @@ impl Player {
         self.bounds = bounds;
         let speed = self.status().filter(|s| s.playing).map(|s| s.speed);
         self.bouncing = self.bounced().and(speed);
-        if !self.auditioning {
-            self.apply_loop();
-        }
+        self.apply_loop();
     }
 
     fn apply_loop(&self) {
         let Some(e) = self.shown_engine() else {
             return;
         };
+        if self.held() {
+            e.set_bounds(None);
+            e.set_loop(None);
+            return;
+        }
         match self.bounds.filter(|_| self.active == PlayerId::Timeline) {
             Some((range, wrap)) => {
                 e.set_bounds(Some(range));
