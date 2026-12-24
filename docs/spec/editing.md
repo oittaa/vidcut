@@ -16,7 +16,7 @@
   - Each page keeps its own clip selection. A clip selected on the Cut page is not selected on the Edit page, and the reverse.
     - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them.
   - vidcut: on each page, Ctrl+click adds the clip to the selection, and takes a selected clip out.
-  - vidcut: Shift+click does the same. The other pages use the rule of the Edit page.
+  - vidcut: Shift+click selects the same range as Resolve. The other pages use the rule of the Edit page.
     - The clip that the range starts from stays the start. A later Shift+click makes the range longer or shorter from there.
     - The tracks go in the order of the screen: the video tracks from the top, and then the audio tracks from A1.
   - A plain click on one clip of a selection of several keeps all of the selection, on both pages.
