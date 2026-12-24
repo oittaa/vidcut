@@ -360,7 +360,7 @@
     - A gap at the timeline start ripples too.
     - In Trim mode, a click on the gap side of an edit selects the edge of the gap, also on the linked sound. `,` and `.` then ripple the gap.
       - vidcut: the track of the linked sound moves with the gap, also with its Sync Lock off. Its gap must have the edge at the same frame. A drag does the same.
-      - vidcut: the shortest of these gaps is the limit. No clip of the linked tracks is cut.
+      - vidcut: the shortest of these gaps is the limit. No clip on these tracks is cut.
       - vidcut: when `,` or `.` closes one of these gaps, none of their edges is selected anymore. The next press then does not trim a clip.
       - vidcut: with the Selection tool, `,` and `.` do nothing to the edge of a gap.
     - vidcut: a drag near either edge of a gap ripples it. A gap can shrink to no frames.
