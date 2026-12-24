@@ -11,7 +11,7 @@
 - Audio track layers: open a compound clip that is on an upper layer.
 - Audio track layers: measure which pieces keep their link after Flatten, on more timelines. (Resolve GUI)
 - Audio track layers: the Inspector of a clip on an upper layer, and the lock hatching of a track that shows its layers.
-- Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
+- The ghost of the copied clips at the playhead, before a paste (pp. 3882–3883).
 - Effect inserts: the other effects of the "+" menu.
 - Measure the LFE of the sends of a 5.1 and a 7.1 track on two more timelines. Then send it as measured. (Resolve GUI)
 - Measure the clip pan of a Stereo track on a send and an output to a Mono bus, on two more timelines. (Resolve GUI)
