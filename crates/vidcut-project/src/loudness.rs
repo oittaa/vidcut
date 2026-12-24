@@ -470,6 +470,7 @@ pub struct BusReading {
 #[derive(Debug, Clone)]
 pub struct BusMeters {
     running: bool,
+    gathers: bool,
     buses: Vec<(Option<BusOrTrack>, Meter)>,
 }
 
@@ -477,6 +478,7 @@ impl Default for BusMeters {
     fn default() -> Self {
         Self {
             running: true,
+            gathers: true,
             buses: Vec::new(),
         }
     }
@@ -495,13 +497,20 @@ impl BusMeters {
                 None => Meter::new(rate, b.weights.clone()),
             };
             meter.fit(rate, &b.weights);
-            meter.running = self.running;
+            meter.running = self.gathers;
             self.buses.push((b.bus, meter));
         }
     }
 
     pub fn set_running(&mut self, on: bool) {
         self.running = on;
+    }
+
+    pub fn gather(&mut self, on: bool) {
+        if on && !self.gathers {
+            self.cut();
+        }
+        self.gathers = on;
         for (_, m) in &mut self.buses {
             m.running = on;
         }
@@ -512,6 +521,7 @@ impl BusMeters {
             *m = Meter::new(m.rate, std::mem::take(&mut m.weights));
         }
         self.set_running(false);
+        self.gather(false);
     }
 
     pub fn cut(&mut self) {

@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use super::clock::Marker;
-use super::loudness::Heard;
+use super::loudness::{self, BusList, Metering};
 use super::plan::Plan;
 use super::scrub::{Waiting, snippet};
 use super::{AudioSnap, Mode, Shared};
@@ -26,8 +26,6 @@ const CHUNK_SECS: f64 = 0.01;
 const MIN_ROOM_SECS: f64 = 0.1;
 
 const BLOCK_SECS: f64 = 0.2;
-
-const MEASURED_KEPT: usize = 400;
 
 struct Piece {
     samples: Vec<f32>,
@@ -103,10 +101,9 @@ struct Producer {
     looping: Option<(i64, i64)>,
     bounds: Option<(i64, i64)>,
     waiting: Waiting,
-    measured: VecDeque<(u64, Vec<Vec<f32>>)>,
+    metering: Option<Arc<Metering>>,
     fresh: bool,
     metered: Arc<[MeteredBus]>,
-    renewed: bool,
 }
 
 pub(crate) fn run(shared: Arc<Shared>) {
@@ -136,10 +133,9 @@ pub(crate) fn run(shared: Arc<Shared>) {
         looping: None,
         bounds: None,
         waiting: Waiting::default(),
-        measured: VecDeque::new(),
+        metering: None,
         fresh: false,
         metered: Arc::default(),
-        renewed: false,
         sound,
         shared,
     };
@@ -154,7 +150,6 @@ pub(crate) fn run(shared: Arc<Shared>) {
             SILENT_WAIT
         };
         let produced = p.produce();
-        p.measure();
         match produced {
             Ok(true) => {}
             Ok(false) => p.shared.wait_changes(snap.changes, wait),
@@ -164,6 +159,7 @@ pub(crate) fn run(shared: Arc<Shared>) {
             }
         }
     }
+    p.forget_unheard();
 }
 
 fn heard_first(plan: &RenderPlan) -> Vec<usize> {
@@ -188,7 +184,6 @@ impl Producer {
                 }
             })
             .collect();
-        self.renewed = !metered.is_empty();
         if metered.is_empty() {
             metered.push(MeteredBus {
                 bus: None,
@@ -197,6 +192,35 @@ impl Producer {
         }
         self.metered = metered.into();
         self.mix.add_tracks(&tracks);
+        self.list_buses();
+    }
+
+    fn list_buses(&self) {
+        if let Some(metering) = &self.metering
+            && !self.sound.plan.buses.is_empty()
+        {
+            metering.list(BusList {
+                rate: self.plan.rate(),
+                buses: self.metered.clone(),
+            });
+        }
+    }
+
+    fn follow_metering(&mut self) {
+        let shown = self.shared.metering();
+        if shown.as_ref().map(Arc::as_ptr) == self.metering.as_ref().map(Arc::as_ptr) {
+            return;
+        }
+        self.forget_unheard();
+        self.metering = shown;
+        self.fresh = true;
+        self.list_buses();
+    }
+
+    fn forget_unheard(&mut self) {
+        if let Some(metering) = &self.metering {
+            self.fresh |= metering.forget_unheard(&self.shared.ring);
+        }
     }
 
     fn follow(&mut self, snap: &AudioSnap) {
@@ -237,8 +261,7 @@ impl Producer {
         self.plan_gen = planned.plan_gen;
         self.trims_gen = None;
         if !planned.same {
-            self.measure();
-            self.measured.clear();
+            self.forget_unheard();
             self.mix.replan(&planned.sound.plan, at);
             self.sound = planned.sound;
             self.meter_buses();
@@ -249,6 +272,7 @@ impl Producer {
     }
 
     fn sync(&mut self, snap: &AudioSnap) {
+        self.follow_metering();
         self.follow(snap);
         let current = snap.plan_gen == self.plan_gen;
         self.muted = snap.muted;
@@ -272,8 +296,7 @@ impl Producer {
         match snap.mode {
             Mode::Paused { .. } => {
                 if self.run.take().is_some() {
-                    self.measure();
-                    self.measured.clear();
+                    self.forget_unheard();
                     self.shared.ring.discard_all();
                 }
             }
@@ -389,48 +412,11 @@ impl Producer {
         self.fresh = true;
     }
 
-    fn measure(&mut self) {
-        if self.measured.is_empty() && !self.renewed {
-            return;
-        }
-        let Some(meters) = self.shared.loudness_meters() else {
-            self.measured.clear();
-            return;
-        };
-        let ring = &self.shared.ring;
-        let upto = (self.shared.heard)
-            .counter_at(std::time::Instant::now())
-            .unwrap_or_else(|| ring.read_position());
-        let heard = (self.measured.iter())
-            .take_while(|(end, _)| *end <= upto)
-            .count();
-        let renewal = (heard == 0 && self.renewed).then(Vec::new);
-        let sounds = self.measured.drain(..heard).map(|(_, sounds)| sounds);
-        for sounds in renewal.into_iter().chain(sounds) {
-            let empty = sounds.is_empty();
-            let cut = self.fresh && !empty;
-            let taken = self.shared.metering.offer(Heard {
-                meters: meters.clone(),
-                rate: self.plan.rate(),
-                buses: self.metered.clone(),
-                cut,
-                sounds,
-            });
-            if taken {
-                self.renewed = false;
-                self.fresh &= !cut;
-            } else {
-                self.fresh |= !empty;
-            }
-        }
-    }
-
     fn restart(&mut self, at: i64) {
         if self.run.is_none() {
             return;
         }
-        self.measure();
-        self.measured.clear();
+        self.forget_unheard();
         let Some(run) = self.run.as_mut() else {
             return;
         };
@@ -549,13 +535,24 @@ impl Producer {
         }
         let at = ring.written();
         let pushed = ring.push(&piece.samples) * channels;
-        if self.shared.loudness_meters().is_some() && !piece.buses.is_empty() {
-            let end = at + (piece.samples.len() / channels) as u64;
-            let sounds = std::mem::take(&mut piece.buses);
-            self.measured.push_back((end, sounds));
-            if self.measured.len() > MEASURED_KEPT {
-                self.measured.pop_front();
-            }
+        if let Some(metering) = &self.metering
+            && !piece.buses.is_empty()
+        {
+            let taken = metering.offer(loudness::Piece {
+                place: Some(loudness::Place {
+                    heard: self.shared.heard.clone(),
+                    ring: ring.clone(),
+                    start: at,
+                    end: at + (piece.samples.len() / channels) as u64,
+                }),
+                list: BusList {
+                    rate: self.plan.rate(),
+                    buses: self.metered.clone(),
+                },
+                cut: self.fresh,
+                sounds: std::mem::take(&mut piece.buses),
+            });
+            self.fresh = !taken;
         }
         self.shared.level(super::Level {
             at,

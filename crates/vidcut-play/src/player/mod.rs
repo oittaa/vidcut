@@ -14,10 +14,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use vidcut_project::model::ClipId;
-use vidcut_project::playback::{Levels, LoudnessMeters, StripMeter, SubtitleView};
+use vidcut_project::playback::{Levels, StripMeter, SubtitleView};
 
 use vidcut_plan::render::{RenderPlan, Sound};
 
+pub use loudness::Metering;
 pub(crate) use output::AudioSource;
 pub use output::{
     AudioOutput, CpalOutput, ManualOutput, PacedOutput, PlaysOn, output_device, output_devices,
@@ -289,8 +290,7 @@ pub(crate) struct Shared {
     copies: Arc<vidcut_media::copies::Copies>,
     heard_epoch: std::sync::atomic::AtomicU64,
     levels: Mutex<std::collections::VecDeque<Level>>,
-    loudness: Mutex<Option<LoudnessMeters>>,
-    pub(crate) metering: loudness::Queue,
+    metering: Mutex<Option<Arc<Metering>>>,
     pub(crate) subtitles: vidcut_render::subtitles::Subtitles,
     pub(crate) caches: vidcut_render::Caches,
     pub(crate) live_plugins: Option<vidcut_render::audio::LivePlugins>,
@@ -693,8 +693,8 @@ impl Shared {
         lock(&self.levels).clear();
     }
 
-    pub(crate) fn loudness_meters(&self) -> Option<LoudnessMeters> {
-        lock(&self.loudness).clone()
+    pub(crate) fn metering(&self) -> Option<Arc<Metering>> {
+        lock(&self.metering).clone()
     }
 
     pub(crate) fn gpu_found(&self, gpu: &vidcut_media::gpus::Gpu) {
@@ -791,8 +791,7 @@ impl Player {
             copies: Arc::default(),
             heard_epoch: std::sync::atomic::AtomicU64::new(0),
             levels: Mutex::new(std::collections::VecDeque::new()),
-            loudness: Mutex::new(None),
-            metering: loudness::Queue::default(),
+            metering: Mutex::new(None),
             subtitles: vidcut_render::subtitles::Subtitles::default(),
             caches: config.caches,
             live_plugins: config.live_plugins,
@@ -818,12 +817,6 @@ impl Player {
                 .spawn(move || audio::run(shared))
                 .map_err(Error::Io)?,
         );
-        let s = player.shared.clone();
-        player.threads.push(vidcut_system::threads::spawn(
-            "vidcut-play-loudness",
-            vidcut_system::threads::Work::Interactive,
-            move || loudness::run(&s.metering),
-        )?);
         Ok(player)
     }
 
@@ -1083,8 +1076,11 @@ impl Player {
         self.shared.change(true, |ctl, _, _| ctl.hardware = on);
     }
 
-    pub fn measure(&self, meters: Option<LoudnessMeters>) {
-        *lock(&self.shared.loudness) = meters;
+    pub fn measure(&self, metering: Option<Arc<Metering>>) {
+        if let Some(metering) = &metering {
+            metering.start();
+        }
+        *lock(&self.shared.metering) = metering;
         self.shared.change(false, |_, _, _| ());
     }
 
@@ -1463,7 +1459,6 @@ impl Drop for Player {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.shared.changed.notify_all();
-        self.shared.metering.close();
         self.shared.store.wake();
         let mut joins = [Duration::ZERO; 2];
         for (i, t) in self.threads.drain(..).enumerate() {

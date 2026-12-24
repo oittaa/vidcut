@@ -409,7 +409,7 @@
     - The M bar is steel blue, and yellow over 0 LU.
   - vidcut: the meter measures by ITU-R BS.1770-4, with its gates. The tolerance of Integrated is ±1 LU.
   - vidcut: the meter is at the right of the Mix strip of the Mixer. The true peak shows under the readouts, as vidcut has no Control Room meter.
-  - vidcut: the windows of M and Short start again at each play. The time before the start of a play counts as silence.
+  - vidcut: the windows of M and Short start again at each play, and at each Start or Resume of the meter. The time before that counts as silence.
   - vidcut: Short ends at the last sound heard.
   - vidcut: playback measures each bus of the timeline, not only the bus that is heard. Pause and Reset act on all of them.
     - The meter keeps the values of a bus when another bus is heard.
@@ -420,6 +420,7 @@
     - A bus with no level has no value.
     - With `history`, it also gives Integrated, M and Short of each bus, 10 points for each second. The range can be 4 hours long at most.
   - vidcut: a play never waits for the meters. When they fall behind at a fast shuttle speed, some sound is not measured. M and Short then start again, as at a new play.
+    - Start, Pause and Reset act on the sound that is heard at that moment, also when the meters are behind.
   - vidcut: `loudness.get` lists the buses as they are now, also while the play is stopped.
   - vidcut does not have the standards of the options menu, Lock Metering to Transport and the curves of the Loudness History on the timeline (pp. 4055–4058).
 - **Target Loudness Level** (pp. 4055, 4060):

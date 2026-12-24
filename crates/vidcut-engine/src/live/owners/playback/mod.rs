@@ -457,20 +457,14 @@ impl PlaybackOwner {
     }
 
     pub(in crate::live) fn set_loudness_running(&self, on: bool) {
-        let Some(player) = &self.player else {
-            return;
-        };
-        let mut meters = player.loudness().lock().unwrap_or_else(|e| e.into_inner());
-        meters.set_running(on);
+        if let Some(player) = &self.player {
+            player.loudness().set_running(on);
+        }
     }
 
     pub(in crate::live) fn reset_loudness(&self) {
         if let Some(player) = &self.player {
-            player
-                .loudness()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .reset();
+            player.loudness().reset();
         }
     }
 
@@ -480,7 +474,8 @@ impl PlaybackOwner {
         self.player.as_ref().map_or_else(
             || (true, Vec::new()),
             |p| {
-                let meters = p.loudness().lock().unwrap_or_else(|e| e.into_inner());
+                let meters = p.loudness().meters().lock();
+                let meters = meters.unwrap_or_else(|e| e.into_inner());
                 (meters.running(), meters.readings())
             },
         )
@@ -818,7 +813,7 @@ impl PlaybackOwner {
             audio_scrubbing: self.audio_scrubbing,
             playback_post_roll: self.playback_post_roll,
             loudness: (self.player.as_ref())
-                .map_or_else(Default::default, |p| p.loudness().clone()),
+                .map_or_else(Default::default, |p| p.loudness().meters().clone()),
             looping: self.looping,
             fast_review: self.fast_review,
             preview_error: self.preview_error.clone(),

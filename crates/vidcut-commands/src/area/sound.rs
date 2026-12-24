@@ -362,14 +362,14 @@ pub enum SoundCommand {
     /// `analyze.loudness`), while the timeline plays. `buses` has the bus
     /// that is heard first, before the monitoring mute, then the others. It
     /// is empty until the timeline is in the viewer; `analyze.loudness`
-    /// measures without playing. Loudness is in LUFS, and null where there is no level (-70
-    /// LUFS or less). `momentary` (400 ms) and `short` (3 s) end at the
-    /// sound heard last, and `channels` has the momentary loudness of each
-    /// channel, without LFE. `true_peak` (dBTP) is the highest since the
-    /// reset. `momentary_max`, `short_max`, `range` (LU) and `integrated`
-    /// gather only while `running`. `target` and `scale` come from the
-    /// project; LU is a value less `target`. `absolute`: the meter shows
-    /// LUFS, not LU.
+    /// measures without playing. Loudness is in LUFS, and null where there
+    /// is no level (-70 LUFS or less). `momentary` (400 ms) and `short`
+    /// (3 s) end at the sound heard last, and `channels` has the momentary
+    /// loudness of each channel, without LFE. `true_peak` (dBTP) is the
+    /// highest since the reset. `momentary_max`, `short_max`, `range` (LU)
+    /// and `integrated` gather only while `running`. `target` and `scale`
+    /// come from the project; LU is a value less `target`. `absolute`: the
+    /// meter shows LUFS, not LU.
     #[serde(rename = "loudness.get")]
     LoudnessGet {},
     /// Start (`running: true`) or pause (`running: false`) what the
