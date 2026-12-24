@@ -990,6 +990,7 @@ impl crate::panels::timeline::TimelineView {
         }
         if released {
             if let Some(r) = request {
+                out.show_tool = crate::controls::picture::Overlay::needed_by(&r);
                 match &r {
                     Request::Edit(EditCommand::EditDissolve(p))
                         if matches!(p.transition, PictureTransition::SmoothCut { .. }) =>

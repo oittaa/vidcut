@@ -862,13 +862,13 @@ impl Workspace {
         if let Some(req) = out.send {
             self.send_request(req);
         }
+        if out.mark.is_some() {
+            self.sync_picture_preview(sheet_id);
+        }
         if let Some((clip, Some(n))) = out.mark
             && self.keyer_controls(sheet_id, ui, resp, (picture, clip, n))
         {
             return true;
-        }
-        if out.mark.is_some() {
-            self.sync_picture_preview(sheet_id);
         }
         if let Some((clip_id, Some(picked))) = out.mark {
             let wanted = self.picture_wanted(sheet_id);

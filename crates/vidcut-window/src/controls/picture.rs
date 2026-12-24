@@ -1,10 +1,11 @@
 use vidcut_commands::{
-    ClipRef, DynamicZoomSet, GuiPanel, OneOrMany, PathFollowSet, PictureChange, ZoomBoxSet,
+    ClipRef, DynamicZoomSet, GuiPanel, OneOrMany, PathFollowSet, PictureChange, PictureCommand,
+    Request, ZoomBoxSet,
 };
 use vidcut_project::lookup::picture::has_picture;
 use vidcut_project::model::{
-    Clip, ClipId, DynamicZoom, PathFollow, Picture, PictureTool, Project, SheetId, Timed,
-    TrackKind, ZoomBox,
+    Clip, ClipId, DynamicZoom, EffectType, PathFollow, Picture, PictureTool, Project, SheetId,
+    Timed, TrackKind, ZoomBox,
 };
 use vidcut_project::time::TimeSpec;
 
@@ -18,6 +19,17 @@ pub(crate) enum Overlay {
 }
 
 impl Overlay {
+    pub(crate) fn needed_by(request: &Request) -> Option<Self> {
+        let keyer = matches!(
+            request,
+            Request::Picture(PictureCommand::EffectsAdd {
+                kind: EffectType::Keyer,
+                ..
+            })
+        );
+        keyer.then_some(Self::Effects)
+    }
+
     pub(crate) fn panel(self) -> Option<GuiPanel> {
         match self {
             Self::Tool(PictureTool::Transform) => Some(GuiPanel::Transform),

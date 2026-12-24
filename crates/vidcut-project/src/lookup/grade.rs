@@ -5,9 +5,10 @@ use crate::grade::GroupGrade;
 use crate::lookup::locate;
 use crate::lookup::picture::takes;
 use crate::model::{
-    COMBINER_INPUTS, Clip, ClipId, Copied, CopiedNode, Corrector, FULL_INTENSITY, Grade, GradeLink,
-    GradeNode, GradeTool, HslCurve, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS, MatteNode,
-    MatteTransform, Picture, Project, Qualifier, SoftClip, WindowKind,
+    COMBINER_INPUTS, Clip, ClipId, Copied, CopiedNode, Corrector, EffectKind, FULL_INTENSITY,
+    Grade, GradeLink, GradeNode, GradeTool, HslCurve, KeyInput, KeyMix, KeyOutput,
+    MOST_CURVE_POINTS, MatteNode, MatteTransform, Picture, Project, Qualifier, SoftClip,
+    WindowKind,
 };
 use crate::renumber::Moved;
 use vidcut_base::error::{Error, Result};
@@ -407,6 +408,11 @@ fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
             if e.mask.is_some() {
                 return Err(Error::invalid(format!(
                     "node {k} effect uses the node key, not an effect mask"
+                )));
+            }
+            if matches!(e.kind, EffectKind::Keyer(_)) {
+                return Err(Error::invalid(format!(
+                    "node {k} takes no Keyer: use its 3D qualifier and the Alpha Output"
                 )));
             }
             super::picture::effect_checked(e)?;

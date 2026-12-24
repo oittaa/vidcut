@@ -636,7 +636,8 @@ pub struct EffectsPick {
     pub places: Vec<[f64; 2]>,
     /// `pick` makes only these colors clear, `add` makes them clear too, and
     /// `subtract` keeps them. `add_soft` and `subtract_soft` change the
-    /// softness by 0.05. Left out: `pick`.
+    /// softness by 0.05 and need no place. With softness keyframes they set
+    /// a keyframe at `at`. Left out: `pick`.
     #[serde(default)]
     pub op: vidcut_project::model::QualifierPickOp,
 }

@@ -64,6 +64,7 @@ pub(crate) struct SectionsEnv<'a> {
     pub(crate) jobs: &'a [crate::bridge::JobInfo],
     pub(crate) timeline_colors: vidcut_project::model::TimelineSpace,
     pub(crate) zoom_tool: bool,
+    pub(crate) effects_overlay: Option<ClipId>,
     pub(crate) plugin_groups: &'a [(String, Vec<vidcut_project::plugins::PluginInfo>)],
     pub(crate) selected_tracks: &'a [vidcut_project::model::Strip],
     pub(crate) picked_track: Option<TrackId>,
@@ -1282,6 +1283,7 @@ impl Inspector {
         profiling::function_scope!();
         let focus = ui.ctx().memory(|m| m.focused());
         self.timeline = env.timeline_colors;
+        self.effects_overlay = env.effects_overlay;
         self.moved |= focus != self.focus;
         self.focus = focus;
         self.commit = (focus.is_none() || self.moved) && !ui.input(|i| i.pointer.any_down());
