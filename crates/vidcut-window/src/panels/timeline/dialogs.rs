@@ -18,8 +18,8 @@ use vidcut_project::model::{
 use vidcut_project::time::{Keyword, TimeSpec};
 
 use super::edit_points::{
-    BORING_SECS, EditSel, JUMP_FRAMES, Side, ZOOM, audio_points, closest_cut, linked_edits,
-    nearest_edit, nearest_edit_on, repaint_in,
+    BORING_SECS, EditSel, JUMP_FRAMES, Side, ZOOM, audio_points, closest_cut, gap_side,
+    linked_edits, nearest_edit, nearest_edit_on, repaint_in,
 };
 use super::widgets::{marker_colors, marker_field};
 use super::{
@@ -378,7 +378,7 @@ impl super::TimelineView {
         };
         let ripple = self.trim_ripple_on(env.page);
         let alone = !self.linked_on(env.page);
-        let Ok(plan) = edits::Plan::new(p, sheet_id, &all, lead, alone) else {
+        let Ok(plan) = edits::Plan::new(p, sheet_id, &all, lead, alone, ripple) else {
             return;
         };
         let trims: Vec<edits::Trim> = (plan.each(1).into_iter())
@@ -393,16 +393,19 @@ impl super::TimelineView {
         let Some(q) = tried else {
             return;
         };
-        let moved = edits::moved(&trims, &q, sheet_id);
+        self.follow_trims(&trims, &q, sheet_id);
         self.record_trim_sent(env.project.map_or(0, |r| r.rev), q);
-        let place = |x: &EditSel| {
-            moved
-                .iter()
-                .find(|(old, _)| old.same(x))
-                .map_or(*x, |(_, new)| *new)
+    }
+
+    fn follow_trims(&mut self, trims: &[edits::Trim], q: &Project, sheet_id: &SheetId) {
+        let moved = edits::moved(trims, q, sheet_id);
+        let place = |x: EditSel| {
+            (moved.iter())
+                .find(|(old, _)| old.same(&x))
+                .map_or(Some(x), |(_, new)| *new)
         };
-        self.edit = self.edit.map(|x| place(&x));
-        self.edits = self.edits.iter().map(place).collect();
+        self.edit = self.edit.and_then(place);
+        self.edits = self.edits.iter().copied().filter_map(place).collect();
     }
 
     fn extend_request(
@@ -419,6 +422,9 @@ impl super::TimelineView {
         if ripple != edits::Ripple::Across || frames.len() < 2 || trims.iter().any(|t| t.1.rolls())
         {
             return edits::request(trims, ripple);
+        }
+        if trims.iter().any(|t| t.1.is_gap()) {
+            return None;
         }
         let order = |e: &EditSel| {
             let t = p.tracks(sheet_id).by_id(e.track);
@@ -503,26 +509,18 @@ impl super::TimelineView {
         };
         let ripple = self.trim_ripple_on(page);
         let alone = !self.linked_on(page);
-        let Ok(plan) = edits::Plan::new(p, sheet_id, all, lead, alone) else {
+        let Ok(plan) = edits::Plan::new(p, sheet_id, all, lead, alone, ripple) else {
             return None;
         };
         let trims = plan.each(by);
         let r = edits::request(&trims, ripple)?;
         let tried = edits::applied(p, &trims, alone, ripple);
         if let Ok(q) = tried {
-            let moved = edits::moved(&trims, &q, sheet_id);
-            self.record_trim_sent(rev, q);
-            let place = |x: &EditSel| {
-                moved
-                    .iter()
-                    .find(|(old, _)| old.same(x))
-                    .map_or(*x, |(_, new)| *new)
-            };
             let carried = self
                 .edit
                 .filter(|m| self.transition == Some((m.track, m.at)));
-            self.edit = self.edit.map(|x| place(&x));
-            self.edits = self.edits.iter().map(place).collect();
+            self.follow_trims(&trims, &q, sheet_id);
+            self.record_trim_sent(rev, q);
             if let (Some(_), Some(m)) = (carried, self.edit) {
                 self.transition = Some((m.track, m.at));
             }
@@ -1037,6 +1035,7 @@ impl super::TimelineView {
         };
         let (out_ok, in_ok) = match (e.side, p.tracks(sheet_id).by_id(e.track)) {
             (Side::Audio, _) | (_, None) => (true, true),
+            _ if gap_side(p, sheet_id, &EditSel { at, ..e }).is_some() => (true, true),
             (_, Some(t)) => lookup::filmstrip::extends(p, t, at),
         };
         let tint = |ok: bool| match stopped || !ok {

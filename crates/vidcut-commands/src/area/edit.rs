@@ -295,6 +295,10 @@ pub enum EditCommand {
         at: TimeSpec,
         edge: Edge,
         by: TimeSpec,
+        /// More tracks that move in the same ripple, also with Sync Lock
+        /// off.
+        #[serde(default)]
+        with: Vec<TrackRef>,
     },
     /// Delete Gaps: close each gap that is empty on every video and audio
     /// track, from the first clip to the last. Each unlocked track with

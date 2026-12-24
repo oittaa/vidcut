@@ -2963,7 +2963,7 @@ fn unlinked<T>(
 pub fn ripple_gap(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: TrackId,
+    (track, with): (TrackId, &[TrackId]),
     at: i64,
     edge: Edge,
     by: i64,
@@ -2986,7 +2986,7 @@ pub fn ripple_gap(
     if b - a + grow < 0 {
         return Err(Error::invalid(format!("the gap is {} frames long", b - a)));
     }
-    let joins = |t: TrackView<'_>| t.id == home || t.sync_lock;
+    let joins = |t: TrackView<'_>| t.id == home || with.contains(&t.id) || t.sync_lock;
     match (grow < 0, edge) {
         _ if grow == 0 => {}
         (true, Edge::Head) => {

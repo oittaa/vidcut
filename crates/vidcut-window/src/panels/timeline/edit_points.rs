@@ -88,6 +88,29 @@ pub(super) fn gap_grab(
     })
 }
 
+pub(super) fn gap_side(p: &Project, sheet_id: &SheetId, e: &EditSel) -> Option<(ClipId, Edge)> {
+    let t = p.tracks(sheet_id).by_id(e.track)?;
+    let (clip, edge, inside) = match (e.side, t.clips.ending(e.at), t.clips.starting(e.at)) {
+        (Side::Out, None, Some(next)) => (next.id, Edge::Tail, e.at - 1),
+        (Side::In, Some(last), None) => (last.id, Edge::Head, e.at),
+        _ => return None,
+    };
+    let (a, b) = gap_at(t, inside)?;
+    let at = if edge == Edge::Head { a } else { b };
+    (a < b && at == e.at).then_some((clip, edge))
+}
+
+pub(super) fn linked_gaps(p: &Project, sheet_id: &SheetId, e: &EditSel) -> Vec<EditSel> {
+    let Some((clip, _)) = gap_side(p, sheet_id, e) else {
+        return Vec::new();
+    };
+    (p.tied(sheet_id, clip).into_iter())
+        .filter_map(|id| track_of_clip(p, sheet_id, id))
+        .map(|track| EditSel { track, ..*e })
+        .filter(|x| x.track != e.track && gap_side(p, sheet_id, x).is_some())
+        .collect()
+}
+
 pub(super) fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
     lookup::linked::ripples(p, sheet_id, clip)
 }
@@ -131,6 +154,23 @@ pub(super) fn hit_edit(p: &Project, sheet_id: &SheetId, what: &Hit) -> Option<Ed
     };
     let track = track_of_clip(p, sheet_id, id)?;
     Some(EditSel { at, side, track })
+}
+
+pub(super) fn hit_gap(
+    p: &Project,
+    sheet_id: &SheetId,
+    rows: &Rows,
+    scale: &Scale,
+    pos: Pos2,
+) -> Option<EditSel> {
+    let Gesture::GapTrim { track, gap, edge } = gap_grab(p, sheet_id, rows, scale, pos)? else {
+        return None;
+    };
+    let (at, side) = match edge {
+        Edge::Head => (gap.0, Side::In),
+        Edge::Tail => (gap.1, Side::Out),
+    };
+    Some(EditSel { at, side, track }).filter(|e| gap_side(p, sheet_id, e).is_some())
 }
 
 pub(crate) use crate::controls::video::repaint_in;

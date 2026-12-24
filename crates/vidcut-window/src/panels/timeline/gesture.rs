@@ -22,6 +22,7 @@ use vidcut_project::model::{
 use vidcut_project::sound_sets::SoundFadeSet;
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
+use super::edit_points::linked_gaps;
 use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
     DropTarget, Hit, PreviewRow, Rows, SNAP_PX, Scale, Snap, SubtitleDropTarget, clip_edge_near,
@@ -2673,7 +2674,7 @@ fn edits_preview(
     (edits, lead): (&[EditSel], EditSel),
     each: bool,
 ) -> Preview {
-    let Ok(plan) = Plan::new(ctx.project, sheet_id, edits, lead, ctx.alone) else {
+    let Ok(plan) = Plan::new(ctx.project, sheet_id, edits, lead, ctx.alone, ctx.ripple) else {
         return Preview::default();
     };
     let (target, snapped) = ctx.snapped(sheet_id, target);
@@ -2802,12 +2803,24 @@ fn gap_preview(
         Edge::Head => b - a - by,
         Edge::Tail => b - a + by,
     };
+    let (at, side) = match edge {
+        Edge::Head => (a, Side::In),
+        Edge::Tail => (b, Side::Out),
+    };
+    let with = match ctx.alone {
+        true => Vec::new(),
+        false => linked_gaps(ctx.project, sheet_id, &EditSel { at, side, track })
+            .iter()
+            .map(|e| TrackRef::Id(e.track))
+            .collect(),
+    };
     Preview {
         request: (by != 0).then_some(Request::Edit(EditCommand::EditRippleGap {
             track: TrackRef::Id(track),
             at: TimeSpec::Frames(a),
             edge,
             by: TimeSpec::Frames(by),
+            with,
         })),
         ghost: Some((a, a + len)),
         snapped,
