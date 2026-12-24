@@ -142,6 +142,8 @@ Other clients: `{"command": "vidcut", "args": ["mcp", "-p", "/abs/talk.vidcut"]}
 
 The schema describes the parameters, not the results. This list gives the result fields that are commonly read.
 
+- `analyze loudness`: `target`, and `buses[]` with `bus`, `name`, `format`, `integrated` and `true_peak`.
+  - `from_target`: how many LU the integrated loudness is over the target. Below 0, the bus is too quiet.
 - `apply`: `results`, in order.
 - `edit source-overwrite`: `clip`, `track`, `reference` (the clip that gave the position) and `playhead` (the frame where the GUI puts the playhead).
 - `export start`:

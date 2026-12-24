@@ -67,7 +67,7 @@
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.
 - VST and AU plugins.
-- Bus meters and Loudness History.
+- Bus meters in the Mixer, and the Loudness History.
 - Recording and ADR.
 - The Sound Library.
 - Dolby Atmos, Ambisonics and MPEG-H.

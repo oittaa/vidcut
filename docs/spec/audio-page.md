@@ -248,7 +248,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the toolbar of the timeline on the Audio page has the monitor label. With more buses, it is a menu with a tick at the bus that plays.
   - vidcut: a change of the monitor is one undo step.
   - vidcut: when the bus that plays is removed, Bus 1 plays. An open compound clip plays Bus 1.
-  - vidcut: `analyze.loudness` and the loudness meter measure the bus that plays. An export plays its Output Tracks.
+  - vidcut: the loudness meter measures the bus that plays. `analyze.loudness` measures each bus, in its own format, in one pass. An export plays its Output Tracks.
   - vidcut: an OTIO file keeps the monitor bus in the metadata of vidcut.
   - A transcription hears the tracks, not a bus.
 - **Export** (pp. 4124–4125):

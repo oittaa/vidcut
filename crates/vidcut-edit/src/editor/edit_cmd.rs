@@ -2708,7 +2708,11 @@ fn clip_normalize(
             .clip(sheet_id, *id)
             .and_then(|c| c.clip.audio.as_ref())
             .map_or(0.0, |a| a.top_db());
-        let loudness = calc.loudness(p, &plan)??;
+        let loudness = calc
+            .loudness(p, &plan)??
+            .first()
+            .map(|l| l.loudness)
+            .ok_or_else(|| Error::internal("a clip alone has no mix"))?;
         measured.push(ops::normalize::Measured {
             id: *id,
             gain_db,

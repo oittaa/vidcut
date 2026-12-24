@@ -94,7 +94,7 @@ fn loudness_measures_the_mix() {
     f.append("m1", 0, 100);
     f.ok(req("clip.set", json!({"clips": "c1", "gain_db": 6.0})));
     let r = f.ok(req("analyze.loudness", json!({})));
-    assert_eq!(r.result["integrated"], -14.0);
+    assert_eq!(r.result["buses"][0]["integrated"], -14.0);
     assert_eq!(
         (&r.result["from"], &r.result["to"]),
         (&json!(0), &json!(100))
