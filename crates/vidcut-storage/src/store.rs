@@ -31,7 +31,7 @@ use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_system::dirs::windows_absolute;
 
 const APP_ID: i32 = 0x5643_5554;
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -46,7 +46,7 @@ type BlobHashCache = Mutex<Lru<usize, (BlobWeak, String), BLOB_HASHES_KEPT>>;
 const SCHEMA: &str = "\
 PRAGMA page_size = 4096;
 PRAGMA application_id = 1447253332;
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     rev INTEGER NOT NULL,
