@@ -8,7 +8,7 @@ use vidcut_commands::{
     CacheDelete, ClipRef, ClipSet, CueRef, EditCommand, EditDeleteRange, Envelope, GuiPage,
     MarkersAdd, MediaCommand, MediaMarksSet, OneOrMany, Page, PlayerStep, ProjectCommand,
     ProjectOpen, ProjectSet, Request, SelectionSet, SourceParams, TimelineCommand, TimelineRef,
-    TimelineSet, ViewerMode, ViewerSet, WindowCommand,
+    TimelineSet, ViewerLoad, ViewerMode, ViewerSet, WindowCommand,
 };
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
@@ -5185,10 +5185,8 @@ impl Workspace {
         if fired.pressed(Action::CreateSubclip) {
             self.open_new_subclip();
         }
-        if fired.pressed(Action::EditSubtitle)
-            && let Some(cue) = self.snap.selection.cues().only()
-        {
-            self.open_cue(sheet_id, cue);
+        if fired.pressed(Action::OpenSelected) {
+            self.open_selected(sheet_id);
         }
         let lift = fired.pressed(Action::Lift);
         let gap = fired.pressed(Action::DeleteSelected);
@@ -5393,6 +5391,7 @@ impl Workspace {
                     clips: Some(OneOrMany::Many(
                         clips.into_iter().map(ClipRef::Id).collect(),
                     )),
+                    cues: Some(OneOrMany::Many(Vec::new())),
                     ..Default::default()
                 },
             )));
@@ -10949,6 +10948,28 @@ impl Workspace {
         }
         if let Some(msg) = out.say {
             self.say(msg);
+        }
+    }
+
+    fn open_selected(&mut self, sheet_id: &SheetId) {
+        let selection = &self.snap.selection;
+        if !selection.cues().is_empty() {
+            if let Some(cue) = selection.cues().only() {
+                self.open_cue(sheet_id, cue);
+            }
+            return;
+        }
+        if self.desk.page != Page::Edit || self.pool_takes_keys() {
+            return;
+        }
+        let clips = selection.clips().to_vec();
+        let clip = (self.project())
+            .and_then(|p| (self.timeline).clip_to_open(self.desk.page, p, sheet_id, &clips));
+        if let Some(clip) = clip {
+            self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                clip: Some(ClipRef::Id(clip)),
+                ..ViewerLoad::default()
+            })));
         }
     }
 

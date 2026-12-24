@@ -70,7 +70,6 @@
 - Measure a lift and a delete with Ripple On off of a clip with a part on a locked track. (Resolve GUI)
 - Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page. (Resolve GUI)
-- Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
 - A clip at another speed in the Source Viewer: Left and Right step one timeline frame, and a new In or Out trims the clip.
 - Measure a Trim tool ripple with edits within 1 second before and after the old Out or In on another track. (Resolve GUI)
 - Measure a Trim tool ripple on another track with only an edit after the old Out or In, and with a longer In. (Resolve GUI)
