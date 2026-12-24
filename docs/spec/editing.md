@@ -137,7 +137,8 @@
   - vidcut: the viewer of a clip at another speed steps by frames of the file. A new In or Out of such a clip is refused ([todo](../todo/edit-page.md)).
   - vidcut: Enter opens the selected clip on the Edit page. A clip that a double-click does not open there stays closed.
     - With a subtitle selected, Enter edits the subtitle ([subtitles](subtitles.md)). Shift-V deselects the subtitles.
-    - With a picture and its linked sound selected, it opens the picture. With more clips selected, it does nothing.
+    - With Linked Selection on, and a picture and its linked sound selected, it opens the picture. With more clips selected, it does nothing.
+    - While a dialog that takes Enter is open, Enter goes to the dialog only.
     - With the Media Pool in focus, it does nothing.
   - vidcut: Alt and a double-click open a match frame ([§4.4](viewer.md#44-inout-pp-691693-700-882-973974)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.

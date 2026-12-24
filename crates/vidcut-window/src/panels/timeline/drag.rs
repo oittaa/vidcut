@@ -194,7 +194,7 @@ impl crate::panels::timeline::TimelineView {
             page: env.page,
             dropped,
             frame_digits,
-            asked: false,
+            entered: false,
             has_source_timeline: env.has_source_timeline,
             offline_compare: vidcut_commands::OfflineCompare::Off,
             linked_request: env.linked_request,
