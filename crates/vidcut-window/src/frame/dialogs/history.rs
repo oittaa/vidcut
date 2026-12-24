@@ -128,6 +128,10 @@ impl HistoryUi {
         self.leave();
     }
 
+    pub(super) fn has_keys(&self) -> bool {
+        self.open && self.keys && self.naming.is_none()
+    }
+
     fn leave(&mut self) {
         self.keys = false;
         self.cursor = None;
@@ -280,7 +284,7 @@ impl Workspace {
         if h.keys && ctx.input(|i| i.pointer.any_pressed()) {
             h.leave();
         }
-        if !h.open || !h.keys || h.naming.is_some() {
+        if !h.has_keys() {
             return;
         }
         let Some(steps) = self.snap.project.as_ref().map(|p| p.history.clone()) else {

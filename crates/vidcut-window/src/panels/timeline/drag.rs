@@ -194,7 +194,7 @@ impl crate::panels::timeline::TimelineView {
             page: env.page,
             dropped,
             frame_digits,
-            asked: false,
+            entered: false,
             has_source_timeline: env.has_source_timeline,
             offline_compare: vidcut_commands::OfflineCompare::Off,
             linked_request: env.linked_request,
@@ -1468,15 +1468,7 @@ impl crate::panels::timeline::TimelineView {
                 }));
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && env.page == Page::Edit
-                && p.clip(sheet_id, id).is_some_and(|c| {
-                    !c.is_generator()
-                        && c.title().is_none()
-                        && (c
-                            .compound()
-                            .is_some_and(|cid| vidcut_project::nesting::is_nested(p, cid))
-                            || (c.compound().is_none()
-                                && c.media().is_some_and(|m| p.pooled(m).is_some())))
-                })
+                && super::menus::opens_in_viewer(p, sheet_id, id)
             {
                 out.send_one(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
                     clip: Some(ClipRef::Id(id)),

@@ -210,6 +210,24 @@ pub(crate) fn take(b: &Bindings, input: &mut egui::InputState, action: Action) -
     found.is_some()
 }
 
+pub(crate) fn take_enter(ctx: &egui::Context) -> bool {
+    let enter = |e: &Event| {
+        matches!(
+            e,
+            Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                ..
+            }
+        )
+    };
+    let entered = ctx.input(|i| i.events.iter().any(enter));
+    if entered && !ctx.egui_wants_keyboard_input() {
+        ctx.input_mut(|i| i.events.retain(|e| !enter(e)));
+    }
+    entered
+}
+
 pub(crate) fn take_struck(
     b: &Bindings,
     input: &mut egui::InputState,

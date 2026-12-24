@@ -63,7 +63,7 @@ pub(crate) struct DialogsEnv<'a> {
     pub(crate) page: Page,
     pub(crate) dropped: i64,
     pub(crate) frame_digits: usize,
-    pub(crate) asked: bool,
+    pub(crate) entered: bool,
     pub(crate) has_source_timeline: bool,
     pub(crate) offline_compare: vidcut_commands::OfflineCompare,
     pub(crate) linked_request: &'a dyn Fn(Request) -> Request,
@@ -789,6 +789,10 @@ impl super::TimelineView {
         }
     }
 
+    pub(crate) fn takes_enter(&self) -> bool {
+        self.speed_dialog.is_some() || self.section_dialog.is_some() || self.normalize.is_some()
+    }
+
     pub(crate) fn section_window(
         &mut self,
         env: &DialogsEnv<'_>,
@@ -798,7 +802,6 @@ impl super::TimelineView {
         let Some(mut s) = self.section_dialog.take() else {
             return out;
         };
-        let asking = env.asked;
         let mut open = true;
         let mut done = false;
         crate::controls::dialog::window(ctx, "Set Speed Change", &mut open, |ui| {
@@ -813,8 +816,7 @@ impl super::TimelineView {
                 });
             });
             crate::controls::dialog::footer(ui, |ui| {
-                let set = crate::controls::dialog::main_button(ui, "Set", true)
-                    || (!asking && ui.input(|i| i.key_pressed(Key::Enter)));
+                let set = crate::controls::dialog::main_button(ui, "Set", true) || env.entered;
                 if set {
                     self.set_section(env, &s, s.percent, &mut out);
                     done = true;
@@ -858,7 +860,6 @@ impl super::TimelineView {
         let Some(mut d) = self.speed_dialog.take() else {
             return out;
         };
-        let asking = env.asked;
         let clips = env.snap.selection.clips();
         let pictured = self.pictured(env.project, sheet_id, clips);
         let mut open = !clips.is_empty();
@@ -921,8 +922,8 @@ impl super::TimelineView {
                 });
             });
             crate::controls::dialog::footer(ui, |ui| {
-                let change = crate::controls::dialog::main_button(ui, "Change", true)
-                    || (!asking && ui.input(|i| i.key_pressed(Key::Enter)));
+                let change =
+                    crate::controls::dialog::main_button(ui, "Change", true) || env.entered;
                 if change {
                     if env.page == Page::Edit {
                         self.speed_ripple = d.ripple;

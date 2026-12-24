@@ -77,6 +77,10 @@ impl DialogsUi {
         ui.toggle_value(&mut self.help.open, "Help")
     }
 
+    pub(crate) fn history_has_keys(&self) -> bool {
+        self.history.has_keys()
+    }
+
     pub(crate) fn asking(&self) -> bool {
         self.preferences.capturing()
     }

@@ -8,7 +8,7 @@ use vidcut_commands::{
     CacheDelete, ClipRef, ClipSet, CueRef, EditCommand, EditDeleteRange, Envelope, GuiPage,
     MarkersAdd, MediaCommand, MediaMarksSet, OneOrMany, Page, PlayerStep, ProjectCommand,
     ProjectOpen, ProjectSet, Request, SelectionSet, SourceParams, TimelineCommand, TimelineRef,
-    TimelineSet, ViewerMode, ViewerSet, WindowCommand,
+    TimelineSet, ViewerLoad, ViewerMode, ViewerSet, WindowCommand,
 };
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
@@ -583,7 +583,7 @@ impl Workspace {
             page: self.desk.page,
             dropped,
             frame_digits,
-            asked: self.desk.asked,
+            entered: self.desk.entered,
             has_source_timeline,
             offline_compare,
             linked_request: &linked_request,
@@ -681,7 +681,7 @@ impl Workspace {
             page: self.desk.page,
             dropped: 0,
             frame_digits: 2,
-            asked: self.desk.asked,
+            entered: self.desk.entered,
             has_source_timeline: false,
             offline_compare: vidcut_commands::OfflineCompare::Off,
             linked_request: &noop,
@@ -784,7 +784,7 @@ impl Workspace {
             page: self.desk.page,
             dropped: 0,
             frame_digits: 2,
-            asked: self.desk.asked,
+            entered: self.desk.entered,
             has_source_timeline: false,
             offline_compare: vidcut_commands::OfflineCompare::Off,
             linked_request: &noop,
@@ -851,7 +851,7 @@ impl Workspace {
             page: self.desk.page,
             dropped: 0,
             frame_digits: 2,
-            asked: self.desk.asked,
+            entered: self.desk.entered,
             has_source_timeline: false,
             offline_compare: self.viewer.offline_compare(),
             linked_request: &noop,
@@ -4627,6 +4627,13 @@ impl Workspace {
             || self.sound.asking()
     }
 
+    fn dialog_enter(&self, ctx: &egui::Context) -> bool {
+        self.timeline.takes_enter()
+            && !self.dialogs.history_has_keys()
+            && !self.asking()
+            && crate::frame::shortcuts::take_enter(ctx)
+    }
+
     fn keys(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         profiling::function_scope!();
         crate::frame::window::take_forwarded_keys(ctx);
@@ -4647,6 +4654,7 @@ impl Workspace {
                 }
             });
         }
+        self.desk.entered = self.dialog_enter(ctx);
         if !ctx.input(|i| i.focused) {
             self.cancel_shuttle_ramp();
         }
@@ -5185,10 +5193,8 @@ impl Workspace {
         if fired.pressed(Action::CreateSubclip) {
             self.open_new_subclip();
         }
-        if fired.pressed(Action::EditSubtitle)
-            && let Some(cue) = self.snap.selection.cues().only()
-        {
-            self.open_cue(sheet_id, cue);
+        if fired.struck(Action::OpenSelected) {
+            self.open_selected(sheet_id);
         }
         let lift = fired.pressed(Action::Lift);
         let gap = fired.pressed(Action::DeleteSelected);
@@ -5393,6 +5399,7 @@ impl Workspace {
                     clips: Some(OneOrMany::Many(
                         clips.into_iter().map(ClipRef::Id).collect(),
                     )),
+                    cues: Some(OneOrMany::Many(Vec::new())),
                     ..Default::default()
                 },
             )));
@@ -5830,7 +5837,6 @@ impl Workspace {
             let (p, thumbs) = (self.snap.project(), &self.snap.thumbs);
             (self.timeline).begin_tiles((&mut **tiles, &drawer.render), p, thumbs);
         }
-        self.desk.asked = self.asking();
         self.keys(sheet_id, &ctx);
         self.export_windows(sheet_id, &ctx);
         self.preferences_window(&ctx);
@@ -8429,7 +8435,7 @@ impl Workspace {
     pub(crate) fn normalize_window(&mut self, ctx: &egui::Context) {
         if let Some(text) = self
             .timeline
-            .normalize_window(self.desk.asked, &self.live, ctx)
+            .normalize_window(self.desk.entered, &self.live, ctx)
         {
             self.say(text);
         }
@@ -10949,6 +10955,28 @@ impl Workspace {
         }
         if let Some(msg) = out.say {
             self.say(msg);
+        }
+    }
+
+    fn open_selected(&mut self, sheet_id: &SheetId) {
+        let selection = &self.snap.selection;
+        if !selection.cues().is_empty() {
+            if let Some(cue) = selection.cues().only() {
+                self.open_cue(sheet_id, cue);
+            }
+            return;
+        }
+        if self.desk.page != Page::Edit || self.pool_takes_keys() {
+            return;
+        }
+        let clips = selection.clips().to_vec();
+        let clip = (self.project())
+            .and_then(|p| (self.timeline).clip_to_open(self.desk.page, p, sheet_id, &clips));
+        if let Some(clip) = clip {
+            self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                clip: Some(ClipRef::Id(clip)),
+                ..ViewerLoad::default()
+            })));
         }
     }
 

@@ -99,6 +99,17 @@ fn audio_channel_menu(
     })
 }
 
+pub(super) fn opens_in_viewer(p: &Project, sheet_id: &SheetId, id: ClipId) -> bool {
+    p.clip(sheet_id, id).is_some_and(|c| {
+        !c.is_generator()
+            && c.title().is_none()
+            && match c.compound() {
+                Some(compound) => vidcut_project::nesting::is_nested(p, compound),
+                None => c.media().is_some_and(|m| p.pooled(m).is_some()),
+            }
+    })
+}
+
 impl super::TimelineView {
     pub(crate) fn gap_under(
         page: Page,
@@ -243,6 +254,22 @@ impl super::TimelineView {
             })),
         }
         (true, out)
+    }
+
+    pub(crate) fn clip_to_open(
+        &self,
+        page: Page,
+        p: &Project,
+        sheet_id: &SheetId,
+        clips: &[ClipId],
+    ) -> Option<ClipId> {
+        let one = match self.linked_selection(page) {
+            true => lookup::linked::leads(p, sheet_id, clips).len() == 1,
+            false => clips.len() == 1,
+        };
+        let video = |id: &&ClipId| p.clip(sheet_id, **id).is_some_and(|c| c.video);
+        let id = clips.iter().find(video).or(clips.first()).copied()?;
+        (one && opens_in_viewer(p, sheet_id, id)).then_some(id)
     }
 
     pub(crate) fn click_clip(
