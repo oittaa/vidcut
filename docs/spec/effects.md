@@ -31,7 +31,7 @@
     - The clip under the playhead is the clip on the highest video track.
     - On the Cut, Edit and Audio pages, the list holds video effects, generators, Adjustment Clip and transitions. It also holds Noise Reduction, Reverb and enabled audio plugins.
     - Items filter by the current page and selection. With no valid item, the list shows No Results Found.
-    - On the Color page, Effects Search puts the chosen video effect into the current corrector node (`grade.effect.add`).
+    - On the Color page, Effects Search puts the chosen video effect into the current corrector node (`grade.effect.add`). It does not list the Keyer there.
     - On the Effects page, Shift+Space opens the Select Tool window, and Effects Search does not open.
   - vidcut: **Favorites** mark cards in the Effects Library, Transitions, Titles, Generators, Color Effects palette and Effects Search with a star toggle.
     - Favorites persist in `favorite_effects` of the preferences (`preferences.set` and `effects.favorites`).

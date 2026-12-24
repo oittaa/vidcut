@@ -1690,8 +1690,16 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &PictureCommand) 
             effect + 1,
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
-        PictureCommand::EffectsPick(EffectsPick { clip, effect, .. }) => format!(
-            "Pick the color of effect {} of {}",
+        PictureCommand::EffectsPick(EffectsPick {
+            clip, effect, op, ..
+        }) => format!(
+            "{} of effect {} of {}",
+            match op {
+                QualifierPickOp::Pick | QualifierPickOp::Add | QualifierPickOp::Subtract =>
+                    "Pick the color",
+                QualifierPickOp::AddSoft => "Raise the softness",
+                QualifierPickOp::SubtractSoft => "Lower the softness",
+            },
             effect + 1,
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
