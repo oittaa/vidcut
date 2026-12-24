@@ -1478,7 +1478,8 @@ impl super::TextUi {
                             ("Insert", Action::SmartInsert, "edit.insert"),
                             ("Append", Action::Append, "edit.append"),
                         ] {
-                            if page_edits(env.page, action) && button(ui, label) {
+                            let offered = any && page_edits(env.page, action);
+                            if ui.add_enabled(offered, egui::Button::new(label)).clicked() {
                                 acts.push(Act::Edit(method));
                             }
                         }

@@ -9710,19 +9710,19 @@ impl Workspace {
                 ),
             ];
             for (action, glyph, name, method) in buttons {
-                if page_edits(self.desk.page, action) && edit_icon_btn(ui, glyph, name, EDIT_ICON) {
+                let offered = page_edits(self.desk.page, action);
+                if edit_icon_btn(ui, offered, glyph, name, EDIT_ICON) {
                     self.edit_function(sheet_id, method);
                 }
             }
-            if edit_icon_btn(ui, CLOSE_UP, "Close Up", EDIT_ICON) {
+            if edit_icon_btn(ui, true, CLOSE_UP, "Close Up", EDIT_ICON) {
                 self.close_up(sheet_id);
             }
-            if page_edits(self.desk.page, Action::PlaceOnTop)
-                && edit_icon_btn(ui, PLACE_ON_TOP, "Place On Top", EDIT_ICON)
-            {
+            let offered = page_edits(self.desk.page, Action::PlaceOnTop);
+            if edit_icon_btn(ui, offered, PLACE_ON_TOP, "Place On Top", EDIT_ICON) {
                 self.edit_function(sheet_id, "edit.place_on_top");
             }
-            if edit_icon_btn(ui, SOURCE_OVERWRITE, "Source Overwrite", EDIT_ICON) {
+            if edit_icon_btn(ui, true, SOURCE_OVERWRITE, "Source Overwrite", EDIT_ICON) {
                 if self.desk.left == LeftTab::SyncBin && self.snap.viewer == ViewerMode::SourceClip
                 {
                     self.sync_overwrite(ui.ctx());
@@ -9732,7 +9732,7 @@ impl Workspace {
             }
             let at = self.snap.timeline.position;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if edit_icon_btn(ui, SMOOTH_CUT, "Smooth Cut", EDIT_ICON) {
+                if edit_icon_btn(ui, true, SMOOTH_CUT, "Smooth Cut", EDIT_ICON) {
                     self.send_asking_request(
                         sheet_id,
                         Request::Edit(EditCommand::EditDissolve(EditDissolve {
@@ -9746,13 +9746,13 @@ impl Workspace {
                         })),
                     );
                 }
-                if edit_icon_btn(ui, DISSOLVE, "Dissolve", EDIT_ICON) {
+                if edit_icon_btn(ui, true, DISSOLVE, "Dissolve", EDIT_ICON) {
                     self.send_request(Request::Edit(EditCommand::EditDissolve(EditDissolve {
                         at: Some(TimeSpec::Frames(at)),
                         ..EditDissolve::default()
                     })));
                 }
-                if edit_icon_btn(ui, CUT, "Cut", EDIT_ICON) {
+                if edit_icon_btn(ui, true, CUT, "Cut", EDIT_ICON) {
                     self.send_request(Request::Edit(EditCommand::EditRemoveTransition(
                         EditRemoveTransition {
                             at: Some(TimeSpec::Frames(at)),
@@ -12099,11 +12099,13 @@ impl Workspace {
     }
 }
 
-fn edit_icon_btn(ui: &mut egui::Ui, glyph: &str, name: &str, size: f32) -> bool {
+fn edit_icon_btn(ui: &mut egui::Ui, enabled: bool, glyph: &str, name: &str, size: f32) -> bool {
+    let icon = egui::Button::new(egui::RichText::new(glyph).size(size));
     let r = ui
-        .add(egui::Button::new(egui::RichText::new(glyph).size(size)))
-        .on_hover_text(name);
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        .add_enabled(enabled, icon)
+        .on_hover_text(name)
+        .on_disabled_hover_text(name);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
     r.clicked()
 }
 
