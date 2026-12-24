@@ -86,7 +86,8 @@ pub(super) fn find_media<'a>(
         match probed {
             Some(probed) => {
                 let still = still_secs(p, sheet_id, settings)?;
-                let (id, _) = add_media(p, sheet_id, &mut files, (probed, None), still);
+                let (id, _) =
+                    add_media(p, sheet_id, &mut files, (probed, None), still, calc.now_ms);
                 if found.insert(id) {
                     media.push(id);
                 }
@@ -423,7 +424,7 @@ impl<'a> Joined<'a> {
                     if removed && !m.removed {
                         let bin = joined.bin_for(p, &m.bin);
                         let x = p.media.get_mut(id).expect("found");
-                        (x.removed, x.bin) = (false, bin);
+                        (x.removed, x.bin, x.imported_ms) = (false, bin, calc.now_ms);
                     }
                     id
                 }
@@ -440,6 +441,7 @@ impl<'a> Joined<'a> {
                     let no = p.media.push(Media {
                         id,
                         path,
+                        imported_ms: calc.now_ms,
                         markers,
                         bin,
                         proxy: None,

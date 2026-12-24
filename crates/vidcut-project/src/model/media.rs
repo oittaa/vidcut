@@ -137,6 +137,9 @@ pub struct Media {
     /// times. Used for cache keys and to notice changed or missing files.
     pub size: u64,
     pub mtime_ns: i64,
+    /// Date Imported: when it was added to the pool, in Unix milliseconds.
+    #[serde(default, skip_serializing_if = "is_zero_size")]
+    pub imported_ms: u64,
     pub info: MediaInfo,
     /// Source In/Out (spec §4.4; decision D6: remembered per clip). Edits
     /// without an explicit source range use them. The source frames of a
@@ -1207,6 +1210,7 @@ impl Media {
             name: Default::default(),
             size: Default::default(),
             mtime_ns: Default::default(),
+            imported_ms: Default::default(),
             info: Default::default(),
             marks: Default::default(),
             bin: Default::default(),

@@ -256,6 +256,7 @@ The schema describes the parameters, not the results. This list gives the result
   - Exporting while a compound clip is open exports that compound clip under its name.
 - `media list`, `media get`:
   - `missing`: the file is gone.
+  - `imported_ms`: Date Imported, in milliseconds since 1970.
   - `proxy`: `file`, `path` (in the proxy folder of this computer), `width`, `height`, `codec`.
     - `stale`: the proxy was made from another version of the file, or with another `color_space`.
     - `missing`: the file of the proxy is gone.

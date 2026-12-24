@@ -231,6 +231,7 @@ pub(super) fn media_seen(m: &vidcut_project::model::Media) -> vidcut_project::mo
     (m.color, m.camera, m.reel, m.created) = (None, None, None, None);
     (m.scene, m.shot, m.take, m.comment) = (None, None, None, None);
     m.remote_versions = Vec::new();
+    m.imported_ms = 0;
     m
 }
 

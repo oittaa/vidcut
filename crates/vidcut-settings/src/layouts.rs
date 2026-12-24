@@ -47,7 +47,7 @@ pub enum Viewers {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PoolSort {
-    /// Import order.
+    /// The time it was added to the pool.
     #[default]
     Added,
     Name,
