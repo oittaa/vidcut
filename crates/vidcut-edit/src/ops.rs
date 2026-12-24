@@ -2294,63 +2294,20 @@ pub(crate) fn change_track(
     ids: &[ClipId],
     by: i32,
 ) -> Result<()> {
-    let parts = lookup::linked::parts(p, sheet_id, ids);
-    if parts.leads.is_empty() {
-        return Err(Error::usage("no clips to move"));
+    let changes = lookup::tracks::track_changes(p, sheet_id, ids, by, false)?;
+    let mut to = Vec::new();
+    for c in &changes {
+        let ti = tracks::nth(p, sheet_id, c.kind, c.number - 1);
+        to.push(p.tracks(sheet_id).at(ti).id);
     }
-    let mut going = Vec::new();
-    for &id in &parts.leads {
-        going.push((id, locate(p, sheet_id, id)?.0, true));
+    let mut moving = Vec::new();
+    for c in &changes {
+        let (ti, ci) = locate(p, sheet_id, c.clip)?;
+        moving.push((ti, p.tracks(sheet_id).at(ti).clips.at(ci).cloned()));
     }
-    for (id, _) in parts.rest {
-        if let Ok((ti, _)) = locate(p, sheet_id, id) {
-            going.push((id, ti, false));
-        }
-    }
-    let kinds = [TrackKind::Video, TrackKind::Audio];
-    let most = kinds.map(|k| p.tracks_of(sheet_id, k).len()).into_iter();
-    let most = most.max().unwrap_or(0);
-    if by.unsigned_abs() as usize > most {
-        return Err(Error::usage(format!(
-            "`by` is {by}: the clips can go {most} tracks up or down at most"
-        )));
-    }
-    let row = |p: &Project, ti: usize| p.tracks(sheet_id).at(ti).number() - 1;
-    let step = |p: &Project, kind: TrackKind| {
-        let of_kind = going
-            .iter()
-            .filter(|&&(_, ti, _)| p.tracks(sheet_id).at(ti).kind == kind);
-        let lowest = of_kind.map(|&(_, ti, _)| row(p, ti)).min().unwrap_or(0);
-        (by as isize).max(-(lowest as isize))
-    };
-    let steps = kinds.map(|k| (k, step(p, k)));
-    let mut moves = Vec::new();
-    for &(id, ti, lead) in &going {
-        let kind = p.tracks(sheet_id).at(ti).kind;
-        let by = steps.iter().find(|s| s.0 == kind).map_or(0, |s| s.1);
-        if by != 0 {
-            moves.push((id, kind, row(p, ti).saturating_add_signed(by), lead));
-        }
-    }
-    if !moves.iter().any(|(id, ..)| ids.contains(id)) {
-        return Ok(());
-    }
-    let mut lands = Vec::new();
-    for (id, kind, n, lead) in moves {
-        let to = tracks::nth(p, sheet_id, kind, n);
-        let open = unlocked(p, sheet_id, to);
-        if lead {
-            open?;
-        } else if open.is_err() {
-            continue;
-        }
-        let to = p.tracks(sheet_id).at(to).id;
-        let (ti, ci) = locate(p, sheet_id, id)?;
-        lands.push((ti, to, p.tracks(sheet_id).at(ti).clips.at(ci).cloned()));
-    }
-    take_clips(p, sheet_id, lands.iter().map(|(ti, _, c)| (*ti, c.id)));
-    for (_, to, c) in lands {
-        linked::put(p, sheet_id, to, c);
+    take_clips(p, sheet_id, moving.iter().map(|(ti, c)| (*ti, c.id)));
+    for (track, (_, clip)) in to.into_iter().zip(moving) {
+        linked::put(p, sheet_id, track, clip);
     }
     Ok(())
 }

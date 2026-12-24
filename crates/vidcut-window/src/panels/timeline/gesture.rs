@@ -1321,26 +1321,40 @@ fn track_preview(
         DropTarget::Track(id) => p.tracks(sheet_id).by_id(id).map(|t| t.number()),
         DropTarget::New(kind) => Some(p.tracks_of(sheet_id, kind).len() + 1),
     };
-    let known = clips.iter().all(|&c| ctx.clip(sheet_id, c).is_some());
-    let Some(to) = to.filter(|_| known && dest.kind(p, sheet_id) == Some(from.kind)) else {
+    let Some(to) = to.filter(|_| dest.kind(p, sheet_id) == Some(from.kind)) else {
         return Preview::default();
     };
-    let here = Preview {
+    let by = to as i32 - from.number() as i32;
+    let Ok(changes) = lookup::tracks::track_changes(p, sheet_id, clips, by, ctx.alone) else {
+        return Preview::default();
+    };
+    let grabbed = (changes.iter()).find(|c| {
+        ctx.track_of(sheet_id, c.clip)
+            .is_some_and(|t| t.id == from.id)
+    });
+    let row = match grabbed {
+        Some(c) => match p.tracks_of(sheet_id, c.kind).get(c.number - 1) {
+            Some(&ti) => DropTarget::Track(p.tracks(sheet_id).at(ti).id),
+            None => DropTarget::New(c.kind),
+        },
+        None => DropTarget::Track(from.id),
+    };
+    let still = Preview {
         ghost: Some((start, end)),
-        row: Some(dest.into()),
+        row: Some(row.into()),
         ..Preview::default()
     };
-    if to == from.number() {
-        return here;
+    if changes.is_empty() {
+        return still;
     }
     Preview {
         request: Some(Request::Edit(EditCommand::EditChangeTrack {
             clips: OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect()),
-            by: to as i32 - from.number() as i32,
+            by,
             alone: false,
         })),
         target: Target::Overwrite(start, end),
-        ..here
+        ..still
     }
 }
 
