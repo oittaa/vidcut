@@ -210,8 +210,9 @@ pub(crate) fn paste_request(
         paste.at = Some(TimeSpec::Frames(a));
         paste.duration = Some(TimeSpec::Frames(b - a));
     }
-    if page == Page::Audio && layering {
-        paste.layered = true;
+    if page == Page::Audio {
+        paste.layered = layering;
+        paste.keep_distance = clips;
     }
     Some(Request::Edit(EditCommand::EditPaste(paste)))
 }

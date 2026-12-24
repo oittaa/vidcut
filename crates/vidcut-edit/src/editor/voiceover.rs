@@ -35,6 +35,16 @@ pub struct RecordedVoiceover {
     pub warnings: Vec<String>,
 }
 
+impl RecordedVoiceover {
+    pub fn kept(&self, e: Error) -> Error {
+        let path = self.path.display();
+        Error::new(
+            e.code,
+            format!("{}; the recording was kept: {path}", e.message),
+        )
+    }
+}
+
 pub(super) fn record(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -67,6 +77,9 @@ pub(super) fn record(
         Some(name) => vidcut_settings::looks::checked_name("file", name)?,
         None => FILE.to_string(),
     };
+    let folder = (params.folder.as_ref())
+        .or(calc.settings.voiceovers_dir.as_ref())
+        .ok_or_else(|| Error::usage("the project has no folder yet: folder is required"))?;
     let take = VoiceoverTake {
         step: calc.step,
         sheet: *sheet_id,
@@ -76,17 +89,14 @@ pub(super) fn record(
         mute_timeline: params.mute_timeline,
         secs,
         name,
-        folder: (params.folder.clone()).unwrap_or_else(|| calc.settings.voiceovers_dir.clone()),
+        folder: folder.clone(),
     };
     let recorded = match calc.known.voiceover(take.step) {
         Some(r) => Some(r.clone()?),
         None => None,
     };
     let kept = |e: Error| match &recorded {
-        Some(r) => Error::new(
-            e.code,
-            format!("{}; the recording is {}", e.message, r.path.display()),
-        ),
+        Some(r) => r.kept(e),
         None => e,
     };
     if recorded.as_ref().is_some_and(|r| r.sheet != *sheet_id) {

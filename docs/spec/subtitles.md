@@ -493,7 +493,7 @@
   - A look is a named style for a subtitle track or a title.
   - A subtitle look holds the style of a track, and the characters per line and lines that Create Subtitles from Audio uses with it.
   - When a subtitle look gives no characters and lines, they are 42 and one.
-  - A title look holds all of a title except its text: its kind, alignment, style, place, zoom, rotation and opacity.
+  - A title look holds all of a title except its text: its kind, alignment, style, place, zoom, rotation, opacity and animations.
     - The opacity of a look goes to the Composite of the clip.
   - Built in for subtitles: Plain, Pop, Highlight, Reveal and Word (D69).
   - Built in for titles:

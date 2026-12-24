@@ -176,6 +176,18 @@ pub(crate) struct Control {
 }
 
 impl Control {
+    fn play(&mut self, from: i64, speed: f64) {
+        self.epoch += 1;
+        self.epoch_at = Instant::now();
+        self.motion = 0.0;
+        self.followed = false;
+        self.mode = Mode::Playing {
+            from,
+            speed,
+            epoch: self.epoch,
+        };
+    }
+
     fn scrub(&mut self, t: i64) {
         if self.scrubbing {
             let n = self.scrub.map_or(0, |(_, n)| n) + 1;
@@ -725,13 +737,11 @@ pub struct PlayClock {
 
 impl PlayClock {
     pub fn began(&self) -> Option<Instant> {
-        let rate = f64::from(self.shared.format.0);
+        let (counter, heard) = self.shared.heard.started()?;
         let markers = self.shared.markers.of(self.epoch);
-        markers.iter().filter(|m| m.speed == 1.0).find_map(|m| {
-            let heard = self.shared.heard.instant_of(m.counter)?;
-            let played = (m.sample - self.from).max(0) as f64 / rate;
-            heard.checked_sub(Duration::from_secs_f64(played))
-        })
+        let marker = (markers.iter()).rfind(|m| m.counter == counter && m.speed == 1.0)?;
+        let played = (marker.sample - self.from).max(0) as f64 / f64::from(self.shared.format.0);
+        heard.checked_sub(Duration::from_secs_f64(played))
     }
 
     pub fn left(&self) -> bool {
@@ -1036,15 +1046,7 @@ impl Player {
                     start_sample(&ctl.plan, at, speed)
                 }
             };
-            ctl.epoch += 1;
-            ctl.epoch_at = Instant::now();
-            ctl.motion = 0.0;
-            ctl.followed = false;
-            ctl.mode = Mode::Playing {
-                from,
-                speed,
-                epoch: ctl.epoch,
-            };
+            ctl.play(from, speed);
         });
     }
 
@@ -1073,17 +1075,21 @@ impl Player {
     }
 
     pub fn record_from(&self, frame: i64) -> PlayClock {
-        self.set_loop(None);
-        self.set_bounds(None);
-        self.pause();
-        self.seek_quietly(frame);
-        self.play(1.0);
-        let ctl = self.shared.control();
-        PlayClock {
+        self.retry_lost_gpu();
+        self.warm_shown(|_| frame);
+        let mut clock = PlayClock {
             shared: self.shared.clone(),
-            epoch: ctl.epoch,
-            from: ctl.plan.sample(frame),
-        }
+            epoch: 0,
+            from: 0,
+        };
+        self.shared.change(true, |ctl, _, _| {
+            ctl.looping = None;
+            ctl.bounds = None;
+            clock.from = start_sample(&ctl.plan, ctl.plan.clamp(frame), 1.0);
+            ctl.play(clock.from, 1.0);
+            clock.epoch = ctl.epoch;
+        });
+        clock
     }
 
     fn preview<T>(&self, set: impl FnOnce(&mut Previews) -> T) {
@@ -1457,25 +1463,17 @@ fn replace_plan(ctl: &mut Control, plan: Plan) {
 
 fn move_to(ctl: &mut Control, frame: i64, sound: bool) {
     let t = ctl.plan.clamp(frame);
-    ctl.motion = 0.0;
-    ctl.followed = false;
-    ctl.mode = match ctl.mode {
+    match ctl.mode {
         Mode::Paused { .. } => {
+            ctl.motion = 0.0;
+            ctl.followed = false;
             if sound {
                 ctl.scrub(t);
             }
-            Mode::Paused { at: t }
+            ctl.mode = Mode::Paused { at: t };
         }
-        Mode::Playing { speed, .. } => {
-            ctl.epoch += 1;
-            ctl.epoch_at = Instant::now();
-            Mode::Playing {
-                from: start_sample(&ctl.plan, t, speed),
-                speed,
-                epoch: ctl.epoch,
-            }
-        }
-    };
+        Mode::Playing { speed, .. } => ctl.play(start_sample(&ctl.plan, t, speed), speed),
+    }
 }
 
 fn start_sample(plan: &Plan, t: i64, speed: f64) -> i64 {

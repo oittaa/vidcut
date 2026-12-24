@@ -9,6 +9,6 @@
 5. **GPU first when correct.** Keep GPU decoding and encoding on where results match. Record hardware exceptions in `GpuDecoder::why_not`.
 6. **Pass encoder settings as given.** Ask before converting a user preference, and report any conversion in the UI and export report.
 7. **Short GUI controls.** Use Title Case labels and `vidcut-window/src/controls/dialog.rs` layouts without intro paragraphs. Add tooltips only when labels clip.
-8. **No backwards compatibility.** Read and write only the current format without migrations or legacy fallbacks.
+8. **No backwards compatibility.** Read and write only the current format without migrations or legacy fallbacks. Schema and format versions stay at 1.
 9. **Bounded caches.** Store recomputable values in `vidcut_base::lru::Lru` (`ByBytes` or `Uncapped`) with a named limit.
 10. **Follow the architecture.** Read the parts and rules in `docs/architecture.md` before changing code.

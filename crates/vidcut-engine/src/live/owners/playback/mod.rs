@@ -68,6 +68,7 @@ pub(in crate::live) struct PlaybackOwner {
 
 struct Voiceover {
     job: Option<JobId>,
+    sheet: SheetId,
     at: i64,
     mute: bool,
     control: Arc<Control>,
@@ -205,10 +206,12 @@ impl PlaybackOwner {
         self.skipping = parts;
     }
 
-    pub(in crate::live) fn auditioning(&self) -> bool {
-        self.player
-            .as_ref()
-            .is_some_and(player::Player::auditioning)
+    pub(in crate::live) fn recording(&self) -> bool {
+        self.player.as_ref().is_some_and(player::Player::recording)
+    }
+
+    pub(in crate::live) fn held(&self) -> bool {
+        self.player.as_ref().is_some_and(player::Player::held)
     }
 
     pub(in crate::live) fn audition(
@@ -374,13 +377,19 @@ impl PlaybackOwner {
         }
     }
 
-    pub(in crate::live) fn voiceover(&mut self, at: i64, mute: bool) -> Option<Arc<Control>> {
+    pub(in crate::live) fn voiceover(
+        &mut self,
+        sheet: SheetId,
+        at: i64,
+        mute: bool,
+    ) -> Option<Arc<Control>> {
         if self.voiceover.is_some() {
             return None;
         }
         let control = Arc::new(Control::default());
         self.voiceover = Some(Voiceover {
             job: None,
+            sheet,
             at,
             mute,
             control: control.clone(),
@@ -394,21 +403,38 @@ impl PlaybackOwner {
         }
     }
 
-    pub(in crate::live) fn voiceover_listens(&mut self) {
-        let (Some(v), Some(player)) = (&self.voiceover, &mut self.player) else {
+    pub(in crate::live) fn voiceover_waits(&self, id: JobId) -> bool {
+        (self.voiceover.as_ref()).is_some_and(|v| v.job == Some(id) && v.control.waits())
+    }
+
+    pub(in crate::live) fn start_voiceover(&mut self) {
+        let Some(v) = &self.voiceover else {
             return;
         };
-        v.control.start(match player.record_from(v.at, v.mute) {
+        self.review_speed = None;
+        let clock = (self.player.as_mut()).and_then(|player| player.record_from(v.at, v.mute));
+        v.control.start(match clock {
             Some(clock) => Start::Played(clock),
             None => Start::At(Instant::now()),
         });
     }
 
-    pub(in crate::live) fn stop_voiceover(&self) -> bool {
-        self.voiceover
-            .as_ref()
-            .inspect(|v| v.control.stop())
-            .is_some()
+    pub(in crate::live) fn stop_voiceover(&self) -> Option<JobId> {
+        let v = self.voiceover.as_ref()?;
+        v.control.stop();
+        v.job
+    }
+
+    pub(in crate::live) fn leave_voiceover(&mut self, open: Option<SheetId>) {
+        let left = self.voiceover.take_if(|v| Some(v.sheet) != open);
+        if let Some(v) = left {
+            v.control.stop();
+            if let Some(player) = &mut self.player
+                && player.recording()
+            {
+                player.pause();
+            }
+        }
     }
 
     pub(in crate::live) fn voiceover_ended(&mut self, id: JobId) {

@@ -1,9 +1,10 @@
 use serde::Serialize;
 use vidcut_project::export::color::Abilities;
 use vidcut_project::export::{
-    AudioCodec, AudioSettings, EncoderChoice, FirstPass, Multipass, VideoCodec, VideoSettings,
-    bitrate_only,
+    AudioCodec, AudioSettings, Container, EncoderChoice, FirstPass, Multipass, VideoCodec,
+    VideoSettings, bitrate_only,
 };
+use vidcut_project::model::TrackFormat;
 
 use vidcut_media::error::{Context, Error, Result};
 use vidcut_media::ffmpeg::{self, codec, encoder, ffi, format, frame};
@@ -835,7 +836,7 @@ const VORBIS_LAYOUTS: [u64; 8] = [
     ffi::AV_CH_LAYOUT_7POINT1,
 ];
 
-pub(crate) fn written_layout(encoder: &str, track: u64) -> u64 {
+fn written_layout(encoder: &str, track: u64) -> u64 {
     let takes: &[u64] = match encoder {
         "libopus" => &VORBIS_LAYOUTS,
         _ => return track,
@@ -847,6 +848,25 @@ pub(crate) fn written_layout(encoder: &str, track: u64) -> u64 {
         .filter(|l| l & track == track)
         .min_by_key(|l| l.count_ones())
         .unwrap_or(track)
+}
+
+pub(crate) fn written_speakers(
+    encoder: &str,
+    container: Container,
+    format: Option<TrackFormat>,
+    channels: u16,
+) -> Vec<u64> {
+    use vidcut_media::sound::{bits, speakers, track_mask};
+    match format {
+        Some(f)
+            if container == Container::Mov
+                && encoder.starts_with("pcm_")
+                && f.channels() == usize::from(channels) =>
+        {
+            speakers(f)
+        }
+        _ => bits(written_layout(encoder, track_mask(format, channels))),
+    }
 }
 
 pub fn resolve_audio(a: &AudioSettings, rate: u32, channels: u16) -> Result<AudioEncoder> {

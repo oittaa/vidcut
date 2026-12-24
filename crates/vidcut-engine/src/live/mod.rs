@@ -176,7 +176,7 @@ impl Live {
             }
             if !cancelled && cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 cancelled = true;
-                self.jobs.cancel_all();
+                self.jobs.cancel_all_but(None);
             }
             match self.rx.recv_timeout(CLIENT_POLL) {
                 Ok(msg) => {
@@ -287,11 +287,11 @@ impl Live {
     }
 
     pub(super) fn shutdown(&mut self) {
-        self.playback.stop_voiceover();
+        let recording = self.playback.stop_voiceover();
         if let Some(id) = self.playback.render_stop() {
             self.jobs.cancel_unlisted(id);
         }
-        self.jobs.cancel_all();
+        self.jobs.cancel_all_but(recording);
         let deadline = Instant::now() + Duration::from_secs(3);
         while self.jobs.has_active() {
             match self
@@ -322,10 +322,15 @@ impl Live {
                                 reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                             }
                         }
-                        _ => {
+                        outcome => {
                             self.jobs.finish_unlisted(id, &self.tx);
                             if let Some(job) = self.jobs.take_waiting_job(id) {
-                                reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                                let closed = Error::no_instance("the vidcut GUI closed");
+                                let closed = match outcome {
+                                    owners::jobs::JobOutcome::Need(Ok(v)) => v.kept(closed),
+                                    _ => closed,
+                                };
+                                reply(job.reply, Err(closed));
                             }
                         }
                     }
@@ -480,11 +485,13 @@ impl Live {
                     }
                 }
                 JobUpdate::Listening => {
-                    self.set_viewer(vidcut_commands::ViewerMode::Timeline);
-                    if self.playback.timeline_due() {
-                        self.refresh_timeline(None);
+                    if self.playback.voiceover_waits(id) {
+                        self.set_viewer(vidcut_commands::ViewerMode::Timeline);
+                        if self.playback.timeline_due() {
+                            self.refresh_timeline(None);
+                        }
+                        self.playback.start_voiceover();
                     }
-                    self.playback.voiceover_listens();
                 }
                 JobUpdate::RenderCache { dir, step } => {
                     let recount = self.playback.render_progress(id, &dir, step);
@@ -806,7 +813,7 @@ impl Live {
     }
 
     pub(super) fn close_project(&mut self) {
-        self.playback.stop_voiceover();
+        self.playback.leave_voiceover(None);
         let saved = self.project.close();
         self.saved(saved);
     }

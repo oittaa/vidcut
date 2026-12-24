@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::{
     Ease, EffectValue, FindModel, GeneratorKind, Handle, KeyParam, KeySkew, KeyValue, Node,
-    PathBend, PathSample, StabilizeMode, Subject, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
-    TrackWay,
+    PathBend, PathSample, StabilizeMode, Subject, TitleAlign, TitleAnchor, TitleAnimation,
+    TitleKind, TitleStyle, TrackWay,
 };
 use vidcut_project::patch::given;
 use vidcut_project::speech::{ReframeBox, ReframeMode};
@@ -205,10 +205,19 @@ pub struct TitlesAdd {
     #[serde(default)]
     pub opacity: Option<f64>,
     /// A title look's name, built in or yours (`looks.list`): the title
-    /// starts from its kind, align, style, place, zoom, rotation and
-    /// opacity, and the fields given go on top.
+    /// starts from its kind, align, style, place, zoom, rotation, opacity
+    /// and animations, and the fields given go on top.
     #[serde(default)]
     pub look: Option<String>,
+    /// How it comes in: a `motion` (`fade`, `slide_left`, `slide_right`,
+    /// `slide_up`, `slide_down`, `zoom`, `words` or `letters`) and its length
+    /// in `seconds`, from 0.01 to 60 (default: 0.5). A trim of the clip keeps
+    /// it at the first frame. Not on a scroll. Default: none.
+    #[serde(default)]
+    pub animation_in: Option<TitleAnimation>,
+    /// How it goes out, as `animation_in`, up to the last frame of the clip.
+    #[serde(default)]
+    pub animation_out: Option<TitleAnimation>,
     #[serde(default)]
     pub at: Option<TimeSpec>,
     #[serde(default)]
@@ -235,6 +244,8 @@ impl TitlesAdd {
             rotation: None,
             opacity: None,
             look: None,
+            animation_in: None,
+            animation_out: None,
             at: None,
             duration: None,
             track: None,

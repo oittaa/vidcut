@@ -725,6 +725,8 @@ fn titles_add(
         rotation,
         opacity,
         look,
+        animation_in,
+        animation_out,
         at,
         duration,
         track,
@@ -766,6 +768,8 @@ fn titles_add(
             rotation: *rotation,
             look: None,
             line: None,
+            animation_in: animation_in.map(Some),
+            animation_out: animation_out.map(Some),
         },
     );
     let slot = track
@@ -814,6 +818,8 @@ fn titles_set(
             })
             .transpose()?,
         line: change.line,
+        animation_in: change.animation_in,
+        animation_out: change.animation_out,
     };
     ops::titles::set(p, sheet_id, id, &change, at)?;
     Ok(plain(PictureAnswer::TitlesSet))
@@ -1690,8 +1696,16 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &PictureCommand) 
             effect + 1,
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
-        PictureCommand::EffectsPick(EffectsPick { clip, effect, .. }) => format!(
-            "Pick the color of effect {} of {}",
+        PictureCommand::EffectsPick(EffectsPick {
+            clip, effect, op, ..
+        }) => format!(
+            "{} of effect {} of {}",
+            match op {
+                QualifierPickOp::Pick | QualifierPickOp::Add | QualifierPickOp::Subtract =>
+                    "Pick the color",
+                QualifierPickOp::AddSoft => "Raise the softness",
+                QualifierPickOp::SubtractSoft => "Lower the softness",
+            },
             effect + 1,
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),

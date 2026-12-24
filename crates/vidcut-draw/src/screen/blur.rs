@@ -1351,7 +1351,12 @@ pub(super) fn effect_into(
         }
         Work::Key(clearing) => {
             let room = (scratch, &mut worked.spare, &mut worked.storage);
-            keyer::keyer_into(gpu, own, room, (clearing.as_ref(), effect, on), encoder);
+            let size = own.texture.size();
+            let size = (f64::from(size.width), f64::from(size.height));
+            let back = vidcut_project::place::frame_back(size);
+            let spot = Spot::of(&back, back, worked.frame);
+            let how = (clearing.as_ref(), effect, on);
+            keyer::keyer_into(gpu, own, room, how, &spot, encoder);
             return;
         }
         Work::Grade { .. } => return,

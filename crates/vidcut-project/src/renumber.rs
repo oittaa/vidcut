@@ -280,6 +280,8 @@ impl Title {
             rotation_keys,
             upper,
             keys,
+            animation_in: _,
+            animation_out: _,
         } = self;
         place(position_keys, position_y, position_handles, by);
         channel(zoom_keys, Some(zoom_y), by);

@@ -182,7 +182,8 @@ pub struct EffectKeys {
 /// curve is 0.5 or more. A Color Space Transform has `max_input`,
 /// `max_output`, `adaptation`, `sat_rolloff_start`, `sat_rolloff_limit`,
 /// `saturation_knee` and `saturation_max`. A Keyer has `key_width`,
-/// `softness` and `despill`.
+/// `softness`, `despill`, `blur_radius`, `clean_black`, `clean_white`,
+/// `black_clip`, `white_clip`, `in_out_ratio` and `morph_radius`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -270,6 +271,13 @@ pub enum EffectValue {
     SaturationMax,
     KeyWidth,
     Despill,
+    BlurRadius,
+    CleanBlack,
+    CleanWhite,
+    BlackClip,
+    WhiteClip,
+    InOutRatio,
+    MorphRadius,
     YSize,
     Level,
     SoftEdge,

@@ -841,7 +841,8 @@ const EXAMPLES: &[(&str, &str)] = &[
         "titles.set",
         "vidcut titles set c4 --text \"Opening night\"\n  \
          vidcut titles set V2@10s --kind lower_third --align middle\n  \
-         vidcut titles set c4 --position 0.5,0.2",
+         vidcut titles set c4 --position 0.5,0.2\n  \
+         vidcut titles set c4 --animation-in '{\"motion\":\"slide_right\",\"seconds\":0.8}' --animation-out '{\"motion\":\"fade\"}'",
     ),
     (
         "generators.add",
@@ -919,7 +920,8 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut effects set c3 0 --mask '{\"shape\":\"polygon\",\"follow\":{\"clip\":\"c3\",\"node\":\"Tracker1\",\"pattern\":1}}'\n  \
          vidcut effects set c3 0 --mask null\n  \
          vidcut effects set c3 1 --key-width 0.3 --softness 0.6 --despill 1\n  \
-         vidcut effects set c3 1 --keyer-output alpha_highlight_bw",
+         vidcut effects set c3 1 --keyer-output alpha_highlight_bw\n  \
+         vidcut effects set c3 1 --clean-black 20 --morph-mode opening --morph-radius 40",
     ),
     (
         "effects.pick",

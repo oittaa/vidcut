@@ -1,9 +1,9 @@
 use vidcut_project::color_spaces::{self, Curve, Light, Matrix, Ootf};
 use vidcut_project::model::{
     BlendMode, Blur, BlurClipping, BlurFilter, Border, CellShape, ColorSpaceTransform, Effect,
-    EffectKind, FilmGrain, Glow, GlowAlpha, GlowFraming, GlowOutput, Keyer, KeyerOutput,
-    MosaicBlur, Sharpen, TransformGamutMapping, TransformToneMapping, Vignette, VignetteMode,
-    VignetteShape,
+    EffectKind, FilmGrain, Glow, GlowAlpha, GlowFraming, GlowOutput, Keyer, KeyerFinesse,
+    KeyerOutput, MosaicBlur, Sharpen, TransformGamutMapping, TransformToneMapping, Vignette,
+    VignetteMode, VignetteShape,
 };
 
 use vidcut_project::place::{Boxing, Masks, OnFrame, box_width, boxes_of};
@@ -607,6 +607,7 @@ pub struct Clearing {
     pub invert: bool,
     pub spill: Option<([f64; 3], f64)>,
     pub output: KeyerOutput,
+    pub finesse: KeyerFinesse,
 }
 
 impl Clearing {
@@ -617,6 +618,7 @@ impl Clearing {
             strokes,
             spill: (k.screen().map(|c| (c, k.despills()))).filter(|(_, by)| *by > 0.0 && !k.invert),
             output: k.shows(),
+            finesse: k.finesse(),
         }
     }
 

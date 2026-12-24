@@ -22,8 +22,8 @@ use vidcut_project::model::{
     BlendMode, Border, CellShape, Clip, ClipId, ClipRetime, ColorSpaceTransform, Composition,
     Connect, Ease, Effect, EffectKind, EffectMask, EffectMaskShape, EffectValue, FilmGrain,
     FindValues, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GrainComposite,
-    GrainPreset, Keyer, KeyerOutput, MosaicBlur, Node, Project, QualifierPickOp, Speed, Subject,
-    ToolType, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
+    GrainPreset, Keyer, KeyerOutput, MorphMode, MosaicBlur, Node, Project, QualifierPickOp, Speed,
+    Subject, ToolType, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
     Vignette, VignetteMode, VignetteShape,
 };
 
@@ -940,6 +940,60 @@ fn keyer_main(
     );
 }
 
+fn keyer_folds(
+    sheet_id: &SheetId,
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, k): (usize, &Effect, &Keyer),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    fold(ui, (n, "Matte Finesse"), |ui| {
+        for (v, name) in [
+            (V::CleanBlack, "Clean Black"),
+            (V::CleanWhite, "Clean White"),
+            (V::BlackClip, "Black Clip"),
+            (V::WhiteClip, "White Clip"),
+            (V::BlurRadius, "Blur Radius"),
+            (V::InOutRatio, "In/Out Ratio"),
+        ] {
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
+        }
+        choice_row(
+            ui,
+            (n, "Morph", "morph_mode"),
+            (k.finesse().morph_mode, MorphMode::Shrink),
+            (&MORPHS, morph_label),
+            |v| effect_set(n, |c| c.values.morph_mode = Some(v)),
+            acts,
+        );
+        knob(
+            sheet_id,
+            ui,
+            i,
+            (n, V::MorphRadius, "Morph Radius"),
+            e,
+            acts,
+        );
+    });
+}
+
+const MORPHS: [MorphMode; 4] = [
+    MorphMode::Shrink,
+    MorphMode::Grow,
+    MorphMode::Opening,
+    MorphMode::Closing,
+];
+
+fn morph_label(m: MorphMode) -> &'static str {
+    match m {
+        MorphMode::Shrink => "Shrink",
+        MorphMode::Grow => "Grow",
+        MorphMode::Opening => "Opening",
+        MorphMode::Closing => "Closing",
+    }
+}
+
 pub(super) fn transform_main(
     sheet_id: &SheetId,
     ui: &mut egui::Ui,
@@ -1201,7 +1255,8 @@ pub(super) fn effect_folds(
         EffectKind::MosaicBlur(m) => mosaic_folds(sheet_id, ui, i, (n, e, m), acts),
         EffectKind::Glow(g) => glow_folds(sheet_id, ui, i, (n, e, g), acts),
         EffectKind::FilmGrain(g) => grain_folds(sheet_id, ui, i, (n, e, g), acts),
-        EffectKind::Vignette(_) | EffectKind::Keyer(_) => {}
+        EffectKind::Vignette(_) => {}
+        EffectKind::Keyer(k) => keyer_folds(sheet_id, ui, i, (n, e, k), acts),
         EffectKind::Sharpen(_) => sharpen_folds(sheet_id, ui, i, (n, e), acts),
         EffectKind::ColorSpaceTransform(t) => transform_folds(ui, i, (n, t), acts),
     }

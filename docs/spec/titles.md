@@ -209,9 +209,29 @@
   - A switch to Scroll drops the zoom and rotation keyframes and the position handles.
   - A `look` in `titles.set` keeps the keyframes and the position handles. A look that makes a scroll drops what a switch to Scroll drops.
   - A `look` adds no keyframe. Its number for a value with keyframes shows when the last of them goes.
+- **Animations in vidcut:**
+  - A Text title and a lower third take an animation at the start (`animation_in`) and one at the end (`animation_out`). A scroll takes none.
+  - `titles.add` and `titles.set` take both. In `titles.set`, null takes one off.
+  - Each has a `motion` and a length in `seconds`, from 0.01 to 60. The usual length is 0.5 seconds.
+  - The motions:
+    - `fade`: the opacity goes up from 0, or down to 0.
+    - `slide_left`, `slide_right`, `slide_up` and `slide_down`: the title moves that way, in from outside the picture or out of it.
+    - `zoom`: the title grows from nothing about its middle, or shrinks to nothing.
+    - `words` and `letters`: they show one after the other. At the end, the last one goes first.
+  - The first motion starts on the first frame of the clip. The last motion ends on its last frame. On these two frames, the title does not show.
+  - A trim of the clip changes neither length. Both stay at their ends of the clip.
+  - In a clip shorter than both together, both get shorter by the same ratio. The title keeps the lengths it has.
+  - Fade, the slides and Zoom start and end slowly, along the curve of Ease In and Out. Words and letters come at an even pace.
+  - The two lines of a lower third move as one title. Its words and letters start on the upper line.
+  - Hidden words and letters keep their room. The background does not wait for them: it shows whole from the first frame to the last.
+  - With the pointer on a card of the Titles tab, the viewer shows the title whole, without its animations.
+  - An animation works together with the keyframes of the title and of its clip.
+  - A blade cut leaves the start animation on the first part and the end animation on the second part. A join of the two parts puts both on the whole clip again.
+  - A switch to Scroll drops both. A `look` puts its own two in their place, or none.
+  - In a compound clip, an animation goes with the clip inside. A compound clip at twice the speed plays it twice as fast.
+  - An OTIO file holds both in the `vidcut` metadata of the clip. Other editors show the title without them.
 - **Later** ([todo](../todo/titles.md)):
   - Text+ and Fusion titles (p. 1178)
-  - animation
   - Safe area overlays in the viewer are in §4.5 (D90).
 
 ## Decisions

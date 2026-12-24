@@ -321,8 +321,10 @@ impl LibraryUi {
             .map(|(t, step)| (t, (card_key(t), step)));
         match want {
             Some((t, w)) if Some(&w) != self.titles.hovered.as_ref() => {
+                let mut title = t.title.clone();
+                title.cut(true, true);
                 let shown = FreeTitle {
-                    title: t.title.clone(),
+                    title,
                     at: env.position,
                     fraction: w.1 as f64 / STEPS,
                     gap: env.page == Page::Edit,

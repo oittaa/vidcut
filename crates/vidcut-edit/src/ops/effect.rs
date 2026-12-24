@@ -217,7 +217,8 @@ fn sharpen_values(c: &mut KindChange, s: &mut Sharpen) {
 
 fn keyer_values(c: &mut KindChange, k: &mut Keyer) {
     take_fields!(c => k;
-        given: key_width, softness, despill, keyer_output;
+        given: key_width, softness, despill, keyer_output, blur_radius, clean_black, clean_white,
+               black_clip, white_clip, in_out_ratio, morph_mode, morph_radius;
         taken: strokes, invert
     );
 }

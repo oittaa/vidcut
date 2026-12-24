@@ -2,14 +2,16 @@ use std::sync::Arc;
 
 use vidcut_plan::render::{Placed, Run, ShownTitle};
 use vidcut_project::generators::in_timeline;
-use vidcut_project::model::{Picture, TimelineSpace, Title, TitleLine, TitlePart};
+use vidcut_project::model::{
+    Picture, TimelineSpace, Title, TitleLine, TitleMoment, TitleMotion, TitlePart,
+};
 
 use crate::{TitleKey, TitlePictures, keep_titles, title_pictures};
 use vidcut_draw::burn::FontSet;
 use vidcut_draw::screen::TitlePicture;
 use vidcut_media::ffmpeg::{format, frame};
 
-pub type Key = (Title, (u32, u32), u32, u64);
+pub type Key = (Title, (u32, u32), u32, u64, Option<usize>);
 
 pub type Placing = (Key, TimelineSpace, Option<Run>, bool);
 
@@ -34,6 +36,7 @@ pub struct Move {
     by: [i32; 2],
     pivot: [f64; 2],
     turn: f64,
+    moment: Option<TitleMoment>,
 }
 
 impl Move {
@@ -41,6 +44,7 @@ impl Move {
         by: [0, 0],
         pivot: [0.0, 0.0],
         turn: 0.0,
+        moment: None,
     };
 
     fn joins(&self, other: &Self) -> bool {
@@ -103,6 +107,7 @@ fn moves(
                 by,
                 pivot: [x * w, y * h],
                 turn: now.turn - from_block.turn,
+                moment: None,
             })
         });
     let Some(first) = each.next() else {
@@ -132,21 +137,42 @@ pub fn laid(
     fonts: &FontSet,
 ) -> (Placing, Move) {
     let timeline = shown.height;
-    let to = shown.title.sampled(shown.frame());
-    let key = (steady(&to, size, timeline), size, timeline, fonts.id());
+    let moment = shown.moment();
+    let mut to = shown.title.sampled(shown.frame());
+    let letters = to.letters_shown(moment);
+    to.cut(true, true);
+    let key = (
+        steady(&to, size, timeline),
+        size,
+        timeline,
+        fonts.id(),
+        letters,
+    );
     let pictures = pictures(&key, fonts);
     let [x0, y0, x1, y1] = bounds(&pictures, &places(&pictures, &key, None));
     let small = (x1 - x0) as u32 <= LARGEST && (y1 - y0) as u32 <= LARGEST;
-    match moves(&key.0, &to, &pictures, shown.run, size).filter(|_| small) {
+    let (placing, still) = match moves(&key.0, &to, &pictures, shown.run, size).filter(|_| small) {
         Some(m) => ((key, colors, None, false), m),
         None => {
             let run = to.moves().then_some(shown.run);
-            (
-                ((to, size, timeline, fonts.id()), colors, run, true),
-                Move::STILL,
-            )
+            let key = (to, size, timeline, fonts.id(), letters);
+            ((key, colors, run, true), Move::STILL)
         }
-    }
+    };
+    (placing, Move { moment, ..still })
+}
+
+fn slid(moment: TitleMoment, [x0, y0, x1, y1]: [f64; 4], (w, h): (f64, f64)) -> [f64; 2] {
+    let (left, up) = (-x1.max(0.0), -y1.max(0.0));
+    let (right, down) = ((w - x0).max(0.0), (h - y0).max(0.0));
+    let past = match (moment.motion, moment.leaving) {
+        (TitleMotion::SlideLeft, true) | (TitleMotion::SlideRight, false) => [left, 0.0],
+        (TitleMotion::SlideRight, true) | (TitleMotion::SlideLeft, false) => [right, 0.0],
+        (TitleMotion::SlideUp, true) | (TitleMotion::SlideDown, false) => [0.0, up],
+        (TitleMotion::SlideDown, true) | (TitleMotion::SlideUp, false) => [0.0, down],
+        _ => [0.0, 0.0],
+    };
+    past.map(|v| v * (1.0 - moment.eased()))
 }
 
 pub fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Move) -> Placed {
@@ -155,17 +181,42 @@ pub fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Move) -> 
     let [fx, fy, fw, fh] = vidcut_project::place::fitted(made, (1, 1), 0, size);
     let [bx, by] = origin.map(f64::from);
     let [dx, dy] = m.by.map(f64::from);
-    let [px, py] = match m.turn == 0.0 {
-        true => [bx + dx, by + dy],
-        false => m.pivot,
+    let corner = [bx + dx, by + dy];
+    let (sin, cos) = m.turn.to_radians().sin_cos();
+    let turned = |[x, y]: [f64; 2]| {
+        let (u, v) = (x - m.pivot[0], y - m.pivot[1]);
+        [
+            m.pivot[0] + u * cos + v * sin,
+            m.pivot[1] - u * sin + v * cos,
+        ]
     };
-    let anchor = [(px - dx - bx) / bw, (py - dy - by) / bh];
+    let share = |motion| m.moment.filter(|n| n.motion == motion).map(|n| n.eased());
+    let grown = share(TitleMotion::Zoom);
+    let (held, [px, py]) = match (grown, m.turn == 0.0) {
+        (Some(_), _) => {
+            let middle = [corner[0] + bw / 2.0, corner[1] + bh / 2.0];
+            (middle, turned(middle))
+        }
+        (None, true) => (corner, corner),
+        (None, false) => (m.pivot, m.pivot),
+    };
+    let anchor = [(held[0] - corner[0]) / bw, (held[1] - corner[1]) / bh];
+    let [sx, sy] = m.moment.map_or([0.0, 0.0], |moment| {
+        let [x, y] = corner;
+        let at = [[x, y], [x + bw, y], [x, y + bh], [x + bw, y + bh]].map(turned);
+        let least = |i: usize| at.iter().map(|p| p[i]).fold(f64::MAX, f64::min);
+        let most = |i: usize| at.iter().map(|p| p[i]).fold(f64::MIN, f64::max);
+        slid(moment, [least(0), least(1), most(0), most(1)], (w, h))
+    });
+    let (px, py) = (px + sx, py + sy);
+    let scale = grown.unwrap_or(1.0);
     let picture = Picture {
         position: Some([
-            0.5 + (px - fx - anchor[0] * fw) / w,
-            0.5 + (py - fy - anchor[1] * fh) / h,
+            0.5 + (px - fx - anchor[0] * fw) / fw,
+            0.5 + (py - fy - anchor[1] * fh) / fh,
         ]),
-        zoom: Some([bw / fw, bh / fh]),
+        zoom: Some([bw / fw * scale, bh / fh * scale]),
+        opacity: share(TitleMotion::Fade),
         rotation: (m.turn != 0.0).then_some(m.turn),
         anchor: Some(anchor),
         ..Picture::default()
@@ -177,7 +228,7 @@ pub fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Move) -> 
     }
 }
 
-fn places(pictures: &TitlePictures, (t, (_, h), _, _): &Key, run: Option<Run>) -> Vec<[i32; 2]> {
+fn places(pictures: &TitlePictures, (t, (_, h), ..): &Key, run: Option<Run>) -> Vec<[i32; 2]> {
     pictures
         .iter()
         .zip(t.blocks())
@@ -266,8 +317,8 @@ pub fn frame((key, colors, run, within): &Placing, fonts: &FontSet) -> (frame::V
     (f, [x0, y0])
 }
 
-fn drawn((t, (width, height), timeline, _): &Key, fonts: &FontSet) -> TitlePictures {
-    vidcut_draw::burn::title_blocks(fonts, t, *width, *height, *timeline)
+fn drawn((t, size, timeline, _, letters): &Key, fonts: &FontSet) -> TitlePictures {
+    vidcut_draw::burn::title_blocks(fonts, t, *size, *timeline, *letters)
         .into_iter()
         .map(|sprite| {
             sprite.map(|sprite| {
@@ -278,7 +329,7 @@ fn drawn((t, (width, height), timeline, _): &Key, fonts: &FontSet) -> TitlePictu
                     height: sprite.height,
                     lift: sprite.lift,
                     travel: sprite.travel,
-                    frame: (*width, *height),
+                    frame: *size,
                     float: sprite.float,
                     rgba: sprite.premultiplied(),
                 })

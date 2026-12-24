@@ -286,13 +286,22 @@ fn gaussian_values(b: &vidcut_commands::GaussianBlurShown) -> String {
 
 fn keyer_values(k: &vidcut_commands::KeyerShown) -> String {
     format!(
-        "strokes {}  key width {}  softness {}  despill {}  {}{}",
+        "strokes {}  key width {}  softness {}  despill {}  {}{}  matte finesse \
+         clean {} {} clip {} {} blur {} in/out {} morph {} {}",
         k.strokes.len(),
         k.key_width,
         k.softness,
         k.despill,
         enum_str!(k.keyer_output),
         if k.invert { "  inverted" } else { "" },
+        k.finesse.clean_black,
+        k.finesse.clean_white,
+        k.finesse.black_clip,
+        k.finesse.white_clip,
+        k.finesse.blur_radius,
+        k.finesse.in_out_ratio,
+        enum_str!(k.finesse.morph_mode),
+        k.finesse.morph_radius,
     )
 }
 

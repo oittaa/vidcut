@@ -165,11 +165,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
         }
         Request::Sound(SoundCommand::VoiceoverStop {}) => {
             Step::Now(match live.playback.stop_voiceover() {
-                true => Ok(Response {
+                Some(_) => Ok(Response {
                     result: Answer::Sound(SoundAnswer::VoiceoverStop),
                     ..Response::default()
                 }),
-                false => Err(Error::invalid("no voice-over is being recorded")),
+                None => Err(Error::invalid("no voice-over is being recorded")),
             })
         }
         request => live.default_step(

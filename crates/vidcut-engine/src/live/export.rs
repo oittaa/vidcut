@@ -121,7 +121,7 @@ impl Live {
         inflight.fetched_steps.insert(need.key());
         let work = match need {
             vidcut_edit::editor::Need::Voiceover(take) => {
-                let control = self.playback.voiceover(take.at, take.mute_timeline);
+                let control = (self.playback).voiceover(take.sheet, take.at, take.mute_timeline);
                 recording = control.is_some();
                 JobWork::Voiceover {
                     take: Box::new(take),
@@ -311,8 +311,10 @@ impl Live {
                     inflight.pieces.push(p.part, p.took);
                 }
                 let open = self.open_tag();
-                let value =
-                    result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
+                let value = result.and_then(|v| match still_open(inflight.project.clone(), open) {
+                    Ok(()) => Ok(v),
+                    Err(e) => Err(v.kept(e)),
+                });
                 match value {
                     Err(e) => {
                         let after = self.jobs.take_after_tracks(Some(id));
