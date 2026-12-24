@@ -114,10 +114,27 @@ impl Live {
         let cancel = job.cancel_flag();
         let progress = job.progress_tx();
         let origin = job.origin.name();
+        let mut recording = false;
         let command = Some(inflight.envelope.request.method());
         let request = job.request.clone();
         inflight.job = Some(job);
         inflight.fetched_steps.insert(need.key());
+        let work = match need {
+            vidcut_edit::editor::Need::Voiceover(take) => {
+                let control = self.playback.voiceover(take.sheet, take.at);
+                recording = control.is_some();
+                JobWork::Voiceover {
+                    take: Box::new(take),
+                    control,
+                    plays: !self.headless,
+                }
+            }
+            need => JobWork::Need {
+                need: Box::new(need),
+                prefs: self.settings.prefs_arc(),
+                caches: self.media_facts.caches(),
+            },
+        };
         let started = self.jobs.start(
             StartJob {
                 kind,
@@ -133,15 +150,14 @@ impl Live {
                 cancel,
                 progress_tx: progress,
                 track_hearing: !self.headless,
-                work: JobWork::Need {
-                    need: Box::new(need),
-                    prefs: self.settings.prefs_arc(),
-                    caches: self.media_facts.caches(),
-                },
+                work,
                 waiting: Some(WaitingJob::Need(Box::new(inflight))),
             },
             &self.tx,
         );
+        if recording {
+            self.playback.voiceover_job(started.id);
+        }
         if started.hearing_started {
             self.follow_budget();
         }
@@ -177,6 +193,7 @@ impl Live {
         pieces: Vec<vidcut_log::Piece>,
     ) -> bool {
         self.jobs.log_ended(id, &outcome, &pieces);
+        self.playback.voiceover_ended(id);
         match outcome {
             JobOutcome::Export {
                 result,
@@ -294,8 +311,10 @@ impl Live {
                     inflight.pieces.push(p.part, p.took);
                 }
                 let open = self.open_tag();
-                let value =
-                    result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
+                let value = result.and_then(|v| match still_open(inflight.project.clone(), open) {
+                    Ok(()) => Ok(v),
+                    Err(e) => Err(v.kept(e)),
+                });
                 match value {
                     Err(e) => {
                         let after = self.jobs.take_after_tracks(Some(id));

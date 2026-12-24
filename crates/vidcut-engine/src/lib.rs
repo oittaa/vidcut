@@ -22,6 +22,7 @@ pub(crate) mod storyboard;
 pub mod system;
 pub mod tapes;
 pub(crate) mod thumbcache;
+pub(crate) mod voiceover;
 
 pub mod plugin_process {
     pub use vidcut_plugins::{HOST_FLAG, SCAN_FLAG, run_host_worker, run_scan_command};

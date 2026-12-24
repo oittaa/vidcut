@@ -475,7 +475,7 @@ impl Request {
             | "plugins" | "looks" => Self::Picture(PictureCommand::deserialize(de)?),
             "grade" | "gallery" | "color_group" => Self::Color(ColorCommand::deserialize(de)?),
             "automation" | "bus" | "send" | "vca" | "mixer" | "loudness" | "dynamics"
-            | "speakers" => Self::Sound(SoundCommand::deserialize(de)?),
+            | "speakers" | "voiceover" => Self::Sound(SoundCommand::deserialize(de)?),
             "subtitles" => Self::Subtitles(SubtitlesCommand::deserialize(de)?),
             "gui" | "viewer" | "player" | "frame" => Self::Window(WindowCommand::deserialize(de)?),
             "render" | "export" | "jobs" => Self::Export(ExportCommand::deserialize(de)?),

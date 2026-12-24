@@ -90,7 +90,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - the Fusion tools that §8.19 does not have
 - LUT files other than `.cube`, `.vlt` and CLF ([todo](../todo/luts.md))
 - angle switches ([todo](../todo/sync-bin.md)), Live Overwrite
-- Replay, voiceover
+- Replay
 - AI tools other than Create Subtitles from Audio and Voice Isolation: the other voice and dialogue tools
 - Mixer FX other than the Ducker and the Dialogue Leveler, guides
 - interchange formats: DRT, AAF, XML

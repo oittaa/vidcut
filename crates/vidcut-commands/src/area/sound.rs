@@ -11,7 +11,7 @@ use crate::types::JobKind;
 use crate::types::{
     AutomationClear, AutomationPaste, AutomationRemove, AutomationSet, AutomationTrim, BusSet,
     SendAdd, SendSet, SpeakersAssign, SpeakersMatch, StripRef, TrackOrBusRef, TrackOrVcaRef,
-    VcaSet,
+    VcaSet, VoiceoverRecord,
 };
 use vidcut_project::model::MediaId;
 
@@ -386,6 +386,23 @@ pub enum SoundCommand {
     /// `loudness.set` starts it. Answers what `loudness.get` does.
     #[serde(rename = "loudness.reset")]
     LoudnessReset {},
+    /// The audio inputs of this computer: each with its id, its name, and
+    /// whether it is the system's default.
+    #[serde(rename = "voiceover.devices")]
+    VoiceoverDevices {},
+    /// Record Voiceover: record an audio input to a sound file, add the file
+    /// to the Media Pool, and put it on an audio track from `at`. The new
+    /// clip overwrites what is there. The timeline plays from `at` while it
+    /// records, and the file starts with the sound of the moment when the
+    /// frame at `at` was heard. Answers when the recording has stopped, by
+    /// `voiceover.stop`, by `duration`, or when playback is paused or moved.
+    /// `jobs.cancel` throws the recording away. Without the window nothing
+    /// plays, and `at` and `duration` are needed.
+    #[serde(rename = "voiceover.record")]
+    VoiceoverRecord(VoiceoverRecord),
+    /// Stop the voice-over that is being recorded, and keep it.
+    #[serde(rename = "voiceover.stop")]
+    VoiceoverStop {},
 }
 
 impl Area for SoundCommand {
@@ -428,6 +445,9 @@ impl Area for SoundCommand {
             Self::LoudnessGet {} => "loudness.get",
             Self::LoudnessSet { .. } => "loudness.set",
             Self::LoudnessReset {} => "loudness.reset",
+            Self::VoiceoverDevices {} => "voiceover.devices",
+            Self::VoiceoverRecord(_) => "voiceover.record",
+            Self::VoiceoverStop {} => "voiceover.stop",
         }
     }
 
@@ -438,6 +458,7 @@ impl Area for SoundCommand {
                 | Self::LoudnessGet {}
                 | Self::LoudnessSet { .. }
                 | Self::LoudnessReset {}
+                | Self::VoiceoverStop {}
         )
     }
 
@@ -447,6 +468,7 @@ impl Area for SoundCommand {
             Self::DynamicsPresetsList {}
                 | Self::DynamicsPresetsSave { track: None, .. }
                 | Self::DynamicsPresetsDelete { .. }
+                | Self::VoiceoverDevices {}
         )
     }
 
@@ -461,6 +483,7 @@ impl Area for SoundCommand {
                 | Self::DynamicsPresetsList {}
                 | Self::DynamicsPresetsSave { .. }
                 | Self::DynamicsPresetsDelete { .. }
+                | Self::VoiceoverDevices {}
         )
     }
 
@@ -478,6 +501,7 @@ impl Area for SoundCommand {
     fn need_job_meta(&self) -> (&'static str, JobKind) {
         match self {
             Self::SpeakersMatch(_) => ("Match Speakers", JobKind::Voices),
+            Self::VoiceoverRecord(_) => ("Record Voiceover", JobKind::Voiceover),
             _ => ("Analyze", JobKind::Measure),
         }
     }
@@ -485,6 +509,13 @@ impl Area for SoundCommand {
     fn is_quiet_log(&self, is_gui_origin: bool, _dry_run: bool) -> bool {
         matches!(self, Self::LoudnessGet {})
             || (is_gui_origin && matches!(self, Self::MixerPreview { .. }))
+    }
+
+    fn paths_mut(&mut self) -> Vec<&mut std::path::PathBuf> {
+        match self {
+            Self::VoiceoverRecord(p) => p.folder.iter_mut().collect(),
+            _ => Vec::new(),
+        }
     }
 
     fn is_speakers_match(&self) -> bool {

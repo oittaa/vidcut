@@ -15,6 +15,7 @@ use super::{CreatedProject, JobOutcome, JobWork, WindowWork};
 use crate::env::{AvEnv, Handed};
 use crate::live::helpers::{cancelled, job_notes, need_part};
 use crate::live::{FailedJob, JobUpdate, LocalPieces, Msg, WipeRequest};
+use crate::voiceover::Start;
 
 pub(in crate::live) fn drop_sync_sound(sound: Box<dyn vidcut_bridge::SyncSound>) {
     let _ =
@@ -49,6 +50,7 @@ pub(super) fn start_work(
         JobWork::Export { .. } | JobWork::MaskRetrack { .. } | JobWork::Need { .. } => {
             (format!("vidcut-{id}"), Work::Job)
         }
+        JobWork::Voiceover { .. } => ("vidcut-voiceover".to_string(), Work::Interactive),
         JobWork::EditNeed { .. } => ("vidcut-measure".to_string(), Work::Interactive),
         JobWork::UnpackOtioz { .. } | JobWork::GalleryGrab { .. } => {
             ("vidcut-measure".to_string(), Work::Job)
@@ -282,6 +284,29 @@ fn run_work(
                 pieces.record(part, || crate::env::fetch_need(*need, &prefs, &caches))
             };
             JobOutcome::Need(result)
+        }
+        JobWork::Voiceover {
+            take,
+            control,
+            plays,
+        } => {
+            let _guard = vidcut_media::cancel::Guard::set(cancel);
+            let listens = |at| match (plays, &control) {
+                (false, Some(control)) => control.start(Start::At(at)),
+                _ => {
+                    let _ = tx.send(Msg::JobUpdate {
+                        id,
+                        update: Box::new(JobUpdate::Listening),
+                    });
+                }
+            };
+            JobOutcome::Need(pieces.record("export", || {
+                let res = crate::voiceover::record(&take, control.as_deref(), &listens);
+                Ok(crate::env::NeedValue::Voiceover {
+                    step: take.step,
+                    res,
+                })
+            }))
         }
         JobWork::EditNeed {
             need,
