@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{
-    EbuLevel, GeneratorKind, LowerThirdLine, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
+    EbuLevel, GeneratorKind, LowerThirdLine, TitleAlign, TitleAnchor, TitleAnimation, TitleKind,
+    TitleStyle,
 };
+use vidcut_project::patch::given;
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 use crate::OneOrMany;
@@ -46,6 +48,24 @@ vidcut_project::patch_struct! {
         /// lines take `position`, `zoom` and `rotation` together until they
         /// go apart, then the lower line alone. Not with `kind` or `look`.
         line: LowerThirdLine,
+        ;
+        /// How it comes in, as in `titles.add`: a `motion` and its
+        /// `seconds`. Null takes it off. A blade cut leaves it on the first
+        /// part.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        animation_in: Option<Option<TitleAnimation>>,
+        /// How it goes out, as `animation_in`. A blade cut leaves it on the
+        /// second part.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        animation_out: Option<Option<TitleAnimation>>,
     }
 }
 

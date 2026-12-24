@@ -180,6 +180,10 @@ fn split_one(p: &mut Project, sheet_id: &SheetId, (ti, ci): (usize, usize), t: i
     }
     cut(&mut left.effects, false, true);
     cut(&mut right.effects, true, false);
+    if let (Some(lt), Some(rt)) = (left.title_mut(), right.title_mut()) {
+        lt.cut(false, true);
+        rt.cut(true, false);
+    }
     let left_id = left.id;
     drop(left);
     p.tracks_mut(sheet_id).clips_mut(ti).insert(ci + 1, right);
@@ -1086,6 +1090,16 @@ pub(crate) fn joined(t: TrackView<'_>, a: Timed<&Clip>, b: Timed<&Clip>) -> Opti
         r.fade_in = y.fade_in;
         r.fade_out = y.fade_out;
     }
+    let out = match (a.title(), b.title()) {
+        (Some(x), Some(y)) if x.animation_out.is_none() && y.animation_in.is_none() => {
+            y.animation_out
+        }
+        (None, None) => None,
+        _ => return None,
+    };
+    if let Some(r) = rest.title_mut() {
+        (r.animation_in, r.animation_out) = (None, out);
+    }
     if (rest.source_pos() - b.source_pos()).abs() <= vidcut_project::pace::TIME_EPS {
         rest.source_in = b.source_in;
         rest.phase = b.phase;
@@ -1097,6 +1111,9 @@ pub(crate) fn joined(t: TrackView<'_>, a: Timed<&Clip>, b: Timed<&Clip>) -> Opti
     if let (Some(w), Some(e)) = (whole.audio.as_mut(), sound) {
         w.effects = e;
         w.fade_out = b.audio.as_ref().and_then(|y| y.fade_out);
+    }
+    if let Some(w) = whole.title_mut() {
+        w.animation_out = out;
     }
     Some(whole)
 }

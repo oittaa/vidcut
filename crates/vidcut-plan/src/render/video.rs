@@ -9,7 +9,7 @@ use vidcut_project::generators::{Axis, Pattern};
 use vidcut_project::model::{
     AlphaMode, Chart, Clip, ClipCache, ClipId, ClipScaling, ColorSpace, CompositeMode, Generator,
     Grade, Gradient, Keyframe, MatteTiming, Media, MediaFile, Picture, PictureTransition, Project,
-    PushPreset, Retime, SlidePreset, SmoothMode, Timed, Title, TransitionId, Upscale,
+    PushPreset, Retime, SlidePreset, SmoothMode, Timed, Title, TitleMoment, TransitionId, Upscale,
 };
 use vidcut_project::model::{MAX_BORDER, MediaId};
 use vidcut_project::motion::FollowedPath;
@@ -186,7 +186,7 @@ impl Generated {
     pub fn is_keyed(&self) -> bool {
         match self {
             Self::FourColorGradient { gradient, .. } => gradient.is_keyed(),
-            Self::Title(t) => t.title.is_keyed() || t.title.moves(),
+            Self::Title(t) => t.title.changes(),
             _ => false,
         }
     }
@@ -243,7 +243,7 @@ impl Generated {
 }
 
 /// The text of a title clip, with where the piece is in its clip. `run`
-/// and `source_in` are 0 when the text has no keyframes and does not move.
+/// and `source_in` are 0 when the title does not change over its clip.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ShownTitle {
     pub title: Title,
@@ -254,6 +254,10 @@ pub struct ShownTitle {
     /// The source frame of its clip's first frame, which its keyframes are
     /// counted from.
     pub source_in: i64,
+    /// The frames of `run` in one second of the title, for its animations.
+    /// Left out when the title does not change over its clip.
+    #[serde(default, skip_serializing_if = "vidcut_project::model::is_zero_f64")]
+    pub second: f64,
 }
 
 impl ShownTitle {
@@ -263,7 +267,17 @@ impl ShownTitle {
             height: self.height,
             run: self.run.after(k),
             source_in: self.source_in,
+            second: self.second,
         }
+    }
+
+    pub fn moment(&self) -> Option<TitleMoment> {
+        let (at, of) = match self.run.of < 0 {
+            true => (-self.run.at, -self.run.of),
+            false => (self.run.at, self.run.of),
+        };
+        self.title
+            .moment(at as f64, (of - 1).max(0) as f64, self.second)
     }
 
     pub fn frame(&self) -> f64 {

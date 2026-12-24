@@ -213,8 +213,8 @@ pub enum PictureCommand {
     /// each field given replaces its own. A `style` replaces the whole
     /// style, a field left out going back to the usual look. A new `kind` drops
     /// the `anchor`. Switching to or from `text` also drops the `align`.
-    /// Switching to `scroll` drops the zoom and rotation keyframes and the
-    /// position handles. A
+    /// Switching to `scroll` drops the zoom and rotation keyframes, the
+    /// position handles and the animations. A
     /// `look` replaces all but
     /// the text and the keyframes, and the other fields given go on top. A
     /// look that makes a scroll drops what that switch drops. A look adds no

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use vidcut_base::error::{Error, Result};
 use vidcut_project::model::{
     LetterCase, SubtitleBackground, SubtitleOutline, SubtitleStyle, SubtitleWords, TextStroke,
-    Title, TitleAlign, TitleAnchor, TitleKind, TitleShadow, TitleStyle, WordsShow,
+    Title, TitleAlign, TitleAnchor, TitleAnimation, TitleKind, TitleShadow, TitleStyle, WordsShow,
 };
 
 /// What a look styles: a subtitle track, or a title.
@@ -82,6 +82,12 @@ pub struct TitleLook {
     /// The opacity of the clip's Composite, from 0 to 1. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f64>,
+    /// How it comes in, as `titles.add` takes it. Usual: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_in: Option<TitleAnimation>,
+    /// How it goes out. Usual: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_out: Option<TitleAnimation>,
     #[serde(default, skip_serializing_if = "TitleStyle::is_empty")]
     pub style: TitleStyle,
 }
@@ -96,6 +102,8 @@ impl TitleLook {
             zoom: t.zoom,
             rotation: t.rotation,
             opacity: opacity.filter(|o| *o != 1.0),
+            animation_in: t.animation_in,
+            animation_out: t.animation_out,
             style: t.style.clone(),
         }
     }
@@ -109,6 +117,8 @@ impl TitleLook {
             position: self.position,
             zoom: self.zoom,
             rotation: self.rotation,
+            animation_in: self.animation_in,
+            animation_out: self.animation_out,
             ..Title::new(text)
         }
     }
