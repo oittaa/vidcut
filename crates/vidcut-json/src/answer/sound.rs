@@ -5,7 +5,7 @@ use vidcut_project::model::{BusOrTrack, Strip, TrackOrVca};
 
 use super::json_err;
 
-fn track_or_bus_name(id: BusOrTrack, names: &TrackNames) -> String {
+pub(super) fn track_or_bus_name(id: BusOrTrack, names: &TrackNames) -> String {
     match id {
         BusOrTrack::Track(t) => names.track_name(t),
         BusOrTrack::Bus(b) => b.to_string(),

@@ -1,5 +1,5 @@
 use vidcut_plan::render::RenderPlan;
-use vidcut_project::analysis::Loudness;
+use vidcut_project::analysis::{BusLoudness, Loudness};
 use vidcut_project::loudness::Meter;
 
 use vidcut_media::control::RenderControl;
@@ -8,14 +8,28 @@ use vidcut_media::sound::{DECLICK_MS, loudness_weights};
 use vidcut_render::ScanConfig;
 use vidcut_render::audio::AudioMix;
 
-pub fn loudness_cached(
+pub fn buses_loudness(
     plan: &RenderPlan,
     plugins: &ScanConfig,
     caches: &vidcut_render::Caches,
-) -> Result<Loudness> {
-    let tracks = [(plan.bus, plan.channels)];
-    let mut each = tracks_loudness(plan, &tracks, DECLICK_MS, None, plugins, caches)?;
-    Ok(each.swap_remove(0))
+) -> Result<Vec<BusLoudness>> {
+    let others = (0..plan.buses.len()).filter(|&k| k != plan.bus);
+    let tracks: Vec<(usize, u16)> = std::iter::once(plan.bus)
+        .chain(others)
+        .map(|k| {
+            let own = plan.buses.get(k).map(|b| b.format.channels());
+            (k, own.map_or(plan.channels, |n| n as u16))
+        })
+        .collect();
+    let each = tracks_loudness(plan, &tracks, DECLICK_MS, None, plugins, caches)?;
+    let mut found: Vec<(usize, Loudness)> = tracks.iter().map(|t| t.0).zip(each).collect();
+    found.sort_by_key(|(k, _)| *k);
+    Ok((found.into_iter())
+        .map(|(k, loudness)| BusLoudness {
+            bus: plan.buses.get(k).map(|b| b.id),
+            loudness,
+        })
+        .collect())
 }
 
 fn go_on(control: Option<&RenderControl>) -> Result<()> {

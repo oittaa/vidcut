@@ -30,7 +30,7 @@ use vidcut_commands::{Changes, Envelope, Response};
 use vidcut_edit::editor::GeneratedProxy;
 use vidcut_edit::editor::{Editor, History, ProbedMedia};
 use vidcut_plan::render::{AudioPiece, RenderPlan};
-use vidcut_project::analysis::{AudioLevels, Loudness, PictureStats};
+use vidcut_project::analysis::{AudioLevels, BusLoudness, Loudness, PictureStats};
 use vidcut_project::folder::Folder;
 use vidcut_project::model::{
     AudioInfo, ClipId, Head, ImageSequence, Media, MediaInfo, Project, Settings, TrackId, TrackMut,
@@ -1397,7 +1397,11 @@ impl FakeEnv {
         })
     }
 
-    fn loudness(&self, p: &Project, spec: &vidcut_project::measure::PlanSpec) -> Result<Loudness> {
+    fn loudness(
+        &self,
+        p: &Project,
+        spec: &vidcut_project::measure::PlanSpec,
+    ) -> Result<Vec<BusLoudness>> {
         let plan = self.with_audio_sources(|sources| {
             vidcut_plan::render::spec::build_heard(p, spec, sources)
         })?;
@@ -1414,14 +1418,16 @@ impl FakeEnv {
             Some(g) => -20.0 + g,
             None => f64::NEG_INFINITY,
         };
-        Ok(Loudness {
+        let loudness = Loudness {
             integrated,
             range: 0.0,
             true_peak: integrated + 6.0,
             sample_peak: integrated + 5.0,
             momentary_max: integrated + 2.0,
             short_max: integrated + 1.0,
-        })
+        };
+        let bus = plan.buses.get(plan.bus).map(|b| b.id);
+        Ok(vec![BusLoudness { bus, loudness }])
     }
 }
 
