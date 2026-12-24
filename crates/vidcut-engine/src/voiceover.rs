@@ -72,7 +72,8 @@ impl Control {
                 Start::Played(clock) => clock.began(),
             };
         }
-        state.began
+        let reached = state.stop.unwrap_or_else(Instant::now);
+        state.began.filter(|at| *at <= reached)
     }
 
     fn stopped(&self) -> Option<Instant> {

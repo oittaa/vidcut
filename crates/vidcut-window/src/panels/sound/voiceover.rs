@@ -246,7 +246,8 @@ impl VoiceoverUi {
             }
             dialog::footer(ui, |ui| match &self.take {
                 Take::Ready => {
-                    let ready = matches!(&self.devices, Some(Ok(d)) if !d.is_empty());
+                    let ready =
+                        phase.is_none() && matches!(&self.devices, Some(Ok(d)) if !d.is_empty());
                     if dialog::main_button(ui, "Record", ready) {
                         self.error = None;
                         self.take = Take::Runs {
