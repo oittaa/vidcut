@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +27,9 @@ const RANGE_LOW: f64 = 0.10;
 
 const RANGE_HIGH: f64 = 0.95;
 
-const STEPS_PER_SECOND: f64 = 10.0;
+pub const STEPS_PER_SECOND: u32 = 10;
+
+pub const HISTORY_POINTS: usize = 4 * 3600 * STEPS_PER_SECOND as usize;
 
 const MOMENTARY_STEPS: usize = 4;
 
@@ -50,6 +53,13 @@ pub struct Reading {
     pub range: f64,
     pub integrated: Option<f64>,
     pub true_peak: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoudnessPoint {
+    pub integrated: Option<f64>,
+    pub momentary: Option<f64>,
+    pub short: Option<f64>,
 }
 
 fn of_energy(energy: f64) -> f64 {
@@ -274,6 +284,7 @@ pub struct Meter {
     sample_peak: f32,
     blocks: Bins,
     shorts: Bins,
+    history: Option<Vec<LoudnessPoint>>,
 }
 
 impl Meter {
@@ -290,7 +301,7 @@ impl Meter {
             filters: k_weighting(f64::from(rate)),
             states: vec![[[0.0; 2]; 2]; n],
             peaks: TruePeak::new(rate, n),
-            step: ((f64::from(rate) / STEPS_PER_SECOND).round() as usize).max(1),
+            step: ((f64::from(rate) / f64::from(STEPS_PER_SECOND)).round() as usize).max(1),
             filled: 0,
             sums: vec![0.0; n],
             steps: VecDeque::with_capacity(SHORT_STEPS + 1),
@@ -305,14 +316,20 @@ impl Meter {
             sample_peak: 0.0,
             blocks: Bins::default(),
             shorts: Bins::default(),
+            history: None,
             weights,
         }
     }
 
-    pub fn fit(&mut self, rate: u32, weights: &[f64]) {
-        if self.rate != rate.max(1) || self.weights != weights {
-            *self = Self::new(rate, weights.to_vec());
+    pub fn with_history(self) -> Self {
+        Self {
+            history: Some(Vec::new()),
+            ..self
         }
+    }
+
+    pub fn into_history(self) -> Option<Vec<LoudnessPoint>> {
+        self.history
     }
 
     pub fn cut(&mut self) {
@@ -390,6 +407,13 @@ impl Meter {
         if self.played >= SHORT_STEPS {
             self.shorts.add(short);
         }
+        if let Some(history) = (self.history.as_mut()).filter(|h| h.len() < HISTORY_POINTS) {
+            history.push(LoudnessPoint {
+                integrated: self.blocks.integrated(),
+                momentary: level(self.momentary),
+                short: level(self.short),
+            });
+        }
     }
 
     fn peak_db(peak: f32) -> Option<f64> {
@@ -439,12 +463,12 @@ pub struct BusReading {
 }
 
 #[derive(Debug, Clone)]
-pub struct BusMeters {
-    running: bool,
-    buses: Vec<(Option<BusOrTrack>, Meter)>,
+pub struct BusReadings {
+    pub running: bool,
+    pub buses: Vec<BusReading>,
 }
 
-impl Default for BusMeters {
+impl Default for BusReadings {
     fn default() -> Self {
         Self {
             running: true,
@@ -453,67 +477,99 @@ impl Default for BusMeters {
     }
 }
 
-impl BusMeters {
-    pub fn running(&self) -> bool {
-        self.running
+impl BusReadings {
+    pub fn heard(&self) -> Reading {
+        self.buses.first().map_or_else(
+            || Meter::new(48_000, vec![1.0, 1.0]).reading(),
+            |b| b.reading.clone(),
+        )
     }
 
-    pub fn fit(&mut self, rate: u32, buses: &[MeteredBus]) {
-        let mut old = std::mem::take(&mut self.buses);
-        for b in buses {
-            let mut meter = match old.iter().position(|(id, _)| *id == b.bus) {
-                Some(i) => old.swap_remove(i).1,
-                None => Meter::new(rate, b.weights.clone()),
-            };
-            meter.fit(rate, &b.weights);
-            meter.running = self.running;
-            self.buses.push((b.bus, meter));
+    pub fn integrated(&self, bus: BusOrTrack) -> Option<f64> {
+        let found = self.buses.iter().find(|b| b.bus == Some(bus))?;
+        found.reading.integrated
+    }
+}
+
+#[derive(Debug)]
+pub struct BusMeters {
+    gathers: bool,
+    listed: (u32, Arc<[MeteredBus]>),
+    measured: Vec<(Option<BusOrTrack>, Meter)>,
+}
+
+impl Default for BusMeters {
+    fn default() -> Self {
+        Self {
+            gathers: true,
+            listed: (0, Arc::default()),
+            measured: Vec::new(),
+        }
+    }
+}
+
+impl BusMeters {
+    fn place(&self, rate: u32, bus: &MeteredBus) -> Option<usize> {
+        (self.measured.iter())
+            .position(|(id, m)| *id == bus.bus && m.rate == rate.max(1) && m.weights == bus.weights)
+    }
+
+    pub fn list(&mut self, rate: u32, buses: &Arc<[MeteredBus]>) {
+        self.listed = (rate, buses.clone());
+    }
+
+    pub fn measure(&mut self, cut: bool, sounds: &[Vec<f32>]) {
+        let (rate, buses) = self.listed.clone();
+        let mut kept = Vec::with_capacity(buses.len());
+        for b in buses.iter() {
+            kept.push(match self.place(rate, b) {
+                Some(i) => self.measured.swap_remove(i),
+                None => {
+                    let mut meter = Meter::new(rate, b.weights.clone());
+                    meter.running = self.gathers;
+                    (b.bus, meter)
+                }
+            });
+        }
+        self.measured = kept;
+        if cut {
+            self.cut();
+        }
+        for ((_, m), samples) in self.measured.iter_mut().zip(sounds) {
+            m.push(samples);
         }
     }
 
-    pub fn set_running(&mut self, on: bool) {
-        self.running = on;
-        for (_, m) in &mut self.buses {
+    pub fn gather(&mut self, on: bool) {
+        if on && !self.gathers {
+            self.cut();
+        }
+        self.gathers = on;
+        for (_, m) in &mut self.measured {
             m.running = on;
         }
     }
 
     pub fn reset(&mut self) {
-        for (_, m) in &mut self.buses {
-            *m = Meter::new(m.rate, std::mem::take(&mut m.weights));
-        }
-        self.set_running(false);
+        self.measured.clear();
+        self.gathers = false;
     }
 
-    pub fn cut(&mut self) {
-        for (_, m) in &mut self.buses {
+    fn cut(&mut self) {
+        for (_, m) in &mut self.measured {
             m.cut();
         }
     }
 
-    pub fn push(&mut self, sounds: &[Vec<f32>]) {
-        for ((_, m), samples) in self.buses.iter_mut().zip(sounds) {
-            m.push(samples);
-        }
-    }
-
-    pub fn heard(&self) -> Reading {
-        self.buses.first().map_or_else(
-            || Meter::new(48_000, vec![1.0, 1.0]).reading(),
-            |(_, m)| m.reading(),
-        )
-    }
-
-    pub fn integrated(&self, bus: BusOrTrack) -> Option<f64> {
-        let (_, m) = self.buses.iter().find(|(id, _)| *id == Some(bus))?;
-        m.blocks.integrated()
-    }
-
     pub fn readings(&self) -> Vec<BusReading> {
-        (self.buses.iter())
-            .map(|(bus, m)| BusReading {
-                bus: *bus,
-                reading: m.reading(),
+        let (rate, buses) = &self.listed;
+        (buses.iter())
+            .map(|b| BusReading {
+                bus: b.bus,
+                reading: match self.place(*rate, b) {
+                    Some(i) => self.measured[i].1.reading(),
+                    None => Meter::new(*rate, b.weights.clone()).reading(),
+                },
             })
             .collect()
     }

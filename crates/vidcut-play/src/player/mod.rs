@@ -1,6 +1,7 @@
 mod audio;
 mod clock;
 mod input;
+mod loudness;
 mod output;
 mod plan;
 mod ring;
@@ -14,11 +15,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use vidcut_project::model::ClipId;
-use vidcut_project::playback::{Levels, LoudnessMeters, StripMeter, SubtitleView};
+use vidcut_project::playback::{Levels, StripMeter, SubtitleView};
 
 use vidcut_plan::render::{RenderPlan, Sound};
 
 pub use input::{Block, Heard as FromInput, Input, input_devices};
+pub use loudness::Metering;
 pub(crate) use output::AudioSource;
 pub use output::{
     AudioOutput, CpalOutput, ManualOutput, PacedOutput, PlaysOn, output_device, output_devices,
@@ -302,7 +304,7 @@ pub(crate) struct Shared {
     copies: Arc<vidcut_media::copies::Copies>,
     heard_epoch: std::sync::atomic::AtomicU64,
     levels: Mutex<std::collections::VecDeque<Level>>,
-    loudness: Mutex<Option<LoudnessMeters>>,
+    metering: Mutex<Option<Arc<Metering>>>,
     pub(crate) subtitles: vidcut_render::subtitles::Subtitles,
     pub(crate) caches: vidcut_render::Caches,
     pub(crate) live_plugins: Option<vidcut_render::audio::LivePlugins>,
@@ -705,8 +707,8 @@ impl Shared {
         lock(&self.levels).clear();
     }
 
-    pub(crate) fn loudness_meters(&self) -> Option<LoudnessMeters> {
-        lock(&self.loudness).clone()
+    pub(crate) fn metering(&self) -> Option<Arc<Metering>> {
+        lock(&self.metering).clone()
     }
 
     pub(crate) fn gpu_found(&self, gpu: &vidcut_media::gpus::Gpu) {
@@ -831,7 +833,7 @@ impl Player {
             copies: Arc::default(),
             heard_epoch: std::sync::atomic::AtomicU64::new(0),
             levels: Mutex::new(std::collections::VecDeque::new()),
-            loudness: Mutex::new(None),
+            metering: Mutex::new(None),
             subtitles: vidcut_render::subtitles::Subtitles::default(),
             caches: config.caches,
             live_plugins: config.live_plugins,
@@ -1126,8 +1128,12 @@ impl Player {
         self.shared.change(true, |ctl, _, _| ctl.hardware = on);
     }
 
-    pub fn measure(&self, meters: Option<LoudnessMeters>) {
-        *lock(&self.shared.loudness) = meters;
+    pub fn measure(&self, metering: Option<Arc<Metering>>) {
+        if let Some(metering) = &metering {
+            metering.start();
+        }
+        *lock(&self.shared.metering) = metering;
+        self.shared.change(false, |_, _, _| ());
     }
 
     pub fn set_muted(&self, muted: bool) {

@@ -10,6 +10,7 @@ use vidcut_render::audio::AudioMix;
 
 pub fn buses_loudness(
     plan: &RenderPlan,
+    history: bool,
     plugins: &ScanConfig,
     caches: &vidcut_render::Caches,
 ) -> Result<Vec<BusLoudness>> {
@@ -21,13 +22,15 @@ pub fn buses_loudness(
             (k, own.map_or(plan.channels, |n| n as u16))
         })
         .collect();
-    let each = tracks_loudness(plan, &tracks, DECLICK_MS, None, plugins, caches)?;
-    let mut found: Vec<(usize, Loudness)> = tracks.iter().map(|t| t.0).zip(each).collect();
+    let keep = |m: Meter| if history { m.with_history() } else { m };
+    let each = measured(plan, &tracks, DECLICK_MS, None, plugins, caches, keep)?;
+    let mut found: Vec<(usize, Meter)> = tracks.iter().map(|t| t.0).zip(each).collect();
     found.sort_by_key(|(k, _)| *k);
     Ok((found.into_iter())
-        .map(|(k, loudness)| BusLoudness {
+        .map(|(k, meter)| BusLoudness {
             bus: plan.buses.get(k).map(|b| b.id),
-            loudness,
+            loudness: meter.loudness(),
+            history: meter.into_history(),
         })
         .collect())
 }
@@ -45,6 +48,19 @@ pub fn tracks_loudness(
     plugins: &ScanConfig,
     caches: &vidcut_render::Caches,
 ) -> Result<Vec<Loudness>> {
+    let meters = measured(plan, tracks, declick_ms, control, plugins, caches, |m| m)?;
+    Ok(meters.iter().map(Meter::loudness).collect())
+}
+
+fn measured(
+    plan: &RenderPlan,
+    tracks: &[(usize, u16)],
+    declick_ms: u32,
+    control: Option<&RenderControl>,
+    plugins: &ScanConfig,
+    caches: &vidcut_render::Caches,
+    keep: impl Fn(Meter) -> Meter,
+) -> Result<Vec<Meter>> {
     go_on(control)?;
     vidcut_media::init();
     let rate = plan.sample_rate;
@@ -67,7 +83,7 @@ pub fn tracks_loudness(
     let mut meters: Vec<Meter> = (tracks.iter().zip(&channels))
         .map(|(t, &c)| {
             let format = plan.buses.get(t.0).map(|b| b.format);
-            Meter::new(rate, loudness_weights(format, c))
+            keep(Meter::new(rate, loudness_weights(format, c)))
         })
         .collect();
     let mut done = 0i64;
@@ -80,10 +96,6 @@ pub fn tracks_loudness(
         }
         done += n as i64;
     }
-    Ok((meters.into_iter())
-        .map(|mut m| {
-            m.finish();
-            m.loudness()
-        })
-        .collect())
+    meters.iter_mut().for_each(Meter::finish);
+    Ok(meters)
 }

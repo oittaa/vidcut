@@ -72,7 +72,7 @@ pub(crate) struct Player {
     plays_on: PlaysOn,
     audio_error: Option<String>,
     subtitles: [Option<vidcut_project::playback::SubtitleView>; 2],
-    loudness: vidcut_project::playback::LoudnessMeters,
+    loudness: Arc<engine::Metering>,
 }
 
 impl Player {
@@ -160,7 +160,7 @@ impl Player {
         }
     }
 
-    pub(crate) fn loudness(&self) -> &vidcut_project::playback::LoudnessMeters {
+    pub(crate) fn loudness(&self) -> &engine::Metering {
         &self.loudness
     }
 

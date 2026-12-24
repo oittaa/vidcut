@@ -187,7 +187,7 @@ fn loudness_scale(snap: &crate::bridge::Snapshot) -> (f64, LoudnessScale, bool) 
 fn loudness_ui(snap: &crate::bridge::Snapshot, ui: &mut egui::Ui, height: f32) -> Option<Request> {
     let (running, reading) = {
         let meters = snap.loudness.lock().unwrap_or_else(|e| e.into_inner());
-        (meters.running(), meters.heard())
+        (meters.running, meters.heard())
     };
     super::loudness::loudness_meter(ui, height, (running, &reading), loudness_scale(snap))
 }

@@ -409,7 +409,7 @@
     - The M bar is steel blue, and yellow over 0 LU.
   - vidcut: the meter measures by ITU-R BS.1770-4, with its gates. The tolerance of Integrated is ±1 LU.
   - vidcut: the meter is at the right of the Mix strip of the Mixer. The true peak shows under the readouts, as vidcut has no Control Room meter.
-  - vidcut: the windows of M and Short start again at each play. The time before the start of a play counts as silence.
+  - vidcut: the windows of M and Short start again at each play, and at each Start or Resume of the meter. The time before that counts as silence.
   - vidcut: Short ends at the last sound heard.
   - vidcut: playback measures each bus of the timeline, not only the bus that is heard. Pause and Reset act on all of them.
     - The meter keeps the values of a bus when another bus is heard.
@@ -418,7 +418,13 @@
   - vidcut: `analyze.loudness` gives the same measurement for a range, as the Offline Loudness Analyzer does (p. 4057). It needs no playback.
     - It gives the values of each bus of the timeline, and the distance of Integrated from the Target Loudness Level (`from_target`). A monitored audio track comes after the buses.
     - A bus with no level has no value.
-  - vidcut does not have the standards of the options menu, Lock Metering to Transport and the Loudness History (pp. 4055–4058).
+    - With `history`, it also gives Integrated, M and Short of each bus, 10 points for each second. The range can be 4 hours long at most.
+  - vidcut: a play never waits for the meters. When they fall behind at a fast shuttle speed, some sound is not measured. M and Short then start again, as at a new play.
+    - Start, Pause and Reset act on the sound that is heard at that moment, also when the meters are behind.
+  - vidcut: `loudness.get` lists the buses as they are now, also while the play is stopped.
+    - Another timeline or a compound clip that only shows changes no values. A bus loses its values at Reset, and when a play measures a timeline without it.
+    - A bus with another format is another bus here.
+  - vidcut does not have the standards of the options menu, Lock Metering to Transport and the curves of the Loudness History on the timeline (pp. 4055–4058).
 - **Target Loudness Level** (pp. 4055, 4060):
   - It is the loudness that the meter shows as 0 LU. A new project has −23 LUFS (p. 4055).
   - vidcut: Project Settings has the field. `project.set` sets `target_loudness`, from −30 to 0 LUFS, the range of the Normalize target (D80).

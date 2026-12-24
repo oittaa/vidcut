@@ -232,6 +232,13 @@ fn analyze_loudness(a: &AnalyzeLoudnessAnswer, r: &Response) {
             db(b.true_peak, "dBTP"),
             db(b.sample_peak, "dBFS"),
         );
+        if let Some(h) = &b.history {
+            println!(
+                "  history: {} points, {} a second (--json gives them)",
+                h.integrated.len(),
+                h.per_second
+            );
+        }
     }
 }
 

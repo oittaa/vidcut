@@ -331,6 +331,13 @@ pub enum MediaCommand {
     AnalyzeLoudness {
         #[serde(default)]
         range: Option<RangeSpec>,
+        /// Also give the curves of each bus, as the Loudness History:
+        /// `history` has the integrated, momentary (400 ms) and short-term
+        /// (3 s) loudness in LUFS, `per_second` points a second. The first
+        /// point is 1 / `per_second` s after the start of the range. A
+        /// point is null where there is no level. At most 4 hours.
+        #[serde(default)]
+        history: bool,
     },
     /// The level of a track's ducking sources against its ducking, over
     /// `range` (default: In–Out if set, else everything), 100 points a

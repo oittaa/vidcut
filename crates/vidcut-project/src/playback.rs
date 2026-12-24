@@ -29,7 +29,7 @@ impl ShuttleAudio {
     }
 }
 
-pub type LoudnessMeters = Arc<Mutex<crate::loudness::BusMeters>>;
+pub type LoudnessMeters = Arc<Mutex<crate::loudness::BusReadings>>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Levels {

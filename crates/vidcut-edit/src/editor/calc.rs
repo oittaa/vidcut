@@ -119,7 +119,7 @@ pub enum NeedKey {
     HeardSpeech(usize, Vec<TrackId>, bool),
     VoiceSignatures(usize, MediaId, u32, bool),
     VoiceSpanSignature(usize, MediaId, u32, u64, u64, bool),
-    Loudness(usize, String),
+    Loudness(usize, String, bool),
     DuckingGraph(usize, SheetId, TrackId, (i64, i64)),
     MeasureDucking(usize, SheetId, TrackId, String, bool),
     SilentParts(usize, SheetId, String, String, String, bool),
@@ -295,6 +295,7 @@ pub enum Need {
         step: usize,
         project: Box<Project>,
         spec: Box<PlanSpec>,
+        history: bool,
     },
     DuckingGraph {
         step: usize,
@@ -481,7 +482,12 @@ impl Need {
                 span.1.to_bits(),
                 *download,
             ),
-            Self::Loudness { step, spec, .. } => NeedKey::Loudness(*step, format!("{spec:?}")),
+            Self::Loudness {
+                step,
+                spec,
+                history,
+                ..
+            } => NeedKey::Loudness(*step, format!("{spec:?}"), *history),
             Self::DuckingGraph {
                 step,
                 sheet_id,
@@ -956,7 +962,7 @@ pub struct KnownValues {
     pub known_voices: Option<Result<VoiceLibrary>>,
     pub saved_voices: Vec<KnownSavedVoice>,
     pub voice_span_signatures: Vec<KnownSpanSignature>,
-    pub loudness: Vec<(usize, PlanSpec, Result<Vec<BusLoudness>>)>,
+    pub loudness: Vec<(usize, PlanSpec, bool, Result<Vec<BusLoudness>>)>,
     pub ducking_graphs: Vec<KnownDuckingGraph>,
     pub measured_ducking: Vec<(usize, SheetId, TrackId, Duck, bool, Result<()>)>,
     pub silent_parts: Vec<KnownSilentParts>,
@@ -1719,12 +1725,17 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn loudness(&self, p: &Project, spec: &PlanSpec) -> Ask<Result<Vec<BusLoudness>>> {
-        if let Some((_, _, r)) = self
+    pub fn loudness(
+        &self,
+        p: &Project,
+        spec: &PlanSpec,
+        history: bool,
+    ) -> Ask<Result<Vec<BusLoudness>>> {
+        if let Some((_, _, _, r)) = self
             .known
             .loudness
             .iter()
-            .find(|(st, sp, _)| *st == self.step && sp == spec)
+            .find(|(st, sp, h, _)| *st == self.step && sp == spec && *h == history)
         {
             return Ok(r.clone());
         }
@@ -1732,6 +1743,7 @@ impl CalcCtx<'_> {
             step: self.step,
             project: Box::new(p.clone()),
             spec: Box::new(spec.clone()),
+            history,
         })))
     }
 
