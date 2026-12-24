@@ -459,7 +459,11 @@ impl PlaybackOwner {
         if let Some(v) = self.voiceover.take_if(|v| v.job == Some(id))
             && let Some(player) = &mut self.player
         {
-            player.pause_at(v.at);
+            if v.control.phase() == VoiceoverPhase::Records {
+                player.pause_at(v.at);
+            } else if player.recording() {
+                player.pause();
+            }
         }
     }
 

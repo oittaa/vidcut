@@ -904,7 +904,7 @@
     - vidcut: when the viewer shows a source, the start of the countdown switches it to the timeline.
     - vidcut: the input is open before the countdown starts. The last number stays until the first frame is heard.
     - vidcut: Recording shows only while the input is recorded.
-    - vidcut: a stop or a close of the window during the countdown records nothing, and no file stays.
+    - vidcut: a stop or a close of the window during the countdown records nothing, and no file stays. The playhead stays where it is.
     - vidcut: when the computer has no input, Audio Input shows No Input Found.
     - Mute Timeline plays the timeline without its sound during the recording.
     - vidcut: Stop keeps the recording. Discard deletes it. A close of the window keeps it.
