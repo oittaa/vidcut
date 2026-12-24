@@ -16,6 +16,7 @@ use vidcut_plan::render_cache::Index;
 use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::loudness::LoudnessPoint;
+use vidcut_project::loudness_curves::CurvePoint;
 use vidcut_project::model::{
     BusId, BusOrTrack, ClipId, Grade, Picture, SheetId, TimelineId, Title, TrackId,
 };
@@ -595,8 +596,10 @@ impl PlaybackOwner {
         for (k, part) in points.chunks(POINTS_AT_ONCE).enumerate() {
             let readings = player.loudness().meters().lock();
             let mut readings = readings.unwrap_or_else(|e| e.into_inner());
-            let from = from + k * POINTS_AT_ONCE;
-            (readings.curves).write(timeline, bus, from, part.iter().copied());
+            let before = k * POINTS_AT_ONCE;
+            let part = (before + 1..).zip(part);
+            let part = part.map(|(steps, point)| CurvePoint::after(*point, steps, from == 0));
+            (readings.curves).write(timeline, bus, from + before, part);
         }
     }
 

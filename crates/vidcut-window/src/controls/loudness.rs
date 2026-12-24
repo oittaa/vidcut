@@ -38,20 +38,26 @@ impl Scale {
     }
 
     pub(crate) fn height(&self, lufs: f64) -> f32 {
-        let lu = lufs - self.target;
+        self.height_of_lu(lufs - self.target)
+    }
+
+    pub(crate) fn height_of_lu(&self, lu: f64) -> f32 {
         ((lu - self.low) / (self.high - self.low)).clamp(0.0, 1.0) as f32
     }
 
-    pub(crate) fn ends(&self) -> [f64; 3] {
-        [self.low, 0.0, self.high].map(|lu| lu + self.target)
+    pub(crate) fn marks(&self) -> [f64; 3] {
+        [self.low, 0.0, self.high]
     }
 
     pub(crate) fn text(&self, lufs: Option<f64>) -> String {
-        match self.lu(lufs) {
-            None => "--".into(),
-            Some(lu) if self.absolute => format!("{:.1}", lu + self.target),
-            Some(lu) if lu.abs() < 0.05 => "0.0".into(),
-            Some(lu) => format!("{lu:+.1}"),
+        (self.lu(lufs)).map_or_else(|| "--".into(), |lu| self.text_of_lu(lu))
+    }
+
+    pub(crate) fn text_of_lu(&self, lu: f64) -> String {
+        match lu {
+            _ if self.absolute => format!("{:.1}", lu + self.target),
+            _ if lu.abs() < 0.05 => "0.0".into(),
+            _ => format!("{lu:+.1}"),
         }
     }
 

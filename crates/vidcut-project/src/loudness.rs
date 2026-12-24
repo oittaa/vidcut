@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::Loudness;
-use crate::loudness_curves::{LoudnessCurves, NewPoint};
+use crate::loudness_curves::{CurvePoint, LoudnessCurves, NewPoint};
 use crate::model::{Bus, BusId, BusOrTrack};
 
 pub const LOUDNESS: std::ops::RangeInclusive<f64> = -30.0..=0.0;
@@ -33,9 +33,9 @@ pub const STEPS_PER_SECOND: u32 = 10;
 
 pub const HISTORY_POINTS: usize = 4 * 3600 * STEPS_PER_SECOND as usize;
 
-const MOMENTARY_STEPS: usize = 4;
+pub(crate) const MOMENTARY_STEPS: usize = 4;
 
-const SHORT_STEPS: usize = 30;
+pub(crate) const SHORT_STEPS: usize = 30;
 
 const BINS_PER_LU: f64 = 100.0;
 
@@ -293,8 +293,16 @@ impl Bins {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Stretch {
+    from: i64,
+    to: i64,
+    alone: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Meter {
+    stretch: Option<Stretch>,
     rate: u32,
     weights: Vec<f64>,
     filters: [Biquad; 2],
@@ -327,6 +335,7 @@ impl Meter {
         };
         let n = weights.len();
         Self {
+            stretch: None,
             rate,
             filters: k_weighting(f64::from(rate)),
             states: vec![[[0.0; 2]; 2]; n],
@@ -357,6 +366,27 @@ impl Meter {
         self.filled = 0;
         self.steps.clear();
         self.played = 0;
+        self.stretch = None;
+    }
+
+    fn stretch(&mut self, at: i64, samples: usize) -> Stretch {
+        let to = at + (samples / self.weights.len()) as i64;
+        let next = match self.stretch {
+            Some(s) if s.to == at => Stretch { to, ..s },
+            _ => Stretch {
+                from: at,
+                to,
+                alone: self.steps.is_empty() && self.filled == 0,
+            },
+        };
+        self.stretch = Some(next);
+        next
+    }
+
+    fn curve_point(&self, stretch: Stretch, end: i64) -> Option<CurvePoint> {
+        let steps = (end - stretch.from) / self.step as i64;
+        let from_start = stretch.from == 0 && stretch.alone;
+        Some(CurvePoint::after(self.point()?, steps as usize, from_start))
     }
 
     pub fn finish(&mut self) {
@@ -583,12 +613,16 @@ impl BusMeters {
         let mut points = Vec::new();
         for sound in sounds {
             for ((bus, m), samples) in self.measured.iter_mut().zip(&sound.buses) {
-                let place = sound.at.zip(*bus);
+                let place = sound.at.map(|at| (at, m.stretch(at, samples.len())));
+                if place.is_none() {
+                    m.stretch = None;
+                }
+                let place = place.zip(*bus);
                 m.push(samples, |frames, m| {
-                    if let Some((from, bus)) = place
-                        && let Some(point) = m.point()
+                    if let Some(((at, stretch), bus)) = place
+                        && let Some(point) = m.curve_point(stretch, at + frames as i64)
                     {
-                        let end = (from + frames as i64) as f64 / f64::from(m.rate);
+                        let end = (at + frames as i64) as f64 / f64::from(m.rate);
                         let steps = (end * f64::from(STEPS_PER_SECOND)).round() as usize;
                         let at = steps.saturating_sub(1);
                         points.push(NewPoint { bus, at, point });

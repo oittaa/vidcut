@@ -3,10 +3,10 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke, pos2, vec2};
 use vidcut_base::lru::Lru;
 use vidcut_commands::{JobKind, LoudnessSet, MediaCommand, Request, SoundCommand};
-use vidcut_project::loudness::{HistoryView, STEPS_PER_SECOND};
+use vidcut_project::loudness::{HISTORY_POINTS, HistoryView, STEPS_PER_SECOND};
 use vidcut_project::loudness_curves::{BusCurves, CurveSpan, Reach};
 use vidcut_project::model::{Bus, BusId, Project, SheetId, TimelineId};
-use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
+use vidcut_project::time::{RangeEnd, RangeSpec, Rational, TimeSpec};
 
 use crate::bridge::Snapshot;
 use crate::controls::loudness::{Scale as Loudness, integrated_color, loudness_scale};
@@ -134,6 +134,11 @@ fn drawing(spans: &Spans, key: &Drawing, scale: &Loudness, target: f64) -> Vec<S
     shapes
 }
 
+fn kept_frames(fps: Rational) -> i64 {
+    let seconds = HISTORY_POINTS as f64 / f64::from(STEPS_PER_SECOND);
+    (seconds * fps.as_f64()).floor() as i64
+}
+
 fn set(change: LoudnessSet) -> Request {
     Request::Sound(SoundCommand::LoudnessSet(change))
 }
@@ -168,8 +173,8 @@ impl crate::panels::timeline::TimelineView {
         let (target, span, absolute) = loudness_scale(snap);
         let loudness = Loudness::new(target, span, absolute);
         let inner = lane.shrink2(vec2(0.0, 4.0));
-        for lufs in loudness.ends() {
-            let y = inner.bottom() - loudness.height(lufs) * inner.height();
+        for lu in loudness.marks() {
+            let y = inner.bottom() - loudness.height_of_lu(lu) * inner.height();
             painter.hline(lane.x_range(), y, Stroke::new(1.0, c.line));
             let align = match y < inner.top() + 12.0 {
                 true => egui::Align2::LEFT_TOP,
@@ -178,11 +183,13 @@ impl crate::panels::timeline::TimelineView {
             painter.text(
                 pos2(lane.left() + 3.0, y),
                 align,
-                loudness.text(Some(lufs)),
+                loudness.text_of_lu(lu),
                 egui::FontId::proportional(9.0),
                 c.text_dim,
             );
         }
+        let [low, _, high] = loudness.marks();
+        let levels = [target, low, high];
         let frames = p.fps().as_f64() / f64::from(STEPS_PER_SECOND);
         let step = scale.ppf * frames;
         if step > 0.0
@@ -209,7 +216,7 @@ impl crate::panels::timeline::TimelineView {
                         shown: [view.integrated, view.momentary, view.short],
                         tile,
                         height: inner.height().to_bits(),
-                        levels: loudness.ends().map(f64::to_bits),
+                        levels: levels.map(f64::to_bits),
                     };
                     if !self.loudness_drawn.contains(&key) {
                         fresh.push((key.clone(), tile.spans(curves)));
@@ -277,7 +284,7 @@ fn header_ui(
                 ..Default::default()
             }));
         }
-        let end = p.end(sheet_id);
+        let end = p.end(sheet_id).min(kept_frames(p.fps()));
         let busy = (snap.jobs.iter()).any(|j| j.kind == JobKind::Analyze && j.finished.is_none());
         let button = egui::Button::new(RichText::new("Analyze").small());
         if ui.add_enabled(end > 0 && !busy, button).clicked() {

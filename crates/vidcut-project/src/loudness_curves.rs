@@ -1,4 +1,4 @@
-use crate::loudness::{HISTORY_POINTS, LoudnessPoint, MeteredBus};
+use crate::loudness::{HISTORY_POINTS, LoudnessPoint, MOMENTARY_STEPS, MeteredBus, SHORT_STEPS};
 use crate::model::{BusOrTrack, TimelineId};
 
 const GROUP: usize = 8;
@@ -71,6 +71,37 @@ impl CurveSpan {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CurvePoint {
+    point: LoudnessPoint,
+    momentary: bool,
+    short: bool,
+}
+
+impl CurvePoint {
+    pub fn after(point: LoudnessPoint, steps: usize, from_start: bool) -> Self {
+        Self {
+            point,
+            momentary: from_start || steps >= MOMENTARY_STEPS,
+            short: from_start || steps >= SHORT_STEPS,
+        }
+    }
+
+    fn over(self, old: CurveSpan) -> CurveSpan {
+        let mut span = CurveSpan::of(self.point);
+        if !self.momentary {
+            span.momentary = old.momentary;
+            if self.point.integrated.is_none() {
+                span.integrated = old.integrated;
+            }
+        }
+        if !self.short {
+            span.short = old.short;
+        }
+        span
+    }
+}
+
 fn put(level: &mut Vec<CurveSpan>, at: usize, span: CurveSpan) {
     if level.len() <= at {
         level.resize(at + 1, CurveSpan::NONE);
@@ -99,13 +130,14 @@ impl BusCurves {
         parts.iter().copied().max().filter(|&n| n > 0)
     }
 
-    fn write(&mut self, no: u64, from: usize, points: impl IntoIterator<Item = LoudnessPoint>) {
+    fn write(&mut self, no: u64, from: usize, points: impl IntoIterator<Item = CurvePoint>) {
         if self.levels.is_empty() {
             self.levels.push(Vec::new());
         }
         let mut to = from;
         for point in (points.into_iter()).take(HISTORY_POINTS.saturating_sub(from)) {
-            put(&mut self.levels[0], to, CurveSpan::of(point));
+            let old = self.levels[0].get(to).copied().unwrap_or(CurveSpan::NONE);
+            put(&mut self.levels[0], to, point.over(old));
             to += 1;
         }
         if from < to {
@@ -153,7 +185,7 @@ impl BusCurves {
 pub struct NewPoint {
     pub bus: BusOrTrack,
     pub at: usize,
-    pub point: LoudnessPoint,
+    pub point: CurvePoint,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -181,7 +213,7 @@ impl LoudnessCurves {
         timeline: TimelineId,
         bus: BusOrTrack,
         from: usize,
-        points: impl IntoIterator<Item = LoudnessPoint>,
+        points: impl IntoIterator<Item = CurvePoint>,
     ) {
         if self.timeline.replace(timeline) != Some(timeline) {
             self.clear();

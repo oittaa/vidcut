@@ -432,7 +432,10 @@
   - vidcut: it is a row at the bottom of the timeline on the Audio page. The Loudness switch in the status bar shows it. It does not show at first.
   - vidcut: the menu in the header picks the bus. The first bus is there at first. Resolve has the history only for Main 1.
   - vidcut: a play at a forward speed draws the curves of all buses while the loudness meter runs. A second play over the same place replaces them.
-  - vidcut: Analyze in the header draws the curves of the whole timeline without a play. `analyze.loudness` with `history` also draws them, for its range.
+  - vidcut: a play that starts inside the timeline draws M only after 0.4 s, and Short only after 3 s. Until then, the row keeps what was there.
+    - The same goes after a jump, such as at the end of a loop, and for Analyze with a range that starts inside the timeline.
+    - A play from the start of the timeline draws both at once, as there is no sound before it.
+  - vidcut: Analyze in the header draws the curves of the timeline without a play. On a timeline longer than 4 hours, it measures the first 4 hours. `analyze.loudness` with `history` also draws them, for its range.
   - vidcut: the height of the row is the Loudness Scale. A value outside the scale is at its edge.
   - vidcut: an edit does not change the curves. A new play or Analyze does.
   - vidcut: the curves are not saved. Reset and another project clear them.

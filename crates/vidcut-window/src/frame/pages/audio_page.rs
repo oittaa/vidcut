@@ -114,11 +114,11 @@ impl Workspace {
                         let split = (area.bottom() - ROW_HEIGHT).max(area.top());
                         area.split_top_bottom_at_y(split)
                     });
-                    if let Some((_, row)) = below {
+                    let row_ui = below.map(|(_, row)| {
                         let mut row_ui = ui.new_child(egui::UiBuilder::new().max_rect(row));
                         row_ui.set_clip_rect(row.intersect(row_ui.clip_rect()));
-                        self.loudness_row(sheet_id, &mut row_ui);
-                    }
+                        row_ui
+                    });
                     let mut above = below.map(|(rows, _)| {
                         let mut rows_ui = ui.new_child(egui::UiBuilder::new().max_rect(rows));
                         rows_ui.set_clip_rect(rows.intersect(rows_ui.clip_rect()));
@@ -191,6 +191,9 @@ impl Workspace {
                         ui.advance_cursor_after_rect(avail);
                     } else {
                         self.timeline_panel(sheet_id, ui);
+                    }
+                    if let Some(mut row_ui) = row_ui {
+                        self.loudness_row(sheet_id, &mut row_ui);
                     }
                 })
             })
