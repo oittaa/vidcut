@@ -114,6 +114,8 @@ pub(super) fn effect_speed(v: EffectValue) -> f64 {
         V::PixelFrequency | V::Rotation => 0.5,
         V::MaxInput | V::MaxOutput | V::SatRolloffStart => 1.0,
         V::SatRolloffLimit => 10.0,
+        V::BlurRadius | V::InOutRatio => 0.5,
+        V::CleanBlack | V::CleanWhite | V::BlackClip | V::WhiteClip | V::MorphRadius => 0.25,
         V::Adaptation => 0.1,
         V::HorizontalRed
         | V::HorizontalGreen
@@ -248,6 +250,13 @@ pub(super) fn effect_change(e: &Effect, v: EffectValue) -> EffectChange {
                 V::SaturationMax => kv.saturation_max = Some(s),
                 V::KeyWidth => kv.key_width = Some(s),
                 V::Despill => kv.despill = Some(s),
+                V::BlurRadius => kv.blur_radius = Some(s),
+                V::CleanBlack => kv.clean_black = Some(s),
+                V::CleanWhite => kv.clean_white = Some(s),
+                V::BlackClip => kv.black_clip = Some(s),
+                V::WhiteClip => kv.white_clip = Some(s),
+                V::InOutRatio => kv.in_out_ratio = Some(s),
+                V::MorphRadius => kv.morph_radius = Some(s),
                 _ => {}
             }
         }

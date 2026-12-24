@@ -2,7 +2,7 @@ use vidcut_plan::place::{Clearing, Working};
 use vidcut_project::model::{KeyOutput, KeyerOutput, Qualifier, QualifierMode};
 
 use super::super::Gpu;
-use super::key::{KEY_SLOTS, qualified_into};
+use super::key::{KEY_SLOTS, Spot, matte_refined, qualified_into};
 use super::{
     Spare, StoragePool, Texture, Views, draw_step, flag, float_bytes, landed, spare_ready,
 };
@@ -12,6 +12,7 @@ pub(super) fn keyer_into(
     own: &Texture,
     (scratch, spare, storage): (&[Texture; 2], &mut Spare, &mut StoragePool),
     (clearing, effect, on): (&Clearing, &Working, Option<&wgpu::TextureView>),
+    spot: &Spot,
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let size = own.texture.size();
@@ -34,6 +35,7 @@ pub(super) fn keyer_into(
         (0.0, KeyOutput::default()),
         encoder,
     );
+    matte_refined(gpu, matte, (&clearing.finesse, spot), scratch, encoder);
     let source = match clearing.spill {
         Some(([r, g, b], amount)) => {
             let bytes = float_bytes(&[r, g, b, amount, 1.0, 0.0, 0.0, 0.0]);

@@ -12,9 +12,9 @@ use crate::model::{
     GlowAlpha, GlowFraming, GlowOutput, GradientKey, GradientRepeat, GradientStop, GradientType,
     GrainComposite, ImageColorSpace, ImageDepth, ImageEdges, ImageFormat, ImageSampling,
     ImageSource, InterpolationSpace, Keyer, KeyerOutput, Mandelbrot, MandelbrotGradient,
-    MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur,
-    Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
-    PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, ProcessMode, Project,
+    MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MorphMode,
+    MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind,
+    Picture, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, ProcessMode, Project,
     ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, Sharpen, SheetId, SortBy,
     Stabilization, Stabilizing, SubPixel, TabStop, TextLayout, TextModifier, TextPlus,
     TextScrambleModifier, TextTimerMode, TextTimerModifier, TextTransform, TimeCodeModifier, Tool,
@@ -690,6 +690,41 @@ fn keyer_checked(k: &Keyer) -> Result<Keyer> {
         "a Keyer's softness is from 0 to 1",
     )?;
     within(k.despill, Keyer::SHARES, "a Keyer's despill is from 0 to 1")?;
+    within(
+        k.blur_radius,
+        Keyer::BLURS,
+        "a Keyer's blur radius is from 0 to 2000",
+    )?;
+    within(
+        k.clean_black,
+        Keyer::PERCENTS,
+        "a Keyer's clean black is from 0 to 100",
+    )?;
+    within(
+        k.clean_white,
+        Keyer::PERCENTS,
+        "a Keyer's clean white is from 0 to 100",
+    )?;
+    within(
+        k.black_clip,
+        Keyer::PERCENTS,
+        "a Keyer's black clip is from 0 to 100",
+    )?;
+    within(
+        k.white_clip,
+        Keyer::PERCENTS,
+        "a Keyer's white clip is from 0 to 100",
+    )?;
+    within(
+        k.in_out_ratio,
+        Keyer::RATIOS,
+        "a Keyer's in/out ratio is from -100 to 100",
+    )?;
+    within(
+        k.morph_radius,
+        Keyer::PERCENTS,
+        "a Keyer's morph radius is from 0 to 100",
+    )?;
     Ok(Keyer {
         strokes: k.strokes.clone(),
         key_width: k.key_width.filter(|v| *v != Keyer::WIDTH),
@@ -697,6 +732,14 @@ fn keyer_checked(k: &Keyer) -> Result<Keyer> {
         despill: k.despill.filter(|v| *v != Keyer::DESPILL),
         invert: k.invert,
         keyer_output: k.keyer_output.filter(|v| *v != KeyerOutput::default()),
+        morph_mode: k.morph_mode.filter(|v| *v != MorphMode::Shrink),
+        blur_radius: k.blur_radius.filter(|v| *v != 0.0),
+        clean_black: k.clean_black.filter(|v| *v != 0.0),
+        clean_white: k.clean_white.filter(|v| *v != 0.0),
+        black_clip: k.black_clip.filter(|v| *v != 0.0),
+        white_clip: k.white_clip.filter(|v| *v != Keyer::WHITE_CLIP),
+        in_out_ratio: k.in_out_ratio.filter(|v| *v != 0.0),
+        morph_radius: k.morph_radius.filter(|v| *v != 0.0),
     })
 }
 

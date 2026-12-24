@@ -251,13 +251,21 @@ fn slot(kind: &mut EffectKind, value: EffectValue) -> Slot<'_> {
 }
 
 fn keyer_slot(k: &mut Keyer, value: EffectValue) -> Slot<'_> {
-    let (held, usual) = match value {
-        EffectValue::KeyWidth => (&mut k.key_width, Keyer::WIDTH),
-        EffectValue::Softness => (&mut k.softness, Keyer::SOFTNESS),
-        EffectValue::Despill => (&mut k.despill, Keyer::DESPILL),
+    use EffectValue as V;
+    let (held, usual, range) = match value {
+        V::KeyWidth => (&mut k.key_width, Keyer::WIDTH, Keyer::SHARES),
+        V::Softness => (&mut k.softness, Keyer::SOFTNESS, Keyer::SHARES),
+        V::Despill => (&mut k.despill, Keyer::DESPILL, Keyer::SHARES),
+        V::BlurRadius => (&mut k.blur_radius, 0.0, Keyer::BLURS),
+        V::CleanBlack => (&mut k.clean_black, 0.0, Keyer::PERCENTS),
+        V::CleanWhite => (&mut k.clean_white, 0.0, Keyer::PERCENTS),
+        V::BlackClip => (&mut k.black_clip, 0.0, Keyer::PERCENTS),
+        V::WhiteClip => (&mut k.white_clip, Keyer::WHITE_CLIP, Keyer::PERCENTS),
+        V::InOutRatio => (&mut k.in_out_ratio, 0.0, Keyer::RATIOS),
+        V::MorphRadius => (&mut k.morph_radius, 0.0, Keyer::PERCENTS),
         _ => return None,
     };
-    Some((held.get_or_insert(usual), Keyer::SHARES))
+    Some((held.get_or_insert(usual), range))
 }
 
 fn transform_slot(t: &mut ColorSpaceTransform, value: EffectValue) -> Slot<'_> {
@@ -312,7 +320,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 248] = [
+    pub const ALL: [EffectValue; 255] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -395,6 +403,13 @@ impl EffectValue {
         EffectValue::SaturationMax,
         EffectValue::KeyWidth,
         EffectValue::Despill,
+        EffectValue::BlurRadius,
+        EffectValue::CleanBlack,
+        EffectValue::CleanWhite,
+        EffectValue::BlackClip,
+        EffectValue::WhiteClip,
+        EffectValue::InOutRatio,
+        EffectValue::MorphRadius,
         EffectValue::YSize,
         EffectValue::Level,
         EffectValue::SoftEdge,
@@ -647,6 +662,13 @@ impl EffectValue {
             Self::SaturationMax => "saturation_max".into(),
             Self::KeyWidth => "key_width".into(),
             Self::Despill => "despill".into(),
+            Self::BlurRadius => "blur_radius".into(),
+            Self::CleanBlack => "clean_black".into(),
+            Self::CleanWhite => "clean_white".into(),
+            Self::BlackClip => "black_clip".into(),
+            Self::WhiteClip => "white_clip".into(),
+            Self::InOutRatio => "in_out_ratio".into(),
+            Self::MorphRadius => "morph_radius".into(),
             Self::YSize => "y_size".into(),
             Self::Level => "level".into(),
             Self::SoftEdge => "soft_edge".into(),

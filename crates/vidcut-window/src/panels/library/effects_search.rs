@@ -374,7 +374,10 @@ impl LibraryUi {
                     });
                 });
             });
-            let found = found(&s.text, &scope, plugins, favorites);
+            let mut found = found(&s.text, &scope, plugins, favorites);
+            if page == Page::Color {
+                found.retain(|hit| !matches!(hit, SearchHit::Video(_, EffectType::Keyer)));
+            }
             let last = found.len().saturating_sub(1);
             if s.at > last {
                 s.at = last;

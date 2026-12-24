@@ -914,7 +914,8 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut effects set c3 0 --mask '{\"shape\":\"polygon\",\"follow\":{\"clip\":\"c3\",\"node\":\"Tracker1\",\"pattern\":1}}'\n  \
          vidcut effects set c3 0 --mask null\n  \
          vidcut effects set c3 1 --key-width 0.3 --softness 0.6 --despill 1\n  \
-         vidcut effects set c3 1 --keyer-output alpha_highlight_bw",
+         vidcut effects set c3 1 --keyer-output alpha_highlight_bw\n  \
+         vidcut effects set c3 1 --clean-black 20 --morph-mode opening --morph-radius 40",
     ),
     (
         "effects.pick",
