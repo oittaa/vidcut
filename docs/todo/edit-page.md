@@ -82,4 +82,3 @@
 - Cut page ruler: an orange chevron at the timeline In, no mark at the Out, and the range bar at the top (spec §7.1).
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files. (Resolve GUI)
 - Measure Place On Top on the Cut page with another timeline zoom, and with two edits within 5 frames of the playhead. (Resolve GUI)
-- The Edit page timeline scrolls to show the clip that Ctrl+Up or Ctrl+Down selects.

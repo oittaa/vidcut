@@ -5419,6 +5419,13 @@ impl Workspace {
                 clip_beside(p, sheet_id, &chosen, at, toward, across, linked)
             });
             if let Some(clip) = clip {
+                let vertical = matches!(toward, Toward::Above | Toward::Below);
+                if vertical
+                    && self.desk.page == Page::Edit
+                    && let Some(p) = self.project_shared()
+                {
+                    self.timeline.show_clip(&p, sheet_id, clip);
+                }
                 self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
                     SelectionSet {
                         clips: Some(OneOrMany::One(ClipRef::Id(clip))),

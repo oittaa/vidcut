@@ -16,7 +16,7 @@
   - Each page keeps its own clip selection. A clip selected on the Cut page is not selected on the Edit page, and the reverse.
     - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them.
   - vidcut: on each page, Ctrl+click adds the clip to the selection, and takes a selected clip out.
-  - vidcut: Shift+click does the same. The other pages use the rule of the Edit page.
+  - vidcut: Shift+click selects the same range as Resolve. The other pages use the rule of the Edit page.
     - The clip that the range starts from stays the start. A later Shift+click makes the range longer or shorter from there.
     - The tracks go in the order of the screen: the video tracks from the top, and then the audio tracks from A1.
   - A plain click on one clip of a selection of several keeps all of the selection, on both pages.
@@ -73,7 +73,9 @@
       - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
       - With a video clip and an audio clip selected, Ctrl+Up and Ctrl+Down start from the video clip, and then from the audio clip.
       - With Linked Selection on, Ctrl+Down starts from the audio clip, and then from the video clip. The Cut page starts from the video clip only.
-      - The timeline does not scroll to the new clip ([todo](../todo/edit-page.md)).
+      - On the Edit page, Ctrl+Up and Ctrl+Down scroll the timeline until the track of the new clip is in view.
+        - They also scroll left or right until all of the clip is in view. A clip longer than the view then fills the view.
+        - With the fixed playhead, the timeline scrolls only up and down.
       - With Linked Selection on, the linked clips of the selection count as selected.
   - Timeline > Selection Follows Playhead selects the top clip under the playhead on the Edit page (pp. 825, 906, 1110).
     - It skips locked tracks and tracks with Auto Select off.
