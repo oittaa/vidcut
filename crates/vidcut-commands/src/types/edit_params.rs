@@ -844,8 +844,8 @@ pub struct EditPaste {
     /// Keep the distance of the clips from `copied_at` (Paste on the Audio
     /// page): a clip that started 10 frames before it starts 10 frames
     /// before `at`. No clip starts before frame 0: the clips then move
-    /// later as one group. Without it, or without `copied_at`, the first
-    /// clip starts at `at`.
+    /// later as one group. Without it, without `copied_at`, or with
+    /// `duration` (a paste into a range), the first clip starts at `at`.
     #[serde(default)]
     pub keep_distance: bool,
     /// Keep each clip on the track named in `clips` instead of moving it to

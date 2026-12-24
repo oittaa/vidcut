@@ -2394,7 +2394,7 @@ fn edit_paste(
         Some(d) => ops::cut_to(&clips, length(p, sheet_id, d)?),
         None => clips,
     };
-    let at = match (*keep_distance, copied_at) {
+    let at = match (*keep_distance && duration.is_none(), copied_at) {
         (true, Some(from)) => ops::at_distance(p, &clips, at, &Copied::sent(*from, *fps, p)),
         _ => at,
     };

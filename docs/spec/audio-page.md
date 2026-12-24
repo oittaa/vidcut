@@ -42,6 +42,7 @@ The Audio page follows the Fairlight page of the manual.
   - Ctrl+V puts each clip as far from the playhead as it was at the copy. A clip that started 10 frames before the playhead starts 10 frames before it again.
   - It is the same for a clip that the playhead did not cross, and for a cut.
   - vidcut: when a clip would start before frame 0, the clips start at frame 0 as one group.
+  - vidcut: a paste into a range starts at the In point, and the distance is not used. The Audio page does not send such a paste, also with In and Out marked.
   - vidcut: `edit.copy` and `edit.cut` give the playhead as `copied_at`. `edit.paste` with `keep_distance` uses it, which the Audio page sends.
   - vidcut: a paste of clips copied on another page does the same on the Audio page. On the Edit page, the first clip goes to the playhead ([editing.md](editing.md)).
   - vidcut has no ghost of the copied clips at the playhead ([todo](../todo/audio-page.md)).
