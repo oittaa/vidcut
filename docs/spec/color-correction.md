@@ -89,7 +89,9 @@
   - The OTIO export of Resolve has no timeline grade. An OTIO import gives no timeline grade.
   - The timeline grade of a new timeline has no node. Alt+S in the empty Node Editor then adds node 01.
   - vidcut: each timeline has one grade of nodes, as a clip has. The project file and the undo history keep it.
-  - vidcut: a new timeline grade has one corrector ([todo](../todo/color-page.md)).
+  - vidcut: the timeline grade is empty until it gets a node. With no node, the picture does not change, and the palettes show No Node Selected.
+    - Alt+S, Alt+K and the keys that add a node with a window add node 01. Add Node > Corrector adds it with no connections.
+    - `grade.add` with `serial` needs no `node` in a grade with no node. `grade.set` refuses a node that the grade does not have.
   - vidcut: the Color page has a Clip and Timeline switch at its top right. Timeline shows the timeline grade in the palette.
   - vidcut: an OTIO file of vidcut keeps the timeline grade in the vidcut metadata of the timeline. Resolve does not read it.
 

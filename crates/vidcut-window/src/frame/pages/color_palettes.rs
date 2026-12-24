@@ -228,7 +228,7 @@ impl Workspace {
                     return None;
                 }
                 let t = p.timeline()?;
-                let stored = (t.grade.clone()).unwrap_or_else(|| Grade::usual(p.frame_size()));
+                let stored = (t.grade.clone()).unwrap_or_else(Grade::empty);
                 Some((GradeOf::Timeline, t.name.clone(), stored))
             }
         }
@@ -1770,14 +1770,14 @@ impl Workspace {
                 g.is_some_and(|g| correctors(g).next().is_some())
             }
             NodesItem::Key(Action::AppendNode) => g.is_some(),
+            NodesItem::Key(Action::AddNodeBefore) => current.is_some_and(|d| !d.takes_keys()),
             NodesItem::Key(
                 Action::AddSerialNode
-                | Action::AddNodeBefore
                 | Action::AddCircleNode
                 | Action::AddLinearNode
                 | Action::AddPolygonNode
                 | Action::AddCurveNode,
-            ) => current.is_some_and(|d| !d.takes_keys()),
+            ) => current.is_some_and(|d| !d.takes_keys()) || g.is_some_and(|g| g.nodes.is_empty()),
             NodesItem::Key(Action::AddParallelNode | Action::AddLayerNode) => corrector.is_some(),
             NodesItem::Act(NodeAct::Add(_)) => corrector.is_some(),
             NodesItem::Key(Action::SwitchAllNodes) => g.is_some_and(|g| !g.nodes.is_empty()),

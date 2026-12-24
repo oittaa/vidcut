@@ -252,6 +252,7 @@ fn effect_mask_hides_outside_find_span() {
 #[test]
 fn timeline_grade_window_follows_tracked_path() {
     let (mut f, c1) = tracked_fixture();
+    f.ok(serde_json::json!({ "method": "grade.add", "params": { "timeline": true, "add": "serial" } }));
     f.ok(serde_json::json!({
         "method": "grade.window.set",
         "params": {

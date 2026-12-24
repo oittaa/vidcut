@@ -629,7 +629,6 @@ impl<'a> Joined<'a> {
         if let Some(g) = grade.as_mut() {
             self.grade(g);
         }
-        let grade = grade.filter(|g| !g.is_usual(p.frame_size()));
         if let ClipFilter::Grouped { group } = clip_filter {
             clip_filter = match self.group(p, group) {
                 Some(group) => ClipFilter::Grouped { group },

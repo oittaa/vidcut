@@ -913,7 +913,7 @@ impl Screen {
                     aspect: f64::from(size.0) / f64::from(size.1),
                     height,
                     frame,
-                    grade: (self.shots.timeline.clone()).unwrap_or_else(|| Grade::usual(frame)),
+                    grade: (self.shots.timeline.clone()).unwrap_or_else(Grade::empty),
                     layer: None,
                 }),
             };
