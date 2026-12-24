@@ -37,6 +37,7 @@ pub enum EditAnswer {
     EditDeleteGaps(Option<PlayheadAnswer>),
     EditMove,
     EditNudge,
+    EditChangeTrack,
     EditReplace,
     EditRaise(TrackAnswer),
     EditFlattenLayers(TracksAnswer),
@@ -385,6 +386,7 @@ pub fn is_edit_method(method: &str) -> bool {
             | "edit.delete_gaps"
             | "edit.move"
             | "edit.nudge"
+            | "edit.change_track"
             | "edit.replace"
             | "edit.raise"
             | "edit.flatten_layers"

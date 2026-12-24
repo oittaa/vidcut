@@ -331,6 +331,23 @@ pub enum EditCommand {
         #[serde(default)]
         alone: bool,
     },
+    /// Move clips to other tracks. They keep their place in time. Each
+    /// clip goes the same count of tracks of its own kind, writes over
+    /// what is there, and leaves a gap where it was. Linked clips move
+    /// too. A track that is not there is made. When a clip would go below
+    /// the first track, the clips of its kind go only as far as they all
+    /// can. When none of `clips` can go, nothing moves. A linked clip
+    /// stays when its track or its new track is locked.
+    #[serde(rename = "edit.change_track")]
+    EditChangeTrack {
+        clips: OneOrMany<ClipRef>,
+        /// Tracks to move by: positive is to a higher number.
+        by: i32,
+        /// Act on these clips alone, not on the clips linked to them
+        /// (Linked Selection off). The clips stay in their link groups.
+        #[serde(default)]
+        alone: bool,
+    },
     /// Move a clip onto another, replacing it (rippling the difference).
     #[serde(rename = "edit.replace")]
     EditReplace { clip: ClipRef, onto: ClipRef },
@@ -902,6 +919,7 @@ impl Area for EditCommand {
             Self::EditDeleteGaps {} => "edit.delete_gaps",
             Self::EditMove(_) => "edit.move",
             Self::EditNudge { .. } => "edit.nudge",
+            Self::EditChangeTrack { .. } => "edit.change_track",
             Self::EditReplace { .. } => "edit.replace",
             Self::EditRaise { .. } => "edit.raise",
             Self::EditFlattenLayers {} => "edit.flatten_layers",
@@ -998,6 +1016,7 @@ impl Area for EditCommand {
             Self::EditDelete { clips, .. }
             | Self::EditMove(EditMove { clips, .. })
             | Self::EditNudge { clips, .. }
+            | Self::EditChangeTrack { clips, .. }
             | Self::EditCompound(EditCompound { clips, .. })
             | Self::EditDecompose { clips }
             | Self::EditSlide { clips, .. }

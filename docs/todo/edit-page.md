@@ -39,7 +39,7 @@
 - Measure the first state of Ripple Timeline in the Inspector of the Edit page. (Resolve GUI)
 - Measure Move Into Place and Resync Clip of a Track 1 clip on the Edit page: whether Track 1 closes where the clip was. (Resolve GUI)
 - The scrub sound of the right clip during a roll with the Multiview Edit Preview (p. 1065).
-- Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
+- Clip moves to another track with Shift, Alt+Up and Alt+Down on the Audio page (p. 3877).
 - Measure Increase and Decrease Audio Level on a clip with volume keyframes, and on the Cut page (p. 1110). (Resolve GUI)
 - Measure a Shift-click on a volume keyframe of another clip, and if the other selected keyframes stay (p. 1112). (Resolve GUI)
 - Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113). (Resolve GUI)

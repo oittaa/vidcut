@@ -644,6 +644,8 @@ impl Workspace {
             trim_right: fired.pressed(Action::TrimRight),
             trim_multi_left: fired.pressed(Action::TrimMultiLeft),
             trim_multi_right: fired.pressed(Action::TrimMultiRight),
+            clips_track_up: fired.pressed(Action::ClipsTrackUp),
+            clips_track_down: fired.pressed(Action::ClipsTrackDown),
             extend_edit: fired.pressed(Action::ExtendEdit),
             trim_start: fired.pressed(Action::TrimStart),
             trim_end: fired.pressed(Action::TrimEnd),

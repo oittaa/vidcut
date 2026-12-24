@@ -2288,6 +2288,30 @@ pub fn nudge(
     Ok(())
 }
 
+pub(crate) fn change_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    by: i32,
+) -> Result<()> {
+    let changes = lookup::tracks::track_changes(p, sheet_id, ids, by, false)?;
+    let mut to = Vec::new();
+    for c in &changes {
+        let ti = tracks::nth(p, sheet_id, c.kind, c.number - 1);
+        to.push(p.tracks(sheet_id).at(ti).id);
+    }
+    let mut moving = Vec::new();
+    for c in &changes {
+        let (ti, ci) = locate(p, sheet_id, c.clip)?;
+        moving.push((ti, p.tracks(sheet_id).at(ti).clips.at(ci).cloned()));
+    }
+    take_clips(p, sheet_id, moving.iter().map(|(ti, c)| (*ti, c.id)));
+    for (track, (_, clip)) in to.into_iter().zip(moving) {
+        linked::put(p, sheet_id, track, clip);
+    }
+    Ok(())
+}
+
 fn riders(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
     let main = main_index(p, sheet_id);
     let ids: HashSet<ClipId> = ids.iter().copied().collect();

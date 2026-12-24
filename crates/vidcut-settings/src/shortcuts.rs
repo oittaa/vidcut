@@ -261,6 +261,8 @@ actions! {
     TrimRight "trim_right",
     TrimMultiLeft "trim_multi_left",
     TrimMultiRight "trim_multi_right",
+    ClipsTrackUp "clips_track_up",
+    ClipsTrackDown "clips_track_down",
     SelectSentence "select_sentence",
     DynamicTrim "dynamic_trim",
     SelectionTool "selection_tool",
@@ -2236,6 +2238,26 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     own(
         Trim,
+        Action::ClipsTrackUp,
+        &["Alt+Up"],
+        "Move the clips up a track",
+        Some(
+            "On the Edit page, the selected clips and their linked clips go to the track with \
+             the next higher number, at the same time.",
+        ),
+    ),
+    own(
+        Trim,
+        Action::ClipsTrackDown,
+        &["Alt+Down"],
+        "Move the clips down a track",
+        Some(
+            "On the Edit page, the selected clips and their linked clips go to the track with \
+             the next lower number, at the same time.",
+        ),
+    ),
+    own(
+        Trim,
         Action::SelectSentence,
         &["X"],
         "Select the sentence",
@@ -2276,7 +2298,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Action::SelectionTool,
         &["A"],
         "Selection Mode",
-        Some("On the Edit page, a drag of a clip's edge trims it with no ripple."),
+        Some(
+            "On the Edit page, a drag of a clip's edge trims it with no ripple. With Shift, a \
+             drag of a clip changes only its track.",
+        ),
     ),
     own(
         Trim,

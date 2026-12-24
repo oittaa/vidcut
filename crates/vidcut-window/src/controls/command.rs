@@ -5,6 +5,7 @@ pub(crate) fn alone(request: &mut vidcut_commands::Request) {
             EditCommand::EditCompound(vidcut_commands::EditCompound { alone, .. })
             | EditCommand::EditMove(vidcut_commands::EditMove { alone, .. })
             | EditCommand::EditNudge { alone, .. }
+            | EditCommand::EditChangeTrack { alone, .. }
             | EditCommand::EditTrim(vidcut_commands::EditTrim { alone, .. })
             | EditCommand::EditRateStretch(vidcut_commands::EditRateStretch { alone, .. })
             | EditCommand::EditRoll { alone, .. }
