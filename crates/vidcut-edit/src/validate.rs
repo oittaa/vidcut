@@ -6,8 +6,8 @@ use vidcut_project::model::{MediaId, SheetId, Timed, TimelineId};
 use vidcut_project::edited::{self, Edits};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipAt, ClipId, Clips, ColorGroupId, Copied, CueId, Draft, Edited, Grab, Grade, MarkerId,
-    Media, Project, SharedNode, SubtitleTrack, TrackId, TrackKind, TrackView, TransitionId,
+    Clip, ClipId, ColorGroupId, Copied, CueId, Draft, Edited, Grab, Grade, MarkerId, Media,
+    Project, SharedNode, SubtitleTrack, TrackKind, TrackView, TransitionId,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
@@ -157,6 +157,10 @@ impl<'k> Names<'k> {
         if !self.clips.insert(c.id) {
             v.push(format!("duplicate id {}", c.id));
         }
+        self.markers_of(c, v);
+    }
+
+    fn markers_of(&mut self, c: &Clip, v: &mut Vec<String>) {
         for k in &c.markers {
             self.marker(k.id, v);
         }
@@ -266,71 +270,77 @@ fn edits_fit(edits: Edits<'_>, sheet_id: &SheetId) -> bool {
     let Some((_, _, was)) = edited::contents(before).find(|s| s.1 == of) else {
         return false;
     };
-    let places: HashMap<TrackId, usize> = (p.tracks(sheet_id).iter().enumerate())
-        .map(|(i, t)| (t.id, i))
-        .collect();
+    let tracks = p.tracks(sheet_id);
     let edited = edits.on(of);
     let old_clip = |e: &Edited| e.was.map(|s| was.tracks.on_spot(s).clip);
     let names_of = |c: &'_ Clip, id: MarkerId| c.markers.iter().any(|k| k.id == id);
     let mut names = Names::besides(&known.markers);
     let named = |e: &Edited| {
-        let Some(now) = e.now.map(|s| p.tracks(sheet_id).on_spot(s).clip) else {
+        let Some(now) = (e.now.filter(|_| !e.same_clip)).map(|s| tracks.on_spot(s).clip) else {
             return false;
         };
         let was = old_clip(e);
         let marked = |was: &Clip| now.markers.iter().any(|k| !names_of(was, k.id));
         was.is_none_or(|was| was.id != now.id || marked(was))
     };
-    if !same_lists(before, sheet_id, p) || edited.iter().any(named) {
+    let same_lists = same_lists(before, sheet_id, p);
+    if !same_lists || edited.iter().any(named) {
         lists(p, sheet_id, &mut names, &mut v);
         if !v.is_empty() {
             return false;
         }
     }
+    let mut rows = HashSet::new();
     let mut new_markers = HashSet::new();
     for e in edited {
         let Some(now) = e.now else {
             continue;
         };
-        let c = p.tracks(sheet_id).on_spot(now);
-        let was = old_clip(e);
-        let Some((i, row, at)) = places.get(&now.track).and_then(|&i| {
-            let row = p.tracks(sheet_id).at(i).row(now.layer)?;
-            Some((i, row, row.position_of(c)?))
-        }) else {
+        let Some(i) = tracks.index_of(now.track) else {
             return false;
         };
-        let found = p.tracks(sheet_id).find(c.id);
-        let own = ClipAt {
-            track: i,
-            layer: now.layer,
-            clip: at,
-        };
-        if !apart(row, at) || found != Some(own) {
+        rows.insert((i, now.layer));
+        let c = tracks.on_spot(now);
+        if tracks.no(c.id) != Some(now.no) {
             return false;
         }
-        names.clip(&c, &mut v);
-        let old = was.map_or(&[][..], |was| &was.markers);
-        let new = (c.markers.iter()).filter(|k| !old.iter().any(|o| o.id == k.id));
-        new_markers.extend(new.map(|k| k.id));
-        clip(p, sheet_id, (i, c), was, &known, &mut v);
-        let held: Vec<TimelineId> = was.map_or(Vec::new(), |was| was.compound_refs().collect());
-        if c.compound_refs().any(|id| !held.contains(&id)) || !v.is_empty() {
+        if !e.same_clip || !same_lists {
+            names.markers_of(&c, &mut v);
+        }
+        if e.same_clip {
+            if c.start < 0 || values::far([c.start]).is_some() {
+                return false;
+            }
+            if e.was.is_none_or(|was| was.track != now.track) {
+                sound_of_video(tracks.at(i), &c, &mut v);
+                on_track(p, sheet_id, (i, &c), &mut v);
+            }
+        } else {
+            let was = old_clip(e);
+            let old = was.map_or(&[][..], |was| &was.markers);
+            let new = (c.markers.iter()).filter(|k| !old.iter().any(|o| o.id == k.id));
+            new_markers.extend(new.map(|k| k.id));
+            clip(p, sheet_id, (i, c), was, &known, &mut v);
+            let held: Vec<TimelineId> = was.map_or(Vec::new(), |was| was.compound_refs().collect());
+            if c.compound_refs().any(|id| !held.contains(&id)) {
+                return false;
+            }
+        }
+        if !v.is_empty() {
             return false;
         }
     }
+    let apart = |(i, layer): (usize, usize)| {
+        let row = tracks.at(i).row(layer);
+        row.is_some_and(|row| row.are_apart())
+    };
     let held = |c: Timed<&Clip>| {
         let markers = c.clip.markers.iter();
         markers.filter(|k| new_markers.contains(&k.id)).count()
     };
-    new_markers.is_empty()
-        || p.tracks(sheet_id).every_clip().map(held).sum::<usize>() == new_markers.len()
-}
-
-fn apart(row: Clips<'_>, at: usize) -> bool {
-    let c = row.at(at);
-    let last = at.checked_sub(1).and_then(|at| row.get(at));
-    last.is_none_or(|l| l.end() <= c.start) && row.get(at + 1).is_none_or(|n| c.end() <= n.start)
+    rows.into_iter().all(apart)
+        && (new_markers.is_empty()
+            || tracks.every_clip().map(held).sum::<usize>() == new_markers.len())
 }
 
 fn clip(
@@ -353,9 +363,13 @@ fn clip(
         v.push(format!("{}: starts before 0 ({})", c.id, c.start));
     }
     copies(p, ("clip", c.id), c.grades().map(|g| (g, p.fps())), v);
-    if let Some(e) = crate::ops::picture::violation(p, sheet_id, i, &c) {
-        v.push(e);
-    }
+    played(p, c, v);
+    on_track(p, sheet_id, (i, &c), v);
+}
+
+fn on_track(p: &Project, sheet_id: &SheetId, (i, c): (usize, &Clip), v: &mut Vec<String>) {
+    let t = p.tracks(sheet_id).at(i);
+    v.extend(crate::ops::picture::violation(p, sheet_id, i, c));
     if c.is_block() {
         let video = (c.is_generator() && !c.is_offline()) || t.kind == TrackKind::Video;
         if c.video != video {
@@ -371,6 +385,13 @@ fn clip(
                 t.place()
             ));
         }
+    } else if t.kind == TrackKind::Audio && c.video {
+        v.push(format!("{}: video clip on audio track {}", c.id, t.place()));
+    }
+}
+
+fn played(p: &Project, c: Timed<&Clip>, v: &mut Vec<String>) {
+    if c.is_block() {
         if let Some(cid) = c.compound() {
             match p.played(cid) {
                 None => v.push(format!("{}: unknown compound {cid}", c.id)),
@@ -405,9 +426,6 @@ fn clip(
                 v.push(format!("{}: has neither video nor audio", c.id));
             }
         }
-    }
-    if t.kind == TrackKind::Audio && c.video {
-        v.push(format!("{}: video clip on audio track {}", c.id, t.place()));
     }
 }
 
