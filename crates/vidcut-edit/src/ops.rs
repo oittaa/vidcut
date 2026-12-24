@@ -4575,6 +4575,19 @@ pub(crate) fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {
         .collect()
 }
 
+pub(crate) fn at_distance(
+    p: &Project,
+    clips: &[TrackClip],
+    at: i64,
+    copied_at: &vidcut_project::model::Copied<i64>,
+) -> i64 {
+    let from = *copied_at.raw();
+    let from = vidcut_project::conform::Rates::new(copied_at.fps(), p.fps())
+        .map_or(from, |r| r.frame(from));
+    let first = clips.iter().map(|c| c.clip.start).min().unwrap_or(from);
+    at.saturating_add(first.saturating_sub(from)).max(0)
+}
+
 fn paste_room(p: &Project, sheet_id: &SheetId, clips: &[TrackClip], at: i64) -> Result<i64> {
     compound::check_no_cycle(p, clips)?;
     let first = clips.iter().map(|c| c.clip.start).min();

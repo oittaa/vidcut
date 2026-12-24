@@ -951,10 +951,11 @@ impl WorkspaceOwner {
     pub(in crate::live) fn set_copied_clips(
         &mut self,
         clips: Copied<Vec<TrackClip>>,
+        copied_at: Option<i64>,
         compounds: Vec<NamedCompound>,
         shown: Option<Arc<CopiedClip>>,
     ) {
-        self.clipboard.set_clips(clips, compounds, shown);
+        self.clipboard.set_clips(clips, copied_at, compounds, shown);
     }
 
     pub(in crate::live) fn set_copied_cues(&mut self, cues: Copied<Vec<TrackCue>>) {

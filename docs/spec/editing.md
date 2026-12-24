@@ -238,7 +238,7 @@
     - When a clip of the group would start before frame 0, the group starts at frame 0.
   - A new audio track is stereo.
   - The clipboard stays when another timeline opens.
-  - On the other pages, the paste overwrites.
+  - On the other pages, the paste overwrites. On the Audio page, the clips keep their distance from the playhead at the copy ([audio-page.md](audio-page.md)).
 - Edit > Ripple Cut (Ctrl+Shift+X) cuts the selected clips and closes their gap (p. 953).
   - The clips on the tracks with Auto Select on move back to fill the gap.
   - A track ripples when Auto Select or Sync Lock is on. It stays only when both are off.

@@ -67,15 +67,18 @@ pub(in crate::live) fn bind_envelope(live: &mut Live, cmd: &mut EditCommand) -> 
             compounds,
             cues,
             fps,
+            copied_at,
             ..
         }) if clips.is_none() && cues.is_none() => match live.workspace.paste_clips_or_cues() {
             Some(PasteClipsOrCues::Clips {
                 clips: copied,
                 fps: copied_fps,
+                copied_at: playhead,
                 compounds: used,
             }) => {
                 *clips = copied;
                 *fps = copied_fps;
+                *copied_at = playhead;
                 if compounds.is_empty() {
                     *compounds = used;
                 }
@@ -136,8 +139,12 @@ pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &EditCommand,
                         vidcut_commands::CopiedAnswer::Clips(c) => {
                             let clips = Copied::new(c.clips.clone(), c.fps);
                             let shown = live.copied(&clips);
-                            live.workspace
-                                .set_copied_clips(clips, c.compounds.clone(), shown);
+                            live.workspace.set_copied_clips(
+                                clips,
+                                c.copied_at,
+                                c.compounds.clone(),
+                                shown,
+                            );
                         }
                         vidcut_commands::CopiedAnswer::Cues(c) => {
                             live.workspace
@@ -149,15 +156,19 @@ pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &EditCommand,
                     let clips = Copied::new(c.clips.clone(), c.fps);
                     let shown = live.copied(&clips);
                     live.workspace
-                        .set_copied_clips(clips, c.compounds.clone(), shown);
+                        .set_copied_clips(clips, c.copied_at, c.compounds.clone(), shown);
                 }
                 vidcut_commands::Answer::Edit(vidcut_commands::EditAnswer::EditCut(a)) => {
                     match a.as_ref() {
                         vidcut_commands::CutAnswer::Clips(c) => {
                             let clips = Copied::new(c.clips.clone(), c.fps);
                             let shown = live.copied(&clips);
-                            live.workspace
-                                .set_copied_clips(clips, c.compounds.clone(), shown);
+                            live.workspace.set_copied_clips(
+                                clips,
+                                c.copied_at,
+                                c.compounds.clone(),
+                                shown,
+                            );
                         }
                         vidcut_commands::CutAnswer::Cues(c) => {
                             live.workspace

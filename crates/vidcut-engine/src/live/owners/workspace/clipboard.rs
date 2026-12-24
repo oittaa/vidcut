@@ -14,6 +14,7 @@ enum Held {
     Nothing,
     Clips {
         clips: Copied<Vec<TrackClip>>,
+        copied_at: Option<i64>,
         compounds: Vec<NamedCompound>,
         shown: Option<Arc<CopiedClip>>,
     },
@@ -29,6 +30,7 @@ pub(in crate::live) enum PasteClipsOrCues {
     Clips {
         clips: Option<Vec<TrackClip>>,
         fps: Option<Rational>,
+        copied_at: Option<i64>,
         compounds: Vec<NamedCompound>,
     },
     Cues {
@@ -49,11 +51,13 @@ impl Clipboard {
     pub(super) fn set_clips(
         &mut self,
         clips: Copied<Vec<TrackClip>>,
+        copied_at: Option<i64>,
         compounds: Vec<NamedCompound>,
         shown: Option<Arc<CopiedClip>>,
     ) {
         self.held = Held::Clips {
             clips,
+            copied_at,
             compounds,
             shown,
         };
@@ -86,12 +90,16 @@ impl Clipboard {
     pub(super) fn paste_clips_or_cues(&self) -> Option<PasteClipsOrCues> {
         match &self.held {
             Held::Clips {
-                clips, compounds, ..
+                clips,
+                copied_at,
+                compounds,
+                ..
             } => {
                 let (clips, fps) = clips.parts();
                 Some(PasteClipsOrCues::Clips {
                     clips,
                     fps,
+                    copied_at: *copied_at,
                     compounds: compounds.clone(),
                 })
             }
