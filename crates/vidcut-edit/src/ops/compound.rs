@@ -1094,6 +1094,7 @@ pub(crate) fn restore_copied(
         }
         let new_id = p.alloc_compound_id();
         let mut copy = k.clone().read(|| p.alloc_track_id())?;
+        super::timelines::fresh_sheet_ids(p, &mut copy.sheet, None);
         copy.id = new_id;
         copy.removed = true;
         copy.bin.clear();
