@@ -1,7 +1,6 @@
 # Resolve behavior that vidcut does not have
 
 - EDL, AAF and FCPXML import and export (low priority).
-- Date Imported clusters by day.
 - Zoom of the waveform in the Source Clip scroll area.
 - Audio Assistant, Voice Convert, Set Color, Add Marker and Add Transition to All Edits in Timeline Actions.
 - The switch that turns off a group of the Inspector: Dynamic Zoom, Composite, Speed and the audio groups.
