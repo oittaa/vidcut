@@ -24,6 +24,7 @@ pub fn ready() {
 }
 
 pub fn window(project: Option<PathBuf>, wrap: vidcut_window::Wrap) -> Result<()> {
+    vidcut_system::own_code::load();
     let ran = vidcut_window::run(vidcut_engine::live::for_window(project), wrap);
     vidcut_system::threads::ending("the closing threads");
     vidcut_system::threads::join_closing();

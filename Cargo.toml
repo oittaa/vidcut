@@ -72,8 +72,9 @@ tempfile = "3"
 clap = { version = "4.6", features = ["env", "string"] }
 libc = "0.2"
 # Windows's own calls where the standard library has none: named pipes for
-# live control, thread priorities, memory size, the GPU drivers' versions,
-# the shell showing a file, the names and places of the monitors. MIT or
+# live control, thread priorities, memory size, loading the program code
+# ahead, the GPU drivers' versions, the shell showing a file, the
+# names and places of the monitors. MIT or
 # Apache-2.0.
 windows-sys = { version = "0.101", features = [
     "Win32_Devices_Display",
@@ -85,6 +86,8 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Pipes",
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
