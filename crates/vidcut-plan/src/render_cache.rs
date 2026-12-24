@@ -112,9 +112,10 @@ impl Setup<'_> {
         let VideoPiece::Source { media, .. } = layer else {
             return false;
         };
-        media
-            .and_then(|id| self.project.media(id))
-            .is_some_and(Media::opaque)
+        let keyed = placing(layer)
+            && (layer.placed().iter()).any(|p| p.picture.effects.iter().any(Effect::clears));
+        let media = media.and_then(|id| self.project.media(id));
+        !keyed && media.is_some_and(Media::opaque)
     }
 
     fn keeps_alpha(&self, layer: &VideoPiece) -> bool {

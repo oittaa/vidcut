@@ -246,6 +246,8 @@ pub(super) fn effect_change(e: &Effect, v: EffectValue) -> EffectChange {
                 V::SatRolloffLimit => kv.sat_rolloff_limit = Some(s),
                 V::SaturationKnee => kv.saturation_knee = Some(s),
                 V::SaturationMax => kv.saturation_max = Some(s),
+                V::KeyWidth => kv.key_width = Some(s),
+                V::Despill => kv.despill = Some(s),
                 _ => {}
             }
         }

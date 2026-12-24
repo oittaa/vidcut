@@ -5,6 +5,7 @@ use crate::controls::labels::ease_label;
 use crate::controls::labels::mode_label;
 use crate::controls::number::Number;
 use crate::controls::speed::SpeedDialog;
+use crate::controls::strokes;
 use crate::controls::theme;
 use crate::controls::theme::dim;
 use eframe::egui;
@@ -21,9 +22,9 @@ use vidcut_project::model::{
     BlendMode, Border, CellShape, Clip, ClipId, ClipRetime, ColorSpaceTransform, Composition,
     Connect, Ease, Effect, EffectKind, EffectMask, EffectMaskShape, EffectValue, FilmGrain,
     FindValues, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GrainComposite,
-    GrainPreset, MosaicBlur, Node, Project, Speed, Subject, ToolType, TransformGamma,
-    TransformGamutMapping, TransformSpace, TransformToneMapping, Vignette, VignetteMode,
-    VignetteShape,
+    GrainPreset, Keyer, KeyerOutput, MosaicBlur, Node, Project, QualifierPickOp, Speed, Subject,
+    ToolType, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
+    Vignette, VignetteMode, VignetteShape,
 };
 
 use super::controls::{
@@ -871,7 +872,72 @@ pub(super) fn effect_main(
         EffectKind::Vignette(v) => vignette_main(sheet_id, ui, i, (n, e, v), acts),
         EffectKind::Sharpen(_) => sharpen_main(sheet_id, ui, i, (n, e), acts),
         EffectKind::ColorSpaceTransform(t) => transform_main(sheet_id, ui, i, (n, e, t), acts),
+        EffectKind::Keyer(k) => keyer_main(sheet_id, ui, i, (n, e, k), acts),
     }
+}
+
+fn keyer_main(
+    sheet_id: &SheetId,
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, k): (usize, &Effect, &Keyer),
+    acts: &mut Vec<Act>,
+) {
+    label(ui, "Screen Color", !k.strokes.is_empty());
+    let clip = i.effects_seen.as_ref().map(|(id, _)| *id);
+    let picking = i
+        .keyer_op((clip, n), k)
+        .filter(|_| clip.is_some() && clip == i.effects_overlay);
+    ui.horizontal(|ui| {
+        for (op, text) in [
+            (QualifierPickOp::Pick, "Pick"),
+            (QualifierPickOp::Add, "+"),
+            (QualifierPickOp::Subtract, "-"),
+        ] {
+            let lit = picking == Some(op);
+            if ui.selectable_label(lit, text).clicked() {
+                acts.push(Act::KeyerPick(
+                    n,
+                    (!lit || k.strokes.is_empty()).then_some(op),
+                ));
+            }
+        }
+    });
+    if reset(ui, !k.strokes.is_empty()) {
+        acts.push(effect_set(n, |c| c.values.strokes = Some(Vec::new())));
+    }
+    ui.end_row();
+    if !k.strokes.is_empty() {
+        label(ui, "Strokes", false);
+        let next = ui
+            .horizontal_wrapped(|ui| strokes::stroke_list(ui, &k.strokes))
+            .inner;
+        if let Some(next) = next {
+            acts.push(effect_set(n, |c| c.values.strokes = Some(next.clone())));
+        }
+        ui.end_row();
+    }
+    for (v, name) in [
+        (EffectValue::KeyWidth, "Key Width"),
+        (EffectValue::Softness, "Softness"),
+        (EffectValue::Despill, "Despill"),
+    ] {
+        knob(sheet_id, ui, i, (n, v, name), e, acts);
+    }
+    check(
+        ui,
+        ("Invert", k.invert, false),
+        |on| effect_set(n, |c| c.values.invert = Some(on)),
+        acts,
+    );
+    choice_row(
+        ui,
+        (n, "Output", "keyer_output"),
+        (k.shows(), KeyerOutput::default()),
+        (&KeyerOutput::ALL, KeyerOutput::label),
+        |v| effect_set(n, |c| c.values.keyer_output = Some(v)),
+        acts,
+    );
 }
 
 pub(super) fn transform_main(
@@ -1135,7 +1201,7 @@ pub(super) fn effect_folds(
         EffectKind::MosaicBlur(m) => mosaic_folds(sheet_id, ui, i, (n, e, m), acts),
         EffectKind::Glow(g) => glow_folds(sheet_id, ui, i, (n, e, g), acts),
         EffectKind::FilmGrain(g) => grain_folds(sheet_id, ui, i, (n, e, g), acts),
-        EffectKind::Vignette(_) => {}
+        EffectKind::Vignette(_) | EffectKind::Keyer(_) => {}
         EffectKind::Sharpen(_) => sharpen_folds(sheet_id, ui, i, (n, e), acts),
         EffectKind::ColorSpaceTransform(t) => transform_folds(ui, i, (n, t), acts),
     }

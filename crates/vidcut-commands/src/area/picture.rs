@@ -17,10 +17,10 @@ use crate::area::{
 };
 use crate::types::JobKind;
 use crate::types::{
-    ClipRef, CompKey, CompPaste, EffectChange, GeneratorSettings, GeneratorsAdd, HolderRef,
-    KeyPicks, KeyframesAdd, KeyframesPick, KeyframesScale, KeyframesSet, LoopType, MotionFind,
-    MotionSet, MotionTrack, NodeChange, PictureChange, PictureReframe, PictureStabilize,
-    PluginsAdd, StepType, TitlesAdd, TitlesChange, TrackRef,
+    ClipRef, CompKey, CompPaste, EffectChange, EffectsPick, GeneratorSettings, GeneratorsAdd,
+    HolderRef, KeyPicks, KeyframesAdd, KeyframesPick, KeyframesScale, KeyframesSet, LoopType,
+    MotionFind, MotionSet, MotionTrack, NodeChange, PictureChange, PictureReframe,
+    PictureStabilize, PluginsAdd, StepType, TitlesAdd, TitlesChange, TrackRef,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -370,6 +370,10 @@ pub enum PictureCommand {
         #[serde(flatten)]
         change: Box<EffectChange>,
     },
+    /// Pick the screen color of a Keyer from one pixel or a stroke of pixels
+    /// of the picture that comes into it.
+    #[serde(rename = "effects.pick")]
+    EffectsPick(EffectsPick),
     /// The Keyframe button of one effect of a clip. With a keyframe on `at`,
     /// it removes each keyframe of the effect on that frame. Without one, it
     /// puts a keyframe on `at` on each value of the effect. With `ease`, it
@@ -776,6 +780,7 @@ impl Area for PictureCommand {
             Self::PictureClear { .. } => "picture.clear",
             Self::EffectsAdd { .. } => "effects.add",
             Self::EffectsSet { .. } => "effects.set",
+            Self::EffectsPick(_) => "effects.pick",
             Self::EffectsKey { .. } => "effects.key",
             Self::EffectsReset { .. } => "effects.reset",
             Self::EffectsRemove { .. } => "effects.remove",
@@ -877,6 +882,7 @@ impl Area for PictureCommand {
             Self::TitlesSet { clip, .. }
             | Self::GeneratorsSet { clip, .. }
             | Self::PictureGet { clip }
+            | Self::EffectsPick(EffectsPick { clip, .. })
             | Self::EffectsKey { clip, .. }
             | Self::EffectsReset { clip, .. }
             | Self::EffectsRemove { clip, .. }

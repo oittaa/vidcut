@@ -64,6 +64,7 @@ pub(crate) struct SectionsEnv<'a> {
     pub(crate) jobs: &'a [crate::bridge::JobInfo],
     pub(crate) timeline_colors: vidcut_project::model::TimelineSpace,
     pub(crate) zoom_tool: bool,
+    pub(crate) effects_overlay: Option<ClipId>,
     pub(crate) plugin_groups: &'a [(String, Vec<vidcut_project::plugins::PluginInfo>)],
     pub(crate) selected_tracks: &'a [vidcut_project::model::Strip],
     pub(crate) picked_track: Option<TrackId>,
@@ -1097,6 +1098,12 @@ impl Inspector {
                 self.effect_shut = self.effect_picked == Some(n) && !self.effect_shut;
                 self.effect_picked = Some(n);
             }
+            Act::KeyerPick(n, op) => {
+                self.keyer_pick = chosen.first().and_then(|c| Some((c.id, n, op?)));
+                if self.keyer_pick.is_some() {
+                    out.show_tool = Some(Overlay::Effects);
+                }
+            }
             Act::Tab(tab) => self.tab = tab,
             Act::Tint(effect, from, to) => {
                 if let Some(c) = chosen.first() {
@@ -1276,6 +1283,7 @@ impl Inspector {
         profiling::function_scope!();
         let focus = ui.ctx().memory(|m| m.focused());
         self.timeline = env.timeline_colors;
+        self.effects_overlay = env.effects_overlay;
         self.moved |= focus != self.focus;
         self.focus = focus;
         self.commit = (focus.is_none() || self.moved) && !ui.input(|i| i.pointer.any_down());

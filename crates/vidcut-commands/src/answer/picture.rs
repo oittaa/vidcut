@@ -64,6 +64,7 @@ pub enum PictureAnswer {
     PictureClear,
     EffectsAdd(Vec<ClipEffectAnswer>),
     EffectsSet,
+    EffectsPick,
     EffectsKey(EffectKeyAnswer),
     EffectsReset,
     EffectsRemove,
@@ -312,6 +313,7 @@ pub enum EffectShownValues {
     Vignette(VignetteShown),
     Sharpen(SharpenShown),
     ColorSpaceTransform(Box<ColorSpaceTransformShown>),
+    Keyer(KeyerShown),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -407,6 +409,16 @@ pub struct VignetteShown {
     pub transparency: f64,
     pub color: [f64; 3],
     pub composite_type: vidcut_project::model::BlendMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyerShown {
+    pub strokes: Vec<vidcut_project::model::QualifierStroke>,
+    pub key_width: f64,
+    pub softness: f64,
+    pub despill: f64,
+    pub invert: bool,
+    pub keyer_output: vidcut_project::model::KeyerOutput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

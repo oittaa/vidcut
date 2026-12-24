@@ -27,7 +27,7 @@ pub fn build(p: &Project, spec: &PlanSpec) -> Result<RenderPlan> {
             clip,
             pre,
             grade,
-            first,
+            effects,
             from,
             to,
         } => {
@@ -56,8 +56,8 @@ pub fn build(p: &Project, spec: &PlanSpec) -> Result<RenderPlan> {
             picture.composite_mode = None;
             picture.pre_clip_grade = pre.clone();
             picture.grade = grade.clone();
-            if *first {
-                picture.effects.clear();
+            if let Some(n) = effects {
+                picture.effects.truncate(*n);
             }
             drop(c);
             let mut plan = flatten(&solo, sheet, *from, *to)?;
