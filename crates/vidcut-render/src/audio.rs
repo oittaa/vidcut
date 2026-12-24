@@ -529,6 +529,7 @@ fn placed(from: u64, to: u64, fold: f64) -> Option<Vec<f32>> {
                 put(i, FRONT, HALF);
             } else if s & surround(from) != 0 {
                 match surround(to) {
+                    0 if to & bc != 0 && sides(from) == 0 => put(i, bc, fold),
                     0 => put(i, pair(FRONT), deep),
                     t => put(i, pair(t), 1.0),
                 }
