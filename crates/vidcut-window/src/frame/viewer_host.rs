@@ -20,7 +20,7 @@ use crate::frame::shortcuts::take;
 use crate::frame::workspace::Workspace;
 use crate::panels::viewer::{
     Header, SOURCE_AUDIO, SOURCE_MODES, TOOLS_ROW, TrimRow, TwoUp, TwoUpCell, TwoUpMode,
-    audio_track, camera_grid_ui, effect_overlay, offline_ref, stats_panel, trim_views,
+    audio_track, camera_grid_ui, effect_overlay, offline_ref, paint_count, stats_panel, trim_views,
 };
 use vidcut_project::lookup::compound::{host_span, marked};
 
@@ -82,6 +82,21 @@ impl Workspace {
     }
 
     pub(crate) fn viewer_body(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, idle: bool) {
+        let picture = self.viewer_content(sheet_id, ui, idle);
+        if self.snap.viewer == ViewerMode::Timeline
+            && let Some(picture) = picture
+            && let Some(count) = self.sound.voiceover_count()
+        {
+            paint_count(&ui.painter_at(picture), picture, count);
+        }
+    }
+
+    fn viewer_content(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        idle: bool,
+    ) -> Option<Rect> {
         let mode = self.snap.viewer;
         let id = PlayerId::of(mode);
         let modes = [
@@ -351,7 +366,7 @@ impl Workspace {
             ui.add_space(4.0);
             self.clip_edge_hint(sheet_id, ui);
             self.transport(sheet_id, ui, id, None);
-            return;
+            return None;
         }
         let aspect = self
             .project()
@@ -383,11 +398,11 @@ impl Workspace {
         ];
         if idle && self.audio_track_on(mode) {
             self.audio_track_body(sheet_id, ui, area, id, true);
-            return;
+            return Some(picture);
         }
         if idle && self.offline_on(mode) {
             self.offline_body(sheet_id, ui, area, id, true);
-            return;
+            return Some(picture);
         }
         if idle {
             self.viewer.set_other_want(Some(want));
@@ -404,7 +419,7 @@ impl Workspace {
                 false => self.clip_edge_hint(sheet_id, ui),
             }
             self.transport(sheet_id, ui, id, None);
-            return;
+            return Some(picture);
         }
         self.viewer.set_want(want);
         self.viewer.set_two_up(None);
@@ -426,46 +441,46 @@ impl Workspace {
             && (dynamic || trimming || multicam || mode == ViewerMode::MultiSource)
         {
             ui.allocate_rect(area, Sense::hover());
-            return;
+            return Some(picture);
         }
         if dynamic {
             self.dynamic_view(sheet_id, ui, area);
-            return;
+            return Some(picture);
         }
         if let Some(m) = &multiview {
             self.multiview_view(sheet_id, ui, area, m);
-            return;
+            return Some(picture);
         }
         if let Some(e) = trim {
             match self.desk.page {
                 Page::Edit => self.edit_trim_editor(sheet_id, ui, area, e),
                 _ => self.trim_editor_view(sheet_id, ui, area, e),
             }
-            return;
+            return Some(picture);
         }
         if self.audio_track_on(mode) {
             self.audio_track_body(sheet_id, ui, area, id, false);
-            return;
+            return Some(picture);
         }
         if self.offline_on(mode) {
             self.offline_body(sheet_id, ui, area, id, false);
-            return;
+            return Some(picture);
         }
         if mode == ViewerMode::MultiSource && !self.snap.multi_alone {
             self.multi_view(sheet_id, ui, area);
-            return;
+            return Some(picture);
         }
         if sync_grid {
             self.sync_grid(sheet_id, ui, area);
-            return;
+            return Some(picture);
         }
         if multicam {
             self.multicam_view(sheet_id, ui, area);
-            return;
+            return Some(picture);
         }
         if split_screen {
             self.split_screen_view(sheet_id, ui, area);
-            return;
+            return Some(picture);
         }
         let area_resp = ui.allocate_rect(area, Sense::click_and_drag());
         self.paint_scopes(ui, &plots);
@@ -676,6 +691,7 @@ impl Workspace {
             self.clip_edge_hint(sheet_id, ui);
         }
         self.transport(sheet_id, ui, id, None);
+        Some(picture)
     }
 
     fn audio_track_on(&self, mode: ViewerMode) -> bool {
