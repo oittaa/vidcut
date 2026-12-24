@@ -743,7 +743,9 @@ fn configure_journal(conn: &Connection, remote: bool, writable: bool) -> rusqlit
     if remote {
         conn.execute_batch("PRAGMA cache_spill = OFF;")?;
     }
-    conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY;")
+    conn.execute_batch(
+        "PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY; PRAGMA wal_autocheckpoint = 0;",
+    )
 }
 
 pub(crate) fn settle(conn: &Connection) {
