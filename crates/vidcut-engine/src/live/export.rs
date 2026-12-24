@@ -121,7 +121,7 @@ impl Live {
         inflight.fetched_steps.insert(need.key());
         let work = match need {
             vidcut_edit::editor::Need::Voiceover(take) => {
-                let control = self.playback.voiceover(take.at);
+                let control = self.playback.voiceover(take.at, take.mute_timeline);
                 recording = control.is_some();
                 JobWork::Voiceover {
                     take: Box::new(take),

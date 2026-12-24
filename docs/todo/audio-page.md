@@ -69,7 +69,7 @@
 - VST and AU plugins.
 - Bus meters in the Mixer, and the Loudness History.
 - Recording on armed tracks with patched inputs, and ADR.
-- Voiceover: the panel in the window, with the countdown, the input meter and the monitoring.
+- Voiceover: the level meter and the monitoring of the input, and the button on the Cut page.
 - Voiceover: a script to read, and Voice Isolation of the recording.
 - The Sound Library.
 - Dolby Atmos, Ambisonics and MPEG-H.

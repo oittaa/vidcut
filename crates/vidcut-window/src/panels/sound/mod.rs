@@ -14,6 +14,7 @@ mod track_equalizer;
 pub(crate) mod track_leveler;
 pub(crate) mod track_pan;
 pub(crate) mod vca_assign;
+pub(crate) mod voiceover;
 
 use crate::bridge::{GuiChange, GuiState};
 use eframe::egui;
@@ -40,6 +41,7 @@ pub(crate) struct SoundUi {
     clip_equalizer: Option<crate::panels::sound::equalizer::Draft>,
     compressor: Option<crate::panels::sound::compressor::CompressorDialog>,
     plugin: Option<crate::panels::sound::plugin_window::PluginDialog>,
+    voiceover: crate::panels::sound::voiceover::VoiceoverUi,
 }
 
 impl SoundUi {
@@ -54,6 +56,7 @@ impl SoundUi {
         self.compressor = None;
         self.clip_equalizer = None;
         self.plugin = None;
+        self.voiceover.switch_project();
     }
 
     pub(crate) fn close_insert_plugin(&mut self) {

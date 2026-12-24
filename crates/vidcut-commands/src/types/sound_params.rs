@@ -424,6 +424,9 @@ pub struct VoiceoverRecord {
     /// An input with one channel gives one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stereo: bool,
+    /// Play the timeline without its sound during the recording.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mute_timeline: bool,
     /// The name of the file, without its ending. Left out, `Voiceover`. A
     /// name that is taken gets a number.
     #[serde(default, skip_serializing_if = "Option::is_none")]

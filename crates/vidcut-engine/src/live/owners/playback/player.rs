@@ -622,18 +622,21 @@ impl Player {
         }
     }
 
-    pub(crate) fn record_from(&mut self, at: i64) -> Option<engine::PlayClock> {
+    pub(crate) fn record_from(&mut self, at: i64, mute: bool) -> Option<engine::PlayClock> {
         self.pause();
         self.seek(PlayerId::Timeline, at, false);
         if at >= self.contents[PlayerId::Timeline.index()].frames {
             return None;
         }
+        let muted = self.muted || mute;
         let engine = self.engine_of(PlayerId::Timeline)?;
+        engine.set_muted(muted);
         Some(engine.record_from(at))
     }
 
     pub(crate) fn recorded(&mut self, at: i64) {
         self.pause();
+        self.set_muted(self.muted);
         self.apply_loop();
         self.seek(PlayerId::Timeline, at, false);
     }
