@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use vidcut_project::model::ClipId;
-use vidcut_project::playback::{Levels, LoudnessMeter, StripMeter, SubtitleView};
+use vidcut_project::playback::{Levels, LoudnessMeters, StripMeter, SubtitleView};
 
 use vidcut_plan::render::{RenderPlan, Sound};
 
@@ -290,7 +290,7 @@ pub(crate) struct Shared {
     copies: Arc<vidcut_media::copies::Copies>,
     heard_epoch: std::sync::atomic::AtomicU64,
     levels: Mutex<std::collections::VecDeque<Level>>,
-    loudness: Mutex<Option<LoudnessMeter>>,
+    loudness: Mutex<Option<LoudnessMeters>>,
     pub(crate) subtitles: vidcut_render::subtitles::Subtitles,
     pub(crate) caches: vidcut_render::Caches,
     pub(crate) live_plugins: Option<vidcut_render::audio::LivePlugins>,
@@ -693,7 +693,7 @@ impl Shared {
         lock(&self.levels).clear();
     }
 
-    pub(crate) fn loudness_meter(&self) -> Option<LoudnessMeter> {
+    pub(crate) fn loudness_meters(&self) -> Option<LoudnessMeters> {
         lock(&self.loudness).clone()
     }
 
@@ -1120,8 +1120,8 @@ impl Player {
         self.shared.change(true, |ctl, _, _| ctl.hardware = on);
     }
 
-    pub fn measure(&self, meter: Option<LoudnessMeter>) {
-        *lock(&self.shared.loudness) = meter;
+    pub fn measure(&self, meters: Option<LoudnessMeters>) {
+        *lock(&self.shared.loudness) = meters;
     }
 
     pub fn set_muted(&self, muted: bool) {

@@ -59,6 +59,7 @@ impl Live {
         self.remember_recent(path);
         self.register();
         self.refresh_registers();
+        self.refresh_powergrades();
         self.project_changed(ProjectChange::Opened);
         Ok(())
     }
@@ -72,6 +73,9 @@ impl Live {
     }
 
     pub(super) fn project_changed(&mut self, change: ProjectChange) {
+        if matches!(&change, ProjectChange::Edited(diff) if diff.powergrades_changed) {
+            self.refresh_powergrades();
+        }
         let sheet_id = &self.sheet();
         let Some(updated) = self.project.refresh(&change, sheet_id) else {
             self.media_facts.clear_watch();

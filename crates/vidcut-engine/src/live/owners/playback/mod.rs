@@ -16,7 +16,7 @@ use vidcut_plan::render_cache::Index;
 use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{BusId, ClipId, Grade, Picture, SheetId, Title, TrackId};
-use vidcut_project::playback::{LoudnessMeter, SubtitleView};
+use vidcut_project::playback::{LoudnessMeters, SubtitleView};
 use vidcut_project::render_cache::Part;
 use vidcut_settings::preferences::{PlaybackFiles, Preferences, ShuttleAudio};
 
@@ -40,7 +40,7 @@ pub(in crate::live) struct PlaybackSnapshot {
     pub(in crate::live) render_cache: Arc<Vec<Part>>,
     pub(in crate::live) audio_scrubbing: bool,
     pub(in crate::live) playback_post_roll: bool,
-    pub(in crate::live) loudness: LoudnessMeter,
+    pub(in crate::live) loudness: LoudnessMeters,
     pub(in crate::live) looping: bool,
     pub(in crate::live) fast_review: bool,
     pub(in crate::live) preview_error: Option<String>,
@@ -514,12 +514,8 @@ impl PlaybackOwner {
         let Some(player) = &self.player else {
             return;
         };
-        let mut meter = player.loudness().lock().unwrap_or_else(|e| e.into_inner());
-        if on {
-            meter.start();
-        } else {
-            meter.pause();
-        }
+        let mut meters = player.loudness().lock().unwrap_or_else(|e| e.into_inner());
+        meters.set_running(on);
     }
 
     pub(in crate::live) fn reset_loudness(&self) {
@@ -532,15 +528,16 @@ impl PlaybackOwner {
         }
     }
 
-    pub(in crate::live) fn loudness_reading(&self) -> vidcut_project::loudness::Reading {
-        match &self.player {
-            Some(player) => player
-                .loudness()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .reading(),
-            None => vidcut_project::loudness::Meter::new(48_000, vec![1.0, 1.0]).reading(),
-        }
+    pub(in crate::live) fn loudness_readings(
+        &self,
+    ) -> (bool, Vec<vidcut_project::loudness::BusReading>) {
+        self.player.as_ref().map_or_else(
+            || (true, Vec::new()),
+            |p| {
+                let meters = p.loudness().lock().unwrap_or_else(|e| e.into_inner());
+                (meters.running(), meters.readings())
+            },
+        )
     }
 
     pub(in crate::live) fn toggle_audio_scrubbing(&mut self, on: Option<bool>) {
@@ -874,15 +871,8 @@ impl PlaybackOwner {
             render_cache: self.render_line(),
             audio_scrubbing: self.audio_scrubbing,
             playback_post_roll: self.playback_post_roll,
-            loudness: self.player.as_ref().map_or_else(
-                || {
-                    Arc::new(std::sync::Mutex::new(vidcut_project::loudness::Meter::new(
-                        48_000,
-                        vec![1.0, 1.0],
-                    )))
-                },
-                |p| p.loudness().clone(),
-            ),
+            loudness: (self.player.as_ref())
+                .map_or_else(Default::default, |p| p.loudness().clone()),
             looping: self.looping,
             fast_review: self.fast_review,
             preview_error: self.preview_error.clone(),

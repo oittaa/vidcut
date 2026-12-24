@@ -1,8 +1,9 @@
 use vidcut_project::color_spaces::{self, Curve, Light, Matrix, Ootf};
 use vidcut_project::model::{
     BlendMode, Blur, BlurClipping, BlurFilter, Border, CellShape, ColorSpaceTransform, Effect,
-    EffectKind, FilmGrain, Glow, GlowAlpha, GlowFraming, GlowOutput, MosaicBlur, Sharpen,
-    TransformGamutMapping, TransformToneMapping, Vignette, VignetteMode, VignetteShape,
+    EffectKind, FilmGrain, Glow, GlowAlpha, GlowFraming, GlowOutput, Keyer, KeyerOutput,
+    MosaicBlur, Sharpen, TransformGamutMapping, TransformToneMapping, Vignette, VignetteMode,
+    VignetteShape,
 };
 
 use vidcut_project::place::{Boxing, Masks, OnFrame, box_width, boxes_of};
@@ -25,6 +26,7 @@ pub enum Work {
     Vignette(Shading),
     Sharpen(Sharpening),
     Convert(Box<Converting>),
+    Key(Box<Clearing>),
     Grade {
         graded: Box<vidcut_project::grade::Graded>,
         back: [f64; 8],
@@ -599,6 +601,30 @@ impl Converting {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clearing {
+    pub strokes: (u32, Vec<f32>),
+    pub invert: bool,
+    pub spill: Option<([f64; 3], f64)>,
+    pub output: KeyerOutput,
+}
+
+impl Clearing {
+    fn of(k: &Keyer) -> Self {
+        let strokes = k.packed();
+        Self {
+            invert: strokes.0 > 0 && !k.invert,
+            strokes,
+            spill: (k.screen().map(|c| (c, k.despills()))).filter(|(_, by)| *by > 0.0 && !k.invert),
+            output: k.shows(),
+        }
+    }
+
+    fn still(&self) -> bool {
+        self.strokes.0 == 0 && self.output == KeyerOutput::FinalComposite
+    }
+}
+
 impl Working {
     pub fn of(e: &Effect, on: &OnFrame) -> Option<Self> {
         if !e.on || e.mixed() <= 0.0 {
@@ -634,6 +660,13 @@ impl Working {
                     return None;
                 }
                 Work::Convert(Box::new(converting))
+            }
+            EffectKind::Keyer(k) => {
+                let clearing = Clearing::of(k);
+                if clearing.still() {
+                    return None;
+                }
+                Work::Key(Box::new(clearing))
             }
         };
         Some(Self {

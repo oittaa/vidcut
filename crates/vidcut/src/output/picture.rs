@@ -27,6 +27,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &PictureAnswer) {
         | PictureAnswer::PictureAnalyzeLens(_)
         | PictureAnswer::EffectsAdd(_)
         | PictureAnswer::EffectsSet
+        | PictureAnswer::EffectsPick
         | PictureAnswer::EffectsKey(_)
         | PictureAnswer::EffectsReset
         | PictureAnswer::EffectsRemove
@@ -244,6 +245,7 @@ fn picture_get(a: &PictureGetAnswer) {
             EffectShownValues::Vignette(v) => format!("  {}", vignette_values(v)),
             EffectShownValues::Sharpen(s) => format!("  {}", sharpen_values(s)),
             EffectShownValues::ColorSpaceTransform(_) => String::new(),
+            EffectShownValues::Keyer(k) => format!("  {}", keyer_values(k)),
         };
         println!(
             "  effect {i} {}{}{values}  blend {}{}{}",
@@ -279,6 +281,18 @@ fn gaussian_values(b: &vidcut_commands::GaussianBlurShown) -> String {
         f64_list(&b.horizontal_channels),
         f64_list(&b.vertical_channels),
         enum_str!(b.border),
+    )
+}
+
+fn keyer_values(k: &vidcut_commands::KeyerShown) -> String {
+    format!(
+        "strokes {}  key width {}  softness {}  despill {}  {}{}",
+        k.strokes.len(),
+        k.key_width,
+        k.softness,
+        k.despill,
+        enum_str!(k.keyer_output),
+        if k.invert { "  inverted" } else { "" },
     )
 }
 

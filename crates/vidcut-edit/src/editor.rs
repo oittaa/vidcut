@@ -56,7 +56,6 @@ pub use speech::sound_plan;
 pub use state::Editor;
 #[doc(hidden)]
 pub use vidcut_commands::history::Labels;
-#[doc(hidden)]
 pub use vidcut_commands::history::{
     Added, Chain, Entries, Entry, EntryCache, HISTORY_ENTRIES_BYTES, History, HistoryMeta,
     HistoryStore, Moved, ProjectChange,

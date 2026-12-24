@@ -309,6 +309,17 @@ impl crate::panels::viewer::ViewerUi {
         g.effects && g.tool.is_none() && !g.color && !g.reframe
     }
 
+    pub(crate) fn effects_overlay_clip(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        selected: impl Iterator<Item = ClipId>,
+        at: i64,
+    ) -> Option<ClipId> {
+        let shown = self.effects_overlay_shown();
+        shown.then(|| inspected(p, sheet_id, selected, at).map(|c| c.id))?
+    }
+
     pub(crate) fn show_effects_overlay(&mut self) {
         self.picture_grab.show(Overlay::Effects);
     }

@@ -64,7 +64,7 @@ pub(super) fn steps<'a>(pipes: &'a Pipes, effect: &Working) -> Vec<Step<'a>> {
             pipeline: &pipes.color_transform,
             params: convert_bytes(converting, effect),
         }],
-        Work::Glow(_) | Work::Grain(_) | Work::Grade { .. } => Vec::new(),
+        Work::Glow(_) | Work::Grain(_) | Work::Key(_) | Work::Grade { .. } => Vec::new(),
     }
 }
 

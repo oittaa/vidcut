@@ -358,7 +358,34 @@ pub(super) fn solo_plan(
         ),
     };
     let first = matches!(of, GradeOf::Group(_, GroupGrade::Pre));
-    solo_render(p, sheet_id, id, (pre, g, first), (t0, t1))
+    solo_render(p, sheet_id, id, (pre, g, first.then_some(0)), (t0, t1))
+}
+
+pub(super) fn keyer_plan(
+    p: &Project,
+    sheet_id: &SheetId,
+    (id, n): (ClipId, usize),
+    at: Option<i64>,
+) -> Result<PlanSpec> {
+    let t =
+        at.ok_or_else(|| Error::usage("effects.pick needs `at` (--at): there is no playhead"))?;
+    let c = p
+        .clip(sheet_id, id)
+        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    if t < c.start || t >= c.end() {
+        return Err(Error::invalid(format!(
+            "{id} is not at frame {t}: the picker reads a frame of the clip"
+        )));
+    }
+    let effect = c.picture.as_deref().and_then(|x| x.effects.get(n));
+    if !effect.is_some_and(|e| matches!(e.kind, vidcut_project::model::EffectKind::Keyer(_))) {
+        return Err(ops::effect::no_keyer(id, n));
+    }
+    let frame = c.content_at(t) as f64;
+    let side = vidcut_project::grade::GroupGrade::Pre;
+    let pre = lookup::color_groups::side_of(p, sheet_id, id, side).ok();
+    let pre = pre.flatten().map(|g| g.at(frame).into_owned());
+    solo_render(p, sheet_id, id, (pre, None, Some(n)), (t, t + 1))
 }
 
 pub(super) fn ungraded_plan(
@@ -367,17 +394,17 @@ pub(super) fn ungraded_plan(
     id: ClipId,
     frames: (i64, i64),
 ) -> Result<PlanSpec> {
-    solo_render(p, sheet_id, id, (None, None, true), frames)
+    solo_render(p, sheet_id, id, (None, None, Some(0)), frames)
 }
 
 pub(super) fn solo_render(
     _p: &Project,
     sheet_id: &SheetId,
     id: ClipId,
-    (pre, g, first): (
+    (pre, g, effects): (
         Option<vidcut_project::model::Grade>,
         Option<vidcut_project::model::Grade>,
-        bool,
+        Option<usize>,
     ),
     (t0, t1): (i64, i64),
 ) -> Result<PlanSpec> {
@@ -386,7 +413,7 @@ pub(super) fn solo_render(
         clip: id,
         pre,
         grade: g,
-        first,
+        effects,
         from: t0,
         to: t1,
     })

@@ -29,7 +29,7 @@ impl ShuttleAudio {
     }
 }
 
-pub type LoudnessMeter = Arc<Mutex<crate::loudness::Meter>>;
+pub type LoudnessMeters = Arc<Mutex<crate::loudness::BusMeters>>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Levels {
@@ -45,8 +45,7 @@ pub struct StripMeter {
     pub output: f32,
     pub gr_db: [f32; 3],
     pub sidechain: f32,
-    pub post_fader: f32,
-    pub post_fader_left: f32,
+    pub post_fader: Vec<f32>,
 }
 
 impl StripMeter {
@@ -57,8 +56,9 @@ impl StripMeter {
             *a = a.min(b);
         }
         self.sidechain = self.sidechain.max(other.sidechain);
-        self.post_fader = self.post_fader.max(other.post_fader);
-        self.post_fader_left = self.post_fader_left.max(other.post_fader_left);
+        for (a, b) in self.post_fader.iter_mut().zip(&other.post_fader) {
+            *a = a.max(*b);
+        }
     }
 }
 

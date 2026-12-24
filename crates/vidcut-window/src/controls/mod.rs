@@ -35,6 +35,7 @@ pub(crate) mod reach;
 pub(crate) mod row;
 pub(crate) mod section;
 pub(crate) mod speed;
+pub(crate) mod strokes;
 pub(crate) mod subclip;
 pub(crate) mod text;
 pub(crate) mod theme;

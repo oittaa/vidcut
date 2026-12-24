@@ -8,8 +8,8 @@ mod transform;
 
 pub use comp::composed;
 pub use effects::{
-    Blurring, Converting, GamutMapping, GlowSpread, Glowing, GrainTile, Graining, Shading,
-    Sharpening, Tiling, Toning, Work, Working,
+    Blurring, Clearing, Converting, GamutMapping, GlowSpread, Glowing, GrainTile, Graining,
+    Shading, Sharpening, Tiling, Toning, Work, Working,
 };
 pub use framing::{detail, whole_frame};
 

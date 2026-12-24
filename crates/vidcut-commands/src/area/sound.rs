@@ -358,9 +358,11 @@ pub enum SoundCommand {
         /// faders of its VCAs added.
         volume_db: f64,
     },
-    /// The loudness meter of the mix (ITU-R BS.1770-4, as
-    /// `analyze.loudness`): what the timeline plays, before the monitoring
-    /// mute. Loudness is in LUFS, and null where there is no level (-70
+    /// The loudness meters of the buses (ITU-R BS.1770-4, as
+    /// `analyze.loudness`), while the timeline plays. `buses` has the bus
+    /// that is heard first, before the monitoring mute, then the others. It
+    /// is empty before the first play; `analyze.loudness` measures without
+    /// playing. Loudness is in LUFS, and null where there is no level (-70
     /// LUFS or less). `momentary` (400 ms) and `short` (3 s) end at the
     /// sound heard last, and `channels` has the momentary loudness of each
     /// channel, without LFE. `true_peak` (dBTP) is the highest since the

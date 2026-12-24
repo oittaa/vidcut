@@ -1,25 +1,26 @@
 use crate::ops;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    ClipOnTrackAnswer, CompKey, CompPaste, EffectChange, GeneratorListRow, GeneratorSettings,
-    GeneratorsAdd, HolderRef, KeyPicks, KeyframesAdd, KeyframesAddedAnswer, KeyframesCopiedAnswer,
-    KeyframesPastedAnswer, KeyframesPick, KeyframesPlacedAnswer, KeyframesScale, KeyframesSet,
-    LoopType, MotionFind, MotionSet, MotionTrack, NodeChange, OneOrMany, PictureAnalyzeLensAnswer,
-    PictureAnswer, PictureChange, PictureCommand, PictureReframe, PictureReframeAnswer,
-    PictureStabilize, PluginsAdd, Request, StepType, TitleListRow, TitlesAdd, TitlesChange,
-    TrackNames, TrackRef,
+    ClipOnTrackAnswer, CompKey, CompPaste, EffectChange, EffectsPick, GeneratorListRow,
+    GeneratorSettings, GeneratorsAdd, HolderRef, KeyPicks, KeyframesAdd, KeyframesAddedAnswer,
+    KeyframesCopiedAnswer, KeyframesPastedAnswer, KeyframesPick, KeyframesPlacedAnswer,
+    KeyframesScale, KeyframesSet, LoopType, MotionFind, MotionSet, MotionTrack, NodeChange,
+    OneOrMany, PictureAnalyzeLensAnswer, PictureAnswer, PictureChange, PictureCommand,
+    PictureReframe, PictureReframeAnswer, PictureStabilize, PluginsAdd, Request, StepType,
+    TitleListRow, TitlesAdd, TitlesChange, TrackNames, TrackRef,
 };
 use vidcut_project::composition::NodeInput;
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipId, Copied, Ease, EffectType, KeyHolder, PathSample, PictureTool, Project, SheetId,
-    Title, ToolType, TrackId, TrackKind,
+    Clip, ClipId, Copied, Ease, EffectType, KeyHolder, Keyer, PathSample, PictureTool, Project,
+    QualifierPickOp, SheetId, Title, ToolType, TrackId, TrackKind,
 };
 use vidcut_project::sound_sets::AudioPluginSet;
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 use crate::describe::{Words, key_change, key_param, key_value, quoted, set};
 
+use super::color::picked_points;
 use super::looks::*;
 use super::resolve::*;
 use super::{Ask, CalcCtx, EditSettings, Missing};
@@ -195,6 +196,7 @@ pub(super) fn try_edit(
             change,
             calc,
         ),
+        PictureCommand::EffectsPick(params) => effects_pick(p, sheet_id, params, calc, playhead),
         PictureCommand::EffectsKey {
             clip,
             effect,
@@ -1069,6 +1071,40 @@ fn effects_set(
     Ok(plain(PictureAnswer::EffectsSet))
 }
 
+fn effects_pick(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &EffectsPick,
+    calc: &CalcCtx<'_>,
+    playhead: Option<i64>,
+) -> Ask<(PictureAnswer, TrackNames)> {
+    let id = resolve_clip(p, sheet_id, &params.clip, playhead)?;
+    let at = match &params.at {
+        Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
+        None => playhead,
+    };
+    let on = (id, params.effect);
+    let softer = match params.op {
+        QualifierPickOp::AddSoft => Some(Keyer::SOFTNESS_STEP),
+        QualifierPickOp::SubtractSoft => Some(-Keyer::SOFTNESS_STEP),
+        QualifierPickOp::Pick | QualifierPickOp::Add | QualifierPickOp::Subtract => None,
+    };
+    if let Some(by) = softer {
+        let timeline = calc.timeline_colors(p, sheet_id)?;
+        ops::effect::soften(p, sheet_id, on, by, at, timeline)?;
+        return Ok(plain(PictureAnswer::EffectsPick));
+    }
+    let points = picked_points(params.place, &params.places)?;
+    let plan = super::looks::keyer_plan(p, sheet_id, on, at)?;
+    let colors = calc.picked_colors(p, &plan, &points)??;
+    let how = (
+        params.op == QualifierPickOp::Pick,
+        params.op != QualifierPickOp::Subtract,
+    );
+    ops::effect::pick(p, sheet_id, on, how, &points, &colors)?;
+    Ok(plain(PictureAnswer::EffectsPick))
+}
+
 fn effects_key(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -1651,6 +1687,11 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &PictureCommand) 
         }
         PictureCommand::EffectsSet { clip, effect, .. } => format!(
             "Change effect {} of {}",
+            effect + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::EffectsPick(EffectsPick { clip, effect, .. }) => format!(
+            "Pick the color of effect {} of {}",
             effect + 1,
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
