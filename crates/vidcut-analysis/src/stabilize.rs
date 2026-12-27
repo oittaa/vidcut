@@ -491,7 +491,7 @@ fn translation(from: &[[f64; 2]], to: &[[f64; 2]], pick: &[usize]) -> Option<Mat
         x += to[i][0] - from[i][0];
         y += to[i][1] - from[i][1];
     }
-    (n > 0.0).then(|| [1.0, 0.0, x / n, 0.0, 1.0, y / n, 0.0, 0.0, 1.0])
+    (n > 0.0).then_some([1.0, 0.0, x / n, 0.0, 1.0, y / n, 0.0, 0.0, 1.0])
 }
 
 type Spread = ([f64; 2], [f64; 2], f64, f64);

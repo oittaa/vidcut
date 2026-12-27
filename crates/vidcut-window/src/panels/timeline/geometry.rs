@@ -1482,141 +1482,6 @@ impl Snap {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use eframe::egui::{pos2, vec2};
-    use vidcut_project::model::{MediaId, NextIds, Track, TrackKind, Tracks};
-
-    use super::*;
-
-    fn clip(id: ClipId, media: MediaId, start: i64, duration: i64) -> vidcut_project::model::Timed {
-        vidcut_project::model::Timed {
-            start,
-            clip: Clip {
-                id,
-                source: vidcut_project::model::ClipSource::Media(media),
-                duration,
-                source_in: 0,
-                phase: 0.0,
-                video: true,
-                audio: None,
-                enabled: true,
-                name: None,
-                effects: None,
-                picture: None,
-                speed: None,
-                retime: vidcut_project::model::ClipRetime::Project,
-                color: None,
-                render_cache: vidcut_project::model::ClipCache::Auto,
-                link: None,
-                linked_at: None,
-                color_group: None,
-                versions: None,
-                takes: None,
-                camera_raw: None,
-                rendered: false,
-                grade_modified: None,
-                sound_channels: Vec::new(),
-                markers: Vec::new(),
-            },
-        }
-    }
-
-    fn track() -> Track {
-        let mut ids = NextIds::first();
-        let media = ids.alloc_media();
-        Track {
-            clips: vec![
-                clip(ids.alloc_clip(), media, 0, 100),
-                clip(ids.alloc_clip(), media, 100, 50),
-                clip(ids.alloc_clip(), media, 200, 100),
-            ]
-            .into(),
-            ..Track::new(ids.alloc_track(), TrackKind::Video)
-        }
-    }
-
-    fn setup() -> (Tracks, Scale, TrackRect) {
-        let tr = TrackRect::new(
-            Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 100.0)),
-            0.3,
-        );
-        (vec![track()].into(), Scale::fit(0.0, 1000.0, 500), tr)
-    }
-
-    #[test]
-    fn edit_points_near_the_pointer() {
-        let (tracks, s, _) = setup();
-        let t = tracks.at(0);
-        assert_eq!(edit_near(t, &s, 203.0, 6.0), Some(100));
-        assert_eq!(edit_near(t, &s, 2.0, 6.0), Some(0));
-        assert_eq!(edit_near(t, &s, 596.0, 6.0), Some(300));
-        assert_eq!(edit_near(t, &s, 300.0, 6.0), None);
-    }
-
-    #[test]
-    fn audio_header_parts_lays_out_bus_outputs_and_automation_rows() {
-        let short = audio_header_parts(
-            Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 48.0)),
-            22.0,
-            true,
-            true,
-        );
-        assert!(short.outputs.is_none());
-        assert!(short.automation.is_none());
-
-        let medium = audio_header_parts(
-            Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 70.0)),
-            22.0,
-            true,
-            true,
-        );
-        let out_m = medium.outputs.unwrap();
-        let auto_m = medium.automation.unwrap();
-        assert!(out_m.right() < auto_m.left());
-        assert_eq!(out_m.top(), auto_m.top());
-
-        let tall = audio_header_parts(
-            Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 92.0)),
-            22.0,
-            true,
-            true,
-        );
-        let out_t = tall.outputs.unwrap();
-        let auto_t = tall.automation.unwrap();
-        assert!(out_t.bottom() < auto_t.top());
-        assert_eq!(out_t.left(), auto_t.left());
-        assert_eq!(out_t.right(), auto_t.right());
-    }
-
-    #[test]
-    fn rows_stack_keeps_readable_heights_and_overflows_when_fit_is_false() {
-        let mut p = Project::new(Default::default());
-        let v2 = p.alloc_track_id();
-        let v1 = p.alloc_track_id();
-        let a1 = p.alloc_track_id();
-        let rows = Rows::stack(
-            &[
-                (RowTrack::Track(v2), 80.0, 0.0),
-                (RowTrack::Track(v1), 130.0, 0.25),
-                (RowTrack::Track(a1), 60.0, 0.0),
-            ],
-            Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 180.0)),
-            22.0,
-            6.0,
-            None,
-            false,
-        );
-        assert_eq!(rows.get_track(v2).unwrap().rect.rect.height().round(), 79.0);
-        assert_eq!(
-            rows.get_track(v1).unwrap().rect.rect.height().round(),
-            129.0
-        );
-        assert_eq!(rows.get_track(a1).unwrap().rect.rect.height().round(), 59.0);
-        assert!(rows.overflow(6.0) > 0.0);
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct HeaderParts {
     pub(super) icons: [Rect; 5],
@@ -1796,5 +1661,140 @@ pub(super) fn audio_header_parts(
         outputs,
         automation,
         meter,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{pos2, vec2};
+    use vidcut_project::model::{MediaId, NextIds, Track, TrackKind, Tracks};
+
+    use super::*;
+
+    fn clip(id: ClipId, media: MediaId, start: i64, duration: i64) -> vidcut_project::model::Timed {
+        vidcut_project::model::Timed {
+            start,
+            clip: Clip {
+                id,
+                source: vidcut_project::model::ClipSource::Media(media),
+                duration,
+                source_in: 0,
+                phase: 0.0,
+                video: true,
+                audio: None,
+                enabled: true,
+                name: None,
+                effects: None,
+                picture: None,
+                speed: None,
+                retime: vidcut_project::model::ClipRetime::Project,
+                color: None,
+                render_cache: vidcut_project::model::ClipCache::Auto,
+                link: None,
+                linked_at: None,
+                color_group: None,
+                versions: None,
+                takes: None,
+                camera_raw: None,
+                rendered: false,
+                grade_modified: None,
+                sound_channels: Vec::new(),
+                markers: Vec::new(),
+            },
+        }
+    }
+
+    fn track() -> Track {
+        let mut ids = NextIds::first();
+        let media = ids.alloc_media();
+        Track {
+            clips: vec![
+                clip(ids.alloc_clip(), media, 0, 100),
+                clip(ids.alloc_clip(), media, 100, 50),
+                clip(ids.alloc_clip(), media, 200, 100),
+            ]
+            .into(),
+            ..Track::new(ids.alloc_track(), TrackKind::Video)
+        }
+    }
+
+    fn setup() -> (Tracks, Scale, TrackRect) {
+        let tr = TrackRect::new(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 100.0)),
+            0.3,
+        );
+        (vec![track()].into(), Scale::fit(0.0, 1000.0, 500), tr)
+    }
+
+    #[test]
+    fn edit_points_near_the_pointer() {
+        let (tracks, s, _) = setup();
+        let t = tracks.at(0);
+        assert_eq!(edit_near(t, &s, 203.0, 6.0), Some(100));
+        assert_eq!(edit_near(t, &s, 2.0, 6.0), Some(0));
+        assert_eq!(edit_near(t, &s, 596.0, 6.0), Some(300));
+        assert_eq!(edit_near(t, &s, 300.0, 6.0), None);
+    }
+
+    #[test]
+    fn audio_header_parts_lays_out_bus_outputs_and_automation_rows() {
+        let short = audio_header_parts(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 48.0)),
+            22.0,
+            true,
+            true,
+        );
+        assert!(short.outputs.is_none());
+        assert!(short.automation.is_none());
+
+        let medium = audio_header_parts(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 70.0)),
+            22.0,
+            true,
+            true,
+        );
+        let out_m = medium.outputs.unwrap();
+        let auto_m = medium.automation.unwrap();
+        assert!(out_m.right() < auto_m.left());
+        assert_eq!(out_m.top(), auto_m.top());
+
+        let tall = audio_header_parts(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 92.0)),
+            22.0,
+            true,
+            true,
+        );
+        let out_t = tall.outputs.unwrap();
+        let auto_t = tall.automation.unwrap();
+        assert!(out_t.bottom() < auto_t.top());
+        assert_eq!(out_t.left(), auto_t.left());
+        assert_eq!(out_t.right(), auto_t.right());
+    }
+
+    #[test]
+    fn rows_stack_keeps_readable_heights_and_overflows_when_fit_is_false() {
+        let mut p = Project::new(Default::default());
+        let v2 = p.alloc_track_id();
+        let v1 = p.alloc_track_id();
+        let a1 = p.alloc_track_id();
+        let rows = Rows::stack(
+            &[
+                (RowTrack::Track(v2), 80.0, 0.0),
+                (RowTrack::Track(v1), 130.0, 0.25),
+                (RowTrack::Track(a1), 60.0, 0.0),
+            ],
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 180.0)),
+            22.0,
+            6.0,
+            None,
+            false,
+        );
+        assert_eq!(rows.get_track(v2).unwrap().rect.rect.height().round(), 79.0);
+        assert_eq!(
+            rows.get_track(v1).unwrap().rect.rect.height().round(),
+            129.0
+        );
+        assert_eq!(rows.get_track(a1).unwrap().rect.rect.height().round(), 59.0);
+        assert!(rows.overflow(6.0) > 0.0);
     }
 }

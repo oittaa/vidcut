@@ -256,9 +256,9 @@ fn raw_tag(s: &str) -> Option<Raw<'_>> {
 fn ass_place(block: &str) -> Option<Place> {
     let at = block.find("\\an")?;
     match block[at + 3..].chars().next()? {
-        '7' | '8' | '9' => Some(Place::Top),
-        '4' | '5' | '6' => Some(Place::Middle),
-        '1' | '2' | '3' => Some(Place::Bottom),
+        '7'..='9' => Some(Place::Top),
+        '4'..='6' => Some(Place::Middle),
+        '1'..='3' => Some(Place::Bottom),
         _ => None,
     }
 }

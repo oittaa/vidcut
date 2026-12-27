@@ -2893,7 +2893,7 @@ fn lay_out(fonts: &FontSet, look: &Typeset) -> Option<Laid> {
             .fold((f32::MAX, f32::MIN), |(a, b), g| {
                 (a.min(g.x), b.max(g.x + g.w))
             });
-        (x1 > x0).then(|| ((x0 + x1) / 2.0, run.line_top + run.line_height / 2.0))
+        (x1 > x0).then_some(((x0 + x1) / 2.0, run.line_top + run.line_height / 2.0))
     });
     let stroke = look.stroke;
     let backing = look.backing;
