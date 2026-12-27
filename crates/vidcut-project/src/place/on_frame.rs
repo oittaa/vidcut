@@ -46,7 +46,7 @@ impl OnFrame {
         let (dx, dy) = (x - mx, y - my);
         let (sin, cos) = self.turn.to_radians().sin_cos();
         let (ax, ay) = (cos * dx - sin * dy, sin * dx + cos * dy);
-        (w != 0.0 && h != 0.0).then(|| [0.5 + ax / w, 0.5 - ay / h])
+        (w != 0.0 && h != 0.0).then_some([0.5 + ax / w, 0.5 - ay / h])
     }
 
     pub fn zoom(&self) -> [f64; 2] {
@@ -72,7 +72,7 @@ impl OnFrame {
 
     fn shape_place(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
         let ([w, h], [mx, my]) = (self.cells(), self.shape_middle());
-        (w > 0.0 && h > 0.0).then(|| [0.5 + (x - mx) / w, 0.5 - (y - my) / h])
+        (w > 0.0 && h > 0.0).then_some([0.5 + (x - mx) / w, 0.5 - (y - my) / h])
     }
 
     pub fn point_of(&self, kind: &EffectKind) -> Option<(EffectValue, [f64; 2])> {

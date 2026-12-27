@@ -243,7 +243,7 @@ pub fn line_up(
         peak,
         rival: other,
         rival_offset: shows.shift(j),
-        clarity: (other > 0.0).then(|| peak / other),
+        clarity: (other > 0.0).then_some(peak / other),
         clear: peak > 0.0 && (other <= 0.0 || peak >= CLEAR * other),
     })
 }

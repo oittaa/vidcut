@@ -74,7 +74,7 @@ fn counted(
     let secs = p.elapsed.as_secs_f64();
     let encodes = details.video.is_some() || !details.audio.is_empty();
     details.fps = (encodes && p.stage.is_none() && secs > 0.0 && p.frames > 0)
-        .then(|| p.frames as f64 / secs);
+        .then_some(p.frames as f64 / secs);
 }
 
 fn now() -> f64 {

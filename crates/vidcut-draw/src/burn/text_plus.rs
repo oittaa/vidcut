@@ -997,7 +997,7 @@ fn slope([a, b, c, d]: [[f64; 2]; 4], t: f64) -> [f64; 2] {
 
 fn unit([x, y]: [f64; 2]) -> Option<[f64; 2]> {
     let l = x.hypot(y);
-    (l > 1e-9 && l.is_finite()).then(|| [x / l, y / l])
+    (l > 1e-9 && l.is_finite()).then_some([x / l, y / l])
 }
 
 impl Ring {

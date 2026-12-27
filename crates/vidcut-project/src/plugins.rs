@@ -304,6 +304,18 @@ pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginSlot {
+    Clip {
+        clip: crate::model::ClipId,
+        index: usize,
+    },
+    Insert {
+        track: crate::model::BusOrTrack,
+        n: usize,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,16 +375,4 @@ mod tests {
         p.state = Some("bad!".into());
         assert!(problem(&p).is_some());
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PluginSlot {
-    Clip {
-        clip: crate::model::ClipId,
-        index: usize,
-    },
-    Insert {
-        track: crate::model::BusOrTrack,
-        n: usize,
-    },
 }

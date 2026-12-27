@@ -268,7 +268,7 @@ pub(crate) fn inspect(dir: &Path, file: &File, download: bool) -> Result<catalog
         let caps = model.capabilities().map_err(tc_error)?;
         found.languages = caps.languages.clone();
         found.times = Some(timing_of(caps.max_timestamp_kind));
-        found.audio_secs = (caps.max_audio_ms > 0).then(|| caps.max_audio_ms as f64 / 1000.0);
+        found.audio_secs = (caps.max_audio_ms > 0).then_some(caps.max_audio_ms as f64 / 1000.0);
     }
     if roles.contains(tc::Role::Diarize) {
         let info = model.diarize_info().map_err(tc_error)?;

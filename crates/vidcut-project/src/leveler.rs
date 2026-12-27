@@ -349,7 +349,7 @@ impl Leveler {
                 let mid = frame.iter().map(|v| f64::from(*v)).sum::<f64>() / frame.len() as f64;
                 (sum + mid * mid, frames + 1)
             });
-        (frames > 0).then(|| sum / frames as f64)
+        (frames > 0).then_some(sum / frames as f64)
     }
 
     fn step(&mut self) -> f32 {
